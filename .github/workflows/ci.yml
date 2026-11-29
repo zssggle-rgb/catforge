@@ -12,6 +12,9 @@ jobs:
         working-directory: apps/api-server
     steps:
       - uses: actions/checkout@v4
+      - name: Test AC SKU fact export
+        working-directory: .
+        run: python3 -m unittest discover -s scripts/tests -p test_export_ac_gbrain_facts.py -v
       - uses: astral-sh/setup-uv@v5
       - run: uv run --extra dev python -m pytest
 
