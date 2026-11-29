@@ -35,9 +35,8 @@ def verify(batch, source, period, stored, outgoing, incoming):
                 raise ValueError(f"Stored body differs {slug}")
             payload = json.loads(body.split("```json\n",1)[1].split("\n```",1)[0])
             code = entry["model_code"]
-            if "parameter_field" in payload:
-                if params[code][payload["parameter_field"]] != payload["parameter_raw_value"]:
-                    raise ValueError(f"Parameter value differs {slug}")
+            if params[code][payload["parameter_field"]] != payload["parameter_raw_value"]:
+                raise ValueError(f"Parameter value differs {slug}")
             for row in payload["relations"]:
                 original = claims[code][row["slot"]]
                 if original["evidence_id"] != row["evidence_id"]:
@@ -46,11 +45,6 @@ def verify(batch, source, period, stored, outgoing, incoming):
                     if not original[e["source_part"]].startswith(e["quote"],e["start"]):
                         raise ValueError(f"Quote differs {slug}")
                 checked += 1
-            for slot, specs in payload.get("spec_sources",{}).items():
-                for spec in specs:
-                    part = claims[code][int(slot)][spec["source_part"]]
-                    if not part.startswith(spec["raw_value"],spec["value_start"]) or not part.startswith(spec["quote"],spec["start"]):
-                        raise ValueError(f"Disclosed value differs {slug}")
     if seen != set(manifest["links"]):
         raise ValueError("Stored pages missing")
     return {**manifest["summary"],"verified_pages":len(seen),"verified_relations":checked,

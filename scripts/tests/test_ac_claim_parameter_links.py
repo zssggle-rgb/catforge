@@ -6,7 +6,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ac_claim_parameter_links as links
-from ac_disclosed_specs import build_disclosures, extract_specs
 from verify_ac_claim_parameter_links import verify
 from export_ac_gbrain_facts import PARAMETERS
 
@@ -50,25 +49,11 @@ class ClaimParameterTest(unittest.TestCase):
         self.assertEqual(set(hits), {"temperature","is_frequency","fresh_ac"})
         self.assertFalse(self.match("满足大冷量需求。柜机般风量。"))
 
-    def test_circulation_and_panel_disclosures(self):
-        def claim(title, desc, slot):
-            return {"title":title,"description":desc,"tag":"","evidence_id":f"row1:slot{slot}"}
-        claims = {4:claim("挂机身材柜机风量","",4), 5:claim("循环风量","大循环风量1350m³/h。",5),
-                  6:claim("面板","月岩灰面板、PET拉丝覆膜，搭配星芒式新风口。",6),
-                  7:claim("独立新风","新风量60m³/h。",7)}
-        pages = build_disclosures("AC1","2026-10",claims,links.sentences)
-        airflow = pages["analysis/ac-claim-spec-2026-10-ac1-circulation-airflow"]
-        self.assertEqual([(r["slot"],r["spec_slots"]) for r in airflow[2]],[(4,[5]),(5,[5])])
-        self.assertEqual(airflow[3][5][0]["raw_value"],"1350m³/h")
-        kinds = extract_specs(claims[6],links.sentences)
-        self.assertEqual(set(kinds),{"panel-color","panel-finish","outlet-design"})
-        self.assertEqual(kinds["panel-finish"][0][-1],"PET拉丝覆膜")
-        self.assertEqual(set(extract_specs(claims[7],links.sentences)),{"fresh-airflow"})
-        self.assertFalse(build_disclosures("AC1","2026-10",{4:claims[4]},links.sentences))
-        ambiguous = claim("无需扩孔125m³/h大风量","无需扩孔新风量达125m³/h，扩孔可达246m³/h，室内颗粒物洁净空气量大于300m³/h。",10)
-        specs = extract_specs(ambiguous,links.sentences)
-        self.assertEqual(set(specs),{"fresh-airflow"})
-        self.assertEqual({e[-1] for e in specs["fresh-airflow"]},{"125m³/h","246m³/h"})
+    def test_only_existing_fields_are_linked(self):
+        self.assertFalse(self.match("柜机风量高达1350m³/h。PET拉丝覆膜月岩灰面板。"))
+        hits = self.match("月岩灰面板、PET拉丝覆膜，配星芒式新风口。")
+        self.assertEqual(set(hits), {"fresh_ac"})
+        self.assertEqual(hits["fresh_ac"][0]["role"], "相关部件")
 
     def test_snapshot_join_and_output(self):
         slot = {"slot":2,"title":"柔风与新风","description":"新风四档可调。","tag":"差异化定位",

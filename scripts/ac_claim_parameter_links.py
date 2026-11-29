@@ -8,7 +8,6 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from export_ac_gbrain_facts import IDENTITY_FIELDS, PARAMETERS, SLOTS, literal
-from ac_disclosed_specs import LABELS, build_disclosures
 
 
 VERSION = "ac-claim-parameter-v1"
@@ -208,32 +207,17 @@ def build(source, period, out, expect_skus=None):
     rules = load_rules()
     summary = Counter(skus=len(params))
     expected = {}
-    with (out/"relations.csv").open("w", encoding="utf-8-sig", newline="") as detail, (out/"coverage.csv").open("w", encoding="utf-8-sig", newline="") as audit, (out/"disclosures.csv").open("w", encoding="utf-8-sig", newline="") as extra:
+    with (out/"relations.csv").open("w", encoding="utf-8-sig", newline="") as detail, (out/"coverage.csv").open("w", encoding="utf-8-sig", newline="") as audit:
         export, coverage = csv.writer(detail), csv.writer(audit)
-        disclosures = csv.writer(extra)
-        disclosures.writerow(["型号编码","卖点槽位","卖点原句","参数","原值","规格出处槽位","规格原句","关联理由"])
         export.writerow(["型号编码","原表行","卖点槽位","证据ID","参数字段","参数原值","关联角色","原文栏","字符偏移","原句","关联理由"])
-        coverage.writerow(["型号编码","事实类型","字段或槽位","原值或标题","参数表关联数","宣传规格关联数"])
+        coverage.writerow(["型号编码","事实类型","字段或槽位","原值或标题","关联数"])
         for code, param in sorted(params.items()):
             groups = defaultdict(list)
-            linked_specs = Counter()
-            for slug, (md,links,rows,values) in build_disclosures(code,period,claims[code],sentences).items():
-                expected[slug] = links
-                (root/(slug+".md")).write_text(md,encoding="utf-8")
-                summary["disclosed_spec_pages"] += 1
-                summary["disclosed_spec_relations"] += len(rows)
-                for row in rows:
-                    linked_specs[row["slot"]] += 1
-                    for spec_slot in row["spec_slots"]:
-                        for item in values[spec_slot]:
-                            disclosures.writerow([code,row["slot"],row["evidence"][0]["quote"],
-                                LABELS[slug.split(code.lower()+"-")[1]],item["raw_value"],spec_slot,item["quote"],row["reason"]])
             for slot,c in sorted(claims[code].items()):
                 hits = match_claim(c, param, rules)
-                coverage.writerow([code,"卖点",slot,c["title"],len(hits),linked_specs[slot]])
+                coverage.writerow([code,"卖点",slot,c["title"],len(hits)])
                 summary["claims"] += 1
                 summary["linked_claims"] += bool(hits)
-                summary["claims_with_any_relation"] += bool(hits or linked_specs[slot])
                 for field, evidence in hits.items():
                     claim_page = f"sources/ac-claim-{period}-{code.lower()}-slot{slot}"
                     groups[field].append({"slot":slot, "row_id":c["row_id"], "claim_page":claim_page,
@@ -246,7 +230,7 @@ def build(source, period, out, expect_skus=None):
             summary["linked_skus"] += bool(groups)
             for field in PARAMETERS:
                 if field not in IDENTITY_FIELDS:
-                    coverage.writerow([code,"参数",field,param[field],len(groups.get(field,())),0])
+                    coverage.writerow([code,"参数",field,param[field],len(groups.get(field,()))])
             for field, rows in groups.items():
                 slug, md, links = render(period,code,field,param[field],rows)
                 (root/(slug+".md")).write_text(md,encoding="utf-8")
