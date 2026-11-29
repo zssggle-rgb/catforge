@@ -1,0 +1,21 @@
+{
+  "project_id": "catforge-test",
+  "category_code": "AC",
+  "period": "2026-10",
+  "version": "ac-claim-families-2026-10-v1",
+  "review_ref": "https://github.com/zssggle-rgb/catforge/issues/29",
+  "source_sha256": "e39cb718d2161b2d968d1aeb74f6b3e5c3d5fa86bf830851fde980c1f7bf2a5e",
+  "rules_sha256": "1002abf3ee5428e2710218141c3f12a478cd16e97e71169c6c185ac258b3a3b5",
+  "reviewed_evidence_sha256": "ba792c809450105f636c73f7cf7d27fc4152cd9b2ffdd26aad3ed595b43f26ad",
+  "counts": {
+    "families": 19,
+    "topics": 30,
+    "skus": 453,
+    "brands": 31,
+    "slots": 5074,
+    "pending_slots": 2,
+    "family_skus": 4716,
+    "family_slots": 9460,
+    "topic_slots": 10092
+  }
+}
