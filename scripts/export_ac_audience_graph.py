@@ -9,7 +9,9 @@ from pathlib import Path
 import re
 
 from ac_audience_review import digest, write_json
+from ac_audience_slot3 import VERSION as SLOT3_VERSION, write_delta_reports
 from ac_audience_support import evaluate_support, read_support_rules, write_additional_candidates, write_support_reports
+from audit_ac_dimensions import SLOTS
 
 
 def page(kind, title, metadata, body):
@@ -29,6 +31,9 @@ def evidence_reference(row, hit, period, target):
     slot = int(match[2])
     if slot not in range(1, 14) or (slot == 3) != target:
         raise ValueError(f"Unexpected evidence slot: {hit['evidence_id']}")
+    suffixes = ("标签", "标题", "说明") if target else ("标题", "说明")
+    if hit["field"] not in {SLOTS[slot] + suffix for suffix in suffixes}:
+        raise ValueError(f"Evidence field does not belong to slot: {hit['field']}")
     if not 0 <= hit["start"] < hit["end"] <= len(hit["original"]) or hit["original"][hit["start"]:hit["end"]] != hit["quote"]:
         raise ValueError(f"Untraceable quote: {hit['evidence_id']}")
     slug = f"sources/ac-claim-{period}-{row['sku'].lower()}-slot{slot}"
@@ -38,10 +43,13 @@ def evidence_reference(row, hit, period, target):
 def export_graph(input_path, claims_path, out, review_ref=None, support_rules=None, segment_rules=None):
     data = json.loads(input_path.read_text(encoding="utf-8"))
     period = data["period"]
+    slot3_only = data["version"] == SLOT3_VERSION
     if (data["project_id"] != "catforge-test" or data["category_code"] != "AC"
             or not re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", period)
-            or data["version"] != "ac-single-level-audiences-v1"):
+            or data["version"] not in ("ac-single-level-audiences-v1", SLOT3_VERSION)):
         raise ValueError("Expected a single-level AC audience batch for the CatForge test brain")
+    if slot3_only and (not support_rules or segment_rules):
+        raise ValueError("Slot3 membership export requires separate support rules and no candidate scan")
     segments = {s["code"]: s for s in data["segments"]}
     if (len(segments) != len(data["segments"]) or not segments
             or not all(re.fullmatch(r"AC-SEG-[A-Z0-9-]+", code) for code in segments)):
@@ -61,8 +69,9 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
     for row in sorted(data["rows"], key=lambda r: r["sku"]):
         sku = row["sku"]
         codes = [hit["code"] for hit in row["memberships"]]
-        if (not re.fullmatch(r"AC[0-9]+", sku) or sku in by_sku or not codes or
-                len(set(codes)) != len(codes) or row["display_code"] not in codes or not set(codes) <= segments.keys()):
+        valid_display = row["display_code"] in codes if codes else slot3_only and row["display_code"] is None
+        if (not re.fullmatch(r"AC[0-9]+", sku) or sku in by_sku or not valid_display or
+                len(set(codes)) != len(codes) or not set(codes) <= segments.keys()):
             raise ValueError(f"Invalid SKU memberships: {sku}")
         by_sku[sku] = codes
         raw = claims.get(sku)
@@ -73,12 +82,14 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
             code = hit["code"]
             if hit["label"] != segments[code]["label"]:
                 raise ValueError(f"Audience label mismatch: {sku}, {code}")
-            for span in (hit, hit["claim_evidence"]):
+            for span in ([hit] if slot3_only else [hit, hit["claim_evidence"]]):
                 if raw.get(span["field"]) != span["original"]:
                     raise ValueError(f"Manufacturer quote mismatch: {sku}, {span['field']}")
             by_group[code].append((row, hit))
+    missing = sorted(sku for sku, codes in by_sku.items() if not codes)
     if (not by_sku or by_sku.keys() != claims.keys() or len(by_sku) != data["sku_count"]
-            or len(by_sku) != data["covered_skus"] or data["uncovered_skus"]):
+            or len(by_sku) - len(missing) != data["covered_skus"] or missing != sorted(data["uncovered_skus"])
+            or (missing and not slot3_only)):
         raise ValueError("Incomplete source SKU coverage")
 
     index = f"analysis/ac-audiences-{period}"
@@ -91,6 +102,9 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
              **review, "evidence_basis": "manufacturer_positioning"}
     if policy:
         audit.update(support_version="ac-audience-promises-v2", support_rules_sha256=digest(support_rules))
+    if slot3_only:
+        audit.update(membership_version=SLOT3_VERSION, membership_basis="manufacturer_slot3",
+                     slot3_sha256=data["slot3_sha256"], baseline_manifest_sha256=data["baseline_manifest_sha256"])
     texts, groups = {}, {}
     for sku, raw in sorted(claims.items()):
         slug = f"sources/ac-claim-{period}-{sku.lower()}-slot3"
@@ -105,7 +119,7 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
                   "", "| 客群 | 适用型号 | 单次归属 |", "|---|---:|---:|"]
     for code, seg in sorted(segments.items()):
         members = by_group[code]
-        if (len(members) != seg["sku_count"] or len(members) < data["min_skus"]
+        if (len(members) != seg["sku_count"] or len(members) < data.get("min_skus", 0)
                 or primary[code] != seg["display_count"]):
             raise ValueError(f"Segment counts disagree: {code}")
         key = code.removeprefix("AC-SEG-").lower()
@@ -120,17 +134,25 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
                 f"适用 {len(members)} 款，其中 {primary[code]} 款单次归属在本类。以下记录表达厂家定位推导。",
                 "", "| SKU | 品牌与型号 | 单次归属本类 | 厂家目标描述依据 | 本款卖点依据 |",
                 "|---|---|---|---|---|"]
+        if slot3_only:
+            support_slug = f"analysis/ac-audience-support-{period}-{key}"
+            body = [f"客群定义 [[{definition}]]。本月总表 [[{index}]]。卖点依据另见 [[{support_slug}]]。", "",
+                    f"按厂家目标人群原文归入 {len(members)} 款，其中 {primary[code]} 款在本类单次展示。",
+                    "", "| SKU | 品牌与型号 | 单次归属本类 | slot3 归属依据 | 本款卖点关联状态 |",
+                    "|---|---|---|---|---|"]
+            support_body = [f"对应客群归属 [[{snapshot}]]。每项承诺保留本款主要出处及相同承诺的其他出处。", "",
+                            "| SKU | 品牌与型号 | 直接回应的目标诉求及本款卖点 |", "|---|---|---|"]
         for row, hit in members:
             sku = row["sku"]
             target = evidence_reference(row, hit, period, True)
-            claim = evidence_reference(row, hit["claim_evidence"], period, False)
+            claim = "" if slot3_only else evidence_reference(row, hit["claim_evidence"], period, False)
             if policy:
                 promises = evaluate_support(claims[sku], policy[code])
-                status = "有直接支撑" if promises else "待核实卖点支撑"
+                status = "有直接支撑" if promises else ("厂家已定位，尚未匹配到直接卖点" if slot3_only else "待核实卖点支撑")
                 support_records.append({"sku": sku, "brand": row["brand"], "model": row["model"],
                                         "raw_row_id": row["raw_row_id"], "segment_code": code,
                                         "label": label, "status": status, "target_text": hit["original"],
-                                        "previous_claim": hit["claim_evidence"],
+                                        "previous_claim": hit.get("claim_evidence"),
                                         "target": {k: hit[k] for k in ("field", "quote", "start", "end", "evidence_id")},
                                         "promises": promises})
                 entries = []
@@ -142,21 +164,33 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
                     entries.append(f"{cell(promise['label'])}（目标原词「{cue}」） · {main}"
                                    + (" · 同一承诺另见 " + " ".join(others) if others else ""))
                 claim = "<br>".join(entries) if entries else status + "（已检查本款卖点）"
+                if slot3_only:
+                    if entries:
+                        support_body.append(f"| [[sources/ac-sku-{sku.lower()}]] | {cell(row['brand'])} {cell(row['model'])} | {claim} |")
+                    claim = status
             selected = "是" if row["display_code"] == code else "否"
             body.append(f"| [[sources/ac-sku-{sku.lower()}]] | {cell(row['brand'])} {cell(row['model'])} | {selected} | {target} | {claim} |")
         texts[snapshot] = page("analysis", title, {**audit, "record_kind": "audience_membership_snapshot",
                                "segment_code": code, "segment_label": label}, "\n".join(body))
         groups[code] = {"definition": definition, "snapshot": snapshot, "label": label,
                         "sku_count": len(members), "display_count": primary[code]}
+        if slot3_only:
+            groups[code]["support"] = support_slug
+            texts[support_slug] = page("analysis", f"{period} · 空调 · {label} · 本款卖点关联",
+                                       {**audit, "record_kind": "audience_claim_support", "segment_code": code},
+                                       "\n".join(support_body))
         index_body.append(f"| {label} [[{snapshot}]] | {len(members)} | {primary[code]} |")
     total = sum(map(len, by_group.values()))
-    index_body.append(f"\n去重覆盖 {len(by_sku)} 款，共 {total} 条型号与客群的适用关系。")
+    index_body.append(f"\n去重覆盖 {data['covered_skus']} 款，共 {total} 条型号与客群的适用关系。")
     if policy:
         out.mkdir(parents=True, exist_ok=True)
         support = write_support_reports(out, support_records, {"project_id": data["project_id"],
-                                        "category_code": data["category_code"], **audit})
+                                        "category_code": data["category_code"], **audit}, cohort=by_sku)
+        no_support = "条厂家已定位，尚未匹配到直接卖点" if slot3_only else "条待核实"
         index_body.append(f"厂家原文归属中，{support['supported']} 条有直接卖点支撑，"
-                          f"{support['needs_review']} 条待核实。相同承诺的多处出处合并展示。")
+                          f"{support['needs_review']} {no_support}。相同承诺的多处出处合并展示。")
+        if slot3_only:
+            write_delta_reports(out, data, support_records)
     texts[index] = page("analysis", f"{period} · 空调目标客群与型号索引",
                         {**audit, "record_kind": "audience_membership_index"}, "\n".join(index_body))
     hashes = {}

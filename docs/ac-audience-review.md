@@ -1,5 +1,20 @@
 # 空调目标客群候选提炼
 
+## 已确认客群的当期归属与卖点关联
+
+复算已定客群时使用以下两个命令。以同一期次测试脑的上一份清单作对照，保留原定义代码和客群名。客群词表只含厂家目标人群表述，逐类配置 `code`、`label`、`label_note`、`definition`、`patterns` 和可选的 `explicit_context`。
+
+```sh
+python3 scripts/ac_audience_slot3.py --source "$INPUT_CSV" --rules "$TARGET_RULES" \
+  --baseline "$PREVIOUS_MANIFEST" --out "$DIR/memberships.json"
+python3 scripts/export_ac_audience_graph.py --input "$DIR/memberships.json" --claims "$INPUT_CSV" \
+  --support-rules "$PROMISE_RULES" --review-ref "$REVIEW_REFERENCE" --out "$DIR/graph"
+```
+
+第一步仅以本款 slot3 的标签、标题和说明确定归属。保留原句、命中片段、偏移和行 ID；同一 SKU 可以归入多类。单次展示按显式对象优先，再按原文字段、出现位置和稳定代码选取。第二步独立检查本款卖点，零项直接卖点的归属照常入图。原文完全未命中时，型号仍保留在批次，列入 `uncovered_skus`。
+
+测试脑的 `audience_membership_snapshot` 月度页只连接客群定义、型号、slot3 证据、索引和对应的 `audience_claim_support` 页。后者保存有直接承诺的型号及其原文出处。按型号反查可分别筛选这两种记录。输出的《13类客群新旧对照》按集合计算新增与移出，《客群归属变动明细》保存逐款证据。以下章节保留用于复现早期候选提炼与历史批次。
+
 下面两个命令依次生成可供审阅的本地 JSON。第一步逐款处理厂家目标人群槽位。第二步只消费已提取的原文片段，分类定义可在保留第一步结果的情况下修订和复算。
 
 ```sh

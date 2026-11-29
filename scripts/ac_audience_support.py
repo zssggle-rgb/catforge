@@ -120,9 +120,9 @@ def evaluate_support(raw: dict, rules: list[PromiseRule]) -> list[dict]:
     return promises or fallbacks
 
 
-def write_support_reports(out: Path, records: list[dict], audit: dict):
+def write_support_reports(out: Path, records: list[dict], audit: dict, cohort=None):
     counts = Counter(len(row["promises"]) for row in records)
-    all_skus = {row["sku"] for row in records}
+    all_skus = set(cohort) if cohort is not None else {row["sku"] for row in records}
     supported_skus = {row["sku"] for row in records if row["promises"]}
     summary = {"sku": len(all_skus), "memberships": len(records),
                "supported_sku": len(supported_skus), "review_only_sku": sorted(all_skus - supported_skus),
@@ -133,22 +133,23 @@ def write_support_reports(out: Path, records: list[dict], audit: dict):
     write_json(out / "support.json", {**audit, "summary": summary, "rows": records})
     with (out / "逐款客群与卖点.csv").open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
+        historical = [] if audit.get("membership_basis") == "manufacturer_slot3" else ["旧版代表卖点（供复核）"]
         writer.writerow(["SKU", "品牌", "型号", "目标客群", "slot3厂家原文", "状态", "直接回应的承诺",
-                         "承诺对应的目标短语", "主要出处", "卖点原句片段", "相同承诺其他出处", "原表行ID",
-                         "旧版代表卖点（供复核）"])
+                         "承诺对应的目标短语", "主要出处", "卖点原句片段", "相同承诺其他出处", "原表行ID", *historical])
         for row in records:
             head = [row[k] for k in ("sku", "brand", "model", "label", "target_text", "status")]
+            previous = [row["previous_claim"]["original"]] if historical else []
             if not row["promises"]:
-                writer.writerow([*head, "", "", "", "", "", row["raw_row_id"], row["previous_claim"]["original"]])
+                writer.writerow([*head, "", "", "", "", "", row["raw_row_id"], *previous])
             for p in row["promises"]:
                 main = p["primary"]
                 others = " | ".join(f"slot{s['slot']} {s['quote']}" for s in p["other_sources"])
                 writer.writerow([*head, p["label"], p["target"]["quote"], f"slot{main['slot']}",
-                                 main["quote"], others, row["raw_row_id"], row["previous_claim"]["original"]])
-    lines = ["# 空调目标客群卖点复核", "", f"期次 {audit['period']}。逐一核对既有的 {summary['sku']} 款、"
+                                 main["quote"], others, row["raw_row_id"], *previous])
+    lines = ["# 空调目标客群卖点复核", "", f"期次 {audit['period']}。逐一核对 {summary['sku']} 款、"
              f"{len(records)} 条客群归属。{len(supported_skus)} 款至少有一项直接承诺，"
-             f"{len(all_skus - supported_skus)} 款的全部归属都需要核实卖点。", "",
-             "| 客群 | 既有归属 | 有直接支撑 | 证据待核实 | 独立承诺数 |", "|---|---:|---:|---:|---:|"]
+             f"{len(all_skus - supported_skus)} 款尚未匹配到直接卖点。", "",
+             "| 客群 | 客群归属 | 有直接支撑 | 尚未匹配 | 独立承诺数 |", "|---|---:|---:|---:|---:|"]
     for label in dict.fromkeys(r["label"] for r in records):
         members = [r for r in records if r["label"] == label]
         supported = sum(bool(r["promises"]) for r in members)
