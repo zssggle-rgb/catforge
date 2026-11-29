@@ -46,7 +46,7 @@ def load_groups(path):
 def regroup(source, policy, out):
     manifest_file = source / "manifest.json"
     manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-    if (any(manifest.get(k) != v for k,v in SCOPE.items()) or manifest["version"] != "ac-demand-full-v2"
+    if (any(manifest.get(k) != v for k,v in SCOPE.items()) or manifest["version"] not in ("ac-demand-full-v2","ac-demand-decisions-v1")
             or source.resolve() == out.resolve()):
         raise ValueError("Expected a separate output and a versioned AC demand input")
     roster = source / "逐款三维归属.csv"
@@ -105,7 +105,8 @@ def regroup(source, policy, out):
         csv_file(stage / "逐款归并明细.csv",
                  ["SKU","品牌","型号","原表行ID","场景",*[f"{d}（{s}）" for d in DIMENSIONS for s in ("直接支持","仅推导")]],grouped_rows)
         files = list(stage.iterdir())
-        result = dict(**SCOPE, version="ac-demand-groups-v1", period=manifest["period"], skus=len(rows),
+        result = dict(**SCOPE, version="ac-decision-groups-v2" if manifest["version"] == "ac-demand-decisions-v1" else "ac-demand-groups-v1",
+                      period=manifest["period"], skus=len(rows),
                       source_file_id=manifest["source_file_id"], source_manifest_sha256=sha(manifest_file),
                       groups_sha256=sha(policy), covered=dict(totals), files={p.name:sha(p) for p in files})
         for p in files:

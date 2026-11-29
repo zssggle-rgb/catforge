@@ -82,7 +82,7 @@ def supplement(record, policies):
                    basis=INFERRED if rule.support else DIRECT, reason=rule.reason, anchor=anchor, support=support)
 
 
-def complete(statements, rule_file, extra_file, scenes, out):
+def complete(statements, rule_file, extra_file, scenes, out, *, criteria=None, background=None):
     batch = json.loads(statements.read_text(encoding="utf-8"))
     sm = json.loads((scenes / "manifest.json").read_text(encoding="utf-8"))
     scene_file = scenes / "逐款场景归属.csv"
@@ -100,9 +100,23 @@ def complete(statements, rule_file, extra_file, scenes, out):
         raise ValueError("SKU sets differ")
     base = definitions(rule_file)
     policies = additions(extra_file, base)
+    if bool(criteria) != bool(background):
+        raise ValueError("Provide both decision criteria and background codes")
+    background_codes = set()
+    if criteria:
+        known = {**base, **{p.code:p for p in policies}}
+        background_codes = set(background.read_text(encoding="utf-8").splitlines())
+        if not background_codes or not background_codes <= {k for k,r in known.items() if r.dimension in DIMENSIONS}:
+            raise ValueError("Unexpected background code")
+        policies = [p for p in policies if p.code not in background_codes] + additions(criteria, known)
+        if len({p.key for p in policies}) != len(policies) or any(p.code in background_codes for p in policies):
+            raise ValueError("Conflicting decision criteria")
     audit = dict(**SCOPE, period=batch["period"], version="ac-demand-full-v2", source_file_id=batch["source_file_id"],
                  statements_sha256=sha(statements), definitions_sha256=sha(rule_file), policy_sha256=sha(extra_file),
                  scene_version=sm["version"], scene_manifest_sha256=sha(scenes / "manifest.json"))
+    if criteria:
+        audit.update(version="ac-demand-decisions-v1", criteria_sha256=sha(criteria),
+                     background_sha256=sha(background), background_codes=sorted(background_codes))
     stats = {d:dict(previous=0, covered=0, direct=0, inference_only=0, recovered_direct=0, recovered_inferred=0)
              for d in DIMENSIONS}
     counts = defaultdict(set)
@@ -121,7 +135,7 @@ def complete(statements, rule_file, extra_file, scenes, out):
                 identity = dict(sku=sku, brand=record["brand"], model=record["model"], raw_row_id=record["raw_row_id"])
                 prior = defaultdict(list)
                 for h in matches(record, base):
-                    if h["dimension"] in DIMENSIONS:
+                    if h["dimension"] in DIMENSIONS and h["code"] not in background_codes:
                         prior[h["code"]].append({k:h[k] for k in ("evidence_id","field","start","end","quote","original","slot")})
                 hits = [dict(code=k, name=named[k][1], dimension=named[k][0], basis=DIRECT, rule="v1",
                              anchor=v, support=[], reason=base[k].meaning) for k,v in prior.items()]
@@ -173,5 +187,8 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     for name in ("statements","rules","extra","scenes","out"):
         cli.add_argument("--"+name,type=Path,required=True)
+    cli.add_argument("--criteria", type=Path)
+    cli.add_argument("--background", type=Path)
     args = cli.parse_args()
-    print(json.dumps(complete(args.statements,args.rules,args.extra,args.scenes,args.out)["dimensions"],ensure_ascii=False))
+    print(json.dumps(complete(args.statements,args.rules,args.extra,args.scenes,args.out,
+                              criteria=args.criteria, background=args.background)["dimensions"],ensure_ascii=False))

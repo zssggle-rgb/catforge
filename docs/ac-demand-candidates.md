@@ -24,3 +24,10 @@ python3 scripts/group_ac_demand.py --source "$review_dir/三维全量复核版" 
 全量版沿用前期有依据的候选关系，对所有 SKU 应用同一套补充规则。可直接支持的任务使用厂家同段情境与结果，直接定位关注点只取目标人群栏。联合推导须同时命中本款目标人群栏及本款另一个卖点槽位的相关表述，保存两组逐字引句、理由、原表行及字段位置。按 SKU 和分类分别计数，某 SKU 在同一维度有任一直接支持时计入“有直接支持”，其余只有联合推导的单列。当后续批次没有足够依据时保留“无依据待核”。逐款三维归属、原零归属复核明细、各分类计数及完整证据明细均可独立查询。全部输出为厂家定位候选。
 
 审核展示版将用户任务和关注点分别归并至 15 类。每条原细项按稳定编码映射到本维度的一个大类。同款在同一大类的多个细项取并集，每款每类只计一次。有直接支持和仅推导的数量可相加得到本类 SKU 数。查询具体任务、细项证据强弱和原文时，使用带有大类及原细项编码的 JSONL。输出同时校验输入摘要、逐款归属和维度覆盖数。
+
+当前用于产品审核的是具体诉求版。通用节能倾向、没有展开的持有成本和泛化的家庭省电任务作为背景保存在历史底表。进入“指定时长的耗电量或电费”，需要目标栏明确给出用电周期和费用取向，或目标栏表明在意用电成本、同款卖点同时给出时间与绝对用电量或电费金额。保修节省金额、能效等级和孤立的百分比不足以支持这一类。这里的联合证据标为推导，测算保留厂家口径。用电任务可分别查询账单核算和长开、离房或断网省电；其他维度按同款的新证据重算。审核可逆，未对没有具体证据的后续批次设置强制填充。
+
+```sh
+python3 scripts/complete_ac_demand.py --statements "$review_dir/逐款原文.json" --rules scripts/data/ac_demand_candidates_v1.tsv --extra scripts/data/ac_demand_additions_v2.tsv --scenes "$review_dir/场景15类" --criteria scripts/data/ac_decision_criteria_v1.tsv --background scripts/data/ac_demand_background_v1.txt --out "$review_dir/具体诉求复核版"
+python3 scripts/group_ac_demand.py --source "$review_dir/具体诉求复核版" --groups scripts/data/ac_decision_groups_v2.tsv --out "$review_dir/具体诉求归并15类"
+```

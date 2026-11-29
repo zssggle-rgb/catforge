@@ -195,3 +195,25 @@ class DemandCandidateTests(unittest.TestCase):
         (self.output / "任务关注点逐条依据.jsonl").write_text("{}")
         with self.assertRaisesRegex(ValueError, "hash mismatch"):
             grouped.regroup(self.output, groups, out)
+
+    def test_decision_view_requires_timed_energy_evidence(self):
+        self.collect(dict(目标人群说明="关注电费支出的家庭用户", 商详TOP1说明="一年约省电360度"),
+                     dict(目标人群说明="追求节能的家庭用户", 商详TOP1说明="超一级能效"),
+                     dict(目标人群说明="关注电费支出的家庭用户", 商详TOP1说明="6年包修可节省800至2000元"),
+                     dict(目标人群说明="追求家居美观的家庭用户", 商详TOP1说明="一年约省电360度"))
+        data = SCRIPTS / "data"
+        scenes = self.root / "scenes"
+        compact.summarize(self.statements, self.pack, data / "ac_scene_groups_v4.tsv", scenes)
+        extra = data / "ac_demand_additions_v2.tsv"
+        criteria = data / "ac_decision_criteria_v1.tsv"
+        background = data / "ac_demand_background_v1.txt"
+        full.complete(self.statements, self.pack, extra, scenes, self.output, criteria=criteria, background=background)
+        out = self.root / "specific"
+        grouped.regroup(self.output, data / "ac_decision_groups_v2.tsv", out)
+        rows = grouped.read_rows(out / "逐款归并明细.csv")
+        self.assertIn("指定时长的耗电量或电费", rows[0]["关注点（仅推导）"])
+        for r in rows[1:]:
+            self.assertNotIn("指定时长的耗电量或电费", r["关注点（直接支持）"]+r["关注点（仅推导）"])
+        self.assertEqual(rows[1]["关注点（直接支持）"]+rows[1]["关注点（仅推导）"], "")
+        with self.assertRaisesRegex(ValueError, "both decision criteria"):
+            full.complete(self.statements,self.pack,extra,scenes,self.output,criteria=criteria)
