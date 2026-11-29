@@ -7,7 +7,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 from ac_audience_review import digest, write_json
-from audit_ac_dimensions import LEVELS, SLOTS, audit
+from audit_ac_dimensions import LEVELS, SLOTS, audit, infer_profiles, read_profile_rules
 
 
 class IndependentCoverageTest(unittest.TestCase):
@@ -59,6 +59,48 @@ class IndependentCoverageTest(unittest.TestCase):
         write_json(self.rules, [{"dimension": "关注点", "scope": "both", "label": "成本", "pattern": "节能"}])
         with self.assertRaisesRegex(ValueError, "claim"):
             self.run_audit()
+
+    def test_two_clues_fill_only_previously_missing_audience(self):
+        profiles = self.source.parent / "profiles.json"
+        write_json(profiles, [
+            {"code": "cost", "label": "关注开支的选购者", "reason": "关注用电且有节能设计",
+             "pairs": [{"target": "重视省电", "claim": "节能"}]},
+            {"code": "tenant", "label": "租住使用者", "reason": "租住定位及操控设计",
+             "pairs": [{"target": "租客", "claim": "小字屏"}]}])
+        baseline = self.run_audit()
+        result = audit(self.source, self.members, self.defs, self.rules, profiles)
+        self.assertEqual(result["supplemented_audience_counts"], {"cost": 1})
+        self.assertEqual(result["counts"]["客群"], dict(zip(LEVELS, [1, 0, 1, 1])))
+        for old, new in zip(baseline["rows"], result["rows"]):
+            for dimension in ("场景", "关注点"):
+                self.assertEqual(old["dimensions"][dimension], new["dimensions"][dimension])
+        first, second, third = (row["dimensions"]["客群"] for row in result["rows"])
+        inferred, = first["by_level"]["原文推导"]
+        self.assertEqual(inferred["quote"], "重视省电")
+        self.assertEqual(inferred["claim_evidence"]["quote"], "节能")
+        self.assertEqual(inferred["claim_evidence"]["evidence_id"], "model_point_comparison:0:slot4")
+        self.assertEqual(second["best_evidence"], "目标原文明示")
+        self.assertNotIn("supplemented_with", second)
+        self.assertEqual(third["positioning_candidates"], [])
+
+    def test_compatible_evidence_pairs_and_display_order(self):
+        path = self.source.parent / "profiles.json"
+        layout = {"code": "layout", "label": "布局选配", "reason": "有合适的安装或送风配置",
+                  "pairs": [{"target": "要省地", "claim": "挂墙"}, {"target": "要全屋", "claim": "远距"}]}
+        sleep = {"code": "sleep", "label": "安睡", "reason": "有夜间模式",
+                 "pairs": [{"target": "重视睡眠", "claim": "睡眠曲线"}]}
+        write_json(path, [layout, sleep])
+        rules = read_profile_rules(path)
+        target = [(3, "目标人群标签", "重视睡眠，还要省地")]
+        for text in ("远距", "重视睡眠，还要省地", "不适合挂墙"):
+            self.assertEqual(infer_profiles(rules, target, [(4, "卖点", text)], "7"), [])
+        hits = infer_profiles(rules, target, [(4, "卖点", "挂墙，支持睡眠曲线")], "7")
+        self.assertEqual([h["code"] for h in hits], ["sleep", "layout"])
+        echoed = [(3, "目标人群标签", "要省地，选择挂墙")]
+        self.assertEqual(infer_profiles(rules, echoed, [(4, "卖点", echoed[0][2])], "7"), [])
+        write_json(path, [layout, layout])
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            read_profile_rules(path)
 
     def test_snapshot_drift_duplicate_key_and_evidence_corruption(self):
         original = self.batch["source_file_id"]
