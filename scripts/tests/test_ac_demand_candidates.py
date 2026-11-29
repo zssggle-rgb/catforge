@@ -11,6 +11,7 @@ import unittest
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import ac_demand_candidates as demand
+import compact_ac_scenes as compact
 
 
 class DemandCandidateTests(unittest.TestCase):
@@ -91,3 +92,26 @@ class DemandCandidateTests(unittest.TestCase):
         self.statements.write_text("{}")
         with self.assertRaises(ValueError):
             demand.propose(self.statements, self.pack, self.output)
+
+    def test_compact_scenes_deduplicate_and_distinguish_recovered_skus(self):
+        groups = SCRIPTS / "data" / "ac_scene_groups_v2.tsv"
+        self.collect(dict(目标人群标题="大客厅", 核心定位说明="客厅也适用。大空间"),
+                     dict(商详TOP1说明="数字抽真空安装服务"),
+                     dict(核心定位说明="不支持数字抽真空安装服务"),
+                     dict(商详TOP2说明="全天放心开不怕电费涨", 目标人群标题="看重能效"))
+        result = compact.summarize(self.statements, self.pack, groups, self.output)
+        self.assertEqual((result["baseline_coverage"], result["coverage"]), (1, 3))
+        self.assertEqual(result["group_counts"]["space"], 1)
+        self.assertEqual(result, compact.summarize(self.statements, self.pack, groups, self.output))
+        with (self.output / "逐款场景归属.csv").open(encoding="utf-8-sig") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual([r["场景归类状态"] for r in rows], ["原规则已有依据", "本次补识别", "待核原文", "本次补识别"])
+        self.assertEqual(rows[1]["场景大类"], "选购、安装与维护")
+        unknown = self.root / "missing.tsv"
+        unknown.write_text(groups.read_text().replace("living,large-living,", ""))
+        details = {k:v for k,v in self.rules.items() if v.dimension == "场景"}
+        with self.assertRaises(ValueError):
+            compact.scene_groups(unknown, details)
+        unknown.write_text(groups.read_text().replace("draft,sleep,", "draft,living,sleep,"))
+        with self.assertRaises(ValueError):
+            compact.scene_groups(unknown, details)
