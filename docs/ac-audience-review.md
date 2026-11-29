@@ -49,3 +49,14 @@ python3 scripts/audit_ac_dimensions.py --source "$INPUT_CSV" \
 ```
 
 每对中的两个条件必须同时命中。只写“卧室”、仅有产品卖点或两个条件分别出自不同型号，都不足以命中这个示例。各类画像可重叠，在每款的 `positioning_candidates` 中保留全部匹配。原缺客群的型号选择一个候选进入“原文推导”档，记录 `supplemented_with`、目标描述与对应卖点的原句、字段、偏移量。一个类别内部按配置的证据对顺序匹配；多类命中时先展示目标描述里先出现的线索，同位置依规则顺序。这个顺序用于展示，群体占比和实际购买动机仍需用户或交易数据验证。
+
+## 单层通用客群
+
+```sh
+python3 scripts/ac_audience_segments.py --source "$INPUT_CSV" --rules "$SEGMENT_RULES_JSON" \
+  --period "$PERIOD" --expect-skus "$BATCH_SIZE" --min-skus 10 --out "$DIR/segments.json"
+```
+
+单层分类直接读取整批 SKU 的目标描述及本款卖点，重新应用本批客群定义。规则沿用上一节的证据对格式。先按 SKU 去重，留下达到门槛的客群，再计算这些类的并集。命令在有遗漏时写出 `uncovered_skus` 并返回失败。每个归属保留两处原句及其来源。
+
+`sku_count` 统计适用该客群的全部 SKU；`display_count` 每款只归一次，可加总核对总数。规则可用 `explicit_context: true` 标记明确适用对象，如原文点名企业采购并给出适用配置。单归属优先选择此类明确对象；同等情况下优先采用核心定位、差异化定位，再依商详槽位顺序；仍相同时按目标描述出现顺序择一。同一款符合的其他客群仍列在其 `memberships` 中。展示位置没有销量或购买意愿权重。
