@@ -4,7 +4,9 @@ on:
   pull_request:
     paths:
       - scripts/ac_audience_review.py
+      - scripts/ac_audience_normalize.py
       - scripts/tests/test_ac_audience_review.py
+      - scripts/tests/test_ac_audience_normalize.py
       - .github/workflows/ac-audience-review.yml
 
 jobs:
@@ -12,4 +14,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m unittest discover -s scripts/tests -p test_ac_audience_review.py -v
+      - run: python3 -m unittest discover -s scripts/tests -p 'test_ac_audience_*.py' -v
