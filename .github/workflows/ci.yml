@@ -15,6 +15,9 @@ jobs:
       - name: Verify AC selling-point graph contracts
         working-directory: .
         run: python3 -m unittest discover -s scripts/tests -p test_ac_claim_family_graph.py -v
+      - name: Verify AC demand candidate extraction
+        working-directory: .
+        run: python3 -m unittest discover -s scripts/tests -p test_ac_demand_candidates.py -v
       - uses: astral-sh/setup-uv@v5
       - run: uv run --extra dev python -m pytest
 

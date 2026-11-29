@@ -1,0 +1,12 @@
+# 空调场景、用户任务和关注点候选
+
+输入为单一月份奥维线上空调已选 SKU 的定位与卖点导出，含型号编码、品牌、原表行 ID、期次、型号及各槽位原文列。用标准库分两步执行，输入数据及逐款商业原文保留在授权目录。
+
+```sh
+python3 scripts/ac_demand_candidates.py collect --source "$source_csv" --period 2026-10 --out "$review_dir/逐款原文.json"
+python3 scripts/ac_demand_candidates.py propose --statements "$review_dir/逐款原文.json" --rules scripts/data/ac_demand_candidates_v1.tsv --out "$review_dir"
+```
+
+第一步保留每款各槽位的分句及字段位置。逐款阅读这些片段、归纳同义需求后，编辑 TSV 中的分类定义及边界，再用第二步回查全批。每项任务须在同一段证据中出现指定场景和用户想达到的结果。关注点按目标人群原文明示的偏好提取。场景与任务的依据可以来自定位或卖点，来源角色分别保留。
+
+输出包含各类定义、SKU 数和品牌数，完整逐款归属及可追溯原文。计数按类内不同 SKU 去重，字词偏移相对于原始字段的 Unicode 字符位置，右端不包含。分维度保留本轮未匹配型号。manifest.json 记录输入、规则和输出摘要，读取时可复核每个文件。每一轮候选保存在独立目录，提交产品审核后再另行处理入图。表中出现的品牌数用于观察复现范围，厂家表述不能直接推定消费者实际购买原因、销量或支付意愿。
