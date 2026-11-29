@@ -1,0 +1,162 @@
+"""Match a specific manufacturer promise to a stated need within one SKU."""
+
+import csv
+import json
+import re
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+from ac_audience_review import write_json
+from audit_ac_dimensions import SLOTS
+
+
+CLAUSES = re.compile(r"[^，,。；;！？!?\n]+")
+NEGATIVE = re.compile(r"(?:并不|不再|不支持|不提供|不具备|不适用|未配备|无法|不适合|无需|无须|告别|解决不了|没有)[^，,。；;、]{0,10}$|(?:无|非)$")
+NUMBER = re.compile(r"\d+(?:\.\d+)?\s*(?:%|米|㎡|m²|m³|分贝|dB|年|秒|分钟|度电|kWh|℃)", re.I)
+
+
+@dataclass(frozen=True)
+class PromiseRule:
+    code: str
+    label: str
+    target: re.Pattern
+    claim: re.Pattern
+    exclude: re.Pattern | None
+    specific: re.Pattern | None
+    exclude_title: re.Pattern | None
+    basis: re.Pattern | None
+    fallback: bool
+
+
+def read_support_rules(path: Path, segments: set[str]) -> dict[str, list[PromiseRule]]:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if set(raw) != segments:
+        raise ValueError("Support rule groups and reviewed audience groups differ")
+    result = {}
+    for group, entries in raw.items():
+        rules = []
+        for entry in entries:
+            if not entry["code"] or not entry["label"] or any(r.code == entry["code"] for r in rules):
+                raise ValueError(f"Invalid or duplicate promise in {group}")
+            def pattern(key):
+                value = re.compile(entry[key], re.I)
+                if value.search(""):
+                    raise ValueError(f"Empty {key} match in {group}")
+                return value
+            rules.append(PromiseRule(entry["code"], entry["label"], pattern("target"), pattern("claim"),
+                                     pattern("exclude") if entry.get("exclude") else None,
+                                     pattern("specific") if entry.get("specific") else None,
+                                     pattern("exclude_title") if entry.get("exclude_title") else None,
+                                     pattern("basis") if entry.get("basis") else None,
+                                     entry.get("fallback", False)))
+        if not rules:
+            raise ValueError(f"Missing promise rules for {group}")
+        result[group] = rules
+    return result
+
+
+def _evidence(row, slot, field, original, offset, text):
+    return {"slot": slot, "field": field, "original": original, "start": offset, "end": offset + len(text),
+            "quote": text, "evidence_id": f"model_point_comparison:{row['原表行ID']}:slot{slot}"}
+
+
+def _positive(pattern, text):
+    return next((m for m in pattern.finditer(text) if not NEGATIVE.search(text[:m.start()])), None)
+
+
+def _segments_of_text(text):
+    for match in CLAUSES.finditer(text):
+        value = match[0].strip()
+        if value and value not in ("-", "—"):
+            yield match.start() + len(match[0]) - len(match[0].lstrip()), value
+
+
+def evaluate_support(raw: dict, rules: list[PromiseRule]) -> list[dict]:
+    target_fields = [(field, raw[field]) for field in ("目标人群标签", "目标人群标题", "目标人群说明")]
+    source_texts = {text.strip() for _, text in target_fields}
+    promises = []
+    fallbacks = []
+    for rule in rules:
+        cue = None
+        for field, original in target_fields:
+            match = _positive(rule.target, original)
+            if match:
+                cue = _evidence(raw, 3, field, original, match.start(), match[0])
+                break
+        if cue is None:
+            continue
+        sources = []
+        for slot, prefix in SLOTS.items():
+            if slot == 3:
+                continue
+            title = raw.get(prefix + "标题", "")
+            if rule.exclude_title and rule.exclude_title.search(title):
+                continue
+            title_match = _positive(rule.claim, title)
+            grounded = rule.basis is None or bool(_positive(rule.basis, title + "。" + raw.get(prefix + "说明", "")))
+            candidates = []
+            for suffix in ("标题", "说明"):
+                field = prefix + suffix
+                original = raw.get(field, "")
+                for offset, clause in _segments_of_text(original):
+                    if clause in source_texts or original.strip() in source_texts:
+                        continue
+                    match = _positive(rule.claim, clause)
+                    if not match or (rule.exclude and rule.exclude.search(clause)):
+                        continue
+                    specific = bool(rule.specific and rule.specific.search(clause))
+                    detail = slot >= 4
+                    rank = (grounded, bool(specific), bool(title_match), bool(NUMBER.search(clause)), detail,
+                            suffix == "说明", len(match[0]), -slot, -offset)
+                    candidates.append((rank, _evidence(raw, slot, field, original, offset, clause)))
+            if candidates:
+                sources.append(max(candidates, key=lambda item: item[0]))
+        if any(rank[0] for rank, _ in sources):
+            sources.sort(key=lambda item: item[0], reverse=True)
+            bucket = fallbacks if rule.fallback else promises
+            bucket.append({"code": rule.code, "label": rule.label, "target": cue,
+                           "primary": sources[0][1], "other_sources": [s for _, s in sources[1:]]})
+    return promises or fallbacks
+
+
+def write_support_reports(out: Path, records: list[dict], audit: dict):
+    counts = Counter(len(row["promises"]) for row in records)
+    all_skus = {row["sku"] for row in records}
+    supported_skus = {row["sku"] for row in records if row["promises"]}
+    summary = {"sku": len(all_skus), "memberships": len(records),
+               "supported_sku": len(supported_skus), "review_only_sku": sorted(all_skus - supported_skus),
+               "supported": len(records) - counts[0], "needs_review": counts[0],
+               "promises": sum(size * count for size, count in counts.items()),
+               "other_sources": sum(len(p["other_sources"]) for r in records for p in r["promises"]),
+               "distribution": dict(sorted(counts.items()))}
+    write_json(out / "support.json", {**audit, "summary": summary, "rows": records})
+    with (out / "逐款客群与卖点.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["SKU", "品牌", "型号", "目标客群", "slot3厂家原文", "状态", "直接回应的承诺",
+                         "承诺对应的目标短语", "主要出处", "卖点原句片段", "相同承诺其他出处", "原表行ID",
+                         "旧版代表卖点（供复核）"])
+        for row in records:
+            head = [row[k] for k in ("sku", "brand", "model", "label", "target_text", "status")]
+            if not row["promises"]:
+                writer.writerow([*head, "", "", "", "", "", row["raw_row_id"], row["previous_claim"]["original"]])
+            for p in row["promises"]:
+                main = p["primary"]
+                others = " | ".join(f"slot{s['slot']} {s['quote']}" for s in p["other_sources"])
+                writer.writerow([*head, p["label"], p["target"]["quote"], f"slot{main['slot']}",
+                                 main["quote"], others, row["raw_row_id"], row["previous_claim"]["original"]])
+    lines = ["# 空调目标客群卖点复核", "", f"期次 {audit['period']}。逐一核对既有的 {summary['sku']} 款、"
+             f"{len(records)} 条客群归属。{len(supported_skus)} 款至少有一项直接承诺，"
+             f"{len(all_skus - supported_skus)} 款的全部归属都需要核实卖点。", "",
+             "| 客群 | 既有归属 | 有直接支撑 | 证据待核实 | 独立承诺数 |", "|---|---:|---:|---:|---:|"]
+    for label in dict.fromkeys(r["label"] for r in records):
+        members = [r for r in records if r["label"] == label]
+        supported = sum(bool(r["promises"]) for r in members)
+        lines.append(f"| {label} | {len(members)} | {supported} | {len(members) - supported} | "
+                     f"{sum(len(r['promises']) for r in members)} |")
+    lines.extend(["", f"直接承诺合计 {summary['promises']} 项，每项选一处主要出处。"
+                  f"另有 {summary['other_sources']} 处引用支持相同承诺。", "",
+                  "状态表示本次厂家定位规则的结果。原文点名的客群保留；直接支撑要求本款卖点回应原文中的条件或关注点。"
+                  "待核实包含厂家未给出直接依据和现有规则未能识别的表达。各客群覆盖可重叠。"])
+    (out / "复核统计.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return summary

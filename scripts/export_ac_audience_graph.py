@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 from ac_audience_review import digest, write_json
+from ac_audience_support import evaluate_support, read_support_rules, write_support_reports
 
 
 def page(kind, title, metadata, body):
@@ -34,7 +35,7 @@ def evidence_reference(row, hit, period, target):
     return f"{cell(hit['field'])} · {cell(hit['quote'])} [[{slug}]]"
 
 
-def export_graph(input_path, claims_path, out, review_ref=None):
+def export_graph(input_path, claims_path, out, review_ref=None, support_rules=None):
     data = json.loads(input_path.read_text(encoding="utf-8"))
     period = data["period"]
     if (data["project_id"] != "catforge-test" or data["category_code"] != "AC"
@@ -47,6 +48,8 @@ def export_graph(input_path, claims_path, out, review_ref=None):
         raise ValueError("Missing, duplicate or invalid segment code")
     if digest(claims_path) != data["source_sha256"]:
         raise ValueError("Manufacturer source differs from the reviewed snapshot")
+    policy = read_support_rules(support_rules, set(segments)) if support_rules else None
+    support_records = []
     with claims_path.open(encoding="utf-8-sig", newline="") as stream:
         raw_rows = list(csv.DictReader(stream))
     claims = {r["型号编码"]: r for r in raw_rows}
@@ -84,6 +87,8 @@ def export_graph(input_path, claims_path, out, review_ref=None):
     audit = {"period": period, "source_file_sha256": data["source_sha256"],
              "rules_sha256": data["rules_sha256"], "membership_file_sha256": source_hash,
              **review, "evidence_basis": "manufacturer_positioning"}
+    if policy:
+        audit.update(support_version="ac-audience-promises-v2", support_rules_sha256=digest(support_rules))
     texts, groups = {}, {}
     for sku, raw in sorted(claims.items()):
         slug = f"sources/ac-claim-{period}-{sku.lower()}-slot3"
@@ -117,6 +122,24 @@ def export_graph(input_path, claims_path, out, review_ref=None):
             sku = row["sku"]
             target = evidence_reference(row, hit, period, True)
             claim = evidence_reference(row, hit["claim_evidence"], period, False)
+            if policy:
+                promises = evaluate_support(claims[sku], policy[code])
+                status = "有直接支撑" if promises else "待核实卖点支撑"
+                support_records.append({"sku": sku, "brand": row["brand"], "model": row["model"],
+                                        "raw_row_id": row["raw_row_id"], "segment_code": code,
+                                        "label": label, "status": status, "target_text": hit["original"],
+                                        "previous_claim": hit["claim_evidence"],
+                                        "target": {k: hit[k] for k in ("field", "quote", "start", "end", "evidence_id")},
+                                        "promises": promises})
+                entries = []
+                for promise in promises:
+                    main = evidence_reference(row, promise["primary"], period, False)
+                    others = [f"[[sources/ac-claim-{period}-{sku.lower()}-slot{s['slot']}]]"
+                              for s in promise["other_sources"]]
+                    cue = cell(promise["target"]["quote"])
+                    entries.append(f"{cell(promise['label'])}（目标原词「{cue}」） · {main}"
+                                   + (" · 同一承诺另见 " + " ".join(others) if others else ""))
+                claim = "<br>".join(entries) if entries else status + "（已检查本款卖点）"
             selected = "是" if row["display_code"] == code else "否"
             body.append(f"| [[sources/ac-sku-{sku.lower()}]] | {cell(row['brand'])} {cell(row['model'])} | {selected} | {target} | {claim} |")
         texts[snapshot] = page("analysis", title, {**audit, "record_kind": "audience_membership_snapshot",
@@ -126,6 +149,12 @@ def export_graph(input_path, claims_path, out, review_ref=None):
         index_body.append(f"| {label} [[{snapshot}]] | {len(members)} | {primary[code]} |")
     total = sum(map(len, by_group.values()))
     index_body.append(f"\n去重覆盖 {len(by_sku)} 款，共 {total} 条型号与客群的适用关系。")
+    if policy:
+        out.mkdir(parents=True, exist_ok=True)
+        support = write_support_reports(out, support_records, {"project_id": data["project_id"],
+                                        "category_code": data["category_code"], **audit})
+        index_body.append(f"厂家原文归属中，{support['supported']} 条有直接卖点支撑，"
+                          f"{support['needs_review']} 条待核实。相同承诺的多处出处合并展示。")
     texts[index] = page("analysis", f"{period} · 空调目标客群与型号索引",
                         {**audit, "record_kind": "audience_membership_index"}, "\n".join(index_body))
     hashes = {}
@@ -136,6 +165,8 @@ def export_graph(input_path, claims_path, out, review_ref=None):
         hashes[slug] = hashlib.sha256(content.encode()).hexdigest()
     manifest = {**audit, "source_id": "default", "index": index, "segments": groups, "skus": by_sku,
                 "sku_count": len(by_sku), "membership_count": total, "pages": hashes}
+    if policy:
+        manifest["support_summary"] = support
     write_json(out / "manifest.json", manifest)
     return manifest
 
@@ -146,6 +177,7 @@ if __name__ == "__main__":
     parser.add_argument("--claims", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--review-ref", help="Record the existing authorization for admission to the test brain")
+    parser.add_argument("--support-rules", type=Path, help="Direct promise rules for the confirmed audience groups")
     args = parser.parse_args()
-    result = export_graph(args.input, args.claims, args.out, args.review_ref)
+    result = export_graph(args.input, args.claims, args.out, args.review_ref, args.support_rules)
     print(json.dumps({k: result[k] for k in ("index", "sku_count", "membership_count")}))
