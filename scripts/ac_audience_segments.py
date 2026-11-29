@@ -54,6 +54,7 @@ def build_segments(source, rules_file, period, min_skus=10, expected_skus=None):
         else:
             uncovered.append(row["sku"])
     segments = [{"code": r["code"], "label": r["label"], "definition": r["reason"],
+                 **({"label_note": r["label_note"]} if "label_note" in r else {}),
                  "sku_count": len(members[r["code"]]), "display_count": display_counts[r["code"]]}
                 for r in rules if r["code"] in eligible]
     segments.sort(key=lambda r: (-r["sku_count"], r["code"]))

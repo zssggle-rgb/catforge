@@ -18,7 +18,7 @@ class SegmentCoverageTest(unittest.TestCase):
         self.source = Path(temp.name) / "source.csv"
         self.rules = Path(temp.name) / "rules.json"
         write_json(self.rules, [
-            {"code": "quiet", "label": "安静休息", "reason": "需要安静，有低噪设计",
+            {"code": "quiet", "label": "喜静派", "label_note": "偏好安静休息的用户", "reason": "需要安静，有低噪设计",
              "pairs": [{"target": "安静", "claim": "低噪"}]},
             {"code": "shop", "label": "商铺采购", "reason": "明确经营场所，有场所适配",
              "explicit_context": True, "pairs": [{"target": "商铺", "claim": "远送风"}]},
@@ -42,6 +42,9 @@ class SegmentCoverageTest(unittest.TestCase):
         self.assertEqual(result["covered_skus"], 11)
         sizes = {s["code"]: (s["sku_count"], s["display_count"]) for s in result["segments"]}
         self.assertEqual(sizes, {"quiet": (11, 1), "shop": (10, 10)})
+        quiet, shop = result["segments"]
+        self.assertEqual((quiet["label"], quiet["label_note"]), ("喜静派", "偏好安静休息的用户"))
+        self.assertNotIn("label_note", shop)
         self.assertEqual(result["uncovered_skus"], [])
         self.assertEqual(sum(n[1] for n in sizes.values()), result["sku_count"])
         for row in result["rows"]:
