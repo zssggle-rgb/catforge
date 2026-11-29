@@ -7,8 +7,8 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from ac_audience_review import write_json
-from audit_ac_dimensions import SLOTS
+from ac_audience_review import SLOT_FIELDS, write_json
+from audit_ac_dimensions import SLOTS, profile_evidence, read_profile_rules
 
 
 CLAUSES = re.compile(r"[^，,。；;！？!?\n]+")
@@ -73,7 +73,7 @@ def _segments_of_text(text):
 
 
 def evaluate_support(raw: dict, rules: list[PromiseRule]) -> list[dict]:
-    target_fields = [(field, raw[field]) for field in ("目标人群标签", "目标人群标题", "目标人群说明")]
+    target_fields = [(field, raw[field]) for field in SLOT_FIELDS]
     source_texts = {text.strip() for _, text in target_fields}
     promises = []
     fallbacks = []
@@ -160,3 +160,34 @@ def write_support_reports(out: Path, records: list[dict], audit: dict):
                   "待核实包含厂家未给出直接依据和现有规则未能识别的表达。各客群覆盖可重叠。"])
     (out / "复核统计.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return summary
+
+
+def write_additional_candidates(out, claims, memberships, policy, segment_rules, audit):
+    """Check combinations outside the reviewed memberships, keeping them separate from the graph."""
+    definitions = {r["code"]: r for r in read_profile_rules(segment_rules)}
+    if not policy.keys() <= definitions.keys():
+        raise ValueError("Missing audience definition for the additional-candidate scan")
+    rows = []
+    for sku, known in sorted(memberships.items()):
+        raw = claims[sku]
+        targets = [(3, field, raw[field]) for field in SLOT_FIELDS]
+        for code in sorted(policy.keys() - set(known)):
+            definition = definitions[code]
+            cues = [profile_evidence(targets, pair["target"], raw["原表行ID"]) for pair in definition["pairs"]]
+            cue = next((c for c in cues if c), None)
+            if cue is None:
+                continue
+            promises = evaluate_support(raw, policy[code])
+            if promises:
+                rows.append({"sku": sku, "brand": raw["品牌"], "model": raw["型号"], "raw_row_id": raw["原表行ID"],
+                             "segment_code": code, "label": definition["label"], "target": cue, "promises": promises})
+    checked = sum(len(policy) - len(codes) for codes in memberships.values())
+    write_json(out / "归属外候选.json", {**audit, "review_status": "pending", "checked_pairs": checked, "rows": rows})
+    lines = ["# 归属外候选", "", f"另核对 {checked} 个现行名单以外的型号与客群组合，发现 {len(rows)} 条候选。",
+             "候选需核实人群具体关注点，独立于已审阅的型号归属。", "",
+             "| 品牌与型号 | 候选客群 | 厂家目标人群原文 | 本款卖点 |", "|---|---|---|---|"]
+    for row in rows:
+        examples = " / ".join(f"slot{p['primary']['slot']} · {p['primary']['quote']}" for p in row["promises"])
+        values = [row["brand"] + " " + row["model"], row["label"], row["target"]["original"], examples]
+        lines.append("| " + " | ".join(s.replace("|", "｜").replace("\n", " ") for s in values) + " |")
+    (out / "归属外候选.md").write_text("\n".join(lines) + "\n", encoding="utf-8")

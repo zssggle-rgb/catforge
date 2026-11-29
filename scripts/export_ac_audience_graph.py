@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 
 from ac_audience_review import digest, write_json
-from ac_audience_support import evaluate_support, read_support_rules, write_support_reports
+from ac_audience_support import evaluate_support, read_support_rules, write_additional_candidates, write_support_reports
 
 
 def page(kind, title, metadata, body):
@@ -35,7 +35,7 @@ def evidence_reference(row, hit, period, target):
     return f"{cell(hit['field'])} · {cell(hit['quote'])} [[{slug}]]"
 
 
-def export_graph(input_path, claims_path, out, review_ref=None, support_rules=None):
+def export_graph(input_path, claims_path, out, review_ref=None, support_rules=None, segment_rules=None):
     data = json.loads(input_path.read_text(encoding="utf-8"))
     period = data["period"]
     if (data["project_id"] != "catforge-test" or data["category_code"] != "AC"
@@ -49,6 +49,8 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
     if digest(claims_path) != data["source_sha256"]:
         raise ValueError("Manufacturer source differs from the reviewed snapshot")
     policy = read_support_rules(support_rules, set(segments)) if support_rules else None
+    if segment_rules and (not policy or digest(segment_rules) != data["rules_sha256"]):
+        raise ValueError("Additional candidates require the matching reviewed audience and support rules")
     support_records = []
     with claims_path.open(encoding="utf-8-sig", newline="") as stream:
         raw_rows = list(csv.DictReader(stream))
@@ -167,6 +169,9 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
                 "sku_count": len(by_sku), "membership_count": total, "pages": hashes}
     if policy:
         manifest["support_summary"] = support
+    if segment_rules:
+        write_additional_candidates(out, claims, by_sku, policy, segment_rules,
+                                    {"project_id": data["project_id"], "category_code": data["category_code"], **audit})
     write_json(out / "manifest.json", manifest)
     return manifest
 
@@ -178,6 +183,7 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--review-ref", help="Record the existing authorization for admission to the test brain")
     parser.add_argument("--support-rules", type=Path, help="Direct promise rules for the confirmed audience groups")
+    parser.add_argument("--segment-rules", type=Path, help="Also scan outside existing memberships for separate review")
     args = parser.parse_args()
-    result = export_graph(args.input, args.claims, args.out, args.review_ref, args.support_rules)
+    result = export_graph(args.input, args.claims, args.out, args.review_ref, args.support_rules, args.segment_rules)
     print(json.dumps({k: result[k] for k in ("index", "sku_count", "membership_count")}))

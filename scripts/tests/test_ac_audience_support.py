@@ -8,7 +8,7 @@ import unittest
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 from ac_audience_review import digest, write_json
-from ac_audience_support import evaluate_support, read_support_rules
+from ac_audience_support import evaluate_support, read_support_rules, write_additional_candidates
 from export_ac_audience_graph import export_graph
 
 
@@ -104,3 +104,18 @@ class SupportTest(unittest.TestCase):
         self.assertIn("ac456-slot3", body)
         self.assertNotIn("ac456-slot1", body)
         self.assertEqual(len(list(csv.reader((out / "逐款客群与卖点.csv").read_text(encoding="utf-8-sig").splitlines()))), 4)
+
+    def test_scan_outside_confirmed_memberships_uses_both_sources(self):
+        self.evaluate()
+        policy = read_support_rules(self.config, {self.segment})
+        definitions = self.root / "definitions.json"
+        write_json(definitions, [{"code": self.segment, "label": "空间用户", "reason": "客餐厅",
+                                  "pairs": [{"target": "客餐厅", "claim": "一机吹两厅"}]}])
+        a = dict(self.raw, 品牌="示例", 型号="A")
+        b = dict(a, 目标人群标签="未指明", 型号="B")
+        write_additional_candidates(self.root, {"AC1": a, "AC2": a, "AC3": b},
+                                    {"AC1": [self.segment], "AC2": [], "AC3": []}, policy, definitions, {})
+        data = json.loads((self.root / "归属外候选.json").read_text())
+        self.assertEqual(data["checked_pairs"], 2)
+        self.assertEqual([r["sku"] for r in data["rows"]], ["AC2"])
+        self.assertEqual(data["review_status"], "pending")
