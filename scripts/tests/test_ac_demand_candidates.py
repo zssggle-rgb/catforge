@@ -13,6 +13,7 @@ sys.path.insert(0, str(SCRIPTS))
 import ac_demand_candidates as demand
 import compact_ac_scenes as compact
 import complete_ac_demand as full
+import group_ac_demand as grouped
 
 
 class DemandCandidateTests(unittest.TestCase):
@@ -165,3 +166,32 @@ class DemandCandidateTests(unittest.TestCase):
         (scenes / "逐款场景归属.csv").write_text("bad")
         with self.assertRaisesRegex(ValueError, "inputs differ"):
             full.complete(self.statements, self.pack, extra, scenes, self.output)
+
+    def test_task_and_concern_rollup_deduplicates_but_retains_weak_evidence(self):
+        self.collect(dict(目标人群说明="追求快速冷暖的家庭用户", 差异化定位说明="30秒速冷。开机后迅速达到舒适温度。到家前预冷"),
+                     dict(目标人群说明="追求快速冷暖的家庭用户", 商详TOP1说明="30秒速冷"),
+                     dict(目标人群说明="家庭用户"))
+        data = SCRIPTS / "data"
+        scenes = self.root / "scenes"
+        compact.summarize(self.statements, self.pack, data / "ac_scene_groups_v4.tsv", scenes)
+        full.complete(self.statements, self.pack, data / "ac_demand_additions_v2.tsv", scenes, self.output)
+        groups = data / "ac_demand_groups_v1.tsv"
+        out = self.root / "grouped"
+        result = grouped.regroup(self.output, groups, out)
+        self.assertEqual(result["covered"], {"任务":2,"关注点":2})
+        self.assertEqual(result, grouped.regroup(self.output, groups, out))
+        stats = grouped.read_rows(out / "分类与款数.csv")
+        ready = next(r for r in stats if r["编码"]=="ready")
+        self.assertEqual((ready["SKU数"],ready["有直接支持"],ready["仅本款推导"]), ("2","1","1"))
+        rows = grouped.read_rows(out / "逐款归并明细.csv")
+        self.assertEqual(rows[2]["任务（直接支持）"]+rows[2]["任务（仅推导）"], "")
+        missing = self.root / "incomplete.tsv"
+        missing.write_text(groups.read_text().replace("fast-start,arrival", "arrival"))
+        with self.assertRaisesRegex(ValueError, "Unknown detail"):
+            grouped.regroup(self.output, missing, out)
+        missing.write_text(groups.read_text().replace("arrival,return-heat", "arrival,arrival"))
+        with self.assertRaisesRegex(ValueError, "repeated detail"):
+            grouped.load_groups(missing)
+        (self.output / "任务关注点逐条依据.jsonl").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            grouped.regroup(self.output, groups, out)

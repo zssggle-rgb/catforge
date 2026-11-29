@@ -16,8 +16,11 @@ python3 scripts/ac_demand_candidates.py propose --statements "$review_dir/逐款
 ```sh
 python3 scripts/compact_ac_scenes.py --statements "$review_dir/逐款原文.json" --rules scripts/data/ac_demand_candidates_v1.tsv --groups scripts/data/ac_scene_groups_v4.tsv --out "$review_dir/场景15类"
 python3 scripts/complete_ac_demand.py --statements "$review_dir/逐款原文.json" --rules scripts/data/ac_demand_candidates_v1.tsv --extra scripts/data/ac_demand_additions_v2.tsv --scenes "$review_dir/场景15类" --out "$review_dir/三维全量复核版"
+python3 scripts/group_ac_demand.py --source "$review_dir/三维全量复核版" --groups scripts/data/ac_demand_groups_v1.tsv --out "$review_dir/任务与关注点15类"
 ```
 
 某维度的“本轮未匹配”表示该型号在指定输入、规则版本下没有得到该维度的候选归属。复核时区分原文明示但规则漏识、原文偏泛或只有场所/能力、原文字段缺失。保留原句与待核状态，避免把空结果解释成产品缺少某功能。
 
 全量版沿用前期有依据的候选关系，对所有 SKU 应用同一套补充规则。可直接支持的任务使用厂家同段情境与结果，直接定位关注点只取目标人群栏。联合推导须同时命中本款目标人群栏及本款另一个卖点槽位的相关表述，保存两组逐字引句、理由、原表行及字段位置。按 SKU 和分类分别计数，某 SKU 在同一维度有任一直接支持时计入“有直接支持”，其余只有联合推导的单列。当后续批次没有足够依据时保留“无依据待核”。逐款三维归属、原零归属复核明细、各分类计数及完整证据明细均可独立查询。全部输出为厂家定位候选。
+
+审核展示版将用户任务和关注点分别归并至 15 类。每条原细项按稳定编码映射到本维度的一个大类。同款在同一大类的多个细项取并集，每款每类只计一次。有直接支持和仅推导的数量可相加得到本类 SKU 数。查询具体任务、细项证据强弱和原文时，使用带有大类及原细项编码的 JSONL。输出同时校验输入摘要、逐款归属和维度覆盖数。
