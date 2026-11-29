@@ -74,4 +74,11 @@ python3 scripts/export_ac_audience_graph.py --input "$DIR/segments.json" --claim
 - 从 SKU 出发，读取型号页的反向引用，筛选该月的 `audience_membership_snapshot`，按 `segment_code` 获取客群。单次展示归属是适用关系上的属性。
 - 月度索引列出每个客群的适用数、去重展示数及归属页。原文页保存目标人群栏，卖点和参数仍复用该测试脑已有的来源页。
 
-在目标测试脑的 canonical source 导入后，通过原生 `get_links`、`get_backlinks` 分别将客群到型号、型号到客群的集合与清单比对。业务关系由月度归属页及其记录表明，在原生图中这些页面之间使用 Markdown 引用。
+在目标测试脑导入清单后，用同一测试脑的原生 CLI，从数据库解析到已有型号页和卖点页的引用。`IMPORT_STARTED_AT` 取本次导入开始前的 UTC 时间，`SOURCE_ID` 取本次导入使用的来源。
+
+```sh
+"$TEST_BRAIN_CLI" extract links --source db --source-id "$SOURCE_ID" --type analysis --since "$IMPORT_STARTED_AT" --json
+"$TEST_BRAIN_CLI" extract links --source db --source-id "$SOURCE_ID" --type source --since "$IMPORT_STARTED_AT" --json
+```
+
+通过原生 `get_links`、`get_backlinks` 分别将客群到型号、型号到客群的集合与清单比对。业务关系由月度归属页及其逐款记录表明，底层使用 Markdown 引用。每条归属记录引用两处来源，即本款的 slot3 原句和本款的相关卖点。标准客群由稳定的 `segment_code` 标识，同一原句可分别支撑多条归属。
