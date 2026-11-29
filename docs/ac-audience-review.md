@@ -60,3 +60,18 @@ python3 scripts/ac_audience_segments.py --source "$INPUT_CSV" --rules "$SEGMENT_
 单层分类直接读取整批 SKU 的目标描述及本款卖点，重新应用本批客群定义。规则沿用上一节的证据对格式。先按 SKU 去重，留下达到门槛的客群，再计算这些类的并集。命令在有遗漏时写出 `uncovered_skus` 并返回失败。每个归属保留两处原句及其来源。
 
 `sku_count` 统计适用该客群的全部 SKU；`display_count` 每款只归一次，可加总核对总数。规则可用 `explicit_context: true` 标记明确适用对象，如原文点名企业采购并给出适用配置。单归属优先选择此类明确对象；同等情况下优先采用核心定位、差异化定位，再依商详槽位顺序；仍相同时按目标描述出现顺序择一。同一款符合的其他客群仍列在其 `memberships` 中。展示位置没有销量或购买意愿权重。
+
+## 将已审阅的客群接入测试脑
+
+```sh
+python3 scripts/export_ac_audience_graph.py --input "$DIR/segments.json" --claims "$INPUT_CSV" \
+  --out "$STAGING_DIR" --review-ref "$REVIEW_REFERENCE"
+```
+
+程序核对原文文件摘要、型号和原表行、全部命中短语、逐类数量和整批覆盖，再生成 Markdown 页和可核对的清单。`--review-ref` 记录已有的测试脑准入依据；省略时沿用输入的审阅状态。只发布清单内列出的页面。相同代码的客群沿用稳定定义页，月份归属分别保存。复跑应核对同址内容和版本，避免覆盖人工修订。
+
+- 从客群出发，读取其定义页的反向引用，选择目标月份的归属页。该页指向适用 SKU 及其两条证据。
+- 从 SKU 出发，读取型号页的反向引用，筛选该月的 `audience_membership_snapshot`，按 `segment_code` 获取客群。单次展示归属是适用关系上的属性。
+- 月度索引列出每个客群的适用数、去重展示数及归属页。原文页保存目标人群栏，卖点和参数仍复用该测试脑已有的来源页。
+
+在目标测试脑的 canonical source 导入后，通过原生 `get_links`、`get_backlinks` 分别将客群到型号、型号到客群的集合与清单比对。业务关系由月度归属页及其记录表明，在原生图中这些页面之间使用 Markdown 引用。

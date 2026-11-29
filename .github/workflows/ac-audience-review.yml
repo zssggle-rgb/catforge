@@ -7,10 +7,12 @@ on:
       - scripts/ac_audience_normalize.py
       - scripts/audit_ac_dimensions.py
       - scripts/ac_audience_segments.py
+      - scripts/export_ac_audience_graph.py
       - scripts/tests/test_ac_audience_review.py
       - scripts/tests/test_ac_audience_normalize.py
       - scripts/tests/test_ac_audience_dimensions.py
       - scripts/tests/test_ac_audience_segments.py
+      - scripts/tests/test_ac_audience_graph.py
       - .github/workflows/ac-audience-review.yml
 
 jobs:
