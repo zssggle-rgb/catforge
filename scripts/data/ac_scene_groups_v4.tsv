@@ -1,0 +1,16 @@
+version	code	name	details	additional_name	additional_pattern
+ac-scene-groups-v4	room-space	房间大小与空间布局	living,bedroom,compact-room,large-room,large-living,open-layout,multi-zone	-	-
+ac-scene-groups-v4	business-space	商铺与办公场所	business	-	-
+ac-scene-groups-v4	residence	租住与新房入住	rented,new-home	-	-
+ac-scene-groups-v4	pets-or-particles	养宠或有花粉粉尘	pets,dust-air	-	-
+ac-scene-groups-v4	rest	睡眠与专注	sleep,focus-work	-	-
+ac-scene-groups-v4	near-airflow	近身送风	draft	-	-
+ac-scene-groups-v4	seasonal-weather	酷暑与严寒	heat,sun,cold,defrost	-	-
+ac-scene-groups-v4	damp	梅雨与室内返潮	humid	-	-
+ac-scene-groups-v4	closed-windows	关窗使用	windows	-	-
+ac-scene-groups-v4	operation	开关机与使用时段	startup,long-on,away,return	全天或整夜持续开机	(?:全天|整夜|整晚)(?:放心|安心|连续|持续)(?:开(?:着|机|空调)?|运行)
+ac-scene-groups-v4	offline-use	断网或未联网	offline	-	-
+ac-scene-groups-v4	dialect-use	方言交互	dialect	-	-
+ac-scene-groups-v4	voltage-change	电压不稳	voltage	-	-
+ac-scene-groups-v4	installation	购机与安装	purchase,hole,outdoor-fit	新机安装时检查抽真空过程	(?:标准化安装服务，采用数字抽真空技术|数字抽真空安装服务|安装时[^。；，]{0,12}抽真空)
+ac-scene-groups-v4	filter-maintenance	滤网清洁与维护	filter-care	-	-

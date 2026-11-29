@@ -11,10 +11,13 @@ python3 scripts/ac_demand_candidates.py propose --statements "$review_dir/逐款
 
 输出包含各类定义、SKU 数和品牌数，完整逐款归属及可追溯原文。计数按类内不同 SKU 去重，字词偏移相对于原始字段的 Unicode 字符位置，右端不包含。分维度保留本轮未匹配型号。manifest.json 记录输入、规则和输出摘要，读取时可复核每个文件。每一轮候选保存在独立目录，提交产品审核后再另行处理入图。表中出现的品牌数用于观察复现范围，厂家表述不能直接推定消费者实际购买原因、销量或支付意愿。
 
-场景业务表使用 19 类候选。关窗、梅雨返潮、花粉颗粒物分别统计，购机安装和滤网维护也可单独查询。每个原始场景细节映射到一个大类，每类内同一 SKU 只计一次。输出包含大类统计、逐款多重归属和原文位置。V3 沿用六类版本的两条补充识别规则，规则包内声明的版本会记录在 manifest 和证据文件中。六类历史结果可用 ac_scene_groups_v2.tsv 单独复算。
+当前场景业务表使用 15 类候选。相对 19 类版，合并房间与布局、酷暑与严寒、养宠或有花粉粉尘、开关机与人员出入这四组。每类内同一 SKU 只计一次，并保留具体情形及来源句。只写养宠的 SKU 仍须另有证据才能归入净化或过敏相关任务。历史六类、十九类规则可分别按 v2、v3 文件复算。
 
 ```sh
-python3 scripts/compact_ac_scenes.py --statements "$review_dir/逐款原文.json" --rules scripts/data/ac_demand_candidates_v1.tsv --groups scripts/data/ac_scene_groups_v3.tsv --out "$review_dir/场景19类"
+python3 scripts/compact_ac_scenes.py --statements "$review_dir/逐款原文.json" --rules scripts/data/ac_demand_candidates_v1.tsv --groups scripts/data/ac_scene_groups_v4.tsv --out "$review_dir/场景15类"
+python3 scripts/complete_ac_demand.py --statements "$review_dir/逐款原文.json" --rules scripts/data/ac_demand_candidates_v1.tsv --extra scripts/data/ac_demand_additions_v2.tsv --scenes "$review_dir/场景15类" --out "$review_dir/三维全量复核版"
 ```
 
 某维度的“本轮未匹配”表示该型号在指定输入、规则版本下没有得到该维度的候选归属。复核时区分原文明示但规则漏识、原文偏泛或只有场所/能力、原文字段缺失。保留原句与待核状态，避免把空结果解释成产品缺少某功能。
+
+全量版沿用前期有依据的候选关系，对所有 SKU 应用同一套补充规则。可直接支持的任务使用厂家同段情境与结果，直接定位关注点只取目标人群栏。联合推导须同时命中本款目标人群栏及本款另一个卖点槽位的相关表述，保存两组逐字引句、理由、原表行及字段位置。按 SKU 和分类分别计数，某 SKU 在同一维度有任一直接支持时计入“有直接支持”，其余只有联合推导的单列。当后续批次没有足够依据时保留“无依据待核”。逐款三维归属、原零归属复核明细、各分类计数及完整证据明细均可独立查询。全部输出为厂家定位候选。

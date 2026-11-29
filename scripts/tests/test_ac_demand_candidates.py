@@ -12,6 +12,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import ac_demand_candidates as demand
 import compact_ac_scenes as compact
+import complete_ac_demand as full
 
 
 class DemandCandidateTests(unittest.TestCase):
@@ -138,3 +139,29 @@ class DemandCandidateTests(unittest.TestCase):
         mixed.write_text((packs / "ac_scene_groups_v3.tsv").read_text().replace("ac-scene-groups-v3", "ac-scene-groups-v2", 1))
         with self.assertRaisesRegex(ValueError, "single scene grouping version"):
             compact.summarize(self.statements, self.pack, mixed, self.output / "mixed")
+
+    def test_complete_view_preserves_provenance_without_filling_unsupported_skus(self):
+        self.collect(dict(目标人群说明="拥有大客厅的家庭用户", 商详TOP4说明="18米远距送风实现全屋快速冷暖"),
+                     dict(目标人群说明="需要380V电源的大空间用户", 商详TOP1说明="标准化安装服务，采用数字抽真空技术，使抽真空过程可视化"),
+                     dict(目标人群说明="拥有大客厅的家庭用户"),
+                     dict(目标人群说明="不关注大客厅的家庭用户", 商详TOP4说明="18米远距送风实现全屋快速冷暖"))
+        data = SCRIPTS / "data"
+        scenes = self.root / "scenes"
+        small = compact.summarize(self.statements, self.pack, data / "ac_scene_groups_v4.tsv", scenes)
+        self.assertEqual(len(small["group_counts"]), 15)
+        extra = data / "ac_demand_additions_v2.tsv"
+        result = full.complete(self.statements, self.pack, extra, scenes, self.output)
+        self.assertEqual(result, full.complete(self.statements, self.pack, extra, scenes, self.output))
+        self.assertEqual(result["dimensions"]["关注点"]["covered"], 2)
+        with (self.output / "逐款三维归属.csv").open(encoding="utf-8-sig") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual([r["关注点归属依据"] for r in rows], [full.INFERRED,full.DIRECT,"无依据待核","无依据待核"])
+        self.assertIn("安装新机时看清抽真空过程", rows[1]["任务（直接支持）"])
+        with (self.output / "任务关注点逐条依据.jsonl").open() as stream:
+            evidence = [json.loads(line) for line in stream]
+        hit = next(h for h in evidence if h["sku"]=="AC01" and h["rule"]=="space-focus")
+        self.assertEqual(hit["anchor"][0]["evidence_id"], "model_point_comparison:1:slot3")
+        self.assertEqual(hit["support"][0]["evidence_id"], "model_point_comparison:1:slot7")
+        (scenes / "逐款场景归属.csv").write_text("bad")
+        with self.assertRaisesRegex(ValueError, "inputs differ"):
+            full.complete(self.statements, self.pack, extra, scenes, self.output)
