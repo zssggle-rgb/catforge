@@ -15,6 +15,9 @@ jobs:
       - name: Test AC SKU fact export
         working-directory: .
         run: python3 -m unittest discover -s scripts/tests -p test_export_ac_gbrain_facts.py -v
+      - name: Test AC claim and parameter links
+        working-directory: .
+        run: python3 -m unittest discover -s scripts/tests -p test_ac_claim_parameter_links.py -v
       - uses: astral-sh/setup-uv@v5
       - run: uv run --extra dev python -m pytest
 
