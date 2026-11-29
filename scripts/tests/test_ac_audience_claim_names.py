@@ -8,6 +8,9 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ac_audience_claim_names import ClaimNames, claim_names, naming_status
+from ac_audience_claim_graph import GraphClaimNames, graph_support_names, graph_support_status
+from ac_audience_review import digest, write_json
+from export_ac_audience_graph import page
 from ac_audience_support import write_support_reports
 
 
@@ -72,3 +75,50 @@ class ClaimNameTest(unittest.TestCase):
         self.config["promises"]["G"]["vent"] = {"不存在": ""}
         with self.assertRaisesRegex(ValueError, "Unknown claim topic"):
             self.load()
+
+    def test_published_graph_names_survive_unmatched_and_rejected_audience_support(self):
+        period = self.batch["period"]
+        meta = dict(self.batch, index="analysis/ac-claim-families-" + period, version="v",
+                    review_ref="fixture", reviewed_evidence_sha256="reviewed",
+                    counts=dict(slots=2, pending_slots=1, topics=2, families=1, topic_slots=2), pages={})
+
+        def add(slug, kind, title, body, **attrs):
+            p = self.out / "pages" / (slug + ".md")
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(page("analysis", title, dict(self.batch, record_kind=kind, **attrs), body))
+            meta["pages"][slug] = digest(p)
+            return p
+
+        add("wiki/concepts/ac-claim-family-air", "claim_family_definition", "空气处理", "",
+            family_code="air", review_status="approved")
+        for code, label in (("vent", "换气"), ("purify", "过滤")):
+            add("wiki/concepts/ac-claim-topic-" + code, "claim_topic_definition", label, "",
+                family_code="air", topic_code=code, review_status="approved")
+            evidence = add(f"analysis/ac-claim-evidence-{period}-{code}-01", "claim_topic_evidence", label,
+                           f"- [[sources/ac-claim-{period}-ac1-slot4]] model_point_comparison:12:slot4 · 原文",
+                           topic_code=code, review_status="approved_snapshot")
+        add("analysis/ac-claim-pending-" + period, "claim_pending_evidence", "待判读",
+            f"- [[sources/ac-sku-ac1]] · [[sources/ac-claim-{period}-ac1-slot5]] · model_point_comparison:12:slot5",
+            review_status="pending")
+        write_json(self.out / "manifest.json", meta)
+        write_json(self.mapping, self.config)
+        graph = GraphClaimNames(self.out, self.mapping, self.batch)
+        def hit(slot, quote):
+            return dict(evidence_id=f"model_point_comparison:12:slot{slot}", slot=slot, quote=quote)
+        h, rejected, pending = hit(4, "房间换气"), hit(4, "家居新风尚"), hit(5, "引入室外空气")
+        graph.annotate("AC1", "G", [dict(code="vent", primary=h, other_sources=[rejected, pending])])
+        self.assertEqual({n["topic"] for n in h["claim_topics"]}, {"换气", "过滤"})
+        self.assertEqual(graph_support_names(h), "换气")
+        self.assertEqual(rejected["claim_topics"], h["claim_topics"])
+        self.assertEqual(graph_support_names(rejected), "原引用词义不符")
+        self.assertEqual(claim_names(rejected), claim_names(h))
+        self.assertEqual(pending["claim_topics"], [])
+        self.assertEqual(naming_status([pending]), "图谱原槽位待判读")
+        self.assertEqual(graph_support_status([rejected, pending]), "客群支撑待核对")
+        with self.assertRaisesRegex(ValueError, "Absent source"):
+            graph.annotate("AC2", "G", [dict(code="vent", primary=h, other_sources=[])])
+        with self.assertRaisesRegex(ValueError, "source differ"):
+            GraphClaimNames(self.out, self.mapping, dict(self.batch, source_sha256="other"))
+        evidence.write_text("changed")
+        with self.assertRaisesRegex(ValueError, "hash differs"):
+            GraphClaimNames(self.out, self.mapping, self.batch)

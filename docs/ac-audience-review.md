@@ -110,6 +110,12 @@ python3 scripts/export_ac_audience_graph.py --input "$DIR/segments.json" --claim
 
 ### 客群关联页共用当期品类卖点名称
 
+卖点维度建入测试脑后，导出使用 `--claim-graph "$APPROVED_CLAIM_GRAPH_DIR" --claim-alignment "$AUDIENCE_POLICY" --support-rules "$SUPPORT_RULES"`。图谱目录是卖点维度发布的 `manifest.json` 和 `pages/`。程序校验批次、逐页摘要和关系数，按 SKU 与原文 evidence_id 读取该槽位全部已归类主题和稳定节点。客群页保留指向原文和主题定义的引用。
+
+“图谱已有名称”记录来源的完整归类。“客群支撑待核对”仅表示现有规则未确认其中哪个主题回应原承诺。即使客群引用词义不符，也完整保留该槽位在卖点图谱的名称。产品页、客群页和复核表都可以据此追溯同一个卖点定义。
+
+#### 复现建图前的候选词表快照
+
 对已有 slot3 归属批次，在上述导出命令同时指定 `--support-rules`、`--claim-catalog`（品类归并词表 TSV）、`--claim-relations`（本款槽位与品类卖点对应 CSV）及 `--claim-alignment`（客群承诺与具体卖点的对应规则 JSON）。保留基础快照，用新的输出目录生成本版。仅将清单中有变化的客群卖点页同步到测试脑。
 
 规则中的 `promises` 按客群和承诺代码列出可以直接回应诉求的具体卖点，可为每个卖点指定当前原句必须含有的表达式。`quote_supplements` 记录同一槽位尚无品类关系、但原句明确说到该具体卖点的表达式。`reject_quote` 按客群和承诺代码排除歧义原句。大类名称从词表读取，逐条核对期次、来源摘要、SKU 及槽位。主要出处和补充出处各自对齐。超出词表的表述保留原句，列为待核对；词义不符的引用单列。客群归属仍可独立查询。

@@ -10,6 +10,7 @@ import re
 
 from ac_audience_review import digest, write_json
 from ac_audience_claim_names import ClaimNames, claim_names
+from ac_audience_claim_graph import GraphClaimNames, graph_support_names
 from ac_audience_slot3 import VERSION as SLOT3_VERSION, write_delta_reports
 from ac_audience_support import evaluate_support, read_support_rules, write_additional_candidates, write_support_reports
 from audit_ac_dimensions import SLOTS
@@ -42,7 +43,7 @@ def evidence_reference(row, hit, period, target):
 
 
 def export_graph(input_path, claims_path, out, review_ref=None, support_rules=None, segment_rules=None,
-                 claim_relations=None, claim_alignment=None, claim_catalog=None):
+                 claim_relations=None, claim_alignment=None, claim_catalog=None, claim_graph=None):
     data = json.loads(input_path.read_text(encoding="utf-8"))
     period = data["period"]
     slot3_only = data["version"] == SLOT3_VERSION
@@ -60,9 +61,14 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
         raise ValueError("Manufacturer source differs from the reviewed snapshot")
     policy = read_support_rules(support_rules, set(segments)) if support_rules else None
     naming_inputs = (claim_catalog, claim_relations, claim_alignment)
-    if any(naming_inputs) and (not all(naming_inputs) or not slot3_only):
-        raise ValueError("Claim naming requires the catalog, both mappings and slot3-based memberships")
-    names = ClaimNames(*naming_inputs, data, policy) if claim_relations else None
+    if claim_graph:
+        if not slot3_only or not claim_alignment or claim_relations or claim_catalog:
+            raise ValueError("Graph reuse requires slot3 memberships, a graph and audience alignment only")
+        names = GraphClaimNames(claim_graph, claim_alignment, data)
+    else:
+        if any(naming_inputs) and (not all(naming_inputs) or not slot3_only):
+            raise ValueError("Claim naming requires the catalog, both mappings and slot3-based memberships")
+        names = ClaimNames(*naming_inputs, data, policy) if claim_relations else None
     if segment_rules and (not policy or digest(segment_rules) != data["rules_sha256"]):
         raise ValueError("Additional candidates require the matching reviewed audience and support rules")
     support_records = []
@@ -148,7 +154,12 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
                     "|---|---|---|---|---|"]
             support_body = [f"对应客群归属 [[{snapshot}]]。每项承诺保留本款主要出处及相同承诺的其他出处。", "",
                             "| SKU | 品牌与型号 | 直接回应的目标诉求及本款卖点 |", "|---|---|---|"]
-            if names:
+            if claim_graph:
+                linked_topics = {}
+                support_body = [f"对应客群归属 [[{snapshot}]]。卖点归类来自 [[{names.audit['claim_graph_index']}]]。"
+                                "每条出处列出图谱的全部主题，再列出能回应当前诉求的主题。", "",
+                                "| SKU | 品牌与型号 | 客群诉求、卖点主题及出处 |", "|---|---|---|"]
+            elif names:
                 support_body = [f"对应客群归属 [[{snapshot}]]。使用本期空调通用卖点候选名称，每处引用分别核对。", "",
                                 "标记“品类关系待补”的原句可对应已有名称；“通用名称待核对”和“原引用词义不符”保留原话供复核。", "",
                                 "| SKU | 品牌与型号 | 目标诉求、通用卖点与本款出处 |", "|---|---|---|"]
@@ -172,7 +183,15 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
                     if names:
                         cue = cell(promise["target"]["quote"])
                         hits = [promise["primary"], *promise["other_sources"]]
-                        refs = [f"{cell(claim_names(h))} · {evidence_reference(row, h, period, False)}" for h in hits]
+                        refs = []
+                        for h in hits:
+                            if claim_graph:
+                                linked_topics.update({n["slug"]: n for n in h["claim_topics"]})
+                                all_names = "、".join(cell(n["topic"]) for n in h["claim_topics"]) or "图谱原槽位待判读"
+                                label_text = f"图谱主题「{all_names}」 · 客群回应「{cell(graph_support_names(h))}」"
+                            else:
+                                label_text = cell(claim_names(h))
+                            refs.append(f"{label_text} · {evidence_reference(row, h, period, False)}")
                         entries.append(f"诉求「{cue}」 · " + "<br>".join(refs))
                         continue
                     main = evidence_reference(row, promise["primary"], period, False)
@@ -194,6 +213,10 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
                         "sku_count": len(members), "display_count": primary[code]}
         if slot3_only:
             groups[code]["support"] = support_slug
+            if claim_graph:
+                support_body.extend(["", "## 本页引用的通用卖点", ""])
+                support_body.extend(f"- {cell(n['family'])}／{cell(n['topic'])} [[{slug}]]"
+                                    for slug, n in sorted(linked_topics.items()))
             texts[support_slug] = page("analysis", f"{period} · 空调 · {label} · 本款卖点关联",
                                        {**audit, **(names.audit if names else {}),
                                         "record_kind": "audience_claim_support", "segment_code": code},
@@ -243,7 +266,8 @@ if __name__ == "__main__":
     parser.add_argument("--claim-relations", type=Path, help="SKU-slot to canonical category claim relations CSV")
     parser.add_argument("--claim-alignment", type=Path, help="Allowed category topics per audience promise JSON")
     parser.add_argument("--claim-catalog", type=Path, help="Shared category claim vocabulary TSV")
+    parser.add_argument("--claim-graph", type=Path, help="Approved claim graph directory containing its manifest and pages")
     args = parser.parse_args()
     result = export_graph(args.input, args.claims, args.out, args.review_ref, args.support_rules, args.segment_rules,
-                          args.claim_relations, args.claim_alignment, args.claim_catalog)
+                          args.claim_relations, args.claim_alignment, args.claim_catalog, args.claim_graph)
     print(json.dumps({k: result[k] for k in ("index", "sku_count", "membership_count")}))

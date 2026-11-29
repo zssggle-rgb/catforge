@@ -98,12 +98,16 @@ class ClaimNames:
 
 
 def claim_names(hit):
+    if "support_topic_codes" in hit:
+        return "、".join(f"{n['family']}／{n['topic']}" for n in hit["claim_topics"]) or "图谱原槽位待判读"
     return "、".join(f"{n['family']}／{n['topic']}" +
                     ("（品类关系待补）" if n["basis"] != "同槽已归类" else "")
                     for n in hit["claim_topics"]) or hit.get("claim_name_status", "通用名称待核对")
 
 
 def naming_status(hits):
+    if hits and "support_topic_codes" in hits[0]:
+        return "图谱已有名称" if any(h["claim_topics"] for h in hits) else "图谱原槽位待判读"
     topics = [topic for hit in hits for topic in hit["claim_topics"]]
     if any(topic["basis"] == "同槽已归类" for topic in topics):
         return "同槽已归类"

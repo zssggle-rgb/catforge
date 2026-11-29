@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ac_audience_review import SLOT_FIELDS, write_json
 from ac_audience_claim_names import claim_names, naming_status
+from ac_audience_claim_graph import graph_support_names, graph_support_status
 from audit_ac_dimensions import SLOTS, profile_evidence, read_profile_rules
 
 
@@ -132,16 +133,22 @@ def write_support_reports(out: Path, records: list[dict], audit: dict, cohort=No
                "other_sources": sum(len(p["other_sources"]) for r in records for p in r["promises"]),
                "distribution": dict(sorted(counts.items()))}
     named = "claim_vocabulary_version" in audit
+    graph = "claim_graph_manifest_sha256" in audit
     if named:
         promises = [p for r in records for p in r["promises"]]
         sources = [[p["primary"], *p["other_sources"]] for p in promises]
         summary["named_promises"] = dict(Counter(naming_status(hits) for hits in sources))
         summary["named_sources"] = dict(Counter(naming_status([h]) for hits in sources for h in hits))
+        if graph:
+            summary["audience_support_by_promise"] = dict(Counter(graph_support_status(hits) for hits in sources))
     write_json(out / "support.json", {**audit, "summary": summary, "rows": records})
     with (out / "逐款客群与卖点.csv").open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
         historical = [] if audit.get("membership_basis") == "manufacturer_slot3" else ["旧版代表卖点（供复核）"]
         columns = ["通用卖点（主要出处）", "本项对齐结果（全部出处）", "原承诺说明"] if named else ["直接回应的承诺"]
+        if graph:
+            columns = ["图谱已有大类与主题（主要出处）", "图谱归类（全部出处）", "回应诉求的主题（主要出处）",
+                       "客群支撑判断（全部出处）", "原承诺说明"]
         writer.writerow(["SKU", "品牌", "型号", "目标客群", "slot3厂家原文", "原卖点关联状态" if named else "状态", *columns,
                          "承诺对应的目标短语", "主要出处", "卖点原句片段", "相同承诺其他出处", "原表行ID", *historical])
         for row in records:
@@ -155,6 +162,12 @@ def write_support_reports(out: Path, records: list[dict], audit: dict, cohort=No
                                     for s in p["other_sources"])
                 labels = ([claim_names(main), naming_status([main, *p["other_sources"]]), p["label"]]
                           if named else [p["label"]])
+                if graph:
+                    hits = [main, *p["other_sources"]]
+                    labels = [claim_names(main), naming_status(hits), graph_support_names(main),
+                              graph_support_status(hits), p["label"]]
+                    others = " | ".join(f"slot{h['slot']} {claim_names(h)} · 客群回应「{graph_support_names(h)}」 · {h['quote']}"
+                                        for h in p["other_sources"])
                 writer.writerow([*head, *labels, p["target"]["quote"], f"slot{main['slot']}",
                                  main["quote"], others, row["raw_row_id"], *previous])
     lines = ["# 空调目标客群卖点复核", "", f"期次 {audit['period']}。逐一核对 {summary['sku']} 款、"
@@ -170,7 +183,14 @@ def write_support_reports(out: Path, records: list[dict], audit: dict, cohort=No
                   f"另有 {summary['other_sources']} 处引用支持相同承诺。", "",
                   "状态表示本次厂家定位规则的结果。原文点名的客群保留；直接支撑要求本款卖点回应原文中的条件或关注点。"
                   "待核实包含厂家未给出直接依据和现有规则未能识别的表达。各客群覆盖可重叠。"])
-    if named:
+    if graph:
+        lines.insert(2, "以下直接支撑数沿用原承诺规则。本轮按图谱主题复核的支撑结果见文末。\n")
+        lines.extend(["", "## 卖点图谱归类", "", "| 图谱状态 | 原承诺项数 | 出处引用数 |", "|---|---:|---:|"])
+        for state in ("图谱已有名称", "图谱原槽位待判读"):
+            lines.append(f"| {state} | {summary['named_promises'].get(state, 0)} | {summary['named_sources'].get(state, 0)} |")
+        lines.extend(["", "## 卖点对本款客群的支撑", "", "| 客群支撑判断 | 原承诺项数 |", "|---|---:|"])
+        lines.extend(f"| {k} | {v} |" for k, v in sorted(summary["audience_support_by_promise"].items()))
+    elif named:
         lines.extend(["", "## 当期通用卖点名称对齐", "",
                       "每项旧承诺按其全部出处统计一次。优先计入有同槽品类关系的结果，然后计入有明确原句的待补关系。"
                       "全部出处均词义不符时单列。出处列按每次引用独立统计。", "",
