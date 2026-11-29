@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 from ac_audience_review import digest, write_json
+from ac_audience_claim_names import ClaimNames, claim_names
 from ac_audience_slot3 import VERSION as SLOT3_VERSION, write_delta_reports
 from ac_audience_support import evaluate_support, read_support_rules, write_additional_candidates, write_support_reports
 from audit_ac_dimensions import SLOTS
@@ -40,7 +41,8 @@ def evidence_reference(row, hit, period, target):
     return f"{cell(hit['field'])} · {cell(hit['quote'])} [[{slug}]]"
 
 
-def export_graph(input_path, claims_path, out, review_ref=None, support_rules=None, segment_rules=None):
+def export_graph(input_path, claims_path, out, review_ref=None, support_rules=None, segment_rules=None,
+                 claim_relations=None, claim_alignment=None, claim_catalog=None):
     data = json.loads(input_path.read_text(encoding="utf-8"))
     period = data["period"]
     slot3_only = data["version"] == SLOT3_VERSION
@@ -57,6 +59,10 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
     if digest(claims_path) != data["source_sha256"]:
         raise ValueError("Manufacturer source differs from the reviewed snapshot")
     policy = read_support_rules(support_rules, set(segments)) if support_rules else None
+    naming_inputs = (claim_catalog, claim_relations, claim_alignment)
+    if any(naming_inputs) and (not all(naming_inputs) or not slot3_only):
+        raise ValueError("Claim naming requires the catalog, both mappings and slot3-based memberships")
+    names = ClaimNames(*naming_inputs, data, policy) if claim_relations else None
     if segment_rules and (not policy or digest(segment_rules) != data["rules_sha256"]):
         raise ValueError("Additional candidates require the matching reviewed audience and support rules")
     support_records = []
@@ -142,12 +148,18 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
                     "|---|---|---|---|---|"]
             support_body = [f"对应客群归属 [[{snapshot}]]。每项承诺保留本款主要出处及相同承诺的其他出处。", "",
                             "| SKU | 品牌与型号 | 直接回应的目标诉求及本款卖点 |", "|---|---|---|"]
+            if names:
+                support_body = [f"对应客群归属 [[{snapshot}]]。使用本期空调通用卖点候选名称，每处引用分别核对。", "",
+                                "标记“品类关系待补”的原句可对应已有名称；“通用名称待核对”和“原引用词义不符”保留原话供复核。", "",
+                                "| SKU | 品牌与型号 | 目标诉求、通用卖点与本款出处 |", "|---|---|---|"]
         for row, hit in members:
             sku = row["sku"]
             target = evidence_reference(row, hit, period, True)
             claim = "" if slot3_only else evidence_reference(row, hit["claim_evidence"], period, False)
             if policy:
                 promises = evaluate_support(claims[sku], policy[code])
+                if names:
+                    names.annotate(sku, code, promises)
                 status = "有直接支撑" if promises else ("厂家已定位，尚未匹配到直接卖点" if slot3_only else "待核实卖点支撑")
                 support_records.append({"sku": sku, "brand": row["brand"], "model": row["model"],
                                         "raw_row_id": row["raw_row_id"], "segment_code": code,
@@ -157,6 +169,12 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
                                         "promises": promises})
                 entries = []
                 for promise in promises:
+                    if names:
+                        cue = cell(promise["target"]["quote"])
+                        hits = [promise["primary"], *promise["other_sources"]]
+                        refs = [f"{cell(claim_names(h))} · {evidence_reference(row, h, period, False)}" for h in hits]
+                        entries.append(f"诉求「{cue}」 · " + "<br>".join(refs))
+                        continue
                     main = evidence_reference(row, promise["primary"], period, False)
                     others = [f"[[sources/ac-claim-{period}-{sku.lower()}-slot{s['slot']}]]"
                               for s in promise["other_sources"]]
@@ -177,7 +195,8 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
         if slot3_only:
             groups[code]["support"] = support_slug
             texts[support_slug] = page("analysis", f"{period} · 空调 · {label} · 本款卖点关联",
-                                       {**audit, "record_kind": "audience_claim_support", "segment_code": code},
+                                       {**audit, **(names.audit if names else {}),
+                                        "record_kind": "audience_claim_support", "segment_code": code},
                                        "\n".join(support_body))
         index_body.append(f"| {label} [[{snapshot}]] | {len(members)} | {primary[code]} |")
     total = sum(map(len, by_group.values()))
@@ -185,7 +204,8 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
     if policy:
         out.mkdir(parents=True, exist_ok=True)
         support = write_support_reports(out, support_records, {"project_id": data["project_id"],
-                                        "category_code": data["category_code"], **audit}, cohort=by_sku)
+                                        "category_code": data["category_code"], **audit,
+                                        **(names.audit if names else {})}, cohort=by_sku)
         no_support = "条厂家已定位，尚未匹配到直接卖点" if slot3_only else "条待核实"
         index_body.append(f"厂家原文归属中，{support['supported']} 条有直接卖点支撑，"
                           f"{support['needs_review']} {no_support}。相同承诺的多处出处合并展示。")
@@ -203,6 +223,8 @@ def export_graph(input_path, claims_path, out, review_ref=None, support_rules=No
                 "sku_count": len(by_sku), "membership_count": total, "pages": hashes}
     if policy:
         manifest["support_summary"] = support
+    if names:
+        manifest.update(names.audit)
     if segment_rules:
         write_additional_candidates(out, claims, by_sku, policy, segment_rules,
                                     {"project_id": data["project_id"], "category_code": data["category_code"], **audit})
@@ -218,6 +240,10 @@ if __name__ == "__main__":
     parser.add_argument("--review-ref", help="Record the existing authorization for admission to the test brain")
     parser.add_argument("--support-rules", type=Path, help="Direct promise rules for the confirmed audience groups")
     parser.add_argument("--segment-rules", type=Path, help="Also scan outside existing memberships for separate review")
+    parser.add_argument("--claim-relations", type=Path, help="SKU-slot to canonical category claim relations CSV")
+    parser.add_argument("--claim-alignment", type=Path, help="Allowed category topics per audience promise JSON")
+    parser.add_argument("--claim-catalog", type=Path, help="Shared category claim vocabulary TSV")
     args = parser.parse_args()
-    result = export_graph(args.input, args.claims, args.out, args.review_ref, args.support_rules, args.segment_rules)
+    result = export_graph(args.input, args.claims, args.out, args.review_ref, args.support_rules, args.segment_rules,
+                          args.claim_relations, args.claim_alignment, args.claim_catalog)
     print(json.dumps({k: result[k] for k in ("index", "sku_count", "membership_count")}))

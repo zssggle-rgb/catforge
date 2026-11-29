@@ -82,6 +82,27 @@ class Slot3MembershipTest(unittest.TestCase):
         self.assertEqual([(r["变化"], r["SKU"]) for r in delta], [("新增", "AC1"), ("移出", "AC2")])
         self.assertEqual(delta[1]["slot3 归属原文"], "不面向大客厅")
 
+        catalog, edges, alignment = (self.root / n for n in ("catalog.tsv", "edges.csv", "alignment.json"))
+        catalog.write_text("编码\t卖点大类\t具体卖点\nenergy\t能效\t用电\n", encoding="utf-8")
+        edge = dict(project_id=data["project_id"], category_code="AC", 期次=data["period"],
+                    source_file_id="sha256:" + data["source_sha256"], version="test-v1", 型号编码="AC1",
+                    raw_row_id="1", 槽位="slot4", evidence_id="model_point_comparison:1:slot4",
+                    大类编码="energy", 卖点大类="能效", 具体卖点="用电")
+        with edges.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=edge.keys())
+            writer.writeheader()
+            writer.writerow(edge)
+        write_json(alignment, {"promises": {self.cost: {"promise": {"用电": ""}}, self.room: {"promise": {}}},
+                               "quote_supplements": {}})
+        named = export_graph(inp, self.source, out, support_rules=support, claim_catalog=catalog,
+                             claim_relations=edges, claim_alignment=alignment)
+        self.assertEqual(named["skus"], result["skus"])
+        self.assertEqual(named["support_summary"]["named_promises"], {"同槽已归类": 1})
+        slug = named["segments"][self.cost]["support"]
+        self.assertIn("能效／用电", (out / "pages" / (slug + ".md")).read_text())
+        with self.assertRaisesRegex(ValueError, "requires the catalog"):
+            export_graph(inp, self.source, out, support_rules=support, claim_catalog=catalog)
+
     def test_rejects_different_cohort_rules_and_blank_regex(self):
         self.rows.pop()
         with self.assertRaisesRegex(ValueError, "cohorts differ"):

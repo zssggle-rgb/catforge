@@ -10,6 +10,7 @@ on:
       - scripts/ac_audience_slot3.py
       - scripts/export_ac_audience_graph.py
       - scripts/ac_audience_support.py
+      - scripts/ac_audience_claim_names.py
       - scripts/tests/test_ac_audience_review.py
       - scripts/tests/test_ac_audience_normalize.py
       - scripts/tests/test_ac_audience_dimensions.py
@@ -17,6 +18,7 @@ on:
       - scripts/tests/test_ac_audience_slot3.py
       - scripts/tests/test_ac_audience_graph.py
       - scripts/tests/test_ac_audience_support.py
+      - scripts/tests/test_ac_audience_claim_names.py
       - .github/workflows/ac-audience-review.yml
 
 jobs:

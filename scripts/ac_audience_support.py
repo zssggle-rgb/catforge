@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ac_audience_review import SLOT_FIELDS, write_json
+from ac_audience_claim_names import claim_names, naming_status
 from audit_ac_dimensions import SLOTS, profile_evidence, read_profile_rules
 
 
@@ -130,21 +131,31 @@ def write_support_reports(out: Path, records: list[dict], audit: dict, cohort=No
                "promises": sum(size * count for size, count in counts.items()),
                "other_sources": sum(len(p["other_sources"]) for r in records for p in r["promises"]),
                "distribution": dict(sorted(counts.items()))}
+    named = "claim_vocabulary_version" in audit
+    if named:
+        promises = [p for r in records for p in r["promises"]]
+        sources = [[p["primary"], *p["other_sources"]] for p in promises]
+        summary["named_promises"] = dict(Counter(naming_status(hits) for hits in sources))
+        summary["named_sources"] = dict(Counter(naming_status([h]) for hits in sources for h in hits))
     write_json(out / "support.json", {**audit, "summary": summary, "rows": records})
     with (out / "逐款客群与卖点.csv").open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.writer(stream)
         historical = [] if audit.get("membership_basis") == "manufacturer_slot3" else ["旧版代表卖点（供复核）"]
-        writer.writerow(["SKU", "品牌", "型号", "目标客群", "slot3厂家原文", "状态", "直接回应的承诺",
+        columns = ["通用卖点（主要出处）", "本项对齐结果（全部出处）", "原承诺说明"] if named else ["直接回应的承诺"]
+        writer.writerow(["SKU", "品牌", "型号", "目标客群", "slot3厂家原文", "原卖点关联状态" if named else "状态", *columns,
                          "承诺对应的目标短语", "主要出处", "卖点原句片段", "相同承诺其他出处", "原表行ID", *historical])
         for row in records:
             head = [row[k] for k in ("sku", "brand", "model", "label", "target_text", "status")]
             previous = [row["previous_claim"]["original"]] if historical else []
             if not row["promises"]:
-                writer.writerow([*head, "", "", "", "", "", row["raw_row_id"], *previous])
+                writer.writerow([*head, *([""] * len(columns)), "", "", "", "", row["raw_row_id"], *previous])
             for p in row["promises"]:
                 main = p["primary"]
-                others = " | ".join(f"slot{s['slot']} {s['quote']}" for s in p["other_sources"])
-                writer.writerow([*head, p["label"], p["target"]["quote"], f"slot{main['slot']}",
+                others = " | ".join(f"slot{s['slot']} {claim_names(s) + ' · ' if named else ''}{s['quote']}"
+                                    for s in p["other_sources"])
+                labels = ([claim_names(main), naming_status([main, *p["other_sources"]]), p["label"]]
+                          if named else [p["label"]])
+                writer.writerow([*head, *labels, p["target"]["quote"], f"slot{main['slot']}",
                                  main["quote"], others, row["raw_row_id"], *previous])
     lines = ["# 空调目标客群卖点复核", "", f"期次 {audit['period']}。逐一核对 {summary['sku']} 款、"
              f"{len(records)} 条客群归属。{len(supported_skus)} 款至少有一项直接承诺，"
