@@ -115,3 +115,26 @@ class DemandCandidateTests(unittest.TestCase):
         unknown.write_text(groups.read_text().replace("draft,sleep,", "draft,living,sleep,"))
         with self.assertRaises(ValueError):
             compact.scene_groups(unknown, details)
+
+    def test_nineteen_scenes_preserve_evidence_and_separate_distinct_conditions(self):
+        self.collect(dict(核心定位说明="不开窗即可换气。", 商详TOP1说明="梅雨季。花粉"),
+                     dict(商详TOP1说明="数字抽真空安装服务。全天放心开不怕电费涨"))
+        packs = SCRIPTS / "data"
+        previous = compact.summarize(self.statements, self.pack, packs / "ac_scene_groups_v2.tsv", self.output / "old")
+        current = compact.summarize(self.statements, self.pack, packs / "ac_scene_groups_v3.tsv", self.output / "new")
+        self.assertEqual(previous["coverage"], current["coverage"])
+        self.assertEqual(current["coverage"], 2)
+        self.assertEqual(current["version"], "ac-scene-groups-v3")
+        self.assertEqual(len(current["group_counts"]), 19)
+        for key in ("closed-windows", "damp", "air-pollution", "operation", "installation"):
+            self.assertEqual(current["group_counts"][key], 1)
+        evidence = []
+        for directory in ("old", "new"):
+            with (self.output / directory / "逐款场景原文.jsonl").open() as stream:
+                hits = [json.loads(line) for line in stream]
+                evidence.append([(h["sku"], h["code"], h["field"], h["start"], h["end"]) for h in hits])
+        self.assertCountEqual(*evidence)
+        mixed = self.root / "mixed.tsv"
+        mixed.write_text((packs / "ac_scene_groups_v3.tsv").read_text().replace("ac-scene-groups-v3", "ac-scene-groups-v2", 1))
+        with self.assertRaisesRegex(ValueError, "single scene grouping version"):
+            compact.summarize(self.statements, self.pack, mixed, self.output / "mixed")

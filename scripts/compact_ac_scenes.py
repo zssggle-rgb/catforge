@@ -13,8 +13,13 @@ from ac_demand_candidates import Definition, SCOPE, csv_file, definitions, match
 
 def scene_groups(path, details):
     groups, owner, extra = {}, {}, {}
+    versions = set()
     with path.open(encoding="utf-8-sig", newline="") as stream:
         for row in csv.DictReader(stream, delimiter="\t"):
+            version = row.get("version", "ac-scene-groups-v2")
+            if not re.fullmatch(r"ac-scene-groups-v[1-9]\d*", version or ""):
+                raise ValueError("Invalid scene grouping version")
+            versions.add(version)
             code, name = row["code"], row["name"]
             if not re.fullmatch("[a-z][a-z0-9-]*", code) or code in groups or not name or name in groups.values():
                 raise ValueError(f"Invalid or duplicate scene group: {code}")
@@ -36,7 +41,9 @@ def scene_groups(path, details):
             owner[key] = code
     if set(details) - owner.keys():
         raise ValueError("Some original scene details have no group")
-    return groups, owner, extra
+    if len(versions) != 1:
+        raise ValueError("Expected a single scene grouping version")
+    return groups, owner, extra, versions.pop()
 
 
 def summarize(statements, rule_file, group_file, out):
@@ -47,9 +54,9 @@ def summarize(statements, rule_file, group_file, out):
     if not records or len({r["sku"] for r in records}) != len(records):
         raise ValueError("Empty or duplicate SKU batch")
     details = {c: r for c, r in definitions(rule_file).items() if r.dimension == "场景"}
-    groups, owner, extra = scene_groups(group_file, details)
+    groups, owner, extra, version = scene_groups(group_file, details)
     all_rules = {**details, **extra}
-    audit = dict(**SCOPE, version="ac-scene-groups-v2", period=batch["period"],
+    audit = dict(**SCOPE, version=version, period=batch["period"],
                  source_file_id=batch["source_file_id"], statements_sha256=sha(statements),
                  rules_sha256=sha(rule_file), groups_sha256=sha(group_file))
     previous, current, brands = defaultdict(set), defaultdict(set), defaultdict(set)
