@@ -170,6 +170,14 @@ def write_support_reports(out: Path, records: list[dict], audit: dict, cohort=No
                   f"另有 {summary['other_sources']} 处引用支持相同承诺。", "",
                   "状态表示本次厂家定位规则的结果。原文点名的客群保留；直接支撑要求本款卖点回应原文中的条件或关注点。"
                   "待核实包含厂家未给出直接依据和现有规则未能识别的表达。各客群覆盖可重叠。"])
+    if named:
+        lines.extend(["", "## 当期通用卖点名称对齐", "",
+                      "每项旧承诺按其全部出处统计一次。优先计入有同槽品类关系的结果，然后计入有明确原句的待补关系。"
+                      "全部出处均词义不符时单列。出处列按每次引用独立统计。", "",
+                      "| 对齐结果 | 原承诺项数 | 出处引用数 |", "|---|---:|---:|"])
+        for status in ("同槽已归类", "原句可归，品类关系待补", "通用名称待核对", "原引用词义不符"):
+            lines.append(f"| {status} | {summary['named_promises'].get(status, 0)} | "
+                         f"{summary['named_sources'].get(status, 0)} |")
     (out / "复核统计.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return summary
 
