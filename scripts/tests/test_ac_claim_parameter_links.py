@@ -65,6 +65,10 @@ class ClaimParameterTest(unittest.TestCase):
         self.assertEqual(kinds["panel-finish"][0][-1],"PET拉丝覆膜")
         self.assertEqual(set(extract_specs(claims[7],links.sentences)),{"fresh-airflow"})
         self.assertFalse(build_disclosures("AC1","2026-10",{4:claims[4]},links.sentences))
+        ambiguous = claim("无需扩孔125m³/h大风量","无需扩孔新风量达125m³/h，扩孔可达246m³/h，室内颗粒物洁净空气量大于300m³/h。",10)
+        specs = extract_specs(ambiguous,links.sentences)
+        self.assertEqual(set(specs),{"fresh-airflow"})
+        self.assertEqual({e[-1] for e in specs["fresh-airflow"]},{"125m³/h","246m³/h"})
 
     def test_snapshot_join_and_output(self):
         slot = {"slot":2,"title":"柔风与新风","description":"新风四档可调。","tag":"差异化定位",

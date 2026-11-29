@@ -10,7 +10,7 @@ from export_ac_gbrain_facts import literal
 LABELS = {"circulation-airflow":"室内循环送风量", "fresh-airflow":"室外新风量",
           "panel-finish":"面板覆层或表面工艺", "panel-material":"面板材质",
           "panel-color":"面板颜色", "outlet-design":"风口造型"}
-FLOW = re.compile(r"\d+(?:\.\d+)?\s*(?:m[³3]|立方米)\s*(?:[/／]\s*(?:h|小时)|每小时)", re.I)
+FLOW = re.compile(r"(?<![\d.,])\d+(?:[,，]\d{3})*(?:\.\d+)?(?:[~～–—至-]\d+(?:\.\d+)?)?\s*(?:m[³3]|立方米)\s*(?:[/／]\s*(?:h|小时)|每小时)", re.I)
 FRESH = re.compile(r"新风(?!道|尚|格)|换气量|引入室外空气")
 CIRC = re.compile(r"循环风量|循环送风|室内送风量|送风量|柜机(?:级|般)?(?:超?大)?风量|柜级.{0,4}风量|(?:超|澎湃)?大风量|风量强劲")
 PART = re.compile(r"面板")
@@ -25,19 +25,24 @@ PANEL = {
 def extract_specs(claim, sentences):
     """Return exact source spans; keep the full quotation for conditions and units."""
     result = defaultdict(list)
-    title = claim["title"]
+    slot_text = claim["title"] + "。" + claim["description"]
+    fresh_context = bool(FRESH.search(slot_text))
     for key,start,text in sentences(claim):
         for match in FLOW.finditer(text):
             left = re.split("[，,；;。]",text[:match.start()])[-1]
             right = re.split("[，,；;。]",text[match.end():],maxsplit=1)[0]
             adjacent = (left[-14:] + " " + right[:14]).strip()
+            if re.search(r"洁净空气量|CADR|净化量|净化风量|除醛量|排风量",adjacent,re.I):
+                continue
             if re.search(r"循环风量|循环送风量",adjacent):
                 kind = "circulation-airflow"
-            elif FRESH.search(adjacent) or ("新风" in title and "循环" not in text):
+            elif FRESH.search(adjacent):
                 kind = "fresh-airflow"
-            elif CIRC.search(adjacent) and not FRESH.search(text):
+            elif fresh_context and re.search(r"风量|孔径|扩孔",adjacent) and "循环" not in slot_text:
+                kind = "fresh-airflow"
+            elif CIRC.search(adjacent) and not fresh_context:
                 kind = "circulation-airflow"
-            elif "孔径" in text and "新风安装" in text:
+            elif "孔径" in text and "新风安装" in text and "循环" not in text:
                 kind = "fresh-airflow"
             else:
                 continue
