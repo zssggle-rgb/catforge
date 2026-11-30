@@ -31,3 +31,23 @@ python3 scripts/group_ac_demand.py --source "$review_dir/三维全量复核版" 
 python3 scripts/complete_ac_demand.py --statements "$review_dir/逐款原文.json" --rules scripts/data/ac_demand_candidates_v1.tsv --extra scripts/data/ac_demand_additions_v2.tsv --scenes "$review_dir/场景15类" --criteria scripts/data/ac_decision_criteria_v1.tsv --background scripts/data/ac_demand_background_v1.txt --out "$review_dir/具体诉求复核版"
 python3 scripts/group_ac_demand.py --source "$review_dir/具体诉求复核版" --groups scripts/data/ac_decision_groups_v2.tsv --out "$review_dir/具体诉求归并15类"
 ```
+
+## 审核后写入 CatForge 测试脑
+
+2026-10 的审核范围为这批 453 款的 15 项任务、15 类场景和 15 项关注点。每个分类只建一个共享概念。每月每个分类列出对应型号；每月每款有一页归属明细，按维度和分类保留细项、证据强弱、推导理由、厂家原句、字段位置和原表槽位链接。型号和原文沿用测试脑现有来源页。一个型号可以在每个维度有多个归属。组合查询时，可回到具体原句检查两个归属的关系。
+
+在分析工作区生成页面，用新的输出目录，并使用该批次已经审核的清单。
+
+```sh
+python3 scripts/export_ac_demand_graph.py --scenes "$review_dir/场景15类" \
+  --demand "$review_dir/具体诉求归并15类" --approval scripts/data/ac_demand_graph_2026-10.json --out "$stage"
+```
+
+将生成目录、审核清单、发布与读回脚本传到测试脑主机的私有临时目录。在该机执行以下命令。CLI 与规范目录取自测试脑已配置的接入和 `sources list --json`。发布器核验来源批次、审核摘要、目标文件冲突及外部引用；按清单导入页面并解析关系。重复执行复用内容相同的页面。完整读回正文、正向链接及反向引用后才生成回执；每次运行指定独立回执路径。
+
+```sh
+python3 publish_ac_demand_graph.py --graph "$stage" --approval ac_demand_graph_2026-10.json \
+  --canonical-root "$test_brain_root" --cli "$test_brain_cli" --receipt "$receipt_path"
+```
+
+通过 `get_page analysis/ac-demand-2026-10` 按类别查看型号；通过 `get_page analysis/ac-demand-profile-2026-10-ac00036896` 查看美的该款的三维归属及原文。对 `sources/ac-sku-ac00036896` 使用 `get_backlinks`，可连同已有客群、卖点和新加入的月度分类一起检索。分类、型号列表及逐款证据均限定为厂家定位。审批及入图验证记录见 [Issue #25](https://github.com/zssggle-rgb/catforge/issues/25)。

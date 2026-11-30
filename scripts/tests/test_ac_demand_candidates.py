@@ -3,9 +3,11 @@
 import csv
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
+from unittest.mock import MagicMock, patch
 
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -14,6 +16,8 @@ import ac_demand_candidates as demand
 import compact_ac_scenes as compact
 import complete_ac_demand as full
 import group_ac_demand as grouped
+import export_ac_demand_graph as graph
+import publish_ac_demand_graph as publisher
 
 
 class DemandCandidateTests(unittest.TestCase):
@@ -217,3 +221,57 @@ class DemandCandidateTests(unittest.TestCase):
         self.assertEqual(rows[1]["关注点（直接支持）"]+rows[1]["关注点（仅推导）"], "")
         with self.assertRaisesRegex(ValueError, "both decision criteria"):
             full.complete(self.statements,self.pack,extra,scenes,self.output,criteria=criteria)
+
+    def test_graph_reuses_source_identity_and_publishes_only_reviewed_pages(self):
+        self.collect(dict(目标人群说明="关注电费支出的家庭用户", 商详TOP1说明="一年约省电360度",
+                          差异化定位说明="断网状态下仍可控制空调"),
+                     dict(目标人群说明="关注呼吸健康的家庭用户"))
+        data = SCRIPTS / "data"
+        scenes, classified = self.root / "scenes", self.root / "specific"
+        compact.summarize(self.statements, self.pack, data / "ac_scene_groups_v4.tsv", scenes)
+        full.complete(self.statements, self.pack, data / "ac_demand_additions_v2.tsv", scenes, self.output,
+                      criteria=data / "ac_decision_criteria_v1.tsv", background=data / "ac_demand_background_v1.txt")
+        grouped.regroup(self.output, data / "ac_decision_groups_v2.tsv", classified)
+        approval = dict(period="2026-10", review_ref="test-review", scenes_manifest=demand.sha(scenes / "manifest.json"),
+                        demand_manifest=demand.sha(classified / "manifest.json"))
+        pages, manifest = graph.build(scenes, classified, approval)
+        self.assertEqual((pages, manifest), graph.build(scenes, classified, approval))
+        with self.assertRaisesRegex(ValueError, "Unapproved"):
+            graph.build(scenes, classified, {**approval, "scenes_manifest": "wrong"})
+        slug = graph.profile_slug("2026-10", "AC01")
+        self.assertIn("[[wiki/concepts/ac-demand-concern-running-cost]] · 本款联合推导", pages[slug])
+        for slot in (3, 4):
+            self.assertIn(f"[[sources/ac-claim-2026-10-ac01-slot{slot}]]", pages[slug])
+        self.assertNotIn("ac01-slot4", pages[graph.profile_slug("2026-10", "AC02")])
+        month = pages["analysis/ac-demand-2026-10-concern-running-cost"]
+        self.assertEqual(month.count("[[sources/ac-sku-ac01]]"), 1)
+        self.assertNotIn("ac02", month)
+        stage, root = self.root / "stage", self.root / "brain"
+        for key, body in pages.items():
+            dest = stage / "pages" / (key + ".md")
+            dest.parent.mkdir(exist_ok=True, parents=True)
+            dest.write_text(body)
+        (stage / "manifest.json").write_text(json.dumps(manifest))
+        approval["graph_manifest_sha256"] = demand.sha(stage / "manifest.json")
+        with self.assertRaisesRegex(ValueError, "Missing external source"):
+            publisher.checked_pages(stage, root, manifest, approval)
+        for source in re.findall(r"\[\[(sources/[^\]]+)\]\]", "\n".join(pages.values())):
+            dest = root / (source + ".md")
+            dest.parent.mkdir(exist_ok=True, parents=True)
+            dest.touch()
+        cli = MagicMock()
+        cli.__enter__.return_value.return_value = dict(source_id="default", frontmatter=dict(
+            project_id="catforge-test", category_code="AC", record_kind="fact_batch"))
+        registered = json.dumps({"sources": [{"id": "default", "local_path": str(root)}]})
+        receipt = self.root / "receipt.json"
+        with patch.object(publisher.subprocess, "check_output", return_value=registered), \
+                patch.object(publisher, "StdioBrain", return_value=cli), patch.object(publisher.subprocess, "run"), \
+                patch.object(publisher, "verify", return_value={"verified_pages": len(pages)}):
+            for _ in range(2):
+                publisher.publish(stage, "brain", root, approval, receipt)
+            self.assertEqual(json.loads(receipt.read_text())["verified_pages"], len(pages))
+            (root / (slug + ".md")).write_text("another approved version")
+            with self.assertRaisesRegex(ValueError, "Conflicting canonical"):
+                publisher.publish(stage, "brain", root, approval, receipt)
+            with self.assertRaisesRegex(ValueError, "Canonical root"):
+                publisher.publish(stage, "brain", self.root / "wrong", approval, receipt)
