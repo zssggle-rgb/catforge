@@ -265,7 +265,13 @@ def match_content(sku, p, conf):
             ):
                 best = candidate
                 break
-    return {"status": "入围", "evidence_id": best[5].eid, "quote": best[6][:220]}
+    return {
+        "status": "入围",
+        "evidence_id": best[5].eid,
+        "quote": best[6][:220],
+        "context": context,
+        "context_sources": tuple(sku.slots[n - 1].eid for n in ctxslots),
+    }
 
 
 def validate_config(config, profiles, labels):

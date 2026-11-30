@@ -143,6 +143,15 @@ class MatcherTests(unittest.TestCase):
         full = snapshot.read_json(self.out)
         self.assertEqual(receipt["skus"], 2)
         self.assertIn("S01", full["skus"]["AC01"]["markets"])
+        direct = [
+            d
+            for d in full["skus"]["AC01"]["channel_decisions"]["平台电商"].values()
+            if d.get("basis") == "原图谱及宣传"
+        ]
+        self.assertTrue(direct)
+        for d in direct:
+            self.assertTrue(d["context"])
+            self.assertTrue(all(s.startswith("model_point_comparison:1:slot") for s in d["context_sources"]))
         self.assertNotIn("S01", full["skus"]["AC02"]["markets"])
         self.assertEqual(full["skus"]["AC02"]["status"], "待核")
         for key in ("AC01", "AC02"):

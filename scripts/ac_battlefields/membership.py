@@ -12,6 +12,8 @@ class Membership:
     basis: str
     ref: str
     reason: str
+    context: str = ""
+    context_sources: tuple[str, ...] = ()
 
 
 PROMOTION = {"卧室长期节能": "S05", "卧室低噪定位": "S07", "室外新风定位": "S16", "室内净化定位": "S17"}
@@ -150,7 +152,11 @@ def match_offer(sku, price, channel, profile, focused_result, conf, params, note
         ref = result["evidence_id"]
         if note.get("retail_size"):
             ref += " / " + " / ".join(note["sources"])
-        return Membership("原图谱及宣传", ref, result["quote"]), "", ""
+        return (
+            Membership("原图谱及宣传", ref, result["quote"], result["context"], result["context_sources"]),
+            "",
+            "",
+        )
     if code in SPACE and not sku.mixed_claims:
         fallback = supply_fit(sku, code)
     return fallback, result["status"], result["reason"]
@@ -186,6 +192,10 @@ def match_batch(snapshot, conf, sku_code=None):
                     continue
                 markets.add(p.code)
                 decisions[channel][p.code] = {"status": "入围", "basis": edge.basis}
+                if edge.context:
+                    decisions[channel][p.code].update(
+                        context=edge.context, context_sources=edge.context_sources
+                    )
                 evidence.append(
                     dict(
                         sku=key,
