@@ -12,9 +12,9 @@ jobs:
         working-directory: apps/api-server
     steps:
       - uses: actions/checkout@v4
-      - name: Verify AC selling-point graph contracts
+      - name: Verify AC graph contracts
         working-directory: .
-        run: python3 -m unittest discover -s scripts/tests -p test_ac_claim_family_graph.py -v
+        run: python3 -m unittest discover -s scripts/tests -p 'test_ac_*_graph.py' -v
       - uses: astral-sh/setup-uv@v5
       - run: uv run --extra dev python -m pytest
 
