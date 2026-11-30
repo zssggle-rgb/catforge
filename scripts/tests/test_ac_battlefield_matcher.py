@@ -1,0 +1,221 @@
+"""Exercise the same matcher entry point used for the real batch with synthetic source files."""
+
+import csv
+import json
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import match_ac_battlefields as cli
+from ac_battlefields import focused, membership, positioning, snapshot
+
+
+def save(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+
+
+def csv_file(path, rows):
+    with path.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=rows[0])
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def page(root, manifest, slug, body):
+    path = root / "pages" / (slug + ".md")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+    manifest["pages"][slug] = snapshot.digest(path)
+
+
+def fixture(root, rules):
+    keys = ["AC01", "AC02"]
+    raw, params, trades = [], [], []
+    for i, k in enumerate(keys, 1):
+        row = {
+            "型号编码": k,
+            "原表行ID": str(i),
+            "品牌": "示例",
+            "型号": k,
+            **{s + f: "" for s in positioning.SLOTS for f in ("标题", "说明")},
+        }
+        row.update({"目标人群标题": "家庭卧室用户", "核心定位标题": "卧室夜间静音睡眠，内机低噪不扰眠"})
+        raw.append(row)
+        params.append(
+            dict(
+                model_code=k,
+                model_name=k,
+                conpacity="2600",
+                if_sus="挂式",
+                temperature="单冷",
+                is_frequency="定频",
+            )
+        )
+        trades.append(
+            {
+                "型号编码": k,
+                "商详原表行ID": str(i),
+                "交易月份": "2026-10",
+                "平台电商销量台": "1",
+                "平台电商销额元": str(980 * i),
+                "专业电商销量台": "-",
+                "专业电商销额元": "-",
+            }
+        )
+    for name, records in (("positioning", raw), ("parameters", params), ("trades", trades)):
+        csv_file(root / (name + ".csv"), records)
+    period = rules["period"]
+    h = snapshot.digest(root / "positioning.csv")
+    audience_codes = {v for p in rules["profiles"] for v in p["audience"]}
+    audience_codes.update(v for r in rules["routes"].values() for v in r["audience"])
+    audience_codes.update(v for s in rules["contexts"].values() for v in s.get("audience_context", []))
+    segments = {"AC-SEG-" + v: {"label": v} for v in audience_codes}
+    save(
+        root / "audience/manifest.json",
+        dict(period=period, source_file_sha256=h, segments=segments, skus={k: [] for k in keys}, pages={}),
+    )
+    demand = dict(period=period, source_file_id="sha256:" + h, pages={})
+    nodes = {
+        prefix + v
+        for p in rules["profiles"]
+        for field, prefix in (("scenes", "scene-"), ("tasks", "task-"), ("concerns", "concern-"))
+        for v in p[field]
+    }
+    nodes.update("task-" + v for r in rules["routes"].values() for v in r["task_nodes"])
+    for node in nodes:
+        page(root / "demand", demand, "wiki/concepts/ac-demand-" + node, 'title: "需求概念"\n')
+    for k in keys:
+        page(root / "demand", demand, "analysis/ac-demand-profile-" + period + "-" + k.lower(), "# SKU 需求\n")
+    save(root / "demand/manifest.json", demand)
+    claims = dict(
+        period=period,
+        category_code="AC",
+        project_id="catforge-test",
+        source_sha256=h,
+        counts={"topic_slots": 1},
+        pages={},
+    )
+    for topic in {v for r in rules["routes"].values() for v in r["topics"]}:
+        page(root / "claims", claims, "wiki/concepts/ac-claim-topic-" + topic, 'title: "卖点概念"\n')
+    topic = rules["routes"]["sleepnoise"]["topics"][0]
+    page(
+        root / "claims",
+        claims,
+        "analysis/ac-claim-evidence-sample",
+        f'topic_code: "{topic}"\n# 静音 · 证据\n'
+        "- [[sources/ac-claim-2026-10-ac01-slot1]] model_point_comparison:1:slot1 · 标题命中「静音」 · 合成证据\n",
+    )
+    save(root / "claims/manifest.json", claims)
+    save(
+        root / "supplements.json",
+        dict(
+            period=period,
+            positioning_sha256=h,
+            parameters_sha256=snapshot.digest(root / "parameters.csv"),
+            records={"AC02": {"model": "AC02", "mixed_claims": True}},
+        ),
+    )
+    inputs = {k: k + ".csv" for k in ("positioning", "parameters", "trades")}
+    inputs.update(
+        period=period, audience="audience", demand="demand", claims="claims", supplements="supplements.json"
+    )
+    save(root / "inputs.json", inputs)
+    return root / "inputs.json"
+
+
+class MatcherTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.rules = cli.ASSETS / "profiles.json"
+        self.conf = snapshot.read_json(self.rules)
+        self.inputs = fixture(self.root, self.conf)
+        self.out = self.root / "result.json"
+
+    def test_full_run_and_one_sku_use_same_quartiles(self):
+        receipt = cli.run(self.inputs, self.out, self.rules)
+        full = snapshot.read_json(self.out)
+        self.assertEqual(receipt["skus"], 2)
+        self.assertIn("S01", full["skus"]["AC01"]["markets"])
+        self.assertNotIn("S01", full["skus"]["AC02"]["markets"])
+        self.assertEqual(full["skus"]["AC02"]["status"], "待核")
+        for key in ("AC01", "AC02"):
+            cli.run(self.inputs, self.out, self.rules, key)
+            single = snapshot.read_json(self.out)
+            self.assertEqual(single["skus"][key], full["skus"][key])
+            self.assertEqual(single["evidence"], [r for r in full["evidence"] if r["sku"] == key])
+            self.assertEqual(len(single["skus"][key]["channel_decisions"]["平台电商"]), 19)
+
+    def test_approved_replay_and_drift_detection(self):
+        r = cli.run(self.inputs, self.out, self.rules)
+        result = snapshot.read_json(self.out)
+        lock = self.root / "approved.json"
+        review = {k: result[k] for k in ("period", "source_sha256", "profiles_sha256")}
+        save(lock, dict(**review, receipt=r))
+        cli.run(self.inputs, self.out, self.rules, verify=lock)
+        before = self.out.read_bytes()
+        self.assertEqual(snapshot.read_json(self.out)["review_status"], "matches_reviewed_batch")
+        save(lock, dict(**review, receipt={**r, "channel_evidence_sha256": "changed"}))
+        with self.assertRaisesRegex(ValueError, "逐渠道证据"):
+            cli.run(self.inputs, self.out, self.rules, verify=lock)
+        with self.assertRaises(ValueError):
+            cli.run(self.inputs, self.out, self.rules, sku="AC02", verify=lock)
+        self.assertEqual(before, self.out.read_bytes())
+
+    def test_period_model_hash_and_source_alignment(self):
+        with self.assertRaisesRegex(ValueError, "没有这个 SKU"):
+            cli.run(self.inputs, self.out, self.rules, "AC404")
+        f = self.root / "supplements.json"
+        original = snapshot.read_json(f)
+        save(f, {**original, "records": {"AC01": {"model": "wrong"}}})
+        with self.assertRaisesRegex(ValueError, "补证型号"):
+            cli.run(self.inputs, self.out, self.rules)
+        save(f, original)
+        p = self.root / "claims/pages/analysis/ac-claim-evidence-sample.md"
+        p.write_text(p.read_text() + "tampered")
+        with self.assertRaisesRegex(ValueError, "指纹"):
+            cli.run(self.inputs, self.out, self.rules)
+        with self.assertRaisesRegex(ValueError, "月份"):
+            snapshot.read_snapshot(self.inputs, "2026-11")
+
+    def test_price_bounds_inference_and_mixed_sources(self):
+        snap = snapshot.read_snapshot(self.inputs, self.conf["period"])
+        s = snap.products[0]
+        p = {row["code"]: positioning.Profile(**row) for row in self.conf["profiles"]}
+        self.assertTrue(positioning.physical(s, p["S07"], Decimal("2199.999"))[0])
+        self.assertFalse(positioning.physical(s, p["S07"], Decimal("2200"))[0])
+        self.assertEqual(positioning.physical(replace(s, hp="未知"), p["S07"], Decimal("2200"))[0], "待核")
+        self.assertEqual(membership.room_area(s, {})[:2], ("约12–17㎡", "按冷量估算"))
+        self.assertEqual(membership.room_area(replace(s, watts=0), {})[1], "缺本款额定冷量")
+        self.assertEqual(
+            focused.inspect_sku(replace(s, mixed_claims=True), p["S07"], self.conf).level, focused.UNKNOWN
+        )
+        self.assertFalse(focused.control_proof("本机手动定时，离家固定8℃保温"))
+        self.assertTrue(focused.control_proof("手机远程开关机"))
+        self.assertFalse(focused.wind_scene("老人易操作，普通扫风"))
+        self.assertTrue(focused.wind_scene("宝宝怕风，微孔散风呵护宝宝避免直吹"))
+
+    def test_specialty_positioning_requires_a_buyer_or_leading_use(self):
+        snap = snapshot.read_snapshot(self.inputs, self.conf["period"])
+        s = snap.products[0]
+        profiles = {row["code"]: positioning.Profile(**row) for row in self.conf["profiles"]}
+        for code, route, title, user, expected in [
+            ("S07", "sleepnoise", "睡眠模式，内机低噪不扰眠", "家庭卧室睡眠用户", True),
+            ("S07", "sleepnoise", "室外机低噪", "家庭用户", False),
+            ("S08", "draft", "宝宝防直吹，柔风不吹人", "宝宝怕风的家庭", True),
+            ("S08", "draft", "普通柔风", "老人重视操作简单", False),
+            ("S18", "remote", "手机远程开关机", "重视远程操控的家庭", True),
+            ("S18", "remote", "手动定时，离房8℃保温", "家庭用户", False),
+        ]:
+            slots = list(s.slots)
+            slots[0] = replace(slots[0], title=title, topics=frozenset(self.conf["routes"][route]["topics"]))
+            slots[2] = replace(slots[2], title=user)
+            finding = focused.inspect_sku(replace(s, slots=slots), profiles[code], self.conf)
+            with self.subTest(code=code, title=title):
+                self.assertEqual(finding.level == focused.POSITION, expected)

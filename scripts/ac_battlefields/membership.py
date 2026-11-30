@@ -1,0 +1,215 @@
+"""Apply reviewed channel, space and purchasing-position rules independently per market."""
+
+from collections import defaultdict
+from dataclasses import dataclass, replace
+import re
+
+from . import focused, positioning as model
+
+
+@dataclass(frozen=True)
+class Membership:
+    basis: str
+    ref: str
+    reason: str
+
+
+PROMOTION = {"卧室长期节能": "S05", "卧室低噪定位": "S07", "室外新风定位": "S16", "室内净化定位": "S17"}
+SPACE = ("S02", "S03", "S04", "S05", "S09", "S10", "S11", "S12", "S13", "S14")
+HOUSE = r"家庭|家居|住宅|居住|家用|住户|租房|自住|卧室|客厅|房主|小户型|大户型"
+AREA_GUIDE = "https://scjgj.sh.gov.cn/923/20240822/2c984a7291661a0301917940df9d7663.html"
+AREA_RANGE = re.compile(
+    r"(\d+(?:\.\d+)?)\s*(?:-|—|–|~|～|至|到)\s*(\d+(?:\.\d+)?)\s*(?:平方米|平米|㎡|m[²2]|平(?=大|空|房|卧|客|$))",
+    re.I,
+)
+
+
+def room_area(sku, note):
+    """优先读取可对应本机的制冷适用面积；缺失时采用制冷量参考推算。"""
+    stated = {}
+    if not sku.mixed_claims:
+        for slot in sku.slots:
+            if slot.n == 3:
+                continue
+            for sentence in model.excerpts(slot.body):
+                # 先切分系列规格，再比对匹数/冷量；跳过未标明目标规格的多选项行。
+                matches = list(AREA_RANGE.finditer(sentence))
+                if len(matches) != 1 or not re.search(r"适用|适配|覆盖|推荐|适合|建议|制冷面积", sentence):
+                    continue
+                if re.search(r"制热面积|供暖面积", sentence):
+                    continue
+                sizes = re.findall(r"(?<!\d)(\d+(?:\.\d+)?)\s*匹", sentence)
+                watts = re.findall(r"制冷量\s*(\d+)\s*[W瓦]", sentence, re.I)
+                if (sizes and set(sizes) != {sku.hp}) or (watts and set(map(int, watts)) != {sku.watts}):
+                    continue
+                a, b = map(float, matches[0].groups())
+                if 0 < a <= b:
+                    stated.setdefault((a, b), slot.eid)
+    if len(stated) == 1:
+        (a, b), eid = next(iter(stated.items()))
+        return f"{a:g}–{b:g}㎡", "本款明示", eid
+    if len(note.get("size_options", [])) > 1:
+        return "小房间，1–1.5匹范围内；具体㎡待核", "规格冲突", " / ".join(note["sources"])
+    if sku.watts > 0:
+        area = f"约{round(sku.watts / 220)}–{round(sku.watts / 150)}㎡"
+        return (
+            area,
+            "按冷量估算" + ("（资料存在多个范围）" if stated else ""),
+            f"参数表:{sku.key}，{sku.watts}W；{AREA_GUIDE}",
+        )
+    return (
+        f"{note.get('retail_size', sku.hp)}匹档；具体㎡待核",
+        "缺本款额定冷量",
+        " / ".join(note.get("sources", [])),
+    )
+
+
+def supply_fit(sku, code):
+    """只在规格和预算通过后识别住宅购买者。判断空间大小不依赖卖点文案。"""
+    customer = sku.slots[2]
+    if not re.search(HOUSE, customer.title + customer.body):
+        return None
+    reason = f"{customer.title}。按本款机型、冷量和渠道预算归入对应住宅配机市场。"
+    refs = f"{customer.eid} / 参数表:{sku.key}"
+    if code in ("S05", "S13", "S14"):
+        # 改善/升级涉及选择理由，仍要有本款宣传支撑，但面积判断独立于该宣传。
+        topics = {
+            "electricity",
+            "temperature",
+            "wind-feel",
+            "distribution",
+            "cleaning",
+            "ambient-range",
+            "defrost",
+            "durability",
+            "warranty",
+            "styling",
+            "purification",
+            "components",
+        }
+        upgrade = next(
+            (
+                s
+                for s in sku.slots
+                if s.n in (1, 2, 4, 5, 6)
+                and s.topics & topics
+                and re.search(
+                    r"省电|节能|精控|控温|控风|送风|风感|避让|防直吹|温域|高温|低温|恒暖|能效|除菌|耐用|铜|清洁|包修|质保|设计",
+                    s.title,
+                )
+            ),
+            None,
+        )
+        if not upgrade:
+            return None
+        refs += " / " + upgrade.eid
+        reason += " 本款改善卖点：" + upgrade.title
+    return Membership("住宅空间适配推定", refs, reason)
+
+
+def quartiles(skus):
+    values = defaultdict(list)
+    for sku in skus:
+        if sku.form == "挂式" and sku.hp in ("1", "1.5"):
+            for channel, price in sku.offers.items():
+                values[channel, sku.hp].append(price)
+    return {k: sorted(v)[(len(v) - 1) // 4] for k, v in values.items()}
+
+
+def budget_fit(sku, channel, price, parameters, note, cuts):
+    sizes = set(note.get("size_options", [sku.hp]))
+    if sku.form != "挂式" or not sizes or not sizes <= {"1", "1.5"} or price > 2200:
+        return None
+    if parameters["temperature"] != "单冷" and parameters["is_frequency"] != "定频":
+        return None
+    if any((channel, hp) not in cuts or price > cuts[channel, hp] for hp in sizes):
+        return None
+    return Membership(
+        "入门配机适配推定",
+        f"参数表:{sku.key} / 十月量价:{sku.key}:{channel}",
+        "小房间壁挂机，登记为单冷或定频，各可能匹数下都处在同渠道低价四分位。出租、首装及冷暖动机未证实。",
+    )
+
+
+def match_offer(sku, price, channel, profile, focused_result, conf, params, note, cuts):
+    code = profile.code
+    fallback = budget_fit(sku, channel, price, params, note, cuts) if code == "S01" else None
+    status, reason = model.physical(sku, profile, price)
+    if status:
+        return fallback, status, reason
+    for claim, explanation in note.get("claims", {}).items():
+        if PROMOTION[claim] == code:
+            return Membership("同型号官方定位补证", " / ".join(note["sources"]), explanation), "", ""
+    if code in focused.CODES:
+        finding = focused_result[code]
+        if finding.level == focused.POSITION:
+            return Membership("宣传定位证据", finding.evidence, finding.reason + "；" + finding.quote), "", ""
+        return None, finding.level, finding.reason
+    result = model.match_content(sku, profile, conf)
+    if result["status"] == "入围":
+        ref = result["evidence_id"]
+        if note.get("retail_size"):
+            ref += " / " + " / ".join(note["sources"])
+        return Membership("原图谱及宣传", ref, result["quote"]), "", ""
+    if code in SPACE and not sku.mixed_claims:
+        fallback = supply_fit(sku, code)
+    return fallback, result["status"], result["reason"]
+
+
+def match_batch(snapshot, conf, sku_code=None):
+    profiles = [model.Profile(**p) for p in conf["profiles"]]
+    model.validate_config(conf, profiles, snapshot.labels)
+    if sku_code and not any(s.key == sku_code for s in snapshot.products):
+        raise ValueError(f"没有这个 SKU: {sku_code}")
+    cuts = quartiles(snapshot.products)
+    skus = {}
+    evidence = []
+    for original in snapshot.products:
+        if sku_code and original.key != sku_code:
+            continue
+        key = original.key
+        note = snapshot.supplements.get(key, {})
+        effective = replace(original, hp=note.get("retail_size", original.hp))
+        focused_result = {
+            p.code: focused.inspect_sku(original, p, conf) for p in profiles if p.code in focused.CODES
+        }
+        markets = set()
+        decisions = {}
+        for channel, price in sorted(original.offers.items()):
+            decisions[channel] = {}
+            for p in profiles:
+                edge, status, reason = match_offer(
+                    effective, price, channel, p, focused_result, conf, snapshot.parameters[key], note, cuts
+                )
+                if edge is None:
+                    decisions[channel][p.code] = {"status": status, "reason": reason}
+                    continue
+                markets.add(p.code)
+                decisions[channel][p.code] = {"status": "入围", "basis": edge.basis}
+                evidence.append(
+                    dict(
+                        sku=key,
+                        model=original.model,
+                        market=p.code,
+                        channel=channel,
+                        price=f"{price:.2f}",
+                        basis=edge.basis,
+                        source=edge.ref,
+                        reason=edge.reason,
+                    )
+                )
+        area, area_basis, area_source = room_area(original, note)
+        needs_review = not decisions or any(
+            d["status"] == "待核" for channel in decisions.values() for d in channel.values()
+        )
+        skus[key] = dict(
+            model=original.model,
+            raw_row_id=original.row,
+            markets=sorted(markets),
+            channel_decisions=decisions,
+            area=area,
+            area_basis=area_basis,
+            area_source=area_source,
+            status="入围" if markets else "待核" if needs_review else "无已确认归属",
+        )
+    return skus, evidence
