@@ -12,6 +12,8 @@ jobs:
         working-directory: apps/api-server
     steps:
       - uses: actions/checkout@v4
+      - name: Check paired hot updates
+        run: python3 ../../scripts/qa/test_hot_update.py
       - uses: astral-sh/setup-uv@v5
       - run: uv run --extra dev python -m pytest
 

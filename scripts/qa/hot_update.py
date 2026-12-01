@@ -73,7 +73,9 @@ def owner_consent(host, candidate):
         if (route and entry.get("run") == int(run) and entry.get("attempt") == int(attempt[2])
                 and entry.get("dir") == str(context.parent) and job.get("context") == native
                 and job.get("agent", {}).get("id") == f"{project[1]}-{route[1]}-dev"
-                and pair.get("test_host") == host and pair.get("qa_decision_owner")):
+                and pair.get("test_host") == host and pair.get("test_url") == os.environ.get("FM_QA_URL")
+                and Path(pair.get("ssh_config", "")).expanduser() == Path(os.environ["FM_QA_SSH_CONFIG"])
+                and pair.get("qa_decision_owner")):
             source = f"{project[1]}-{route[1]}"
             events = [e for e in native.get("events", []) if e.get("type") == "card.answered"
                       and e.get("source") == source and e.get("summary") == title and e.get("subject")]

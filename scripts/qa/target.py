@@ -60,7 +60,7 @@ def apply(bundle):
                 and not (part == "web" and path == "index.html"))):
             raise ValueError("Invalid hot-update path")
         script = ('path=$1; test "$(realpath -m -- "$path")" = "$path"; '
-                  'mkdir -p -- "$(dirname "$path")"; tmp=$(mktemp); '
+                  'mkdir -p -- "$(dirname "$path")"; tmp=$(mktemp "$(dirname "$path")/.fmqa.XXXXXXXX"); '
                   'trap \'rm -f -- "$tmp"\' EXIT; cat > "$tmp"; chmod 644 "$tmp"; mv -T "$tmp" "$path"'
                   if retain else 'test "$(realpath -m -- "$1")" = "$1"; rm -f -- "$1"')
         docker("exec", "-i", cid, "sh", "-ec", script, "sh", "/app/" + path,

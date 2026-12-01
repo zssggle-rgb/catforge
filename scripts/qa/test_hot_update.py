@@ -62,7 +62,8 @@ class CandidateTest(unittest.TestCase):
         context = self.root / ".agent-autoloop/worker/runs/2-1/context.json"
         config.parent.mkdir(parents=True)
         context.parent.mkdir(parents=True)
-        config.write_text(json.dumps({"qa_decision_owner": "developer", "test_host": "paired"}))
+        config.write_text(json.dumps({"qa_decision_owner": "developer", "test_host": "paired",
+                                      "test_url": "http://qa", "ssh_config": "/pair/config"}))
         answer = {"title": f"热更新 paired 的 API 服务 {sha}", "by": "developer", "card": 9, "about": "task-id",
                   "options": ["稍后", "同意仅重启该 API 服务"], "choice": 1}
         event = {"id": "card:9", "source": project + "-member", "type": "card.answered",
@@ -74,7 +75,7 @@ class CandidateTest(unittest.TestCase):
                 "job": {"agent": {"id": project + "-member-dev"}, "rule": {"name": project + "-qa-member"},
                         "context": native}}))
         with patch.dict(os.environ, HOME=str(self.root), AGENT_AUTOLOOP_RUN="2", FM_QA_CONFIG=str(config),
-                        AGENT_AUTOLOOP_CONTEXT=str(context)):
+                        AGENT_AUTOLOOP_CONTEXT=str(context), FM_QA_URL="http://qa", FM_QA_SSH_CONFIG="/pair/config"):
             write([answer], [event])
             hot.owner_consent("paired", sha)
             for field, value in [("choice", 0), ("choice", True), ("by", "another"), ("title", "old issue"), ("about", "other-task")]:
