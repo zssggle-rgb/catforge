@@ -101,6 +101,12 @@ class AllocationTests(unittest.TestCase):
         row["核心定位说明"] = "新品选配新风"
         edges = [{"basis": "原图谱及宣传", "source": "source"}]
         self.assertEqual(classify("S16", row, edges, False, ["S16"])["h"], 0)
+        row["核心定位标题"] = "创新风道打造舒适新风感"
+        self.assertEqual(classify("S16", row, edges, False, ["S16"])["h"], 0)
+        row["商详TOP5说明"] = "冷等离子杀菌净化室内空气，内机自洁"
+        self.assertEqual(classify("S17", row, edges, False, ["S17"])["h"], 1)
+        row["商详TOP5说明"] = "高温自洁内机蒸发器"
+        self.assertEqual(classify("S17", row, edges, False, ["S17"])["h"], 0)
         row["核心定位标题"] = "关窗新风空调"
         self.assertEqual(classify("S16", row, edges, False, ["S16"])["h"], 4)
         self.assertEqual(classify("S16", row, edges, True, ["S16"])["h"], 0)
