@@ -57,17 +57,38 @@ class CandidateTest(unittest.TestCase):
 
     def test_approval_binds_owner_host_sha_and_selected_option(self):
         sha = "b" * 40
-        config, context = self.root / "config.json", self.root / "context.json"
-        config.write_text(json.dumps({"qa_decision_owner": "developer"}))
-        answer = {"title": f"热更新 paired 的 API 服务 {sha}", "by": "developer",
+        project = "project-" + "b" * 24
+        config = self.root / f"forgemind/project/{project}-environment.json"
+        context = self.root / ".agent-autoloop/worker/runs/2-1/context.json"
+        config.parent.mkdir(parents=True)
+        context.parent.mkdir(parents=True)
+        config.write_text(json.dumps({"qa_decision_owner": "developer", "test_host": "paired"}))
+        answer = {"title": f"热更新 paired 的 API 服务 {sha}", "by": "developer", "card": 9, "about": "task-id",
                   "options": ["稍后", "同意仅重启该 API 服务"], "choice": 1}
-        with patch.dict(os.environ, FM_QA_CONFIG=str(config), AGENT_AUTOLOOP_CONTEXT=str(context)):
-            context.write_text(json.dumps({"answers": [answer]}))
+        event = {"id": "card:9", "source": project + "-member", "type": "card.answered",
+                 "summary": answer["title"], "subject": "task-id"}
+        def write(answers, events):
+            native = {"answers": answers, "events": events}
+            context.write_text(json.dumps(native))
+            context.with_name("entry.json").write_text(json.dumps({"run": 2, "attempt": 1, "dir": str(context.parent),
+                "job": {"agent": {"id": project + "-member-dev"}, "rule": {"name": project + "-qa-member"},
+                        "context": native}}))
+        with patch.dict(os.environ, HOME=str(self.root), AGENT_AUTOLOOP_RUN="2", FM_QA_CONFIG=str(config),
+                        AGENT_AUTOLOOP_CONTEXT=str(context)):
+            write([answer], [event])
             hot.owner_consent("paired", sha)
-            for field, value in [("choice", 0), ("choice", True), ("by", "another"), ("title", "old issue")]:
-                context.write_text(json.dumps({"answers": [{**answer, field: value}]}))
+            for field, value in [("choice", 0), ("choice", True), ("by", "another"), ("title", "old issue"), ("about", "other-task")]:
+                write([{**answer, field: value}], [event])
                 with self.assertRaises(ValueError):
                     hot.owner_consent("paired", sha)
+            write([answer, {**answer, "card": 12, "choice": 0}], [event, {**event, "id": "card:12"}])
+            with self.assertRaises(ValueError):
+                hot.owner_consent("paired", sha)
+            write([answer], [event])
+            with patch.dict(os.environ, AGENT_AUTOLOOP_CONTEXT=str(self.root / "any.json")), self.assertRaises(ValueError):
+                hot.owner_consent("paired", sha)
+            with patch.dict(os.environ, AGENT_AUTOLOOP_RUN="3"), self.assertRaises(ValueError):
+                hot.owner_consent("paired", sha)
 
 
 WEB_FILE = "apps/factory-web/src/app.ts"

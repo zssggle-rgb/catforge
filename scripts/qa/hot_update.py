@@ -55,19 +55,40 @@ def candidate_sha():
 def owner_consent(host, candidate):
     title = f"热更新 {host} 的 API 服务 {candidate}"
     option = "同意仅重启该 API 服务"
-    context = os.environ.get("AGENT_AUTOLOOP_CONTEXT")
-    config = os.environ.get("FM_QA_CONFIG")
-    if context and config:
-        owner = json.loads(Path(config).expanduser().read_text()).get("qa_decision_owner")
-        answers = json.loads(Path(context).read_text()).get("answers", [])
-        for answer in answers:
-            i = answer.get("choice")
-            options = answer.get("options")
-            if (owner and answer.get("by") == owner and answer.get("title") == title
-                    and isinstance(options, list) and type(i) is int and 0 <= i < len(options)
-                    and options[i] == option):
-                return
-    raise ValueError(f"请由该机开发人员决定。原生卡片标题「{title}」，同意选项「{option}」。")
+    context = Path(os.environ.get("AGENT_AUTOLOOP_CONTEXT", ""))
+    config = Path(os.environ.get("FM_QA_CONFIG", "")).expanduser()
+    run = os.environ.get("AGENT_AUTOLOOP_RUN", "")
+    home = Path.home()
+    project = re.fullmatch(r"(project-[0-9a-f]{24})-environment\.json", config.name)
+    attempt = re.fullmatch(r"([1-9][0-9]*)-([1-9][0-9]*)", context.parent.name)
+    if (project and attempt and attempt[1] == run and config.parent == home / "forgemind/project"
+            and context == home / ".agent-autoloop/worker/runs" / attempt[0] / "context.json"
+            and context.resolve() == context and config.resolve() == config):
+        pair = json.loads(config.read_bytes())
+        native = json.loads(context.read_bytes())
+        entry = json.loads(context.with_name("entry.json").read_bytes())
+        job = entry.get("job", {})
+        rule = job.get("rule", {}).get("name", "")
+        route = re.fullmatch(re.escape(project[1]) + r"-qa-([a-z][a-z0-9-]{0,39})", rule)
+        if (route and entry.get("run") == int(run) and entry.get("attempt") == int(attempt[2])
+                and entry.get("dir") == str(context.parent) and job.get("context") == native
+                and job.get("agent", {}).get("id") == f"{project[1]}-{route[1]}-dev"
+                and pair.get("test_host") == host and pair.get("qa_decision_owner")):
+            source = f"{project[1]}-{route[1]}"
+            events = [e for e in native.get("events", []) if e.get("type") == "card.answered"
+                      and e.get("source") == source and e.get("summary") == title and e.get("subject")]
+            decisions = {f"card:{a.get('card')}": a for a in native.get("answers", []) if a.get("title") == title}
+            if events and len({e["subject"] for e in events}) == 1:
+                # The worker preserves the Hub's event order. A newer denial overrides earlier approval.
+                latest = events[-1]
+                answer = decisions.get(latest.get("id"), {})
+                i, options = answer.get("choice"), answer.get("options")
+                if (answer.get("by") == pair["qa_decision_owner"] and answer.get("about") == latest["subject"]
+                        and isinstance(options, list) and type(i) is int and 0 <= i < len(options)
+                        and options[i] == option):
+                    return
+    raise ValueError(f"请由该机开发人员决定。原生卡片标题「{title}」，about 使用当前任务的 subject，"
+                     f"同意选项「{option}」。")
 
 
 def peer(*args, **kwargs):
