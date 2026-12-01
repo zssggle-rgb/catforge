@@ -14,7 +14,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 from ac_allocation.inputs import digest
 from ac_direct.engine import Rules, compare_price, evaluate
-from ac_direct.entries import PurchaseEvidence
+from ac_direct.entries import PurchaseEvidence, validate_fit
 from ac_direct.inputs import Product, load_snapshot, number, read_trades
 from ac_direct.profiles import Profile, claim_grades, demand_nodes
 from verify_ac_direct_competitors import verify
@@ -135,6 +135,62 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(d.points["客群"], 10)
         self.assertIsNone(d.points["关注点"])
         self.assertEqual(d.missing, 25)
+
+    def test_graph_fit_receipt_checks_scope_threshold_and_source_row(self):
+        scope = {"卖点": ["reach"], "场景": ["room-space"], "关注点": ["coverage"]}
+        hits = {
+            "卖点": {"reach": ["model_point_comparison:42:slot4"]},
+            "场景": {"room-space": ["model_point_comparison:42:slot3"]},
+            "关注点": {},
+        }
+        profile = {
+            "directions": {"reach": scope},
+            "fit_policy": {
+                "minimum_fraction": [2, 3],
+                "required_any": [],
+                "weights": {"卖点": 20, "场景": 20, "关注点": 10},
+            },
+        }
+        fit = {
+            "passed": True,
+            "core": True,
+            "accepted": ["reach"],
+            "scores": {"reach": [40, 50, 0]},
+        }
+        row = {"fit": fit, "purchases": [{"code": "reach", "graph_hits": hits}]}
+        validate_fit(profile, row, {"fit": fit}, "42")
+        with self.assertRaisesRegex(ValueError, "图谱节点、来源或得分"):
+            validate_fit(profile, row, {"fit": fit}, "4")
+        hits["场景"] = {}
+        fit["scores"]["reach"][0] = 20
+        with self.assertRaisesRegex(ValueError, "图谱节点、来源或得分"):
+            validate_fit(profile, row, {"fit": fit}, "42")
+
+    def test_only_common_graph_directions_score(self):
+        left, right = self.a.markets["S15"], make_product("B")
+        peer = right.markets["S15"]
+        for item in (left, peer):
+            item.direction_nodes = {
+                "reach": {
+                    "目标客群": ["大户型"],
+                    "场景": ["客餐厅"],
+                    "关注点": ["覆盖"],
+                }
+            }
+            item.direction_claims = {"reach": {"reach": (0.5, "共同方向原文")}}
+        left.purchases["draft"] = left.purchases["reach"]
+        left.direction_nodes["draft"] = {
+            "目标客群": ["怕风"],
+            "场景": ["卧室"],
+            "关注点": ["风感"],
+        }
+        left.direction_claims["draft"] = {"reach": (1.0, "其他原文")}
+        decision = self.decide(right)
+        self.assertEqual(decision.points["关注点"], 10)
+        self.assertEqual(decision.evidence["concerns"], ["覆盖"])
+        self.assertEqual(
+            decision.evidence["claim_matches"]["reach"], ["共同方向原文"] * 2
+        )
 
     def test_input_and_rule_errors(self):
         self.assertIsNone(number("—"))

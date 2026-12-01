@@ -143,6 +143,7 @@ def evaluate(target, peer, market, price, rules):
         return Decision(status, reason)
     a, b = target.markets[market], peer.markets[market]
     common = sorted(a.purchases.keys() & b.purchases.keys())
+    a, b = a.for_directions(common), b.for_directions(common)
     a_tasks = {t for code in common for p in a.purchases[code] for t in p.tasks}
     b_tasks = {t for code in common for p in b.purchases[code] for t in p.tasks}
     weights = rules.weights.get(market, dict.fromkeys(a.claims, 1))

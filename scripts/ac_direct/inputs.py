@@ -147,13 +147,22 @@ def load_snapshot(directory: Path, entries_path=None):
             raise ValueError(f"membership, period or row mismatch: {k}")
         slug = f"analysis/ac-demand-profile-{period}-{k.lower()}"
         nodes = demand_nodes(checked_page(paths["需求图谱"].parent, demand, slug))
-        grades = claim_grades(source, claims[k], nodes, "S19" in entries[k])
+        grades_by_source = {}
+        grades = claim_grades(
+            source, claims[k], nodes, "S19" in entries[k], grades_by_source
+        )
         segments = {
             code.removeprefix("AC-SEG-").lower() for code in audience["skus"][k]
         }
         profiles = {
             w: build_profile(
-                catalog[w]["dimensions"], nodes, segments, grades, alloc.get(w), reasons
+                catalog[w]["dimensions"],
+                nodes,
+                segments,
+                grades,
+                alloc.get(w),
+                reasons,
+                grades_by_source,
             )
             for w, reasons in entries[k].items()
         }

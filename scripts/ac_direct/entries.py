@@ -16,6 +16,43 @@ class PurchaseEvidence:
     quote: str
     tasks: tuple[str, ...]
     topics: tuple[str, ...]
+    graph_hits: dict | None = None
+
+
+def validate_fit(profile, row, decision, raw_row):
+    fit = row["fit"]
+    policy = profile["fit_policy"]
+    num, den = policy["minimum_fraction"]
+    if (
+        not fit["passed"]
+        or not fit["core"]
+        or decision.get("fit") != fit
+        or (policy["required_any"] and not fit["anchors"])
+        or set(fit["accepted"]) != {p["code"] for p in row["purchases"]}
+    ):
+        raise ValueError("画像入场结果或渠道证据不一致")
+    source = re.compile(
+        rf"model_point_comparison:{re.escape(str(raw_row))}:slot[1-9]\d*"
+    )
+    for item in row["purchases"]:
+        code = item["code"]
+        scope = profile["directions"][code]
+        hits = item["graph_hits"]
+        weights = policy["weights"]
+        possible = sum(weights[k] for k, nodes in scope.items() if nodes)
+        points = sum(weights[k] for k, nodes in hits.items() if nodes)
+        if (
+            set(hits) != {k for k, nodes in scope.items() if nodes}
+            or any(set(nodes) - set(scope[k]) for k, nodes in hits.items())
+            or any(
+                not refs or any(not source.fullmatch(ref) for ref in refs)
+                for nodes in hits.values()
+                for refs in nodes.values()
+            )
+            or [points, possible] != fit["scores"][code][:2]
+            or points * den < possible * num
+        ):
+            raise ValueError(f"画像图谱节点、来源或得分无效: {code}")
 
 
 def read_entries(path, graph, hashes):
@@ -25,7 +62,7 @@ def read_entries(path, graph, hashes):
         )
     data = json.loads(path.read_text(encoding="utf-8"))
     if (
-        data.get("entry_contract") != "ac-purchases-v1"
+        data.get("entry_contract") not in {"ac-purchases-v1", "ac-graph-fit-v1"}
         or any(data[k] != graph[k] for k in ("project_id", "category_code", "period"))
         or data["skus"].keys() != graph["skus"].keys()
     ):
@@ -44,10 +81,14 @@ def read_entries(path, graph, hashes):
     catalog = data["purchase_profiles"]
     if catalog.keys() != graph["profiles"].keys():
         raise ValueError("战场画像范围不一致")
-    for payload, key in (
+    is_fit = data["entry_contract"] == "ac-graph-fit-v1"
+    checks = [
         (rows, "purchases_sha256"),
         (catalog, "purchase_profiles_sha256"),
-    ):
+    ]
+    if is_fit:
+        checks.append((data["skus"], "decisions_sha256"))
+    for payload, key in checks:
         encoded = json.dumps(
             payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         ).encode()
@@ -68,6 +109,13 @@ def read_entries(path, graph, hashes):
             raise ValueError(f"重复、未知或空的购买理由: {key}")
         seen.add(key)
         target = entries[sku].setdefault(market, {})
+        if is_fit:
+            validate_fit(
+                catalog[market],
+                row,
+                data["skus"][sku]["channel_decisions"][channel][market],
+                graph["skus"][sku]["row"],
+            )
         for item in row["purchases"]:
             if not all(item[k] for k in ("code", "label", "quote", "source")) or item[
                 "prominence"

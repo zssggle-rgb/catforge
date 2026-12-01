@@ -2,7 +2,7 @@
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ac_allocation.inputs import digest
@@ -22,6 +22,28 @@ class Profile:
     units: float | None = None
     volume_points: float | None = None
     purchases: dict[str, list[PurchaseEvidence]] = field(default_factory=dict)
+    direction_nodes: dict = field(default_factory=dict)
+    direction_claims: dict = field(default_factory=dict)
+
+    def for_directions(self, codes):
+        if not self.direction_nodes:
+            return self
+
+        def names(kind):
+            return {n for code in codes for n in self.direction_nodes[code][kind]}
+
+        claims = {}
+        for code in sorted(codes):
+            for topic, grade in self.direction_claims[code].items():
+                if topic not in claims or grade[0] > claims[topic][0]:
+                    claims[topic] = grade
+        return replace(
+            self,
+            audiences=names("目标客群"),
+            scenes=names("场景"),
+            concerns=names("关注点"),
+            claims=claims,
+        )
 
 
 STRONG = {
@@ -75,7 +97,7 @@ def demand_nodes(text):
     return result
 
 
-def claim_grades(row, linked, nodes, commercial):
+def claim_grades(row, linked, nodes, commercial, grades_by_source=None):
     slots = {
         n: "。".join(filter(None, (row.get(k + "标题"), row.get(k + "说明"))))
         for n, k in enumerate(FIELDS, 1)
@@ -119,12 +141,16 @@ def claim_grades(row, linked, nodes, commercial):
                     ):
                         continue
                     grade = 0.5
+            if grades_by_source is not None:
+                grades_by_source[topic, ref] = grade
             if topic not in grades or grade > grades[topic][0]:
                 grades[topic] = (grade, ref)
     return grades
 
 
-def build_profile(scope, nodes, audience, grades, allocation, purchases):
+def build_profile(
+    scope, nodes, audience, grades, allocation, purchases, grades_by_source=None
+):
     def names(kind):
         return {item["name"] for item in scope[kind]}
 
@@ -142,7 +168,38 @@ def build_profile(scope, nodes, audience, grades, allocation, purchases):
         if x["slug"].split("ac-audience-")[-1] in audience
     }
     topics = {x["slug"].split("ac-claim-topic-")[-1] for x in scope["卖点"]}
-    return Profile(
+    direction_nodes = {}
+    direction_claims = {}
+    prefixes = {
+        "场景": "ac-demand-scene-",
+        "关注点": "ac-demand-concern-",
+        "目标客群": "ac-audience-",
+        "卖点": "ac-claim-topic-",
+    }
+    for code, proofs in purchases.items():
+        if proofs[0].graph_hits is None:
+            continue
+        direction_nodes[code] = {}
+        direction_claims[code] = {}
+        for proof in proofs:
+            for topic, refs in proof.graph_hits.get("卖点", {}).items():
+                for ref in refs:
+                    grade = grades_by_source.get((topic, ref))
+                    current = direction_claims[code].get(topic)
+                    if grade is not None and (current is None or grade > current[0]):
+                        direction_claims[code][topic] = (grade, ref)
+        for kind, prefix in prefixes.items():
+            codes = {
+                n.lower() for proof in proofs for n in proof.graph_hits.get(kind, {})
+            }
+            direction_nodes[code][kind] = sorted(
+                {
+                    (n["slug"].split(prefix)[-1] if kind == "卖点" else n["name"])
+                    for n in scope[kind]
+                    if n["slug"].split(prefix)[-1] in codes
+                }
+            )
+    profile = Profile(
         tasks,
         audience_names,
         {name for kind, name in nodes if kind == "场景"} & names("场景"),
@@ -152,4 +209,7 @@ def build_profile(scope, nodes, audience, grades, allocation, purchases):
         sorted({p.source for proofs in purchases.values() for p in proofs}),
         round(allocation["expected_units"], 4) if allocation else None,
         purchases=purchases,
+        direction_nodes=direction_nodes,
+        direction_claims=direction_claims,
     )
+    return profile.for_directions(purchases)
