@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ac_allocation.inputs import digest, read_json
 from ac_direct.engine import Rules
+from ac_direct.entries import read_entries
 
 
 def check(condition, message):
@@ -22,7 +23,7 @@ def read_table(path):
         return list(csv.DictReader(stream))
 
 
-def verify(inputs, batch, rules_path):
+def verify(inputs, batch, rules_path, entries_path=None):
     manifest = read_json(batch / "manifest.json")
     rules = Rules.parse(read_json(rules_path))
     check(digest(rules_path) == manifest["rules_sha256"], "different rule file")
@@ -36,10 +37,16 @@ def verify(inputs, batch, rules_path):
             f"different audit source {key}",
         )
     graph = read_json(inputs / "graph.json")
+    entries_path = entries_path or inputs / "entries.json"
+    check(
+        digest(entries_path) == manifest["source_sha256"]["entries"],
+        "different purchase receipt",
+    )
+    entries, _ = read_entries(entries_path, graph, manifest["source_sha256"])
     market = {r["型号编码"]: r for r in read_table(inputs / "trades.csv")}
     param = {r["model_code"]: r for r in read_table(inputs / "parameters.csv")}
     results = read_json(batch / "竞品名单.json")
-    members = {s: set(v["markets"]) for s, v in graph["skus"].items()}
+    members = {s: set(entries[s]) for s in graph["skus"]}
     expected = {
         (a, w, b)
         for a in results
@@ -67,8 +74,16 @@ def verify(inputs, batch, rules_path):
             states[status] += 1
             by_market[w][status] += 1
             if status != "通过":
+                if status == "同场观察":
+                    why = json.loads(row["证据"])
+                    check(
+                        set(why["target_purchases"]) == entries[a][w].keys()
+                        and set(why["peer_purchases"]) == entries[b][w].keys()
+                        and not (entries[a][w].keys() & entries[b][w].keys()),
+                        f"other reasons: {key}",
+                    )
                 check(
-                    status in ("排除", "待核")
+                    status in ("排除", "待核", "同场观察")
                     and row["原因"]
                     and not row["名次"]
                     and not row["可算分"],
@@ -108,9 +123,31 @@ def verify(inputs, batch, rules_path):
             scores = json.loads(row["分项"])
             evidence = json.loads(row["证据"])
             score = float(row["可算分"])
+            shared = entries[a][w].keys() & entries[b][w].keys()
             check(
-                evidence["tasks"] and evidence["claim_matches"],
-                f"missing evidence: {key}",
+                shared and shared == evidence["purchase_matches"].keys(),
+                f"purchase reasons: {key}",
+            )
+            for code, match in evidence["purchase_matches"].items():
+                for role, sku in (("target", a), ("peer", b)):
+                    expected_proofs = [
+                        [p.source, p.quote, p.prominence] for p in entries[sku][w][code]
+                    ]
+                    check(
+                        match[role] == expected_proofs,
+                        f"untraceable purchase: {key}/{code}",
+                    )
+            task_sets = [
+                {t for c in shared for p in entries[s][w][c] for t in p.tasks}
+                for s in (a, b)
+            ]
+            check(
+                set(evidence["tasks"]) == set.intersection(*task_sets),
+                f"out-of-scope task: {key}",
+            )
+            check(
+                (scores["任务"] is None) == (not all(task_sets)),
+                f"unknown task score: {key}",
             )
             check(
                 scores["份额趋势"] is None
@@ -171,12 +208,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--batch", type=Path, required=True)
+    parser.add_argument("--entries", type=Path)
     parser.add_argument(
         "--rules", type=Path, default=Path(__file__).parent / "ac_direct" / "rules.json"
     )
     args = parser.parse_args()
     print(
         json.dumps(
-            verify(args.inputs, args.batch, args.rules), ensure_ascii=False, indent=2
+            verify(args.inputs, args.batch, args.rules, args.entries),
+            ensure_ascii=False,
+            indent=2,
         )
     )

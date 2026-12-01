@@ -10,6 +10,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from ac_allocation.inputs import digest, read_json
+from .entries import read_entries
 from .profiles import (
     Profile,
     build_profile,
@@ -72,7 +73,7 @@ def read_trades(row):
     return observations
 
 
-def load_snapshot(directory: Path):
+def load_snapshot(directory: Path, entries_path=None):
     paths = {
         k: directory / filename
         for k, filename in {
@@ -112,6 +113,9 @@ def load_snapshot(directory: Path):
     ):
         raise ValueError("source versions or graph binding disagree")
     keys = graph["skus"].keys()
+    entries_path = entries_path or directory / "entries.json"
+    entries, catalog = read_entries(entries_path, graph, hashes)
+    hashes["entries"] = digest(entries_path)
     if set(allocation["skus"]) != keys or set(audience["skus"]) != keys:
         raise ValueError("incomplete audience or allocation snapshot")
     raw = indexed(paths["定位"], "型号编码", keys)
@@ -135,16 +139,20 @@ def load_snapshot(directory: Path):
             raise ValueError(f"membership, period or row mismatch: {k}")
         slug = f"analysis/ac-demand-profile-{period}-{k.lower()}"
         nodes = demand_nodes(checked_page(paths["需求图谱"].parent, demand, slug))
-        grades = claim_grades(source, claims[k], nodes, "S19" in alloc)
+        grades = claim_grades(source, claims[k], nodes, "S19" in entries[k])
         segments = {
             code.removeprefix("AC-SEG-").lower() for code in audience["skus"][k]
         }
         profiles = {
             w: build_profile(
-                graph["profiles"][w]["dimensions"], nodes, segments, grades, a
+                catalog[w]["dimensions"], nodes, segments, grades, alloc.get(w), reasons
             )
-            for w, a in alloc.items()
+            for w, reasons in entries[k].items()
         }
+        if entries[k].keys() != alloc.keys():
+            for profile in profiles.values():
+                profile.units = None
+                profile.flags = [*profile.flags, "战场归属已变，成交分配待更新"]
         products[k] = Product(
             k,
             sale["标准型号"],
@@ -158,7 +166,11 @@ def load_snapshot(directory: Path):
             source["原表行ID"],
         )
     for w in graph["profiles"]:
-        profiles = [p.markets[w] for p in products.values() if w in p.markets]
+        profiles = [
+            p.markets[w]
+            for p in products.values()
+            if w in p.markets and p.markets[w].units is not None
+        ]
         counts = Counter(p.units for p in profiles)
         less, values = 0, {}
         for units, ties in sorted(counts.items()):
@@ -176,5 +188,5 @@ def load_snapshot(directory: Path):
         "period": period,
         "version": graph["version"],
         "source_sha256": hashes,
-        "markets": {w: r["name"] for w, r in graph["profiles"].items()},
+        "markets": {w: r["name"] for w, r in catalog.items()},
     }

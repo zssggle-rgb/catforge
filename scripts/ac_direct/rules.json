@@ -1,16 +1,10 @@
 {
-  "version": "ac-direct-v1",
+  "version": "ac-direct-v2-purchases",
   "price_tolerance": 0.25,
   "cooling_tolerance": 0.25,
   "top_k": 3,
   "claim_weights": {
     "S15": {"reach": 2, "distribution": 2, "wind-feel": 1},
     "S19": {"reach": 2, "distribution": 1, "wind-feel": 1, "environments": 1}
-  },
-  "required_topics": {
-    "S06": ["noise-sleep"], "S07": ["noise-sleep"],
-    "S08": ["wind-feel"], "S15": ["reach", "distribution"],
-    "S16": ["ventilation"], "S17": ["purification"],
-    "S18": ["connected-control", "automation"], "S19": ["environments"]
   }
 }

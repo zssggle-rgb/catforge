@@ -13,7 +13,6 @@ class Rules:
     cooling: Fraction
     top: int
     weights: dict
-    required: dict
 
     @classmethod
     def parse(cls, config):
@@ -29,9 +28,7 @@ class Rules:
             for topics in weights.values()
         ):
             raise ValueError("claim weights must be positive")
-        return cls(
-            config["version"], price, cooling, top, weights, config["required_topics"]
-        )
+        return cls(config["version"], price, cooling, top, weights)
 
 
 @dataclass(frozen=True)
@@ -103,14 +100,10 @@ def eligibility(target, peer, market, price, rules):
     a, b = target.markets[market], peer.markets[market]
     if any("混款" in f or "参数登记为否" in f for f in a.flags + b.flags):
         return "待核", "本款来源混款或战场与参数冲突"
-    if not a.tasks or not b.tasks:
-        return "待核", "场内任务证据缺失"
-    if not a.tasks & b.tasks:
-        return "排除", "无共同场内子任务"
-    required = rules.required.get(market)
-    common = a.claims.keys() & b.claims.keys()
-    if not common or (required and not common.intersection(required)):
-        return "待核", "共同场内卖点证据不足"
+    if not a.purchases or not b.purchases:
+        return "待核", "入场购买理由证据缺失"
+    if not a.purchases.keys() & b.purchases.keys():
+        return "同场观察", "同场但已证实的购买理由不同"
     return "通过", ""
 
 
@@ -137,25 +130,55 @@ def capacity_points(target: Product, peer: Product):
 
 def evaluate(target, peer, market, price, rules):
     status, reason = eligibility(target, peer, market, price, rules)
+    if status == "同场观察":
+        return Decision(
+            status,
+            reason,
+            evidence={
+                "target_purchases": sorted(target.markets[market].purchases),
+                "peer_purchases": sorted(peer.markets[market].purchases),
+            },
+        )
     if status != "通过":
         return Decision(status, reason)
     a, b = target.markets[market], peer.markets[market]
+    common = sorted(a.purchases.keys() & b.purchases.keys())
+    a_tasks = {t for code in common for p in a.purchases[code] for t in p.tasks}
+    b_tasks = {t for code in common for p in b.purchases[code] for t in p.tasks}
     weights = rules.weights.get(market, dict.fromkeys(a.claims, 1))
     expected = {t: w * a.claims[t][0] for t, w in weights.items() if t in a.claims}
+
+    def comparable_topic(topic):
+        left = {
+            c
+            for c, proofs in a.purchases.items()
+            if any(topic in p.topics for p in proofs)
+        }
+        right = {
+            c
+            for c, proofs in b.purchases.items()
+            if any(topic in p.topics for p in proofs)
+        }
+        # A single common purpose also permits comparing its supporting in-field
+        # features. Multi-purpose markets require the same supported purpose.
+        return bool(left & right) or (
+            len(a.purchases) == len(b.purchases) == len(common) == 1
+        )
+
     hits = {
         t: min(a.claims[t][0], b.claims[t][0]) * weights[t]
         for t in expected
-        if t in b.claims
+        if t in b.claims and comparable_topic(t)
     }
-    if not expected:
-        return Decision("待核", "目标机缺少本场计分卖点")
     cooling, heating = capacity_points(target, peer)
     points = {
-        "卖点": 20 * sum(hits.values()) / sum(expected.values()),
-        "任务": overlap(a.tasks, b.tasks),
-        "客群": cover(a.audiences, b.audiences),
-        "场景": overlap(a.scenes, b.scenes),
-        "关注点": cover(a.concerns, b.concerns),
+        "卖点": 20 * sum(hits.values()) / sum(expected.values())
+        if expected and b.claims
+        else None,
+        "任务": overlap(a_tasks, b_tasks) if a_tasks and b_tasks else None,
+        "客群": cover(a.audiences, b.audiences) if b.audiences else None,
+        "场景": overlap(a.scenes, b.scenes) if a.scenes and b.scenes else None,
+        "关注点": cover(a.concerns, b.concerns) if b.concerns else None,
         "制冷参数": cooling,
         "制热参数": heating,
         "成交规模": b.volume_points,
@@ -165,10 +188,20 @@ def evaluate(target, peer, market, price, rules):
         ),
     }
     missing = sum(
-        (5 if k == "制热参数" else 10) for k, v in points.items() if v is None
+        (20 if k == "卖点" else 5 if k == "制热参数" else 10)
+        for k, v in points.items()
+        if v is None
     )
     evidence = {
-        "tasks": sorted(a.tasks & b.tasks),
+        "purchase_matches": {
+            c: {
+                "label": a.purchases[c][0].label,
+                "target": [[p.source, p.quote, p.prominence] for p in a.purchases[c]],
+                "peer": [[p.source, p.quote, p.prominence] for p in b.purchases[c]],
+            }
+            for c in common
+        },
+        "tasks": sorted(a_tasks & b_tasks),
         "audiences": sorted(a.audiences & b.audiences),
         "scenes": sorted(a.scenes & b.scenes),
         "concerns": sorted(a.concerns & b.concerns),

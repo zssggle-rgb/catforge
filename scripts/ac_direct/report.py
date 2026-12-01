@@ -86,7 +86,9 @@ def batch(products, metadata, rules, dest: Path, targets=None):
         target_table = tsv(
             targets_file, "目标 品牌 型号 战场数 外部去重 通过去重 核心去重 核心SKU"
         )
-        market_table = tsv(markets_file, "目标 战场 外部 通过 待核 核心与可算分")
+        market_table = tsv(
+            markets_file, "目标 战场 外部 通过 待核 同场观察 核心与可算分"
+        )
         audit = tsv(review_file, "目标 战场 对手 类型 说明")
         pairs = tsv(
             pair_file,
@@ -142,7 +144,7 @@ def batch(products, metadata, rules, dest: Path, targets=None):
                             money(px.delta) if px else "",
                             ",".join(px.channels) if px else "",
                             dumps(d.points) if d.rank else "",
-                            dumps(d.evidence) if d.rank else "",
+                            dumps(d.evidence) if d.evidence else "",
                         ]
                     )
                     if d.status == "待核":
@@ -202,6 +204,9 @@ def batch(products, metadata, rules, dest: Path, targets=None):
                     "passed": ranked,
                     "core": leaders,
                     "review": sum(d.status == "待核" for d in decisions.values()),
+                    "other_reasons": sorted(
+                        s for s, d in decisions.items() if d.status == "同场观察"
+                    ),
                 }
                 market_table.writerow(
                     [
@@ -210,6 +215,7 @@ def batch(products, metadata, rules, dest: Path, targets=None):
                         len(decisions),
                         len(ranked),
                         details[w]["review"],
+                        len(details[w]["other_reasons"]),
                         "、".join(f"{s}({decisions[s].known:.2f})" for s in leaders),
                     ]
                 )

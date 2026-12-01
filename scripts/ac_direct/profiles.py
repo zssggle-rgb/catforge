@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ac_allocation.inputs import digest
 from ac_allocation.positioning import FIELDS, fragments
+from .entries import PurchaseEvidence
 
 
 @dataclass
@@ -18,8 +19,9 @@ class Profile:
     claims: dict[str, tuple[float, str]]
     flags: list[str] = field(default_factory=list)
     membership_refs: list[str] = field(default_factory=list)
-    units: float = 0
-    volume_points: float = 0
+    units: float | None = None
+    volume_points: float | None = None
+    purchases: dict[str, list[PurchaseEvidence]] = field(default_factory=dict)
 
 
 STRONG = {
@@ -122,16 +124,18 @@ def claim_grades(row, linked, nodes, commercial):
     return grades
 
 
-def build_profile(scope, nodes, audience, grades, allocation):
+def build_profile(scope, nodes, audience, grades, allocation, purchases):
     def names(kind):
         return {item["name"] for item in scope[kind]}
 
-    tasks = {
-        leaf
-        for (kind, name), leaves in nodes.items()
-        if kind == "任务" and name in names("用户任务")
-        for leaf in leaves
+    approved = {
+        leaf for (kind, _), leaves in nodes.items() if kind == "任务" for leaf in leaves
     }
+    tasks = {
+        t for proofs in purchases.values() for proof in proofs for t in proof.tasks
+    }
+    if not tasks <= approved:
+        raise ValueError("购买理由引用了未入本款需求图谱的任务")
     audience_names = {
         x["name"]
         for x in scope["目标客群"]
@@ -144,7 +148,8 @@ def build_profile(scope, nodes, audience, grades, allocation):
         {name for kind, name in nodes if kind == "场景"} & names("场景"),
         {name for kind, name in nodes if kind == "关注点"} & names("关注点"),
         {t: info for t, info in grades.items() if t in topics},
-        allocation["evidence"]["flags"],
-        allocation["evidence"]["membership_sources"],
-        round(allocation["expected_units"], 4),
+        allocation["evidence"]["flags"] if allocation else [],
+        sorted({p.source for proofs in purchases.values() for p in proofs}),
+        round(allocation["expected_units"], 4) if allocation else None,
+        purchases=purchases,
     )

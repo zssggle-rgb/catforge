@@ -1,6 +1,7 @@
 # ruff: noqa: E402 -- factory scripts are imported from their CLI directory
 import csv
 import gzip
+import hashlib
 import json
 import subprocess
 import sys
@@ -13,6 +14,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 from ac_allocation.inputs import digest
 from ac_direct.engine import Rules, compare_price, evaluate
+from ac_direct.entries import PurchaseEvidence
 from ac_direct.inputs import Product, load_snapshot, number, read_trades
 from ac_direct.profiles import Profile, claim_grades, demand_nodes
 from verify_ac_direct_competitors import verify
@@ -20,7 +22,25 @@ from verify_ac_direct_competitors import verify
 
 def make_product(key, price=100, cooling=100):
     profile = Profile(
-        {"大空间"}, {"均温"}, {"客厅"}, {"覆盖"}, {"reach": (1, "ref")}, volume_points=5
+        {"大空间"},
+        {"均温"},
+        {"客厅"},
+        {"覆盖"},
+        {"reach": (1, "ref")},
+        volume_points=5,
+        purchases={
+            "reach": [
+                PurchaseEvidence(
+                    "reach",
+                    "覆盖",
+                    "主打",
+                    "ref",
+                    "覆盖大房间",
+                    ("大空间",),
+                    ("reach",),
+                )
+            ]
+        },
     )
     return Product(
         key,
@@ -91,13 +111,21 @@ class RuleTests(unittest.TestCase):
 
     def test_task_claim_direction_and_missing_points(self):
         b = make_product("B")
-        b.markets["S15"].tasks = {"不同"}
-        self.assertEqual(self.decide(b).status, "排除")
-        b.markets["S15"].tasks = set()
+        proof = b.markets["S15"].purchases["reach"][0]
+        b.markets["S15"].purchases = {"other": [proof]}
+        self.assertEqual(self.decide(b).status, "同场观察")
+        b.markets["S15"].purchases = {}
         self.assertEqual(self.decide(b).status, "待核")
-        b.markets["S15"].tasks = {"大空间"}
+        from dataclasses import replace
+
+        b.markets["S15"].purchases = {"reach": [replace(proof, tasks=())]}
+        self.assertEqual(self.decide(b).status, "通过")
+        self.assertIsNone(self.decide(b).points["任务"])
+        b.markets["S15"].purchases = {"reach": [replace(proof, tasks=("另一项",))]}
+        self.assertEqual(self.decide(b).points["任务"], 0)
+        b.markets["S15"].purchases = {"reach": [proof]}
         b.markets["S15"].claims = {}
-        self.assertEqual(self.decide(b).status, "待核")
+        self.assertIsNone(self.decide(b).points["卖点"])
         b.markets["S15"].claims = {"reach": (0.5, "ref")}
         b.markets["S15"].audiences.add("商用")
         self.a.markets["S15"].concerns = set()
@@ -246,6 +274,67 @@ def fixture(root):
         },
     )
     write_json(root / "graph.json", graph)
+    reasons = [
+        {
+            "sku": k,
+            "market": "S15",
+            "channel": "专业电商",
+            "purchases": [
+                {
+                    "code": "reach",
+                    "label": "覆盖",
+                    "source": f"model_point_comparison:{i}:slot1",
+                    "quote": "15米远距送风",
+                    "prominence": "主打",
+                    "tasks": ["覆盖大空间"],
+                    "topics": ["reach"],
+                }
+            ],
+        }
+        for i, k in enumerate(keys)
+    ]
+    payload = json.dumps(
+        reasons, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode()
+    catalog = {
+        "S15": {"name": "空间", "reasons": {"reach": "覆盖"}, "dimensions": dims}
+    }
+    catalog_digest = hashlib.sha256(
+        json.dumps(
+            catalog, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode()
+    ).hexdigest()
+    write_json(
+        root / "entries.json",
+        dict(
+            meta,
+            entry_contract="ac-purchases-v1",
+            purchase_profiles=catalog,
+            skus={
+                k: {
+                    "markets": ["S15"],
+                    "channel_decisions": {"专业电商": {"S15": {"status": "入围"}}},
+                }
+                for k in keys
+            },
+            receipt={
+                "purchases_sha256": hashlib.sha256(payload).hexdigest(),
+                "purchase_profiles_sha256": catalog_digest,
+            },
+            evidence=reasons,
+            source_sha256={
+                k: digest(root / file)
+                for k, file in [
+                    ("positioning", "positioning.csv"),
+                    ("parameters", "parameters.csv"),
+                    ("trades", "trades.csv"),
+                    ("claims", "claims/manifest.json"),
+                    ("demand", "demand/manifest.json"),
+                    ("audience", "audience.json"),
+                ]
+            },
+        ),
+    )
     with gzip.open(root / "allocation.gz", "wt") as stream:
         json.dump(
             {
@@ -258,6 +347,29 @@ def fixture(root):
 
 
 class BatchTests(unittest.TestCase):
+    def test_purchase_receipts_are_bound_to_sources_and_market_members(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            keys = fixture(root)
+            path = root / "entries.json"
+            entry = json.loads(path.read_text())
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "缺少购买理由"):
+                load_snapshot(root)
+            entry["source_sha256"]["trades"] = "wrong"
+            write_json(path, entry)
+            with self.assertRaisesRegex(ValueError, "输入指纹"):
+                load_snapshot(root)
+            entry["source_sha256"]["trades"] = digest(root / "trades.csv")
+            entry["skus"][keys[0]]["markets"] = []
+            write_json(path, entry)
+            with self.assertRaisesRegex(ValueError, "逐渠道"):
+                load_snapshot(root)
+            entry["evidence"][0]["purchases"][0]["quote"] = "stale"
+            write_json(path, entry)
+            with self.assertRaisesRegex(ValueError, "指纹"):
+                load_snapshot(root)
+
     def test_cli_full_subset_idempotence_and_integrity(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

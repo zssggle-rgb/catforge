@@ -16,12 +16,15 @@ def main():
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument(
+        "--entries", type=Path, help="全量购买理由文件，默认 inputs/entries.json"
+    )
+    parser.add_argument(
         "--rules", type=Path, default=Path(__file__).parent / "ac_direct" / "rules.json"
     )
     parser.add_argument("--sku", action="append", help="restrict targets only")
     args = parser.parse_args()
     rules = Rules.parse(read_json(args.rules))
-    products, meta = load_snapshot(args.inputs)
+    products, meta = load_snapshot(args.inputs, args.entries)
     targets = sorted(set(args.sku)) if args.sku else sorted(products)
     if set(targets) - products.keys():
         parser.error("unknown target SKU")
