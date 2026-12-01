@@ -199,6 +199,14 @@ class MatcherTests(unittest.TestCase):
         draft = replace(fresh, node="task-draft", fine="送风时避开人体，减轻直吹不适")
         result = prove("S05", "draft", "柔风防直吹", ["wind-feel"], [draft])
         self.assertEqual(result[0]["tasks"], (draft.fine,))
+        slot = replace(sku.slots[0], topics=frozenset({"wind-feel"}))
+        evidence = membership.Membership("宣传定位证据", slot.eid, "靠前标题突出该购买理由；柔风防直吹")
+        focused_rows = reasons_for(
+            replace(sku, slots=[slot], edges=[draft]), profiles["S08"], self.conf, evidence, []
+        )
+        self.assertEqual(
+            (focused_rows[0]["topics"], focused_rows[0]["tasks"]), (("wind-feel",), (draft.fine,))
+        )
         self.assertFalse(prove("S15", "reach", "大风量", ["reach"]))
         result = prove("S15", "reach", "15米远距离送风以平衡客餐厅温度", ["reach"])
         self.assertEqual((result[0]["source"], result[0]["tasks"]), (sku.slots[0].eid, ()))

@@ -105,6 +105,18 @@ def purchase_profiles(conf, nodes):
     return result
 
 
+def supported_tasks(sku, code, rule, nodes):
+    allowed = {"task-" + node for node in nodes}
+    return [
+        e.fine
+        for e in sku.edges
+        if e.node in allowed
+        and e.level in (DIRECT, "本款联合推导")
+        and (code not in LEAVES or hit(LEAVES[code], e.fine))
+        and (not rule.get("fine") or e.fine in rule["fine"])
+    ]
+
+
 def reasons_for(sku, profile, conf, edge, candidates):
     """Keep one trace per reason and source, preserving evidence across slots."""
     reasons = {}
@@ -149,14 +161,7 @@ def reasons_for(sku, profile, conf, edge, candidates):
             phrase = next((p for p in clauses if not pattern or hit(pattern, p)), None)
             if not phrase:
                 continue
-            tasks = [
-                e.fine
-                for e in sku.edges
-                if e.node in {"task-" + k for k in nodes}
-                and e.level in (DIRECT, "本款联合推导")
-                and (code not in LEAVES or hit(LEAVES[code], e.fine))
-                and (not rule.get("fine") or e.fine in rule["fine"])
-            ]
+            tasks = supported_tasks(sku, code, rule, nodes)
             add(code, label, slot.eid, phrase, level == 2, tasks, slot.topics.intersection(rule["topics"]))
 
     # An admitted SKU may describe the same outcome in a different slot from
@@ -174,13 +179,7 @@ def reasons_for(sku, profile, conf, edge, candidates):
                 )
                 if fits:
                     rule = conf["routes"][code]
-                    tasks = [
-                        e.fine
-                        for e in sku.edges
-                        if e.node in {"task-" + s for s in rule["task_nodes"]}
-                        and e.level in (DIRECT, "本款联合推导")
-                        and hit(LEAVES[code], e.fine)
-                    ]
+                    tasks = supported_tasks(sku, code, rule, rule["task_nodes"])
                     add(
                         code,
                         rule["label"],
@@ -209,7 +208,18 @@ def reasons_for(sku, profile, conf, edge, candidates):
         }
         for code in profile.routes:
             if code in expressions and hit(expressions[code], quote):
-                add(code, conf["routes"][code]["label"], edge.ref, quote, True)
+                rule = conf["routes"][code]
+                slot = next(s for s in sku.slots if s.eid == edge.ref.split(" + ")[0])
+                tasks = supported_tasks(sku, code, rule, rule["task_nodes"])
+                add(
+                    code,
+                    rule["label"],
+                    edge.ref,
+                    quote,
+                    True,
+                    tasks,
+                    slot.topics.intersection(rule["topics"]),
+                )
     if edge.basis in ("住宅空间适配推定", "入门配机适配推定") and profile.code not in UPGRADE:
         add("room_fit", "本场空间、规格与价位适配", edge.ref, edge.reason, False)
     return [
