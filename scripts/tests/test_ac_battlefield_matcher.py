@@ -145,6 +145,10 @@ class MatcherTests(unittest.TestCase):
         receipt = cli.run(self.inputs, self.out, self.rules)
         full = snapshot.read_json(self.out)
         self.assertEqual(receipt["skus"], 2)
+        for row in full["evidence"]:
+            self.assertEqual(
+                (row["source"], row["reason"]), (row["purchases"][0]["source"], row["purchases"][0]["quote"])
+            )
         self.assertIn("S01", full["skus"]["AC01"]["markets"])
         direct = [
             d
@@ -180,7 +184,12 @@ class MatcherTests(unittest.TestCase):
         clean = replace(fresh, fine="花粉或颗粒物多时净化室内空气")
         self.assertFalse(prove("S16", "freshair", "过滤室内颗粒物", ["purification"], [clean]))
         self.assertFalse(prove("S16", "freshair", "可选新风，额定新风量60", ["ventilation"]))
-        for feature in ("创新风道18分贝静音", "升级防直吹2.0技术与全新风道", "大3匹挂机新风尚", "阻隔室外污染空气"):
+        for feature in (
+            "创新风道18分贝静音",
+            "升级防直吹2.0技术与全新风道",
+            "大3匹挂机新风尚",
+            "阻隔室外污染空气",
+        ):
             self.assertFalse(prove("S16", "freshair", feature, ["ventilation"]))
         for feature in ("集成270m³/h澎湃新风", "双循环新风系统20分钟焕新全屋空气"):
             self.assertTrue(prove("S16", "freshair", feature, ["ventilation"]))

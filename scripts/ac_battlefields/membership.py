@@ -242,8 +242,6 @@ def match_batch(snapshot, conf, sku_code=None, *, purchase_evidence=True):
                             }
                         )
                         continue
-                    if direct:
-                        edge = replace(edge, ref=purchases[0]["source"], reason=purchases[0]["quote"])
                 markets.add(p.code)
                 decisions[channel][p.code] = {"status": "入围", "basis": edge.basis}
                 if edge.context:
@@ -258,9 +256,13 @@ def match_batch(snapshot, conf, sku_code=None, *, purchase_evidence=True):
                         channel=channel,
                         price=f"{price:.2f}",
                         basis=edge.basis,
-                        source=edge.ref,
-                        reason=edge.reason,
-                        **({"purchases": purchases} if purchase_evidence else {}),
+                        source=purchases[0]["source"] if purchase_evidence else edge.ref,
+                        reason=purchases[0]["quote"] if purchase_evidence else edge.reason,
+                        **(
+                            {"purchases": purchases, "basis_source": edge.ref, "basis_quote": edge.reason}
+                            if purchase_evidence
+                            else {}
+                        ),
                     )
                 )
         area, area_basis, area_source = room_area(original, note)
