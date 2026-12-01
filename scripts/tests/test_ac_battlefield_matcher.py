@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import match_ac_battlefields as cli
 from ac_battlefields import focused, membership, positioning, snapshot
+from ac_battlefields.purchases import reasons_for
 
 
 def save(path, obj):
@@ -90,7 +91,9 @@ def fixture(root, rules):
     for node in nodes:
         page(root / "demand", demand, "wiki/concepts/ac-demand-" + node, 'title: "需求概念"\n')
     for k in keys:
-        page(root / "demand", demand, "analysis/ac-demand-profile-" + period + "-" + k.lower(), "# SKU 需求\n")
+        page(
+            root / "demand", demand, "analysis/ac-demand-profile-" + period + "-" + k.lower(), "# SKU 需求\n"
+        )
     save(root / "demand/manifest.json", demand)
     claims = dict(
         period=period,
@@ -160,6 +163,37 @@ class MatcherTests(unittest.TestCase):
             self.assertEqual(single["skus"][key], full["skus"][key])
             self.assertEqual(single["evidence"], [r for r in full["evidence"] if r["sku"] == key])
             self.assertEqual(len(single["skus"][key]["channel_decisions"]["平台电商"]), 19)
+
+    def test_purchase_evidence_preserves_field_and_original_slot(self):
+        sku = snapshot.read_snapshot(self.inputs, self.conf["period"]).products[0]
+        profiles = {p["code"]: positioning.Profile(**p) for p in self.conf["profiles"]}
+        edge = membership.Membership("原图谱及宣传", "ref", "原文")
+
+        def prove(market, rid, text, topics, edges=()):
+            slot = replace(sku.slots[0], title=text, body="", topics=frozenset(topics))
+            product = replace(sku, slots=[slot], edges=list(edges))
+            return reasons_for(
+                product, profiles[market], self.conf, edge, [(2, False, True, -1, rid, slot, text)]
+            )
+
+        fresh = positioning.Edge("task-air", "关窗时给室内换新风", positioning.DIRECT, frozenset({1}))
+        clean = replace(fresh, fine="花粉或颗粒物多时净化室内空气")
+        self.assertFalse(prove("S16", "freshair", "过滤室内颗粒物", ["purification"], [clean]))
+        self.assertFalse(prove("S16", "freshair", "可选新风，额定新风量60", ["ventilation"]))
+        for feature in ("创新风道18分贝静音", "升级防直吹2.0技术与全新风道", "大3匹挂机新风尚"):
+            self.assertFalse(prove("S16", "freshair", feature, ["ventilation"]))
+        result = prove("S16", "freshair", "从室外引入新鲜空气", ["ventilation"], [fresh, clean])
+        self.assertEqual(result[0]["tasks"], ("关窗时给室内换新风",))
+        self.assertFalse(prove("S05", "energy", "一级能效", ["electricity"]))
+        draft = replace(fresh, node="task-draft", fine="送风时避开人体，减轻直吹不适")
+        result = prove("S05", "draft", "柔风防直吹", ["wind-feel"], [draft])
+        self.assertEqual(result[0]["tasks"], (draft.fine,))
+        self.assertFalse(prove("S15", "reach", "大风量", ["reach"]))
+        result = prove("S15", "reach", "15米远距离送风以平衡客餐厅温度", ["reach"])
+        self.assertEqual((result[0]["source"], result[0]["tasks"]), (sku.slots[0].eid, ()))
+        result = prove("S05", "care_use", "10年包修", ["warranty"])
+        self.assertEqual(result[0]["code"], "service")
+        self.assertEqual(result[0]["tasks"], ())
 
     def test_approved_replay_and_drift_detection(self):
         r = cli.run(self.inputs, self.out, self.rules)

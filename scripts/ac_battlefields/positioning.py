@@ -179,12 +179,18 @@ def route_proof(slot, rule, edges, task_nodes, indoor_anchor=None):
     return None
 
 
-def match_content(sku, p, conf):
+def purchase_routes(code, configured):
+    return list(dict.fromkeys([*configured, *(["care_use"] if code in ("S13", "S14") else [])]))
+
+
+def match_content(sku, p, conf, *, purchase_evidence=False, entry_context=None):
     if sku.mixed_claims:
         return {"status": "待核", "reason": "同款商详混用，需核实宣传版本"}
     task_nodes = {"task-" + x for x in p.tasks}
     relevant_nodes = task_nodes | {"scene-" + x for x in p.scenes} | {"concern-" + x for x in p.concerns}
     context, ctxslots = context_evidence(sku, conf["contexts"][p.context], relevant_nodes)
+    if not context and entry_context:
+        context, ctxslots = entry_context
     if p.code == "S09" and not context:
         for s in sku.slots:
             if hit(r"(?:[2-9]\d)\s*[-–~至到]\s*[2-9]\d\s*(?:㎡|平米|平方米)", s.body):
@@ -204,8 +210,15 @@ def match_content(sku, p, conf):
         ),
         None,
     )
-    for rid in p.routes:
+    routes = purchase_routes(p.code, p.routes) if purchase_evidence else p.routes
+    for rid in routes:
         rule = conf["routes"][rid]
+        if purchase_evidence and rid == "remote":
+            rule = {
+                **rule,
+                "pattern": rule["pattern"] + "|远程智控",
+                "needs": rule.get("needs", "") + "|远程操控|远程控制|远程智控",
+            }
         relevant_audience = set(audiences).intersection(rule["audience"])
         for slot in sku.slots:
             found = route_proof(slot, rule, sku.edges, task_nodes, indoor_anchor)
@@ -233,9 +246,15 @@ def match_content(sku, p, conf):
                     or (same_context and bool(audiences))
                     or (rid == "buy" and bool(audiences))
                 )
-            level = 2 if title_hit and (slot.n in (1, 2, 4) or (slot.n in (5, 6) and relevant_audience)) else 1
+            level = (
+                2 if title_hit and (slot.n in (1, 2, 4) or (slot.n in (5, 6) and relevant_audience)) else 1
+            )
             candidates.append((level, bool(linked), title_hit, -slot.n, rid, slot, phrase))
     if not candidates:
+        context_fields = {
+            "context": context,
+            "context_sources": tuple(sku.slots[n - 1].eid for n in ctxslots),
+        }
         missing = not any(s.n != 3 and s.title.strip() for s in sku.slots)
         topics = {t for rid in p.routes for t in conf["routes"][rid]["topics"]}
         partial = any(
@@ -248,8 +267,9 @@ def match_content(sku, p, conf):
             return {
                 "status": "待核",
                 "reason": "商详缺失" if missing else "图谱任务与卖点同槽，宣传语义未能确定",
+                **context_fields,
             }
-        return {"status": "未匹配", "reason": "有情境但未找到对应的宣传卖点"}
+        return {"status": "未匹配", "reason": "有情境但未找到对应的宣传卖点", **context_fields}
     best = max(candidates, key=lambda candidate: candidate[:5])
     # 睡眠客群与靠前标题同时支持同项收益时，选取解释其夜用作用的原句。
     if p.context == "sleep" and "SLEEP" in audiences and best[0] == 1:
@@ -269,6 +289,7 @@ def match_content(sku, p, conf):
         "status": "入围",
         "evidence_id": best[5].eid,
         "quote": best[6][:220],
+        "candidates": candidates if purchase_evidence else [],
         "context": context,
         "context_sources": tuple(sku.slots[n - 1].eid for n in ctxslots),
     }

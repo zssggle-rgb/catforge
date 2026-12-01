@@ -10,6 +10,7 @@ from pathlib import Path
 import tempfile
 
 from ac_battlefields.membership import match_batch
+from ac_battlefields.purchases import purchase_profiles
 from ac_battlefields.snapshot import digest, read_json, read_snapshot
 
 ASSETS = Path(__file__).with_name("ac_battlefields")
@@ -38,7 +39,10 @@ def run(inputs, output, profiles, sku=None, verify=None):
         raise ValueError("画像项目或品类不符")
     snapshot = read_snapshot(inputs, rules["period"])
     rules_hash = digest(profiles)
-    skus, evidence = match_batch(snapshot, rules, sku)
+    approved = read_json(verify) if verify else None
+    # Old signed receipts reproduce the prior eight-column membership contract.
+    current = approved is None or "purchases_sha256" in approved["receipt"]
+    skus, evidence = match_batch(snapshot, rules, sku, purchase_evidence=current)
     hashes = fingerprints(skus, evidence)
     receipt = dict(
         skus=len(skus),
@@ -47,8 +51,13 @@ def run(inputs, output, profiles, sku=None, verify=None):
         channel_evidence=len(evidence),
         **hashes,
     )
-    if verify:
-        approved = read_json(verify)
+    if current:
+        catalog = purchase_profiles(rules, snapshot.labels)
+        payload = json.dumps(evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        receipt["purchases_sha256"] = hashlib.sha256(payload).hexdigest()
+        payload = json.dumps(catalog, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        receipt["purchase_profiles_sha256"] = hashlib.sha256(payload).hexdigest()
+    if approved:
         if (
             approved["period"] != snapshot.period
             or approved["profiles_sha256"] != rules_hash
@@ -62,6 +71,8 @@ def run(inputs, output, profiles, sku=None, verify=None):
         "review_status": "matches_reviewed_batch" if verify else "candidate",
         "source_sha256": snapshot.source_hashes,
         "profiles_sha256": rules_hash,
+        "entry_contract": "ac-purchases-v1" if current else "legacy",
+        **({"purchase_profiles": catalog} if current else {}),
         "receipt": receipt,
         "skus": skus,
         "evidence": evidence,

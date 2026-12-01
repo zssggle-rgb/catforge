@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 import re
 
 from . import focused, positioning as model
+from .purchases import reasons_for
 
 
 @dataclass(frozen=True)
@@ -133,7 +134,7 @@ def budget_fit(sku, channel, price, parameters, note, cuts):
     )
 
 
-def match_offer(sku, price, channel, profile, focused_result, conf, params, note, cuts):
+def match_offer(sku, price, channel, profile, focused_result, conf, params, note, cuts, content=None):
     code = profile.code
     fallback = budget_fit(sku, channel, price, params, note, cuts) if code == "S01" else None
     status, reason = model.physical(sku, profile, price)
@@ -147,7 +148,7 @@ def match_offer(sku, price, channel, profile, focused_result, conf, params, note
         if finding.level == focused.POSITION:
             return Membership("宣传定位证据", finding.evidence, finding.reason + "；" + finding.quote), "", ""
         return None, finding.level, finding.reason
-    result = model.match_content(sku, profile, conf)
+    result = content if content is not None else model.match_content(sku, profile, conf)
     if result["status"] == "入围":
         ref = result["evidence_id"]
         if note.get("retail_size"):
@@ -162,7 +163,7 @@ def match_offer(sku, price, channel, profile, focused_result, conf, params, note
     return fallback, result["status"], result["reason"]
 
 
-def match_batch(snapshot, conf, sku_code=None):
+def match_batch(snapshot, conf, sku_code=None, *, purchase_evidence=True):
     profiles = [model.Profile(**p) for p in conf["profiles"]]
     model.validate_config(conf, profiles, snapshot.labels)
     if sku_code and not any(s.key == sku_code for s in snapshot.products):
@@ -179,17 +180,70 @@ def match_batch(snapshot, conf, sku_code=None):
         focused_result = {
             p.code: focused.inspect_sku(original, p, conf) for p in profiles if p.code in focused.CODES
         }
+        content = {
+            p.code: model.match_content(effective, p, conf, purchase_evidence=purchase_evidence)
+            for p in profiles
+        }
         markets = set()
         decisions = {}
         for channel, price in sorted(original.offers.items()):
             decisions[channel] = {}
             for p in profiles:
                 edge, status, reason = match_offer(
-                    effective, price, channel, p, focused_result, conf, snapshot.parameters[key], note, cuts
+                    effective,
+                    price,
+                    channel,
+                    p,
+                    focused_result,
+                    conf,
+                    snapshot.parameters[key],
+                    note,
+                    cuts,
+                    content[p.code],
                 )
+                # Direct outcome evidence can establish a new membership when
+                # the old topic catalogue missed its slot. Keep physical and
+                # model provenance checks identical to all other entry paths.
+                direct = (
+                    purchase_evidence
+                    and edge is None
+                    and p.code in {"S15", "S16"}
+                    and not effective.mixed_claims
+                    and content[p.code].get("context")
+                    and not model.physical(effective, p, price)[0]
+                )
+                if direct:
+                    ctx = content[p.code]
+                    edge = Membership("本款原文及场景", "", "", ctx["context"], ctx["context_sources"])
                 if edge is None:
                     decisions[channel][p.code] = {"status": status, "reason": reason}
                     continue
+                purchases = []
+                if purchase_evidence:
+                    matches = content[p.code]
+                    if not matches.get("candidates") and edge.basis == "住宅空间适配推定":
+                        matches = model.match_content(
+                            effective,
+                            p,
+                            conf,
+                            purchase_evidence=True,
+                            entry_context=(effective.slots[2].title, [3]),
+                        )
+                    purchases = reasons_for(effective, p, conf, edge, matches.get("candidates", []))
+                    if not purchases:
+                        decisions[channel][p.code] = (
+                            {"status": status, "reason": reason}
+                            if direct
+                            else {
+                                "status": "待核",
+                                "reason": "缺少本场具体购买理由",
+                                "source": edge.ref,
+                                "quote": edge.reason,
+                            }
+                        )
+                        continue
+                    if direct:
+                        edge = replace(edge, ref=purchases[0]["source"], reason=purchases[0]["quote"])
                 markets.add(p.code)
                 decisions[channel][p.code] = {"status": "入围", "basis": edge.basis}
                 if edge.context:
@@ -206,6 +260,7 @@ def match_batch(snapshot, conf, sku_code=None):
                         basis=edge.basis,
                         source=edge.ref,
                         reason=edge.reason,
+                        **({"purchases": purchases} if purchase_evidence else {}),
                     )
                 )
         area, area_basis, area_source = room_area(original, note)
