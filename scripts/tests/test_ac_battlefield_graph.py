@@ -13,7 +13,7 @@ from export_ac_battlefield_graph import build, export
 def snapshot():
     p = dict(name="示例市场", count=1, context="住宅", form_hp="小挂机", budget="2200元以内",
              dimensions={"场景":[{"name":"住宅","slug":"wiki/concepts/ac-demand-scene-residence"}]},
-             rule="本款定位或住宅适配", benefits=["安睡"])
+             rule="本款定位或住宅适配")
     s = dict(model="合成样本", form="挂式", hp="1", area="约12–17㎡", area_basis="按冷量估算",
              area_ref="参数表:AC01", markets=["S01","S02"])
     rows = []
@@ -25,6 +25,13 @@ def snapshot():
 
 
 class BattlefieldTests(unittest.TestCase):
+    def test_legacy_benefit_labels_do_not_add_a_profile_dimension(self):
+        graph = snapshot()
+        pages, _ = build(graph)
+        self.assertIn("本款定位或住宅适配", pages["wiki/concepts/ac-battlefield-s01"])
+        graph["profiles"]["S01"]["benefits"] = ["旧版的购买收益文案"]
+        self.assertEqual(build(graph)[0], pages)
+
     def test_cross_market_and_channel_evidence(self):
         pages, members = build(snapshot())
         self.assertEqual(len(pages),5)

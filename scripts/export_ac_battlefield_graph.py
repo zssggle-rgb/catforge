@@ -91,7 +91,7 @@ def build(graph):
         for dimension, nodes in profile["dimensions"].items():
             definition.append(dimension+"　"+"、".join(f"{n['name']} [[{n['slug']}]]" for n in nodes))
             definition.append("")
-        definition.extend(["具体购买收益　"+"、".join(profile["benefits"]), "", "## 入围依据", "",
+        definition.extend(["## 入围依据", "",
                            profile["rule"], "", "本款宣传和空间适配推定逐项注明。每款产品在各渠道按当月实际成交均价核对。"])
         pages[slug] = _page(graph, f"{c} {name}", "battlefield_definition", "concept", definition, c)
         listing = [f"战场画像 [[{slug}]]。本月有 {profile['count']} 款，每款在本战场计一次。", "",
