@@ -1,0 +1,299 @@
+# ruff: noqa: E402 -- factory scripts are imported from their CLI directory
+import csv
+import gzip
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from fractions import Fraction as F
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS))
+from ac_allocation.inputs import digest
+from ac_direct.engine import Rules, compare_price, evaluate
+from ac_direct.inputs import Product, load_snapshot, number, read_trades
+from ac_direct.profiles import Profile, claim_grades, demand_nodes
+from verify_ac_direct_competitors import verify
+
+
+def make_product(key, price=100, cooling=100):
+    profile = Profile(
+        {"大空间"}, {"均温"}, {"客厅"}, {"覆盖"}, {"reach": (1, "ref")}, volume_points=5
+    )
+    return Product(
+        key,
+        key,
+        key,
+        "柜式",
+        F(cooling),
+        F(120),
+        "冷暖",
+        {"专业电商": (F(10), F(price))},
+        {"S15": profile},
+        "1",
+    )
+
+
+class RuleTests(unittest.TestCase):
+    def setUp(self):
+        self.config = json.loads((SCRIPTS / "ac_direct/rules.json").read_text())
+        self.rules = Rules.parse(self.config)
+        self.a = make_product("A")
+
+    def decide(self, b):
+        return evaluate(self.a, b, "S15", compare_price(self.a, b), self.rules)
+
+    def test_inclusive_directional_limits(self):
+        for price in (75, 125):
+            self.assertEqual(self.decide(make_product("B", price=price)).status, "通过")
+        for price in ("74.9999", "125.0001"):
+            self.assertEqual(self.decide(make_product("B", price=price)).status, "排除")
+        for cool in (75, 125):
+            self.assertEqual(
+                self.decide(make_product("B", cooling=cool)).status, "通过"
+            )
+        b = make_product("B", price=75)
+        self.assertEqual(
+            evaluate(b, self.a, "S15", compare_price(b, self.a), self.rules).status,
+            "排除",
+        )
+
+    def test_shared_volume_weights(self):
+        b = make_product("B", 120)
+        self.a.trades["平台电商"] = (F(100), F(90))
+        b.trades["平台电商"] = (F(1), F(100))
+        px = compare_price(self.a, b)
+        self.assertEqual(px.target, F(1090, 11))
+        self.assertEqual(px.peer, F(1300, 11))
+        b.trades = {"其他": (F(5), F(50))}
+        self.assertEqual(self.decide(b).status, "待核")
+        b.form = "挂式"
+        self.assertEqual(self.decide(b).reason, "安装形态不同")
+
+    def test_unknown_exclusions_and_conflicts(self):
+        b = make_product("B")
+        b.cooling = None
+        self.assertEqual(self.decide(b).status, "待核")
+        b.cooling = F(126)
+        self.assertEqual(self.decide(b).reason, "额定冷量超限")
+        b.cooling = F(120)
+        b.form = "挂式"
+        self.assertEqual(self.decide(b).reason, "安装形态不同")
+        b.form = "柜式"
+        b.thermal_type = "单冷"
+        self.assertEqual(self.decide(b).status, "排除")
+        self.a.thermal_type = "单冷"
+        self.assertEqual(self.decide(b).points["制热参数"], 5)
+        b.markets["S15"].flags = ["原商详混款"]
+        self.assertEqual(self.decide(b).status, "待核")
+
+    def test_task_claim_direction_and_missing_points(self):
+        b = make_product("B")
+        b.markets["S15"].tasks = {"不同"}
+        self.assertEqual(self.decide(b).status, "排除")
+        b.markets["S15"].tasks = set()
+        self.assertEqual(self.decide(b).status, "待核")
+        b.markets["S15"].tasks = {"大空间"}
+        b.markets["S15"].claims = {}
+        self.assertEqual(self.decide(b).status, "待核")
+        b.markets["S15"].claims = {"reach": (0.5, "ref")}
+        b.markets["S15"].audiences.add("商用")
+        self.a.markets["S15"].concerns = set()
+        b.heating = None
+        d = self.decide(b)
+        self.assertEqual(d.points["卖点"], 10)
+        self.assertEqual(d.points["客群"], 10)
+        self.assertIsNone(d.points["关注点"])
+        self.assertEqual(d.missing, 25)
+
+    def test_input_and_rule_errors(self):
+        self.assertIsNone(number("—"))
+        for value in ("-1", "NaN"):
+            with self.assertRaises(ValueError):
+                number(value)
+        self.config["price_tolerance"] = 0
+        with self.assertRaises(ValueError):
+            Rules.parse(self.config)
+        with self.assertRaises(ValueError):
+            read_trades({"型号编码": "x", "专业电商销量台": "1", "专业电商销额元": ""})
+
+    def test_explicit_claims_and_reviewed_leaves(self):
+        source = {
+            "原表行ID": "2",
+            "核心定位标题": "13米远距送风",
+            "目标人群标题": "居家办公",
+        }
+        grades = claim_grades(source, {"reach": [1]}, {}, True)
+        self.assertEqual(grades["reach"], (1, "model_point_comparison:2:slot1"))
+        self.assertNotIn("environments", grades)
+        text = "## 任务 · 房间\n- 双厅 · 本款联合推导 · 依据\n## 场景 · 夜晚\n- 卧室 · 原文直接支持 · 依据"
+        self.assertEqual(demand_nodes(text)["任务", "房间"], {"双厅"})
+
+
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False))
+
+
+def write_csv(path, rows):
+    with path.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=rows[0])
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def fixture(root):
+    keys = ["AC00000001", "AC00000002", "AC00000003"]
+    names = ["甲", "乙", "甲"]
+    files = [[], [], []]
+    pages = {}
+    sections = []
+    allocations = {}
+    dims = {
+        "用户任务": [{"name": "空间"}],
+        "目标客群": [{"name": "大空间", "slug": "wiki/concepts/ac-audience-layout"}],
+        "场景": [{"name": "卧室"}],
+        "关注点": [{"name": "覆盖"}],
+        "卖点": [{"slug": "wiki/concepts/ac-claim-topic-reach"}],
+    }
+    for i, k in enumerate(keys):
+        files[0].append(
+            {"型号编码": k, "原表行ID": str(i), "核心定位标题": "15米远距送风"}
+        )
+        files[1].append(
+            {
+                "model_code": k,
+                "conpacity": "8800",
+                "hot_value": "11000",
+                "temperature": "冷暖",
+            }
+        )
+        files[2].append(
+            {
+                "交易月份": "2026-10",
+                "型号编码": k,
+                "标准型号": "型号" + str(i),
+                "参数表品牌原值": names[i],
+                "形态": "柜式",
+                "专业电商销量台": "10",
+                "专业电商销额元": "1000",
+                "平台电商销量台": "",
+                "平台电商销额元": "",
+                "两渠道销量台": "10",
+                "两渠道销额元": "1000",
+            }
+        )
+        slug = "analysis/ac-demand-profile-2026-10-" + k.lower()
+        file = root / "demand/pages" / (slug + ".md")
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(
+            "## 任务 · 空间\n- 覆盖大空间 · 原文直接支持 · 文案\n## 场景 · 卧室\n- 睡眠 · 原文直接支持 · 文案\n"
+        )
+        pages[slug] = digest(file)
+        sections.extend(
+            [
+                f"## [[sources/ac-sku-{k.lower()}]] 型号",
+                f"- [[sources/slot]] model_point_comparison:{i}:slot1 · 说明 · 15米远距送风",
+            ]
+        )
+        allocations[k] = {
+            "markets": {
+                "S15": {
+                    "expected_units": 10,
+                    "evidence": {"flags": [], "membership_sources": ["ref"]},
+                }
+            }
+        }
+    for name, rows in zip(("positioning.csv", "parameters.csv", "trades.csv"), files):
+        write_csv(root / name, rows)
+    pos = digest(root / "positioning.csv")
+    write_json(
+        root / "demand/manifest.json",
+        {"period": "2026-10", "source_file_id": "sha256:" + pos, "pages": pages},
+    )
+    slug = "analysis/ac-claim-evidence-2026-10-reach-01"
+    file = root / "claims/pages" / (slug + ".md")
+    file.parent.mkdir(parents=True)
+    file.write_text("\n".join(sections))
+    write_json(
+        root / "claims/manifest.json",
+        {"period": "2026-10", "source_sha256": pos, "pages": {slug: digest(file)}},
+    )
+    ch = digest(root / "claims/manifest.json")
+    write_json(
+        root / "audience.json",
+        {
+            "period": "2026-10",
+            "source_file_sha256": pos,
+            "claim_graph_manifest_sha256": ch,
+            "skus": {s: ["AC-SEG-LAYOUT"] for s in keys},
+        },
+    )
+    meta = {"period": "2026-10", "category_code": "AC", "project_id": "catforge-test"}
+    graph = dict(
+        meta,
+        version="test",
+        skus={k: {"row": i, "markets": ["S15"]} for i, k in enumerate(keys)},
+        profiles={"S15": {"dimensions": dims, "name": "空间"}},
+        source_hashes={
+            "定位": pos,
+            "参数": digest(root / "parameters.csv"),
+            "量价": digest(root / "trades.csv"),
+            "卖点图谱": ch,
+            "需求图谱": digest(root / "demand/manifest.json"),
+        },
+    )
+    write_json(root / "graph.json", graph)
+    with gzip.open(root / "allocation.gz", "wt") as stream:
+        json.dump(
+            {
+                "meta": dict(meta, graph_sha256=digest(root / "graph.json")),
+                "skus": allocations,
+            },
+            stream,
+        )
+    return keys
+
+
+class BatchTests(unittest.TestCase):
+    def test_cli_full_subset_idempotence_and_integrity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            keys = fixture(root)
+            dest = root / "out"
+            cmd = [
+                sys.executable,
+                "-B",
+                str(SCRIPTS / "rank_ac_direct_competitors.py"),
+                "--inputs",
+                str(root),
+                "--out",
+                str(dest),
+            ]
+            for _ in range(2):
+                subprocess.run(cmd, check=True, capture_output=True)
+            receipt = verify(root, dest, SCRIPTS / "ac_direct/rules.json")
+            self.assertEqual(
+                (receipt["checked_targets"], receipt["checked_rows"]), (3, 4)
+            )
+            original = json.loads((dest / "竞品名单.json").read_text())
+            self.assertEqual(original[keys[0]]["passed"], [keys[1]])
+            subset = root / "subset"
+            subprocess.run(
+                cmd[:-1] + [str(subset), "--sku", keys[0]],
+                check=True,
+                capture_output=True,
+            )
+            self.assertEqual(
+                json.loads((subset / "竞品名单.json").read_text()),
+                {keys[0]: original[keys[0]]},
+            )
+            (dest / "竞品名单.json").write_text("{}")
+            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            with self.assertRaises(ValueError):
+                verify(root, dest, SCRIPTS / "ac_direct/rules.json")
+            (root / "trades.csv").write_text("stale")
+            with self.assertRaisesRegex(ValueError, "fingerprint"):
+                load_snapshot(root)
