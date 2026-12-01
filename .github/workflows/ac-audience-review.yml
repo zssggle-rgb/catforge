@@ -1,0 +1,30 @@
+name: AC audience review
+
+on:
+  pull_request:
+    paths:
+      - scripts/ac_audience_review.py
+      - scripts/ac_audience_normalize.py
+      - scripts/audit_ac_dimensions.py
+      - scripts/ac_audience_segments.py
+      - scripts/ac_audience_slot3.py
+      - scripts/export_ac_audience_graph.py
+      - scripts/ac_audience_support.py
+      - scripts/ac_audience_claim_names.py
+      - scripts/ac_audience_claim_graph.py
+      - scripts/tests/test_ac_audience_review.py
+      - scripts/tests/test_ac_audience_normalize.py
+      - scripts/tests/test_ac_audience_dimensions.py
+      - scripts/tests/test_ac_audience_segments.py
+      - scripts/tests/test_ac_audience_slot3.py
+      - scripts/tests/test_ac_audience_graph.py
+      - scripts/tests/test_ac_audience_support.py
+      - scripts/tests/test_ac_audience_claim_names.py
+      - .github/workflows/ac-audience-review.yml
+
+jobs:
+  evidence-and-candidates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s scripts/tests -p 'test_ac_audience_*.py' -v
