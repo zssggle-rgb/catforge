@@ -1,0 +1,1065 @@
+{
+  "version": "ac-battlefields-2026-10.r1",
+  "project_id": "catforge-test",
+  "category_code": "AC",
+  "period": "2026-10",
+  "price_basis": "当月单一渠道销额除以销量，以未取整值入围。未设预算门槛的战场按机型、匹数及渠道价位比较。",
+  "grade_rule": "核心或差异化定位、商详第一项以该购买理由为标题主题，或商详第二至第三项以此为主题并有相应客群，记主打。其余明确宣传记兼顾。同款同槽只计一次。",
+  "contexts": {
+    "home": {
+      "label": "家庭常用房间或住宅购机",
+      "words": "家庭|家用|居家|家中|住户|住宅|公寓|卧室|房间|客厅|租房|租住|家人|家居|小户型|大户型",
+      "nodes": [
+        "卧室使用",
+        "夜间休息与睡眠",
+        "客厅起居",
+        "租住使用",
+        "新房或装修后入住"
+      ]
+    },
+    "budget": {
+      "label": "购置预算优先、出租或初次配机",
+      "words": "性价比|购机成本|购置成本|购机预算|初装成本|预算有限|预算敏感|预算紧|租房|出租|租户|租客|租住|入门款|平价|低价",
+      "nodes": [
+        "租住使用",
+        "购机性价比",
+        "购机或初装时少付费用"
+      ]
+    },
+    "sleep": {
+      "label": "卧室夜间睡眠",
+      "words": "睡觉|睡眠|深睡|安睡|护眠|舒睡|助眠|好眠|不扰眠|睡梦|沉睡|熟睡|入睡",
+      "nodes": [
+        "夜间休息与睡眠"
+      ]
+    },
+    "care": {
+      "label": "在风路中活动或有怕风成员",
+      "words": "老人|老幼|母婴|宝宝|婴幼|儿童|孕妇|长辈|多代同堂|怕风|怕直吹|怕吹|风敏|敏感人群|直吹.{0,4}(人|身体)|避人吹|风避人|不吹人|近身|床边|床头|久坐|吹在身上|避免.{0,4}受凉|担心.{0,5}直吹|人在哪|绕开.{0,3}人体|避开.{0,3}人体",
+      "audience_context": [
+        "CARE",
+        "GENTLE"
+      ],
+      "require_person_context": true,
+      "nodes": [
+        "送风时可能直吹人体",
+        "家中敏感成员的舒适"
+      ]
+    },
+    "largewall": {
+      "label": "为大房间、客厅选壁挂或希望保留地面空间",
+      "words": "大房间|大卧室|大空间|大户型|客厅|商铺|占地|地面空间|柜机平替|替代柜机|不占地|柜机级",
+      "nodes": [
+        "大面积房间使用",
+        "客厅起居",
+        "安装时留出地面空间"
+      ]
+    },
+    "living": {
+      "label": "家庭客厅或住宅公共活动区",
+      "words": "客厅|起居室|家庭公共|家人.{0,6}活动|大户型家庭|全屋|全家.{0,5}(冷暖|舒适)",
+      "nodes": [
+        "客厅起居",
+        "大客厅",
+        "客餐两区或跨房间使用"
+      ]
+    },
+    "open": {
+      "label": "客餐连通、多房间或长进深覆盖",
+      "words": "客餐厅|餐客厅|客餐两厅|横厅|两厅|长进深|长客厅|餐客一体|开放式(客|餐|厨房|空间|布局|户型)|打通.{0,5}(空间|客厅|餐厅)|连通.{0,5}(空间|客厅|餐厅)|远端|空间深处|跨房间|一机.{0,4}(两室|两房|两厅)",
+      "nodes": [
+        "客餐两区或跨房间使用",
+        "开放式空间",
+        "用一台空调为两个厅或房间送风"
+      ]
+    },
+    "largehome": {
+      "label": "高负荷住宅大空间",
+      "words": "大户型|大客厅|大平层|别墅|客餐厅|家庭.{0,5}大空间",
+      "nodes": [
+        "大客厅",
+        "客餐两区或跨房间使用"
+      ]
+    },
+    "fresh": {
+      "label": "住宅冷暖同时引入室外空气",
+      "words": "关窗|闭窗|新风|换气|引入室外|室外新鲜空气|不.{0,2}开窗",
+      "nodes": [
+        "室内关窗",
+        "关窗时给室内换新风"
+      ]
+    },
+    "air": {
+      "label": "家庭室内空气洁净或特定污染物治理",
+      "words": "室内空气|全屋空气|空气质量|过敏|花粉|颗粒物|甲醛|PM2[.．]5|净化器|空净一体|浮游菌|空气净化|空气洁净",
+      "nodes": [
+        "室内有花粉或颗粒污染物",
+        "新房或装修后入住",
+        "呼吸健康与空气洁净"
+      ]
+    },
+    "smart": {
+      "label": "家庭遥控、语音操作、离家或自动托管",
+      "words": "远程|语音|托管|离家|离房|人离|回家前|自动化场景|联动|免手|语控|智能家居|手机操控|小爱.{0,4}(控制|操控)",
+      "nodes": [
+        "回家前后",
+        "人已离房或暂时外出",
+        "用方言与空调交互",
+        "断网或未联网"
+      ]
+    },
+    "shop": {
+      "label": "门店、商铺或办公营业使用",
+      "words": "商铺|门店|店铺|营业场所|营业厅|营业时|办公室|办公场所|厂房|商场(?!同款|同型|渠道)|餐饮|商用|商业场所|商居两用|家商两用",
+      "nodes": [
+        "商铺和办公场所"
+      ]
+    }
+  },
+  "routes": {
+    "buy": {
+      "label": "降低购置或初装支出",
+      "audience": [
+        "RENT",
+        "VALUE"
+      ],
+      "task_nodes": [
+        "install"
+      ],
+      "topics": [
+        "value-positioning",
+        "purchase-offer"
+      ],
+      "pattern": "性价比|购机.{0,5}(成本|优惠|补贴)|初装.{0,4}(成本|省)|经济实惠|平价|入门|实惠|省预算|租房|出租"
+    },
+    "energy": {
+      "label": "持续开机时减少耗电",
+      "audience": [
+        "ELECTRICITY",
+        "VALUE"
+      ],
+      "task_nodes": [
+        "energy",
+        "meter"
+      ],
+      "topics": [
+        "electricity"
+      ],
+      "pattern": "节能|省电|省钱|节电|能效|APF|耗电|电费"
+    },
+    "rapid": {
+      "label": "及时或稳定提供房间冷暖",
+      "audience": [
+        "POWER"
+      ],
+      "task_nodes": [
+        "ready",
+        "cold",
+        "hot"
+      ],
+      "topics": [
+        "rapid-cooling-heating",
+        "thermal-output",
+        "ambient-range",
+        "defrost",
+        "temperature"
+      ],
+      "pattern": "冷暖|制冷|制热|速冷|速暖|速热|降温|供暖|暖房|升温|恒温|控温"
+    },
+    "care_use": {
+      "label": "长期日用、清洁维护",
+      "audience": [
+        "SERVICE",
+        "CARE"
+      ],
+      "task_nodes": [
+        "clean"
+      ],
+      "topics": [
+        "cleaning",
+        "durability",
+        "warranty"
+      ],
+      "pattern": "自清洁|自洁|易清洗|拆洗|易清洁|耐用|防锈|防腐|包修|保修|质保"
+    },
+    "style": {
+      "label": "长期自住的家居搭配",
+      "audience": [
+        "INTERIOR"
+      ],
+      "task_nodes": [
+        "install"
+      ],
+      "topics": [
+        "styling",
+        "footprint"
+      ],
+      "pattern": "美学|家居|家装|百搭|面板|空间美|融入|装饰|占地"
+    },
+    "sleepnoise": {
+      "label": "睡眠时减少运行声",
+      "audience": [
+        "SLEEP"
+      ],
+      "task_nodes": [
+        "rest"
+      ],
+      "topics": [
+        "noise-sleep"
+      ],
+      "pattern": "静音|轻音|[低降]噪|安静|静谧|分贝|dB|不扰眠|噪[声音]",
+      "needs": "睡眠|睡觉|安睡|好梦|好眠|熟睡|入睡|安眠|深睡|护眠|不扰眠|浅睡|睡房|卧室|舒睡|睡梦",
+      "fine": [
+        "睡觉时减少风声和运行噪声"
+      ],
+      "deny": "仅.{0,2}(外机|室外机)降噪"
+    },
+    "sleeptemp": {
+      "label": "入睡后控温、减光或减少送风干扰",
+      "audience": [
+        "SLEEP",
+        "CARE"
+      ],
+      "task_nodes": [
+        "rest"
+      ],
+      "topics": [
+        "temperature",
+        "connected-control",
+        "wind-feel",
+        "automation",
+        "distribution",
+        "noise-sleep"
+      ],
+      "pattern": "睡眠曲线|睡眠模式|睡眠.{0,8}(控温|调温|温度|送风)|睡梦.{0,5}温|光感|熄屏|息屏|关灯|避光|柔风|防直吹|智眠|舒睡模式|睡眠风",
+      "needs": "睡眠|入睡|睡觉|安睡|不扰眠|护眠|夜间.{0,5}(不扰|休息)|卧室|智眠|舒睡",
+      "fine": [
+        "入睡后保持合适温度"
+      ]
+    },
+    "draft": {
+      "label": "让送风避开人体或柔化近身气流",
+      "audience": [
+        "CARE",
+        "GENTLE"
+      ],
+      "task_nodes": [
+        "draft"
+      ],
+      "topics": [
+        "wind-feel",
+        "distribution",
+        "automation"
+      ],
+      "pattern": "防直吹|不直吹|避.{0,3}直吹|避人|避开人体|风避人|无风感|不吹人|柔风|软风|微孔.{0,5}散风|柔化.{0,4}气流|人体.{0,4}避风",
+      "deny": "防冷风启动|防冷风延时"
+    },
+    "wall": {
+      "label": "壁挂释放地面或以挂机覆盖大房间",
+      "audience": [
+        "LAYOUT",
+        "INTERIOR"
+      ],
+      "task_nodes": [
+        "install",
+        "space"
+      ],
+      "topics": [
+        "footprint",
+        "reach",
+        "thermal-output",
+        "environments",
+        "system-integration",
+        "distribution"
+      ],
+      "pattern": "壁挂|大挂机|挂机.{0,8}(大风量|柜机|覆盖|大空间)|柜机级|替代柜机|不占地|节省.{0,5}(地面|空间)|释放.{0,4}地面|挂墙|墙上|柜机.{0,4}平替|大匹数挂机"
+    },
+    "reach": {
+      "label": "活动区多人冷暖、覆盖与均温",
+      "audience": [
+        "POWER",
+        "LAYOUT"
+      ],
+      "task_nodes": [
+        "space",
+        "ready"
+      ],
+      "topics": [
+        "reach",
+        "distribution",
+        "thermal-output",
+        "rapid-cooling-heating",
+        "wind-feel"
+      ],
+      "pattern": "送风|风量|冷暖|制冷热|温差|均温|覆盖|循环风|风感|速冷|速热|强冷|暖房"
+    },
+    "freshair": {
+      "label": "引入室外空气或排换室内空气",
+      "audience": [
+        "AIR",
+        "CARE"
+      ],
+      "task_nodes": [
+        "air"
+      ],
+      "topics": [
+        "ventilation",
+        "integrated-air"
+      ],
+      "pattern": "新风|引入室外|引入新鲜空气|室内外.{0,7}(交换|换气)|双向流|关窗.{0,8}换气|独立换气|双向换气|排出.{0,5}浊气|引入.{0,4}鲜氧",
+      "deny": "仅过滤新风"
+    },
+    "purify": {
+      "label": "空调兼净化室内空气",
+      "audience": [
+        "AIR",
+        "CARE"
+      ],
+      "task_nodes": [
+        "air"
+      ],
+      "topics": [
+        "purification",
+        "integrated-air",
+        "consumables"
+      ],
+      "pattern": "空净一体|空气净化器|独立净化|空气净化|净化空气|净化室内|空调[、与及和兼].{0,9}净化.{0,12}(一体|功能|合一)|空气.{0,5}除菌|净离子|纳诺怡|除甲醛|除醛|除过敏原|除花粉|空间浮游菌|洗空气|全屋.{0,4}净化|负离子.{0,7}净化|主动.{0,4}(除菌|净化)|离子洗",
+      "deny": "蒸发器|换热器|机内|风道除菌|入口过滤|新风过滤",
+      "allow": "室内空气|空气中|空气净化器|空净一体|独立净化|室内浮游|全屋空气|除甲醛|去除.{0,8}花粉"
+    },
+    "particles": {
+      "label": "主推室内颗粒物治理",
+      "audience": [
+        "AIR",
+        "CARE"
+      ],
+      "task_nodes": [
+        "air"
+      ],
+      "topics": [
+        "purification",
+        "integrated-air",
+        "consumables"
+      ],
+      "pattern": "PM\\s*2[.．]?5|颗粒物|细颗粒|除霾",
+      "needs": "去除|捕捉|净化|过滤|拦截|去霾|除霾|净除",
+      "deny": "进风口|新风过滤|新风入口",
+      "allow": "室内.{0,7}(循环|净化)|空净一体|独立净化",
+      "leading": true
+    },
+    "remote": {
+      "label": "远程完成开关、调节、预约或日程操作",
+      "audience": [
+        "SMART"
+      ],
+      "task_nodes": [
+        "meter",
+        "energy"
+      ],
+      "topics": [
+        "connected-control",
+        "automation"
+      ],
+      "pattern": "远程.{0,16}(开|关|调|控|预约)|手机.{0,9}(控制|操控|开机)|提前.{0,8}(开机|制冷)|周日程|定时.{0,5}开关",
+      "needs": "开关|关机|开机|调温|设定温度|调节.{0,4}(温度|风速|模式)|设温|提前.{0,6}(开|冷|暖)|周日程|预约|切换模式|扫风模式|一键AI舒适"
+    },
+    "voice": {
+      "label": "语音、方言或离线操控",
+      "audience": [
+        "SMART"
+      ],
+      "task_nodes": [
+        "dialect",
+        "offline"
+      ],
+      "topics": [
+        "connected-control",
+        "automation"
+      ],
+      "pattern": "语音.{0,10}(操控|控温|控制|开关|调温|调风|交互|识别|免唤醒)|离线语音|方言.{0,9}(识别|操控)|声控开机|免手.{0,6}操控",
+      "needs": "调温|控温|调风|开关|开机|关机|离线|断网|免手|免唤醒|方言|语音.{0,8}(调节|指令)|语音.{0,4}(控制|操控)空调|语音助手.{0,4}(控制|操控)全屋|多指令|音量.{0,4}调节"
+    },
+    "platform": {
+      "label": "使用既有家居平台操作空调或与其他设备联动",
+      "audience": [
+        "SMART"
+      ],
+      "task_nodes": [
+        "offline",
+        "meter"
+      ],
+      "topics": [
+        "connected-control",
+        "automation"
+      ],
+      "pattern": "米家|小爱同学|鸿蒙|海尔智家|美的美居|海信爱家|格力[+＋]|智慧生活|小度音箱",
+      "needs": "联动|联控|语音操控|语音控制|远程(?:智)?控制?|模式切换|提前.{0,5}开机|调温|调节温度|(?:音箱|小爱|小度).{0,7}(操控|控制)"
+    },
+    "automanage": {
+      "label": "家庭平台联动和专属托管",
+      "audience": [
+        "SMART",
+        "CARE"
+      ],
+      "task_nodes": [
+        "energy",
+        "offline"
+      ],
+      "topics": [
+        "automation",
+        "connected-control",
+        "temperature"
+      ],
+      "pattern": "宠物.{0,12}(托管|模式|控温)|托管.{0,6}(宠物|温度)|离家.{0,9}(控温|自动)|(?:离家|离房).{0,4}保温|到家.{0,9}自动|(离房|人离|无人).{0,9}(关机|自动关)|智能家居.{0,8}联动|全屋.{0,6}联动|联动.{0,7}(音箱|空调|开关)|自动化场景|双平台.{0,5}联动"
+    },
+    "business": {
+      "label": "针对营业场所宣传的冷暖或送风",
+      "audience": [
+        "BUSINESS"
+      ],
+      "task_nodes": [
+        "space",
+        "ready"
+      ],
+      "topics": [
+        "environments",
+        "thermal-output",
+        "reach",
+        "rapid-cooling-heating",
+        "distribution"
+      ],
+      "pattern": "商用|商铺|门店|办公室|工程|商居|大风量|送风|覆盖|冷暖|速冷|制冷|制热"
+    }
+  },
+  "profiles": [
+    {
+      "code": "S01",
+      "name": "小房间经济配机（含首次添置与出租）",
+      "audience": [
+        "RENT",
+        "VALUE"
+      ],
+      "scenes": [
+        "residence",
+        "installation",
+        "room-space"
+      ],
+      "tasks": [
+        "install",
+        "ready"
+      ],
+      "concerns": [
+        "price",
+        "fitting"
+      ],
+      "routes": [
+        "buy",
+        "energy",
+        "rapid"
+      ],
+      "context": "budget",
+      "forms_hp": "1或1.5匹挂机",
+      "price": {
+        "max": 2200,
+        "inclusive": true
+      },
+      "exclusion": "小房间挂机在预算内，有购置预算、性价比、出租或首次添置的定位；也接受登记为单冷或定频，且在同渠道同匹数价格最低四分位内的入门机。匹数有争议时每个可能规格均须通过。后一类的出租和首装动机为推定。"
+    },
+    {
+      "code": "S02",
+      "name": "小卧室与独立房间日常配机",
+      "audience": [
+        "ELECTRICITY",
+        "POWER",
+        "SERVICE",
+        "VALUE"
+      ],
+      "scenes": [
+        "room-space",
+        "operation",
+        "residence"
+      ],
+      "tasks": [
+        "energy",
+        "ready",
+        "clean"
+      ],
+      "concerns": [
+        "running-cost",
+        "thermal",
+        "care"
+      ],
+      "routes": [
+        "energy",
+        "rapid",
+        "care_use"
+      ],
+      "context": "home",
+      "forms_hp": "1匹挂机",
+      "price": {},
+      "exclusion": "同款住宅客群、机型、额定制冷量和渠道预算可共同支持空间适配。优先取本款明示面积，其次按额定制冷量估算；估算仅表示一般制冷负荷。"
+    },
+    {
+      "code": "S03",
+      "name": "标准房间低预算日常冷暖",
+      "audience": [
+        "ELECTRICITY",
+        "POWER",
+        "SERVICE",
+        "VALUE"
+      ],
+      "scenes": [
+        "room-space",
+        "operation",
+        "residence"
+      ],
+      "tasks": [
+        "energy",
+        "ready",
+        "clean"
+      ],
+      "concerns": [
+        "running-cost",
+        "thermal",
+        "care"
+      ],
+      "routes": [
+        "energy",
+        "rapid",
+        "care_use"
+      ],
+      "context": "home",
+      "forms_hp": "1.5匹挂机",
+      "price": {
+        "max": 2000
+      },
+      "exclusion": "同款住宅客群、机型、额定制冷量和渠道预算可共同支持空间适配。优先取本款明示面积，其次按额定制冷量估算；估算仅表示一般制冷负荷。"
+    },
+    {
+      "code": "S04",
+      "name": "标准房间主流预算日常冷暖",
+      "audience": [
+        "ELECTRICITY",
+        "POWER",
+        "SERVICE",
+        "VALUE"
+      ],
+      "scenes": [
+        "room-space",
+        "operation",
+        "residence"
+      ],
+      "tasks": [
+        "energy",
+        "ready",
+        "clean"
+      ],
+      "concerns": [
+        "running-cost",
+        "thermal",
+        "care"
+      ],
+      "routes": [
+        "energy",
+        "rapid",
+        "care_use",
+        "style"
+      ],
+      "context": "home",
+      "forms_hp": "1.5匹挂机",
+      "price": {
+        "min": 2000,
+        "max": 3000
+      },
+      "exclusion": "同款住宅客群、机型、额定制冷量和渠道预算可共同支持空间适配。优先取本款明示面积，其次按额定制冷量估算；估算仅表示一般制冷负荷。"
+    },
+    {
+      "code": "S05",
+      "name": "自住房间长期使用与舒适升级",
+      "audience": [
+        "SERVICE",
+        "ELECTRICITY",
+        "INTERIOR",
+        "CARE",
+        "POWER"
+      ],
+      "scenes": [
+        "room-space",
+        "operation",
+        "residence"
+      ],
+      "tasks": [
+        "energy",
+        "clean",
+        "ready"
+      ],
+      "concerns": [
+        "durability",
+        "service",
+        "care",
+        "appearance",
+        "running-cost"
+      ],
+      "routes": [
+        "energy",
+        "care_use",
+        "style",
+        "rapid",
+        "draft"
+      ],
+      "context": "home",
+      "forms_hp": "1.5匹挂机",
+      "price": {
+        "min": 3000
+      },
+      "exclusion": "同款住宅客群、机型、额定制冷量和渠道预算可共同支持空间适配。优先取本款明示面积，其次按额定制冷量估算；估算仅表示一般制冷负荷。改善型配机另外要求本款改善或升级卖点。"
+    },
+    {
+      "code": "S06",
+      "name": "预算型卧室夜间冷暖与低干扰睡眠",
+      "audience": [
+        "SLEEP",
+        "CARE"
+      ],
+      "scenes": [
+        "rest",
+        "room-space"
+      ],
+      "tasks": [
+        "rest"
+      ],
+      "concerns": [
+        "sleep-noise",
+        "wind"
+      ],
+      "routes": [
+        "sleepnoise",
+        "sleeptemp"
+      ],
+      "context": "sleep",
+      "forms_hp": "1或1.5匹挂机",
+      "price": {
+        "max": 2200
+      },
+      "exclusion": "预算型小挂机的低噪或温控收益须与卧室睡眠相连。"
+    },
+    {
+      "code": "S07",
+      "name": "舒适型卧室夜间冷暖与低干扰睡眠",
+      "audience": [
+        "SLEEP",
+        "CARE"
+      ],
+      "scenes": [
+        "rest",
+        "room-space"
+      ],
+      "tasks": [
+        "rest"
+      ],
+      "concerns": [
+        "sleep-noise",
+        "wind"
+      ],
+      "routes": [
+        "sleepnoise",
+        "sleeptemp"
+      ],
+      "context": "sleep",
+      "forms_hp": "卧室挂机至约2匹",
+      "price": {
+        "min": 2200
+      },
+      "exclusion": "卧室睡眠客群或靠前的睡眠定位须指向本款具体的低噪、睡眠温控等夜用收益。约2匹另需明确卧室用途，或住宅睡眠客群与专属夜用功能相印证。"
+    },
+    {
+      "code": "S08",
+      "name": "有老幼或怕风成员家庭的近身送风与防直吹",
+      "audience": [
+        "CARE",
+        "GENTLE"
+      ],
+      "scenes": [
+        "near-airflow",
+        "rest",
+        "room-space"
+      ],
+      "tasks": [
+        "draft"
+      ],
+      "concerns": [
+        "wind",
+        "family"
+      ],
+      "routes": [
+        "draft"
+      ],
+      "context": "care",
+      "forms_hp": "不限形态与匹数（分规格比较）",
+      "price": {},
+      "exclusion": "同款客群或靠前宣传须把具体送风、防直吹收益与怕风、近身活动或老幼照护联系起来。"
+    },
+    {
+      "code": "S09",
+      "name": "家庭中大房间的壁挂冷暖（含保留地面空间需求）",
+      "audience": [
+        "LAYOUT",
+        "INTERIOR",
+        "POWER"
+      ],
+      "scenes": [
+        "room-space",
+        "installation"
+      ],
+      "tasks": [
+        "space",
+        "install"
+      ],
+      "concerns": [
+        "fitting",
+        "coverage"
+      ],
+      "routes": [
+        "wall",
+        "reach"
+      ],
+      "context": "largewall",
+      "forms_hp": "约2或3匹挂机",
+      "price": {},
+      "exclusion": "同款住宅客群、机型、额定制冷量和渠道预算可共同支持空间适配。优先取本款明示面积，其次按额定制冷量估算；估算仅表示一般制冷负荷。"
+    },
+    {
+      "code": "S10",
+      "name": "家庭中等面积起居空间的柜机冷暖",
+      "audience": [
+        "LAYOUT",
+        "POWER",
+        "GENTLE",
+        "INTERIOR"
+      ],
+      "scenes": [
+        "room-space",
+        "near-airflow"
+      ],
+      "tasks": [
+        "space",
+        "ready",
+        "draft"
+      ],
+      "concerns": [
+        "coverage",
+        "thermal",
+        "wind",
+        "appearance"
+      ],
+      "routes": [
+        "reach",
+        "rapid",
+        "energy",
+        "draft",
+        "style"
+      ],
+      "context": "living",
+      "forms_hp": "约2匹柜机",
+      "price": {},
+      "exclusion": "同款住宅客群、机型、额定制冷量和渠道预算可共同支持空间适配。优先取本款明示面积，其次按额定制冷量估算；估算仅表示一般制冷负荷。"
+    },
+    {
+      "code": "S11",
+      "name": "客厅等家庭主要活动空间的经济型柜机配机",
+      "audience": [
+        "VALUE",
+        "LAYOUT",
+        "POWER",
+        "ELECTRICITY"
+      ],
+      "scenes": [
+        "room-space",
+        "near-airflow"
+      ],
+      "tasks": [
+        "space",
+        "ready",
+        "draft"
+      ],
+      "concerns": [
+        "coverage",
+        "thermal",
+        "wind",
+        "appearance"
+      ],
+      "routes": [
+        "reach",
+        "rapid",
+        "energy",
+        "draft",
+        "style"
+      ],
+      "context": "living",
+      "forms_hp": "约3匹柜机",
+      "price": {
+        "max": 5000
+      },
+      "exclusion": "同款住宅客群、机型、额定制冷量和渠道预算可共同支持空间适配。优先取本款明示面积，其次按额定制冷量估算；估算仅表示一般制冷负荷。"
+    },
+    {
+      "code": "S12",
+      "name": "客厅等家庭主要活动空间的主流预算柜机配机",
+      "audience": [
+        "LAYOUT",
+        "POWER",
+        "GENTLE",
+        "INTERIOR"
+      ],
+      "scenes": [
+        "room-space",
+        "near-airflow"
+      ],
+      "tasks": [
+        "space",
+        "ready",
+        "draft"
+      ],
+      "concerns": [
+        "coverage",
+        "thermal",
+        "wind",
+        "appearance"
+      ],
+      "routes": [
+        "reach",
+        "rapid",
+        "energy",
+        "draft",
+        "style"
+      ],
+      "context": "living",
+      "forms_hp": "约3匹柜机",
+      "price": {
+        "min": 5000,
+        "max": 7000
+      },
+      "exclusion": "同款住宅客群、机型、额定制冷量和渠道预算可共同支持空间适配。优先取本款明示面积，其次按额定制冷量估算；估算仅表示一般制冷负荷。"
+    },
+    {
+      "code": "S13",
+      "name": "客厅等家庭主要活动空间的改善型柜机配机",
+      "audience": [
+        "LAYOUT",
+        "POWER",
+        "GENTLE",
+        "INTERIOR"
+      ],
+      "scenes": [
+        "room-space",
+        "near-airflow"
+      ],
+      "tasks": [
+        "space",
+        "ready",
+        "draft"
+      ],
+      "concerns": [
+        "coverage",
+        "thermal",
+        "wind",
+        "appearance"
+      ],
+      "routes": [
+        "reach",
+        "rapid",
+        "energy",
+        "draft",
+        "style"
+      ],
+      "context": "living",
+      "forms_hp": "约3匹柜机",
+      "price": {
+        "min": 7000,
+        "max": 9000
+      },
+      "exclusion": "同款住宅客群、机型、额定制冷量和渠道预算可共同支持空间适配。优先取本款明示面积，其次按额定制冷量估算；估算仅表示一般制冷负荷。改善型配机另外要求本款改善或升级卖点。"
+    },
+    {
+      "code": "S14",
+      "name": "高预算家庭主要活动空间的柜机冷暖与舒适升级",
+      "audience": [
+        "LAYOUT",
+        "POWER",
+        "GENTLE",
+        "INTERIOR"
+      ],
+      "scenes": [
+        "room-space",
+        "near-airflow"
+      ],
+      "tasks": [
+        "space",
+        "ready",
+        "draft"
+      ],
+      "concerns": [
+        "coverage",
+        "thermal",
+        "wind",
+        "appearance"
+      ],
+      "routes": [
+        "reach",
+        "rapid",
+        "energy",
+        "draft",
+        "style"
+      ],
+      "context": "living",
+      "forms_hp": "约3匹柜机",
+      "price": {
+        "min": 9000
+      },
+      "exclusion": "同款住宅客群、机型、额定制冷量和渠道预算可共同支持空间适配。优先取本款明示面积，其次按额定制冷量估算；估算仅表示一般制冷负荷。改善型配机另外要求本款改善或升级卖点。"
+    },
+    {
+      "code": "S15",
+      "name": "连通客餐厅、长进深及高负荷大空间的一机冷暖覆盖",
+      "audience": [
+        "LAYOUT",
+        "POWER"
+      ],
+      "scenes": [
+        "room-space"
+      ],
+      "tasks": [
+        "space"
+      ],
+      "concerns": [
+        "coverage",
+        "thermal"
+      ],
+      "routes": [
+        "reach"
+      ],
+      "context": "open",
+      "forms_hp": "约2匹及以上",
+      "price": {},
+      "exclusion": "一般房间的大风量不足以认定跨区；约4匹及以上另接受高负荷住宅大空间。"
+    },
+    {
+      "code": "S16",
+      "name": "关窗卧室与客厅的冷暖和室外新风换气",
+      "audience": [
+        "AIR",
+        "CARE"
+      ],
+      "scenes": [
+        "closed-windows",
+        "rest",
+        "room-space"
+      ],
+      "tasks": [
+        "air"
+      ],
+      "concerns": [
+        "air-quality"
+      ],
+      "routes": [
+        "freshair"
+      ],
+      "context": "fresh",
+      "forms_hp": "不限形态与匹数（分规格比较）",
+      "price": {},
+      "exclusion": "空气清新、过滤或机内清洁没有室外进气含义。"
+    },
+    {
+      "code": "S17",
+      "name": "家庭冷暖与室内空气净化一体化",
+      "audience": [
+        "AIR",
+        "CARE"
+      ],
+      "scenes": [
+        "pets-or-particles",
+        "residence",
+        "room-space"
+      ],
+      "tasks": [
+        "air"
+      ],
+      "concerns": [
+        "air-quality",
+        "family"
+      ],
+      "routes": [
+        "purify",
+        "particles"
+      ],
+      "context": "air",
+      "forms_hp": "不限形态与匹数（分规格比较）",
+      "price": {},
+      "exclusion": "机内或进风口清洁不等于室内净化；颗粒物专项要求主要项直接宣传。"
+    },
+    {
+      "code": "S18",
+      "name": "家庭空调的远程控制、语音操作与离家温控托管",
+      "audience": [
+        "SMART",
+        "CARE"
+      ],
+      "scenes": [
+        "operation",
+        "offline-use",
+        "dialect-use",
+        "pets-or-particles"
+      ],
+      "tasks": [
+        "offline",
+        "dialect",
+        "energy",
+        "meter"
+      ],
+      "concerns": [
+        "control",
+        "coverage"
+      ],
+      "routes": [
+        "remote",
+        "voice",
+        "platform",
+        "automanage"
+      ],
+      "context": "smart",
+      "forms_hp": "不限形态与匹数（分规格比较）",
+      "price": {},
+      "exclusion": "同款客群或靠前的家庭操控定位须指向实际远程控制、语音操作、设备联动或自动托管。本机手动定时、固定8℃保温、只能查看数据均不足以单独入围。"
+    },
+    {
+      "code": "S19",
+      "name": "商铺营业与办公室工作时段的空间冷暖",
+      "audience": [
+        "BUSINESS",
+        "POWER",
+        "LAYOUT"
+      ],
+      "scenes": [
+        "business-space",
+        "room-space"
+      ],
+      "tasks": [
+        "space",
+        "ready"
+      ],
+      "concerns": [
+        "coverage",
+        "thermal",
+        "running-cost"
+      ],
+      "routes": [
+        "business",
+        "reach"
+      ],
+      "context": "shop",
+      "forms_hp": "不限形态与匹数（分规格比较）",
+      "price": {},
+      "exclusion": "居家办公桌、办公室般安静的比喻与纯家用大冷量不足以证明经营采购。"
+    }
+  ]
+}

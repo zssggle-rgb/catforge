@@ -1,0 +1,21 @@
+{
+  "period": "2026-10",
+  "source_sha256": {
+    "positioning": "e39cb718d2161b2d968d1aeb74f6b3e5c3d5fa86bf830851fde980c1f7bf2a5e",
+    "parameters": "71c72c8478c3662023b61f66e219d6b7d127f64d7da20b4e4002106cd57d1e68",
+    "trades": "1ccaf6938f363f579560850e885763658069c356dad2ab4a933d38dc85baf21a",
+    "supplements": "5aecefa49868ec1104eea370d3855d12986be077518b0013b75c17aa86c773d4",
+    "audience": "bf5ca65b63f3e50c42ccb80a36f42c4d9f9f14eea8f348ddcc9797875d8a69d8",
+    "demand": "d32603863b9ee458467f90a2931b2c2ecf9f72e4e8a11ac8353c4ce70f772ae5",
+    "claims": "9b5cd72a47c047e81bdf63443a69bc56093f750d38cfbeeefb1bf4533d985860"
+  },
+  "profiles_sha256": "2847592ee42ab605090824e3187ae250b6ab3d0c22b7f1b0dd95eb56563b8de4",
+  "receipt": {
+    "skus": 453,
+    "covered": 453,
+    "sku_markets": 915,
+    "channel_evidence": 1322,
+    "sku_markets_sha256": "55a79894c625cb395ce9396cea86629b70e1f26884cc28c2fd1f746e7ef83cd7",
+    "channel_evidence_sha256": "82ecdd940f947b6b82a9085b2339b5185397d20bb67b520b1a23b1b792498eaa"
+  }
+}
