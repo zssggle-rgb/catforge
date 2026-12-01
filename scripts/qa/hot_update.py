@@ -9,6 +9,10 @@ SHA = re.compile(r"[0-9a-f]{40}")
 HERE = Path(__file__).resolve().parent
 
 
+class DecisionRequired(ValueError):
+    """The paired developer must choose how to proceed."""
+
+
 def git(*args):
     return subprocess.check_output(["git", "-C", os.environ["FM_QA_WORKSPACE"], *args])
 
@@ -89,7 +93,7 @@ def owner_consent(host, candidate):
                         and isinstance(options, list) and type(i) is int and 0 <= i < len(options)
                         and options[i] == option):
                     return
-    raise ValueError(f"请由该机开发人员决定。原生卡片标题「{title}」，about 使用当前任务的 subject，"
+    raise DecisionRequired(f"请由该机开发人员决定。原生卡片标题「{title}」，about 使用当前任务的 subject，"
                      f"同意选项「{option}」。")
 
 

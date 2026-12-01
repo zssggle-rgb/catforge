@@ -3,10 +3,11 @@
 import io
 import json
 import os
+import sys
 import shlex
 import tarfile
 import tempfile
-from hot_update import (HERE, candidate_sha, changed, classify, git, owner_consent, peer, scope)
+from hot_update import (HERE, DecisionRequired, candidate_sha, changed, classify, git, owner_consent, peer, scope)
 
 
 def remote(action, **kwargs):
@@ -20,7 +21,7 @@ def path_in_container(path):
         return path.removeprefix("apps/api-server/")
     if path.startswith("examples/"):
         return path
-    raise ValueError(f"{path} requires a dependency, configuration or migration decision by the developer")
+    raise DecisionRequired(f"{path} requires a dependency, configuration or migration decision by the developer")
 
 
 def put(tar, name, content):
@@ -56,7 +57,7 @@ def main():
                     if info:
                         mode = info.split(b" ", 1)[0]
                         if mode != b"100644":
-                            raise ValueError(f"Special file requires developer review: {source}")
+                            raise DecisionRequired(f"Special file requires developer review: {source}")
                         put(tar, str(i), git("show", sha + ":" + source))
                 put(tar, "manifest", json.dumps(dict(part=part, old=old, new=sha, files=entries)).encode())
             stream.seek(0)
@@ -65,4 +66,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except DecisionRequired as error:
+        print(error, file=sys.stderr)
+        sys.exit(75)

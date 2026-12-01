@@ -55,6 +55,13 @@ class CandidateTest(unittest.TestCase):
         with patch.dict(os.environ, FM_QA_SHA=sha):
             deploy()
 
+    def test_cli_marks_decision_distinct_from_failure(self):
+        with patch.object(hot, "candidate_sha", side_effect=hot.DecisionRequired("owner")), self.assertRaises(SystemExit) as exit:
+            runpy.run_path(str(HERE / "deploy"), run_name="__main__")
+        self.assertEqual(exit.exception.code, 75)
+        with patch.object(hot, "candidate_sha", side_effect=ValueError("failure")), self.assertRaises(ValueError):
+            runpy.run_path(str(HERE / "deploy"), run_name="__main__")
+
     def test_approval_binds_owner_host_sha_and_selected_option(self):
         sha = "b" * 40
         project = "project-" + "b" * 24
