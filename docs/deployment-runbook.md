@@ -2,7 +2,9 @@
 
 ## BiSheng paired QA
 
-BiSheng runs `scripts/qa/deploy` on the member's development machine with the candidate checkout, Git SHA, test URL and pinned SSH configuration. The script starts CatForge on that member's test VM and preserves its database and uploads across deployments. `scripts/qa/probe` checks the web page, API readiness and the revisions of the two running images. Aowei Server A is the separate online release target.
+BiSheng runs `scripts/qa/deploy` on the paired development machine. A feature branch updates only the affected runtime components. Vite reloads changed web files. An API source change requires the assigned developer's native approval before restarting that API container. Database migrations, dependencies and infrastructure changes need a separate developer decision. Pure code, documentation and test changes can finish in development with review and targeted tests.
+
+`scripts/qa/probe` checks the served web page and API database readiness, then compares each affected running component with the Git candidate. To provision a new empty test VM, explicitly run `scripts/qa/initialize` from a trusted tools checkout. The online release target is Aowei Server A.
 
 ## Original cloud environment
 
