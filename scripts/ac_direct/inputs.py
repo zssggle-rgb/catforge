@@ -101,12 +101,20 @@ def load_snapshot(directory: Path, entries_path=None):
     with gzip.open(paths["allocation"], "rt", encoding="utf-8") as stream:
         allocation = json.load(stream)
     meta = allocation["meta"]
+    # The original reviewed audience manifest is pinned by the battlefield graph.
+    # Its later evidence-enriched export additionally binds the claim manifest.
+    audience_claim_hash = audience.get("claim_graph_manifest_sha256")
+    audience_bound = (
+        audience_claim_hash == hashes["卖点图谱"]
+        if audience_claim_hash is not None
+        else hashes["audience"] == graph["source_hashes"].get("客群图谱")
+    )
     if (
         any(m["period"] != period for m in (audience, claim, demand, meta))
         or meta["graph_sha256"] != hashes["graph"]
         or (meta["category_code"], meta["project_id"])
         != (graph["category_code"], graph["project_id"])
-        or audience["claim_graph_manifest_sha256"] != hashes["卖点图谱"]
+        or not audience_bound
         or audience["source_file_sha256"] != hashes["定位"]
         or demand["source_file_id"] != "sha256:" + hashes["定位"]
         or claim["source_sha256"] != hashes["定位"]

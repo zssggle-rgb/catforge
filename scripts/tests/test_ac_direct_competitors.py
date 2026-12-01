@@ -347,6 +347,31 @@ def fixture(root):
 
 
 class BatchTests(unittest.TestCase):
+    def test_original_reviewed_audience_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            keys = fixture(root)
+            audience = json.loads((root / "audience.json").read_text())
+            del audience["claim_graph_manifest_sha256"]
+            write_json(root / "audience.json", audience)
+            entry = json.loads((root / "entries.json").read_text())
+            entry["source_sha256"]["audience"] = digest(root / "audience.json")
+            write_json(root / "entries.json", entry)
+            graph = json.loads((root / "graph.json").read_text())
+            with gzip.open(root / "allocation.gz", "rt") as stream:
+                allocation = json.load(stream)
+            for expected in (digest(root / "audience.json"), "unrelated"):
+                graph["source_hashes"]["客群图谱"] = expected
+                write_json(root / "graph.json", graph)
+                allocation["meta"]["graph_sha256"] = digest(root / "graph.json")
+                with gzip.open(root / "allocation.gz", "wt") as stream:
+                    json.dump(allocation, stream)
+                if expected == "unrelated":
+                    with self.assertRaisesRegex(ValueError, "binding"):
+                        load_snapshot(root)
+                else:
+                    self.assertEqual(set(load_snapshot(root)[0]), set(keys))
+
     def test_purchase_receipts_are_bound_to_sources_and_market_members(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
