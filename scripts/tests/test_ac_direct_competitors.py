@@ -192,6 +192,17 @@ class RuleTests(unittest.TestCase):
             decision.evidence["claim_matches"]["reach"], ["共同方向原文"] * 2
         )
 
+    def test_price_uses_the_channels_where_both_enter_this_market(self):
+        peer = make_product("B")
+        self.a.trades["平台电商"] = (F(2), F(220))
+        peer.trades["平台电商"] = (F(4), F(200))
+        self.a.markets["S15"].admitted_channels = ("平台电商",)
+        peer.markets["S15"].admitted_channels = ("专业电商", "平台电商")
+        price = compare_price(self.a, peer, "S15")
+        self.assertEqual((price.target, price.peer, price.channels), (220, 200, ("平台电商",)))
+        peer.markets["S15"].admitted_channels = ("专业电商",)
+        self.assertIsNone(compare_price(self.a, peer, "S15"))
+
     def test_input_and_rule_errors(self):
         self.assertIsNone(number("—"))
         for value in ("-1", "NaN"):

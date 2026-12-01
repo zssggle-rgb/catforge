@@ -42,7 +42,8 @@ def verify(inputs, batch, rules_path, entries_path=None):
         digest(entries_path) == manifest["source_sha256"]["entries"],
         "different purchase receipt",
     )
-    entries, _ = read_entries(entries_path, graph, manifest["source_sha256"])
+    admitted_channels = {}
+    entries, _ = read_entries(entries_path, graph, manifest["source_sha256"], admitted_channels)
     market = {r["型号编码"]: r for r in read_table(inputs / "trades.csv")}
     param = {r["model_code"]: r for r in read_table(inputs / "parameters.csv")}
     results = read_json(batch / "竞品名单.json")
@@ -104,6 +105,11 @@ def verify(inputs, batch, rules_path, entries_path=None):
             sums = [Decimal(0), Decimal(0)]
             weight = Decimal(0)
             for ch in ("专业电商", "平台电商"):
+                if (a, w) in admitted_channels and (
+                    ch not in admitted_channels[a, w] or ch not in admitted_channels[b, w]
+                ):
+                    check(ch not in row["渠道"].split(","), f"price outside market channel: {key}")
+                    continue
                 volumes = [Decimal(m[ch + "销量台"] or 0) for m in (ma, mb)]
                 n = min(volumes)
                 if n:

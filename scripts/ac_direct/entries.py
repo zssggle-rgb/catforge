@@ -55,7 +55,7 @@ def validate_fit(profile, row, decision, raw_row):
             raise ValueError(f"画像图谱节点、来源或得分无效: {code}")
 
 
-def read_entries(path, graph, hashes):
+def read_entries(path, graph, hashes, admitted_channels=None):
     if not path.is_file():
         raise ValueError(
             "缺少购买理由输入；请用 match_ac_battlefields.py 全量生成 entries.json"
@@ -110,6 +110,8 @@ def read_entries(path, graph, hashes):
         seen.add(key)
         target = entries[sku].setdefault(market, {})
         if is_fit:
+            if admitted_channels is not None:
+                admitted_channels.setdefault((sku, market), set()).add(channel)
             validate_fit(
                 catalog[market],
                 row,

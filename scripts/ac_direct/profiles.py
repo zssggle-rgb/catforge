@@ -24,6 +24,7 @@ class Profile:
     purchases: dict[str, list[PurchaseEvidence]] = field(default_factory=dict)
     direction_nodes: dict = field(default_factory=dict)
     direction_claims: dict = field(default_factory=dict)
+    admitted_channels: tuple | None = None
 
     def for_directions(self, codes):
         if not self.direction_nodes:

@@ -122,7 +122,8 @@ def load_snapshot(directory: Path, entries_path=None):
         raise ValueError("source versions or graph binding disagree")
     keys = graph["skus"].keys()
     entries_path = entries_path or directory / "entries.json"
-    entries, catalog = read_entries(entries_path, graph, hashes)
+    admitted_channels = {}
+    entries, catalog = read_entries(entries_path, graph, hashes, admitted_channels)
     hashes["entries"] = digest(entries_path)
     if set(allocation["skus"]) != keys or set(audience["skus"]) != keys:
         raise ValueError("incomplete audience or allocation snapshot")
@@ -166,6 +167,9 @@ def load_snapshot(directory: Path, entries_path=None):
             )
             for w, reasons in entries[k].items()
         }
+        for w, profile in profiles.items():
+            if (k, w) in admitted_channels:
+                profile.admitted_channels = tuple(sorted(admitted_channels[k, w]))
         if entries[k].keys() != alloc.keys():
             for profile in profiles.values():
                 profile.units = None

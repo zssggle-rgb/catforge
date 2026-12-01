@@ -103,15 +103,14 @@ def batch(products, metadata, rules, dest: Path, targets=None):
             a = products[sku]
             candidates, passed, core = set(), set(), defaultdict(list)
             details = {}
-            prices = {}
             for w in sorted(a.markets):
                 decisions = {}
+                prices = {}
                 for b in members[w]:
                     if b.sku == sku or (a.brand and a.brand == b.brand):
                         continue
                     candidates.add(b.sku)
-                    if b.sku not in prices:
-                        prices[b.sku] = compare_price(a, b)
+                    prices[b.sku] = compare_price(a, b, w)
                     decisions[b.sku] = evaluate(a, b, w, prices[b.sku], rules)
                 ranked = sorted(
                     (s for s, d in decisions.items() if d.status == "通过"),

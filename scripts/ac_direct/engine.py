@@ -42,8 +42,14 @@ class Price:
         return self.peer / self.target - 1
 
 
-def compare_price(target, peer):
-    channels = tuple(sorted(target.trades.keys() & peer.trades.keys()))
+def compare_price(target, peer, market=None):
+    channels = target.trades.keys() & peer.trades.keys()
+    if market is not None:
+        for product in (target, peer):
+            admitted = product.markets[market].admitted_channels
+            if admitted is not None:
+                channels.intersection_update(admitted)
+    channels = tuple(sorted(channels))
     if not channels:
         return None
     a = b = weight = 0
@@ -87,6 +93,8 @@ def eligibility(target, peer, market, price, rules):
     if target.thermal_type == "冷暖" and peer.thermal_type == "单冷":
         return "排除", "单冷对手无法承担目标机制热功能"
     if price is None:
+        if target.markets[market].admitted_channels is not None:
+            return "待核", "无共同入场成交渠道"
         return "待核", "无共同成交渠道"
     if not forms_known:
         return "待核", "形态缺失"
