@@ -25,4 +25,15 @@ python3 scripts/allocate_ac_sales.py --graph "$GRAPH" --manifest "$MANIFEST" \
 
 ## 结果
 
+### 写入月度战场画像
+
+用已核对的全量分配包及同版审核图谱导出目录生成月度容量，并与逐款、逐场、全样本量额和成员集合对账。
+
+```sh
+python3 scripts/export_ac_battlefield_capacity.py --allocation "$OUTPUT/完整测算.json.gz" \
+  --profiles "$REVIEWED_BATTLEFIELD_STAGE" --out "$CAPACITY_STAGE"
+```
+
+画像内按月份列出覆盖 SKU 数、分配销量与销额、两项样本份额和模型版本。月份明细页关联当月交易事实，保留每款的分配份额、台数、销额和主次状态。市场地图提供横向比较。规范目录投递前先核对 `manifest.json` 的原页与新页哈希，再按对应测试脑导入和回读；逐款商业数据保存在授权环境。
+
 `销量分配.html` 可按型号、品牌、战场与主次筛选，并展示定位和最高参考量的五款竞品。`逐款分配.tsv` 提供每条归属的份额、台数、金额、证据及情景范围。`战场容量.tsv` 汇总独占、覆盖、等分、定位初分与市场校正后的容量。`完整测算.json.gz` 保留竞争池、逐对证据、输入摘要和各情景结果。`复核报告.md` 列出主次不稳的大销量款。各战场的共同情景使用同一组参数；不同战场的独立极值不可相加。
