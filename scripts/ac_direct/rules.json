@@ -1,0 +1,10 @@
+{
+  "version": "ac-direct-v2-purchases",
+  "price_tolerance": 0.25,
+  "cooling_tolerance": 0.25,
+  "top_k": 3,
+  "claim_weights": {
+    "S15": {"reach": 2, "distribution": 2, "wind-feel": 1},
+    "S19": {"reach": 2, "distribution": 1, "wind-feel": 1, "environments": 1}
+  }
+}
