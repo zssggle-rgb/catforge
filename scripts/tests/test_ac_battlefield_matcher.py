@@ -180,8 +180,10 @@ class MatcherTests(unittest.TestCase):
         clean = replace(fresh, fine="花粉或颗粒物多时净化室内空气")
         self.assertFalse(prove("S16", "freshair", "过滤室内颗粒物", ["purification"], [clean]))
         self.assertFalse(prove("S16", "freshair", "可选新风，额定新风量60", ["ventilation"]))
-        for feature in ("创新风道18分贝静音", "升级防直吹2.0技术与全新风道", "大3匹挂机新风尚"):
+        for feature in ("创新风道18分贝静音", "升级防直吹2.0技术与全新风道", "大3匹挂机新风尚", "阻隔室外污染空气"):
             self.assertFalse(prove("S16", "freshair", feature, ["ventilation"]))
+        for feature in ("集成270m³/h澎湃新风", "双循环新风系统20分钟焕新全屋空气"):
+            self.assertTrue(prove("S16", "freshair", feature, ["ventilation"]))
         result = prove("S16", "freshair", "从室外引入新鲜空气", ["ventilation"], [fresh, clean])
         self.assertEqual(result[0]["tasks"], ("关窗时给室内换新风",))
         self.assertFalse(prove("S05", "energy", "一级能效", ["electricity"]))
