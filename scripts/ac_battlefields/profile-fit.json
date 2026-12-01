@@ -1,0 +1,50 @@
+{
+  "version": "ac-graph-fit-v1",
+  "weights": {"卖点": 20, "用户任务": 10, "目标客群": 10, "场景": 10, "关注点": 10},
+  "minimum_fraction": [2, 3],
+  "direction_scenes": {
+    "draft": ["near-airflow"], "manual_clean": ["filter-maintenance"],
+    "energy": ["operation"], "style": ["installation"],
+    "remote": ["operation"], "voice": ["dialect-use"], "platform": ["offline-use"],
+    "freshair": ["closed-windows"], "particles": ["pets-or-particles"]
+  },
+  "defining_scenes": {
+    "S06": ["夜间休息与睡眠"], "S07": ["夜间休息与睡眠"],
+    "S08": ["送风时可能直吹人体"],
+    "S15": ["客餐两区或跨房间使用", "开放式空间", "大客厅"],
+    "S19": ["商铺和办公场所"]
+  },
+  "scene_weights": {"卖点": 20, "用户任务": 10, "目标客群": 5, "场景": 20, "关注点": 5},
+  "required_any": {
+    "S01": [["目标客群","RENT"], ["目标客群","VALUE"], ["关注点","price"], ["场景","residence","租住使用"],
+            ["用户任务","install","购机或初装时少付费用"], ["卖点","purchase-offer"], ["卖点","value-positioning"]],
+    "S19": [["目标客群","BUSINESS"], ["场景","business-space","商铺和办公场所"]]
+  },
+  "direction_concerns": {
+    "buy": ["price", "fitting"],
+    "energy": ["running-cost"],
+    "rapid": ["thermal"],
+    "style": ["appearance", "fitting"],
+    "machine_clean": ["care"],
+    "manual_clean": ["care"],
+    "service": ["service"],
+    "durability": ["durability"],
+    "sleepnoise": ["sleep-noise"],
+    "sleeptemp": ["sleep-noise"],
+    "draft": ["wind"],
+    "wall": ["fitting", "coverage"],
+    "reach": ["coverage"],
+    "freshair": ["air-quality"],
+    "purify": ["air-quality"],
+    "particles": ["air-quality"],
+    "remote": ["control"],
+    "platform": ["control"],
+    "voice": ["control"],
+    "automanage": ["control"],
+    "business": ["coverage", "thermal"]
+  },
+  "specific_topics": {
+    "machine_clean": ["cleaning"], "manual_clean": ["cleaning"],
+    "service": ["warranty"], "durability": ["durability"]
+  }
+}

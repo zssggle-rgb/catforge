@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import match_ac_battlefields as cli
 from ac_battlefields import focused, membership, positioning, snapshot
+from ac_battlefields.fit import GraphFacts, assess, compile_profiles, graph_candidates
 from ac_battlefields.purchases import reasons_for
 
 
@@ -78,7 +79,8 @@ def fixture(root, rules):
     segments = {"AC-SEG-" + v: {"label": v} for v in audience_codes}
     save(
         root / "audience/manifest.json",
-        dict(period=period, source_file_sha256=h, segments=segments, skus={k: [] for k in keys}, pages={}),
+        dict(period=period, source_file_sha256=h, segments=segments,
+             skus={"AC01": ["AC-SEG-VALUE", "AC-SEG-SLEEP"], "AC02": []}, pages={}),
     )
     demand = dict(period=period, source_file_id="sha256:" + h, pages={})
     nodes = {
@@ -88,12 +90,16 @@ def fixture(root, rules):
         for v in p[field]
     }
     nodes.update("task-" + v for r in rules["routes"].values() for v in r["task_nodes"])
+    nodes.add("scene-filter-maintenance")
     for node in nodes:
         page(root / "demand", demand, "wiki/concepts/ac-demand-" + node, 'title: "需求概念"\n')
     for k in keys:
-        page(
-            root / "demand", demand, "analysis/ac-demand-profile-" + period + "-" + k.lower(), "# SKU 需求\n"
-        )
+        text = "# SKU 需求\n"
+        if k == "AC01":
+            for node, leaf in (("concern-price", "购机性价比"), ("scene-rest", "夜间休息与睡眠")):
+                text += (f"## 需求 · {node}\n[[wiki/concepts/ac-demand-{node}]]\n"
+                         f"- {leaf} · 原文直接支持 · 合成证据\n  - 原文 model_point_comparison:1:slot3\n")
+        page(root / "demand", demand, "analysis/ac-demand-profile-" + period + "-" + k.lower(), text)
     save(root / "demand/manifest.json", demand)
     claims = dict(
         period=period,
@@ -213,6 +219,54 @@ class MatcherTests(unittest.TestCase):
         result = prove("S05", "care_use", "10年包修", ["warranty"])
         self.assertEqual(result[0]["code"], "service")
         self.assertEqual(result[0]["tasks"], ())
+
+    def test_graph_fit_directions_missing_evidence_and_scene_specificity(self):
+        snap = snapshot.read_snapshot(self.inputs, self.conf["period"])
+        policy = snapshot.read_json(cli.ASSETS / "profile-fit.json")
+        catalog = compile_profiles(self.conf, snap.labels, policy)
+        product = snap.products[0]
+        base = replace(product, audience=set(), edges=[], slots=[
+            replace(slot, topics=frozenset({"wind-feel", "reach"}) if slot.n == 1 else frozenset())
+            for slot in product.slots])
+        def edge(node, fine, level=positioning.DIRECT):
+            return positioning.Edge(node, fine, level, frozenset({3}))
+        def proof(code, topic):
+            return dict(code=code, source=base.slots[0].eid, quote="示例", prominence="主打", tasks=[], topics=[topic])
+        self.assertIn("wind", catalog["S05"]["directions"]["draft"]["关注点"])
+        unknown, accepted = assess(GraphFacts.from_sku(base), catalog["S05"], [proof("draft", "wind-feel")])
+        self.assertFalse(accepted)
+        self.assertEqual((unknown["points"], unknown["possible"], unknown["unknown"]), (20, 60, 40))
+        split = replace(base, audience={"ELECTRICITY"}, edges=[edge("concern-wind", "风感")])
+        fit, accepted = assess(GraphFacts.from_sku(split), catalog["S05"], [proof("draft", "wind-feel")])
+        self.assertFalse(accepted)  # 省电客群不能凑够防直吹方向的分数。
+        self.assertEqual(fit["points"], 30)
+        for leaf, expected in (("卧室使用", False), ("客餐两区或跨房间使用", True)):
+            item = replace(base, edges=[edge("scene-room-space", leaf)])
+            fit, rows = assess(GraphFacts.from_sku(item), catalog["S15"], [proof("reach", "reach")])
+            self.assertEqual(bool(rows), expected)
+            if rows:
+                self.assertEqual((fit["points"], fit["possible"]), (40, 60))
+                self.assertEqual(rows[0]["graph_hits"]["场景"]["room-space"], [item.slots[2].eid])
+        poor = replace(base, edges=[edge("scene-room-space", "客餐两区或跨房间使用", "弱推断")])
+        self.assertFalse(assess(GraphFacts.from_sku(poor), catalog["S15"], [proof("reach", "reach")])[1])
+        mismatched = {**proof("reach", "reach"), "source": "model_point_comparison:111:slot1"}
+        self.assertFalse(assess(GraphFacts.from_sku(base), catalog["S15"], [mismatched])[1])
+        missing = dict(snap.labels)
+        del missing["concern-wind"]
+        with self.assertRaises((ValueError, KeyError)):
+            compile_profiles(self.conf, missing, policy)
+
+    def test_graph_recall_requires_same_slot_and_an_unambiguous_source(self):
+        snap = snapshot.read_snapshot(self.inputs, self.conf["period"])
+        product = snap.products[0]
+        profile = next(positioning.Profile(**p) for p in self.conf["profiles"] if p["code"] == "S05")
+        slot = replace(product.slots[0], title="气流绕过沙发上的人", body="", topics=frozenset({"wind-feel"}))
+        edge = positioning.Edge("task-draft", "送风时避开人体，减轻直吹不适", positioning.DIRECT, frozenset({1}))
+        product = replace(product, slots=[slot, *product.slots[1:]], edges=[edge])
+        self.assertEqual(graph_candidates(product, profile, self.conf, {"context": "家庭"})[0][4], "draft")
+        self.assertFalse(graph_candidates(product, profile, self.conf, {}))
+        self.assertFalse(graph_candidates(replace(product, edges=[replace(edge, slots={3})]),
+                                          profile, self.conf, {"context": "家庭"}))
 
     def test_approved_replay_and_drift_detection(self):
         r = cli.run(self.inputs, self.out, self.rules)

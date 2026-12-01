@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 import re
 
 from . import focused, positioning as model
+from .fit import GraphFacts, assess, graph_candidates
 from .purchases import reasons_for
 
 
@@ -163,8 +164,11 @@ def match_offer(sku, price, channel, profile, focused_result, conf, params, note
     return fallback, result["status"], result["reason"]
 
 
-def match_batch(snapshot, conf, sku_code=None, *, purchase_evidence=True):
+def match_batch(snapshot, conf, sku_code=None, *, purchase_evidence=True, catalog=None):
     profiles = [model.Profile(**p) for p in conf["profiles"]]
+    if catalog:
+        profiles = [replace(p, **{k: catalog[p.code][k] for k in ("tasks", "audience", "scenes", "concerns")})
+                    for p in profiles]
     model.validate_config(conf, profiles, snapshot.labels)
     if sku_code and not any(s.key == sku_code for s in snapshot.products):
         raise ValueError(f"没有这个 SKU: {sku_code}")
@@ -177,6 +181,7 @@ def match_batch(snapshot, conf, sku_code=None, *, purchase_evidence=True):
         key = original.key
         note = snapshot.supplements.get(key, {})
         effective = replace(original, hp=note.get("retail_size", original.hp))
+        facts = GraphFacts.from_sku(effective) if catalog else None
         focused_result = {
             p.code: focused.inspect_sku(original, p, conf) for p in profiles if p.code in focused.CODES
         }
@@ -184,6 +189,14 @@ def match_batch(snapshot, conf, sku_code=None, *, purchase_evidence=True):
             p.code: model.match_content(effective, p, conf, purchase_evidence=purchase_evidence)
             for p in profiles
         }
+        if catalog:
+            for p in profiles:
+                match = content[p.code]
+                extra = graph_candidates(effective, p, conf, match)
+                if extra:
+                    match.setdefault("candidates", []).extend(extra)
+                    if match["status"] != "入围":
+                        match.update(status="入围", evidence_id=extra[0][5].eid, quote=extra[0][6])
         markets = set()
         decisions = {}
         for channel, price in sorted(original.offers.items()):
@@ -217,6 +230,8 @@ def match_batch(snapshot, conf, sku_code=None, *, purchase_evidence=True):
                     edge = Membership("本款原文及场景", "", "", ctx["context"], ctx["context_sources"])
                 if edge is None:
                     decisions[channel][p.code] = {"status": status, "reason": reason}
+                    if catalog and not model.physical(effective, p, price)[0] and not effective.mixed_claims:
+                        decisions[channel][p.code]["fit"] = assess(facts, catalog[p.code], [])[0]
                     continue
                 purchases = []
                 if purchase_evidence:
@@ -230,6 +245,24 @@ def match_batch(snapshot, conf, sku_code=None, *, purchase_evidence=True):
                             entry_context=(effective.slots[2].title, [3]),
                         )
                     purchases = reasons_for(effective, p, conf, edge, matches.get("candidates", []))
+                    if catalog:
+                        fit, purchases = assess(facts, catalog[p.code], purchases)
+                        if not purchases:
+                            num, den = catalog[p.code]["fit_policy"]["minimum_fraction"]
+                            uncertain = not fit["core"] or any(
+                                (fit["scores"][c][0] + fit["scores"][c][2]) * den >= fit["scores"][c][1] * num
+                                for c in fit["evidenced"]
+                            )
+                            decisions[channel][p.code] = {
+                                "status": "待核" if uncertain else "未匹配",
+                                "reason": "缺少有图谱支持的核心方向" if not fit["core"] else "方向画像证据未达门槛",
+                                "fit": fit,
+                            }
+                            if catalog[p.code]["fit_policy"]["required_any"] and not fit["anchors"]:
+                                decisions[channel][p.code].update(status="待核", reason="缺少本场必要情境的图谱证据")
+                            elif fit["graph_review"]:
+                                decisions[channel][p.code].update(status="待核", reason="客群原文与已关联需求节点需复核")
+                            continue
                     if not purchases:
                         decisions[channel][p.code] = (
                             {"status": status, "reason": reason}
@@ -244,6 +277,8 @@ def match_batch(snapshot, conf, sku_code=None, *, purchase_evidence=True):
                         continue
                 markets.add(p.code)
                 decisions[channel][p.code] = {"status": "入围", "basis": edge.basis}
+                if catalog:
+                    decisions[channel][p.code]["fit"] = fit
                 if edge.context:
                     decisions[channel][p.code].update(
                         context=edge.context, context_sources=edge.context_sources
@@ -253,6 +288,7 @@ def match_batch(snapshot, conf, sku_code=None, *, purchase_evidence=True):
                         sku=key,
                         model=original.model,
                         market=p.code,
+                        **({"fit": fit} if catalog else {}),
                         channel=channel,
                         price=f"{price:.2f}",
                         basis=edge.basis,
