@@ -60,7 +60,9 @@ class CompetitorGraphTest(unittest.TestCase):
         self.assertEqual(edge["battlefields"]["W1"]["purchase_matches"]["task"]["peer"][0][1], "b")
         nodes = {r["sku"]: (r["competitors"], r["competitor_of"])
                  for r in records(self.out / "sku_competitors.jsonl")}
-        self.assertEqual(nodes, {"A": (["B"], []), "B": ([], ["A"]), "C": ([], [])})
+        self.assertEqual(nodes, {"A": (["B"], []), "B": ([], ["A"])})
+        self.assertEqual([r["sku"] for r in records(self.out/"无竞品关系统计明细.jsonl")], ["C"])
+        self.assertEqual((result["linked_skus"], result["isolated_skus"]), (2, 1))
 
     def test_reject_invalid_pair_or_missing_evidence_before_publish(self):
         for change in [dict(对手="A"), dict(对手="Z"), dict(战场="W3"), dict(名次="2"),

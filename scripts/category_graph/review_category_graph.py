@@ -138,7 +138,7 @@ def link(review_dir, material, approval_path, out):
         write_lines(stage / "sku_item_evidence.jsonl", mappings)
         write_lines(stage / "unmatched.jsonl", unmatched)
         (stage / "item_skus.json").write_text(json.dumps({item["code"]: sorted(inverse[item["code"]])
-            for item in catalog["items"]}, ensure_ascii=False, indent=2))
+            for item in catalog["items"] if inverse.get(item["code"])}, ensure_ascii=False, indent=2))
         (stage / "uncovered_skus.json").write_text(json.dumps(sorted(roster-covered), ensure_ascii=False))
         return {**{k: manifest[k] for k in SCOPE}, "version": catalog["version"], "dimension": dim,
                 "review_status": "working_candidate_links" if working else "candidate_links",

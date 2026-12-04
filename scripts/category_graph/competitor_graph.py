@@ -6,6 +6,7 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from category_link_views import write_table
 from graph_material import save_batch, sha, write_lines
 
 
@@ -71,12 +72,24 @@ def build(batch: Path, out: Path) -> dict:
             dict(**scope, target_sku=target, competitor_sku=peer, battlefields=markets_by_pair[target, peer])
             for target, peer in sorted(markets_by_pair)
         ))
+        write_table(stage / "逐对竞品.tsv",
+                    ["目标SKU","目标品牌","目标型号","对手SKU","对手品牌","对手型号","战场","名次","渠道",
+                     "目标可比价","对手可比价","筛选记录序号"],
+                    ([a,roster[a]["brand"],roster[a]["model"],b,roster[b]["brand"],roster[b]["model"],
+                      field,r["rank"],r["channels"],r["target_price"],r["peer_price"],r["comparison_record"]]
+                     for (a,b), markets in sorted(markets_by_pair.items()) for field,r in sorted(markets.items())))
         write_lines(stage / "sku_competitors.jsonl", (
             dict(**scope, sku=sku, brand=product["brand"], model=product["model"],
                  comparisons=target_comparisons[sku], competitors=outgoing[sku], competitor_of=incoming[sku])
-            for sku, product in sorted(roster.items())
+            for sku, product in sorted(roster.items()) if outgoing[sku] or incoming[sku]
         ))
-        return dict(**scope, version="sku-competitor-graph-v1", source_files=fingerprints,
+        isolated = [sku for sku in sorted(roster) if not outgoing[sku] and not incoming[sku]]
+        write_lines(stage / "无竞品关系统计明细.jsonl", (
+            dict(sku=sku, brand=roster[sku]["brand"], model=roster[sku]["model"], comparisons=target_comparisons[sku])
+            for sku in isolated
+        ))
+        return dict(**scope, version="sku-competitor-graph-v2", source_files=fingerprints,
+                    linked_skus=len(roster) - len(isolated), isolated_skus=len(isolated),
                     comparison_records=len(seen), decisions=dict(states), sku_count=len(roster),
                     directed_pairs=len(markets_by_pair), without_peers=sum(not outgoing[k] for k in roster),
                     without_candidates=sum(not target_comparisons[k] for k in roster))

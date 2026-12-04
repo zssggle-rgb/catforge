@@ -54,9 +54,21 @@ class CategoryLinkViewTest(unittest.TestCase):
         self.assertEqual((result["skus"], result["covered_skus"], result["sku_item_pairs"],
                           result["matched_statements"], result["unmatched_statements"]), (4, 2, 2, 2, 2))
         for filename, expected in [("通用项反查型号.tsv", ["S2", "S3"]), ("待判原文.tsv", ["S1", "S4"]),
-                                   ("逐款画像.tsv", ["S1", "S2", "S3", "S4"])]:
+                                   ("逐款画像.tsv", ["S2", "S3"])]:
             with (self.out / filename).open(encoding="utf-8-sig") as stream:
                 self.assertEqual([r["SKU"] for r in csv.DictReader(stream, delimiter="\t")], expected)
+
+    def test_last_claim_removed_then_restored(self):
+        original = self.ledger["decisions"]
+        self.ledger["decisions"] = [dict(original[n], action="hold") for n in (0, 2)]
+        withdrawn = self.run_batch()
+        self.assertEqual(withdrawn["sku_item_pairs"], 0)
+        for name in ("通用项覆盖.tsv", "通用项反查型号.tsv", "逐款画像.tsv"):
+            with (self.out/name).open(encoding="utf-8-sig") as stream:
+                self.assertFalse(list(csv.DictReader(stream, delimiter="\t")))
+        self.ledger["decisions"] = original
+        self.out = self.out.with_name("restored")
+        self.assertEqual(self.run_batch()["sku_item_pairs"], 2)
 
     def test_invalid_corrections_fail_before_output(self):
         row = self.ledger["decisions"][0]

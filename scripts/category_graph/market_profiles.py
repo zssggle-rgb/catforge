@@ -83,19 +83,32 @@ def build(material: Path, sellpoints: Path, config_path: Path, out: Path):
                     if hit:
                         profile[dim].setdefault(code, []).append(hit)
     support = defaultdict(lambda: defaultdict(list))
+    sellpoint_members = defaultdict(set)
     with (sellpoints / "逐条关联依据.tsv").open(encoding="utf-8-sig") as stream:
         for r in csv.DictReader(stream, delimiter="\t"):
             ref = {"evidence_id": r["来源编号"], "field": r["字段"], "quote": r["引文"]}
             citation(ref, evidence, r["SKU"])
+            if evidence[ref["evidence_id"]]["role"] != "claim":
+                raise ValueError("卖点依据没有指向厂家卖点原文")
             support[r["SKU"]][r["编码"]].append(ref)
+            sellpoint_members[r["编码"]].add(r["SKU"])
     with (sellpoints / "通用项覆盖.tsv").open(encoding="utf-8-sig") as stream:
         counts = {r["编码"]: r for r in csv.DictReader(stream, delimiter="\t")}
-    if set(counts) != {i["code"] for i in config["sellpoint_review"]}:
+    known = {i["code"] for i in config["sellpoint_review"]}
+    if (set(counts) - known or sellpoint_members.keys() - counts.keys()
+            or any(int(row["不同型号数"]) != len(sellpoint_members.get(code, ())) for code, row in counts.items())):
         raise ValueError("市场复核清单与实际卖点词典不对应")
+    members = {d: defaultdict(list) for d in ROLE}
+    for sku, profile in sorted(profiles.items()):
+        for dim in ROLE:
+            for code in profile[dim]:
+                members[dim][code].append(sku)
     def generate(stage):
         dictionary, edges, audience, summary = [], [], [], []
         for dim, items in names.items():
             for code, item in items.items():
+                if code not in members[dim]:
+                    continue
                 dictionary.append([DIM[dim], code, item["name"], item.get("definition", item["name"]),
                                    ",".join(item["source_ids"]), "、".join(item["terms"])])
         for sku, profile in sorted(profiles.items()):
@@ -114,30 +127,32 @@ def build(material: Path, sellpoints: Path, config_path: Path, out: Path):
                             specific = {k: [x for x in rows if any(t in x["quote"] for t in terms)]
                                         for k, rows in specific.items()}
                             specific = {k: rows for k, rows in specific.items() if rows}
-                        profile.setdefault("audience_support", {})[code] = specific
+                        if specific:
+                            profile.setdefault("audience_support", {})[code] = specific
                         ids = sorted({r["evidence_id"] for rs in specific.values() for r in rs})
                         audience.append(who + [code, item["name"], refs[0]["quote"], refs[0]["evidence_id"],
                                                ",".join(specific), ",".join(ids),
                                                "有本款卖点支撑" if ids else "仅厂家定位"])
-            summary.append(who + ["、".join(names[d][c]["name"] for c in profile[d]) for d in ROLE])
+            if any(profile[d] for d in ROLE):
+                summary.append(who + ["、".join(names[d][c]["name"] for c in profile[d]) for d in ROLE])
         write_table(stage / "市场来源.tsv", ["来源ID", "发布方与材料", "时间", "定位", "URL", "适用范围"],
                     ([key, s["title"], s["date"], s["location"], s["url"], s["scope"]] for key, s in config["sources"].items()))
         write_table(stage / "概念词典.tsv", ["图谱", "编码", "名称", "定义", "市场依据", "本款原词线索"], dictionary)
         write_table(stage / "逐款图谱.tsv", ["SKU", "品牌", "型号"] + [DIM[d] for d in ROLE], summary)
         write_table(stage / "概念反查型号.tsv", ["图谱","编码","名称","去重型号数","SKU"],
-                    ([DIM[d], code, item["name"], len(ids), "、".join(ids)]
-                     for d, items in names.items() for code, item in items.items()
-                     for ids in [sorted(sku for sku, p in profiles.items() if code in p[d])]))
+                    ([DIM[d], code, names[d][code]["name"], len(skus), "、".join(skus)]
+                     for d in names for code, skus in sorted(members[d].items())))
         write_table(stage / "逐句归属.tsv", ["SKU","品牌","型号","图谱","编码","名称","市场依据","来源编号","字段","命中词","引文"], edges)
         write_table(stage / "客群与卖点支撑.tsv", ["SKU","品牌","型号","客群编码","目标客群","厂家定位","定位来源","支撑卖点","卖点来源","支撑状态"], audience)
         write_table(stage / "卖点市场对照.tsv", ["编码","原卖点","型号数","关系口径","市场依据","逐款核查"],
                     ([i["code"], counts[i["code"]]["通用项"], counts[i["code"]]["不同型号数"], i["basis"],
-                      ",".join(i["source_ids"]), i["scope"]] for i in config["sellpoint_review"]))
+                      ",".join(i["source_ids"]), i["scope"]] for i in config["sellpoint_review"]
+                     if i["code"] in sellpoint_members))
         write_lines(stage / "profiles.jsonl", (dict(sku=k, **v) for k,v in sorted(profiles.items())))
         return {**{k:meta[k] for k in SCOPE}, "version":config["version"], "config_sha256":sha(config_path),
                 "material_sha256":sha(material / "manifest.json"), "sellpoints_sha256":sha(sellpoints / "manifest.json"),
                 "review_status":"market_research_working_candidate", "skus":len(facts), "dimensions":{
-                    d:{"items":len(names[d]), "sku_item_pairs":sum(len(p[d]) for p in profiles.values()),
+                    d:{"items":len(members[d]), "sku_item_pairs":sum(len(p[d]) for p in profiles.values()),
                        "covered_skus":sum(bool(p[d]) for p in profiles.values())} for d in ROLE}}
     return save_batch(out, generate)
 

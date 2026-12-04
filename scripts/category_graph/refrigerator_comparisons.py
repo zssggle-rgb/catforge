@@ -165,7 +165,9 @@ def build(material: Path, profiles: Path, config_path: Path, out: Path):
 
     def generate(stage):
         states = Counter()
-        write_table(stage / "战场入围依据.tsv", ["SKU","品牌","型号","战场码","战场","判定","定位来源","共同场景任务卖点来源"], decisions)
+        columns = ["SKU","品牌","型号","战场码","战场","判定","定位来源","共同场景任务卖点来源"]
+        write_table(stage / "战场成员.tsv", columns, (row for row in decisions if row[5] == "入围"))
+        write_table(stage / "战场入围依据.tsv", columns, decisions)
         with zipped(stage / EVIDENCE) as f:
             for sku, spec in specs.items():
                 f.write(json.dumps(dict(sku=sku, **spec, markets={k: ms[sku] for k,ms in members.items() if sku in ms}),
@@ -202,7 +204,7 @@ def build(material: Path, profiles: Path, config_path: Path, out: Path):
                 "config_sha256":sha(config_path),"profiles_sha256":sha(profiles / "manifest.json"),
                 "material_sha256":sha(material / "manifest.json"),"review_status":"market_comparison_candidate",
                 "confidence":"manufacturer_positioning_and_common_channel","targets":len(roster),"pool_skus":len(roster),
-                "memberships":{b["code"]:len(members[b["code"]]) for b in config["battlefields"]},
+                "memberships":{code:len(products) for code, products in members.items() if products},
                 "states":dict(states),"pair_rows":sum(states.values()),"unique_passed":sum(len(v["passed"]) for v in roster.values())}
     return save_batch(out, generate)
 

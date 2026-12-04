@@ -77,10 +77,10 @@ def build(material: Path, review: Path, links: Path, decisions: Path, out: Path)
         write_table(stage / "逐款画像.tsv", ["SKU", "品牌", "型号", "通用项数", "已关联原文数", "待判原文数", "通用项"],
                     (identity(sku) + [len(by_sku[sku]), sum(e in matched for e in by_origin[sku]),
                      sum(e not in matched for e in by_origin[sku]), "、".join(names[c] for c in names if c in by_sku[sku])]
-                     for sku in sorted(facts)))
+                     for sku in sorted(by_sku)))
         write_table(stage / "通用项覆盖.tsv", ["编码", "通用项", "不同型号数", "不同品牌数", "原文关联数"],
                     ([code, name, len(by_item[code]), len({facts[s]["brand"] for s in by_item[code]}),
-                     sum(map(len, by_item[code].values()))] for code, name in names.items()))
+                     sum(map(len, by_item[code].values()))] for code, name in names.items() if by_item[code]))
         write_table(stage / "通用项反查型号.tsv", ["编码", "通用项", "SKU", "品牌", "型号", "原文数", "来源编号"],
                     ([code, names[code]] + identity(sku) + [len(ids), "、".join(ids)]
                      for code in names for sku, ids in sorted(by_item[code].items())))
