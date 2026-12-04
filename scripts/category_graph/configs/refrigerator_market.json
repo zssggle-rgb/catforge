@@ -1,0 +1,566 @@
+{
+  "project_id": "catforge",
+  "category_code": "REFRIGERATOR",
+  "version": "refrigerator-market-2026-10-v2",
+  "research_cutoff": "2026-10-31",
+  "sources": {
+    "avc": {
+      "title": "奥维云网、中国家电网《2024中国家电零售与创新白皮书》",
+      "date": "2024-03",
+      "location": "消费者对冰箱、空调价格、属性关注情况（冰箱图）",
+      "url": "https://special.cheaa.com/CHARIS2024/2024pdf.pdf#page=39",
+      "scope": "消费者调研；支撑容积、分储、冷藏冷冻、能效、操作及价格分段，非本期SKU客群份额。"
+    },
+    "caq": {
+      "title": "中国质量协会《2024年冰箱行业用户满意度测评结果》",
+      "date": "2024-11-08",
+      "location": "23个省份50城、2,158个有效样本；产品体验及售后服务",
+      "url": "https://www.caq.org.cn/417.html",
+      "scope": "消费者满意度；支撑厨居设计、保鲜、净味、静音、智能管理、能耗及服务体验。"
+    },
+    "bj": {
+      "title": "北京市消费者协会健康功能电冰箱比较试验（北京市市场监管局发布）",
+      "date": "2026-05-14",
+      "location": "13品牌20个样品；保鲜、除菌、净味、开关门及选购提示",
+      "url": "https://scjgj.beijing.gov.cn/zwxx/scjgdt/202605/t20260514_4650293.html",
+      "scope": "样品试验；按食材和储藏条件细分需求，可说明评价方法，试验结果只适用于受测款。"
+    },
+    "jd": {
+      "title": "京东冰箱业务在2022中国冰箱行业高峰论坛的发言",
+      "date": "2022-05-26",
+      "location": "京东冰箱产品趋势、精细化需求及囤货，结合较新资料复核",
+      "url": "https://news.cheaa.com/2022/0526/607928.shtml",
+      "scope": "平台品类观察；支撑集中囤货、有限空间、厨居一体、母婴专储等使用方向，无全国细分人数。"
+    },
+    "gfk": {
+      "title": "2025中国冰箱行业高峰论坛现场发言",
+      "date": "2025-05-26",
+      "location": "门体、嵌入改造及家庭冰饮需求，发言者引用调查",
+      "url": "https://news.cheaa.com/2025/0526/646774_4.shtml",
+      "scope": "行业报告发言；制冰及咖啡冰饮用途、嵌入改造与门型。"
+    },
+    "forum": {
+      "title": "中国家电网 2026冰箱行业论坛现场报道",
+      "date": "2026-05-22",
+      "location": "GfK中怡康、京东等分述容量、薄嵌、制冰和市场结构",
+      "url": "https://icebox.cheaa.com/2026/0522/655239.shtml",
+      "scope": "机构与平台在论坛上的市场观察；用于复核近期产品结构，量额不外推。"
+    },
+    "compact": {
+      "title": "京东消费决策中心《小型家用冰箱怎么选？出租房场景下的空间、容量与能效判断框架》",
+      "date": "2026-10-29",
+      "location": "摆放位置、散热、开门、容积与预算的选购次序",
+      "url": "https://dir.jd.com/guide/jd-geo-guide-xiao-xing-bing-xiang-jia-yong-chu-zu-fang-v1",
+      "scope": "选购指南，仅用作具体场景例证。"
+    }
+  },
+  "sellpoint_review": [
+    {
+      "code": "built_in_fit",
+      "source_ids": ["jd", "caq", "forum"],
+      "basis": "行业直接观察",
+      "scope": "记录嵌装方式与预留条件。"
+    },
+    {
+      "code": "compact_footprint",
+      "source_ids": ["jd", "compact"],
+      "basis": "行业直接观察",
+      "scope": "只占用较小空间与可嵌装分别判断。"
+    },
+    {
+      "code": "storage_capacity",
+      "source_ids": ["avc", "jd", "forum"],
+      "basis": "行业直接观察",
+      "scope": "分总容积与温区容积。"
+    },
+    {
+      "code": "storage_layout",
+      "source_ids": ["avc", "bj"],
+      "basis": "行业直接观察",
+      "scope": "分食材组织与温区调节。"
+    },
+    {
+      "code": "easy_access",
+      "source_ids": ["bj", "compact"],
+      "basis": "需求的产品细项",
+      "scope": "开门角度、抽屉可取用性按部位核对。"
+    },
+    {
+      "code": "chilled_freshness",
+      "source_ids": ["bj", "caq"],
+      "basis": "行业直接观察",
+      "scope": "追溯食材、温湿条件及适用温区。"
+    },
+    {
+      "code": "variable_zone",
+      "source_ids": ["bj", "avc"],
+      "basis": "需求的产品细项",
+      "scope": "按储藏需求区分变温与固定专温。"
+    },
+    {
+      "code": "rapid_deep_freeze",
+      "source_ids": ["avc", "caq", "jd"],
+      "basis": "需求的产品细项",
+      "scope": "冷冻速度、能力和最低温分别存证。"
+    },
+    {
+      "code": "temperature_stability",
+      "source_ids": ["bj", "caq"],
+      "basis": "需求的产品细项",
+      "scope": "控温精度以本款明确数值或主张为凭。"
+    },
+    {
+      "code": "odor_isolation",
+      "source_ids": ["caq", "bj"],
+      "basis": "行业直接观察",
+      "scope": "保留间室间防串味与箱内除味的边界。"
+    },
+    {
+      "code": "antimicrobial",
+      "source_ids": ["bj", "caq"],
+      "basis": "行业直接观察",
+      "scope": "保留微生物、温区、时长。"
+    },
+    {
+      "code": "deodorization",
+      "source_ids": ["bj", "caq"],
+      "basis": "行业直接观察",
+      "scope": "只使用明确去除异味的表述。"
+    },
+    {
+      "code": "frost_free",
+      "source_ids": ["bj"],
+      "basis": "需求的产品细项",
+      "scope": "风冷、直冷可比较；免手动除霜需本款另有依据。"
+    },
+    {
+      "code": "ice_making",
+      "source_ids": ["gfk", "forum"],
+      "basis": "行业直接观察",
+      "scope": "区分自动、手动和取冰方式。"
+    },
+    {
+      "code": "energy_efficiency",
+      "source_ids": ["avc", "caq", "bj"],
+      "basis": "行业直接观察",
+      "scope": "比对标准版本、工况和日耗。"
+    },
+    {
+      "code": "quiet_operation",
+      "source_ids": ["caq"],
+      "basis": "行业直接观察",
+      "scope": "整机运行和部件开合分别核对。"
+    },
+    {
+      "code": "smart_management",
+      "source_ids": ["avc", "caq"],
+      "basis": "行业直接观察",
+      "scope": "限实际控制或食材管理功能。"
+    },
+    {
+      "code": "appearance",
+      "source_ids": ["avc", "caq", "jd"],
+      "basis": "行业直接观察",
+      "scope": "材质审美和嵌入条件分别处理。"
+    },
+    {
+      "code": "surface_care",
+      "source_ids": [],
+      "basis": "本批厂家补充",
+      "scope": "所读资料不足以确认为独立购买细分，保留易洁和防指纹原句。"
+    },
+    {
+      "code": "warranty",
+      "source_ids": ["caq"],
+      "basis": "本批服务承诺",
+      "scope": "协会涉及服务体验；保修或换新条款用品牌对该款的实际承诺。"
+    }
+  ],
+  "audience_support_terms": {"baby": ["母婴","母乳","辅食","婴幼儿"]},
+  "dimensions": {
+    "audience": [
+      {
+        "code": "kitchen",
+        "name": "厨居融合选购人群",
+        "definition": "希望冰箱与橱柜或家居风格协调；仅明示审美时只记录设计取向。",
+        "terms": ["家居美学", "厨居美学", "家居一体", "厨居一体", "橱柜", "嵌入式装修", "嵌入效果", "家居美观", "家居整体美观", "家居融合", "厨房一体", "嵌入式美观", "厨房整体美观", "嵌入式安装", "嵌入美学", "厨居融合"],
+        "support": ["built_in_fit", "appearance"],
+        "source_ids": ["avc", "caq", "jd", "forum"]
+      },
+      {
+        "code": "compact",
+        "name": "空间受限选购人群",
+        "definition": "强调有限摆放位置或小空间利用；单独提到青年、学生、租房不构成这个需求。",
+        "terms": ["小户型", "小厨房", "居住空间有限", "厨房空间有限", "空间受限", "有限空间", "紧凑空间", "小空间", "摆放空间有限"],
+        "support": ["compact_footprint", "easy_access"],
+        "source_ids": ["compact", "jd"]
+      },
+      {
+        "code": "bulk",
+        "name": "大容量储备与集中采购人群",
+        "definition": "明确想大量储藏、大件存放或批量采购。仅表述容量时保留容量需求，集中采购习惯须有单独原文。",
+        "terms": ["囤货", "囤鲜", "集中采购", "批量采购", "减少购物频次", "大量囤储", "大容量", "大容积", "大宗采购", "大件存储"],
+        "support": ["storage_capacity", "rapid_deep_freeze"],
+        "source_ids": ["jd", "avc", "forum"]
+      },
+      {
+        "code": "fresh",
+        "name": "生鲜保鲜人群",
+        "definition": "关注生鲜食材的新鲜度、水分、营养或储鲜时长。",
+        "terms": ["保鲜", "食材新鲜", "保持新鲜", "食材鲜度", "长效储鲜", "营养保留", "水润", "果蔬储鲜", "锁鲜"],
+        "support": ["chilled_freshness", "temperature_stability", "rapid_deep_freeze"],
+        "source_ids": ["bj", "caq", "avc"]
+      },
+      {
+        "code": "organize",
+        "name": "分类储鲜人群",
+        "definition": "希望不同食材按各自的温湿条件、用途或区域分类存放。",
+        "terms": ["分区", "分类存储", "精细化存储", "精细存储", "精细化储鲜", "精细储鲜", "分储", "精细收纳", "分类收纳", "精细化收纳", "精细储藏"],
+        "support": ["storage_layout", "variable_zone"],
+        "source_ids": ["bj", "avc", "jd"]
+      },
+      {
+        "code": "clean",
+        "name": "洁净储藏人群",
+        "definition": "定位明确强调卫生、除菌、去味或防串味；泛称品质或健康生活不足以归入。",
+        "terms": ["卫生", "除菌", "抑菌", "净味", "除味", "抗菌", "防串味", "不串味", "洁净", "无异味"],
+        "support": ["antimicrobial", "odor_isolation", "deodorization"],
+        "source_ids": ["bj", "caq"]
+      },
+      {
+        "code": "baby",
+        "name": "母婴食品专储人群",
+        "definition": "定位明示母婴食材、辅食或婴幼儿储藏；专储功能另核对涉母婴的本款原句。",
+        "terms": ["母婴", "辅食", "母乳", "婴幼儿"],
+        "support": ["variable_zone", "storage_layout"],
+        "source_ids": ["jd", "bj"]
+      },
+      {
+        "code": "ice",
+        "name": "家庭冰饮人群",
+        "definition": "以冰饮、制冰或用冰习惯为购买理由。",
+        "terms": ["制冰", "冰饮", "用冰", "冰块", "冰咖啡", "冷饮DIY"],
+        "support": ["ice_making"],
+        "source_ids": ["gfk", "forum"]
+      },
+      {
+        "code": "saving",
+        "name": "节能选购人群",
+        "definition": "定位明确提出节电、能耗或运行成本。单独性价比不等于节能。",
+        "terms": ["节能", "低能耗", "能效", "省电", "用电成本"],
+        "support": ["energy_efficiency"],
+        "source_ids": ["avc", "caq", "bj"]
+      },
+      {
+        "code": "smart",
+        "name": "智能管理需求人群",
+        "definition": "定位提出联网操控、智能管家或智能管理体验，算法技术名需有对应使用利益。",
+        "terms": ["智能管理", "智能体验", "智能操控", "智能交互", "智慧管理", "智能化体验", "智能互联", "智能收纳"],
+        "support": ["smart_management"],
+        "source_ids": ["caq", "avc"]
+      },
+      {
+        "code": "value",
+        "name": "注重性价比的选购人群",
+        "definition": "定位明确提及预算或性价比。产品能否符合某一预算须查该款当期同渠道成交价。",
+        "terms": ["性价比", "预算有限", "经济实惠", "价格敏感", "购置成本"],
+        "support": [],
+        "source_ids": ["avc", "compact"]
+      }
+    ],
+    "scene": [
+      {
+        "code": "cabinet",
+        "name": "橱柜嵌装与换装",
+        "definition": "厨房装修、换机或嵌入柜体时，要处理冰箱与橱柜的配合。",
+        "terms": ["橱柜", "柜体齐平", "嵌入式厨房", "嵌入式装修"],
+        "source_ids": ["jd", "gfk", "forum"]
+      },
+      {
+        "code": "limited",
+        "name": "紧凑厨房与受限摆放",
+        "definition": "摆放位置、过道或开门空间有限的厨房或居室。",
+        "terms": ["小户型", "小厨房", "窄厨房", "狭窄空间", "厨房空间有限", "空间受限", "狭窄角落"],
+        "source_ids": ["compact", "jd"]
+      },
+      {
+        "code": "stock",
+        "name": "集中采购后储藏",
+        "definition": "一次买入较多食材后，需要集中储藏。",
+        "terms": ["囤货", "集中采购", "批量采购", "一次采购", "一周囤鲜", "两周囤", "整周囤", "大批量食材"],
+        "source_ids": ["jd", "avc"]
+      },
+      {
+        "code": "greens",
+        "name": "果蔬日常冷藏",
+        "definition": "冷藏果蔬时关心水分、风干或新鲜度变化。",
+        "terms": ["果蔬", "蔬果", "新鲜蔬菜", "叶菜"],
+        "source_ids": ["bj", "caq"]
+      },
+      {
+        "code": "sort_food",
+        "name": "生熟、干湿或多类食材同储",
+        "definition": "生熟、干湿或不同种类食材同时储藏。",
+        "terms": ["干湿分储", "干湿分离", "生熟分储", "生熟分区", "多种食材", "不同食材", "各类食材"],
+        "source_ids": ["avc", "bj"]
+      },
+      {
+        "code": "infant_food",
+        "name": "母婴食品储藏",
+        "definition": "为母乳、辅食或其他母婴食品安排储藏位置。",
+        "terms": ["母婴", "辅食", "母乳"],
+        "source_ids": ["jd"]
+      },
+      {
+        "code": "drink",
+        "name": "家庭制作冰饮",
+        "definition": "在家制作冰饮、冷饮或咖啡，焦点是用冰。",
+        "terms": ["冰饮", "冰咖啡", "加冰", "调酒", "用冰需求", "冰镇饮品"],
+        "source_ids": ["gfk", "forum"]
+      },
+      {
+        "code": "away",
+        "name": "外出查看或管理食材",
+        "definition": "人离开冰箱所在处，仍要查看或管理冰箱及食材。",
+        "terms": ["外出时", "出门在外", "不在家时", "出差在外", "外出也能"],
+        "source_ids": ["caq"]
+      }
+    ],
+    "task": [
+      {
+        "code": "fit",
+        "name": "将冰箱嵌入橱柜",
+        "definition": "按预定柜位嵌装冰箱。涉及开门空间或散热余量时，另查对应的型号规格和安装条件。",
+        "terms": ["嵌入橱柜", "齐平橱柜", "齐平安装", "免改橱柜", "融入橱柜", "与橱柜齐平", "零距离嵌入", "嵌入安装"],
+        "source_ids": ["jd", "gfk"]
+      },
+      {
+        "code": "place",
+        "name": "在有限空间摆放或开门取物",
+        "definition": "在摆放受限处安放冰箱或贴墙开门。",
+        "terms": ["节省占地", "贴墙摆放", "贴墙开门", "小巧不占地", "节省空间", "省空间", "节约空间"],
+        "source_ids": ["compact", "jd"]
+      },
+      {
+        "code": "store",
+        "name": "一次存放大量采购食材",
+        "definition": "把一批采购的食材装下和存放。",
+        "terms": ["囤货", "批量囤", "大量食材", "整周食材", "一周食材", "两周食材", "大批量食材"],
+        "source_ids": ["jd", "avc"]
+      },
+      {
+        "code": "fresh",
+        "name": "延长生鲜食材的新鲜期",
+        "definition": "在冷藏过程中减少食材水分或新鲜度损失。",
+        "terms": ["延长保鲜期", "延缓催熟", "延缓氧化", "延缓水分流失", "延缓腐败", "锁住水分", "防止风干", "减少水分流失", "保持果蔬", "锁水保鲜", "长效保鲜", "长效保湿"],
+        "source_ids": ["bj", "caq"]
+      },
+      {
+        "code": "separate",
+        "name": "将食材分类或分温存放",
+        "definition": "把不同食材按区域、湿度或温度分开存放。",
+        "terms": ["分区收纳", "分类存储", "分开存放", "分类存放", "分区存储", "干湿分储", "专物专放", "分区储鲜", "精细分储"],
+        "source_ids": ["bj", "avc"]
+      },
+      {
+        "code": "hygiene",
+        "name": "抑制微生物或处理储藏异味",
+        "definition": "控制微生物、清除已有异味或减少区域间串味，三种作用分别看本款原文。",
+        "terms": ["抑制细菌", "除菌", "抑菌", "去除异味", "除异味", "净味", "防串味", "防止串味"],
+        "source_ids": ["bj", "caq"]
+      },
+      {
+        "code": "baby",
+        "name": "单独储藏母婴食品",
+        "definition": "给母婴食材提供专用的储藏区或储藏模式。",
+        "terms": ["母乳", "辅食", "母婴专储", "母婴专区", "母婴空间", "母婴模式", "母婴专属"],
+        "source_ids": ["jd"]
+      },
+      {
+        "code": "ice",
+        "name": "在家制取食用冰",
+        "definition": "在家制冰或取冰供饮用，区分手动装置与自动制冰。",
+        "terms": ["自动制冰", "极速制冰", "快速制冰", "制冰盒", "旋转制冰", "一键制冰", "预约制冰"],
+        "source_ids": ["gfk", "forum"]
+      },
+      {
+        "code": "energy",
+        "name": "降低长期运行耗电",
+        "definition": "降低冰箱持续运转期间的电量消耗。",
+        "terms": ["省电", "节约用电", "降低能耗", "减少能耗", "节省电费", "节能运行"],
+        "source_ids": ["avc", "caq"]
+      },
+      {
+        "code": "remote",
+        "name": "远程操作或管理食材",
+        "definition": "通过联网操作或食材管理功能远程查看、控制或提醒。",
+        "terms": ["远程控制", "远程智控", "远程控温", "食材管理", "食材管家", "到期提醒", "远程预约"],
+        "source_ids": ["caq", "avc"]
+      }
+    ],
+    "concern": [
+      {
+        "code": "install",
+        "name": "安装与空间适配",
+        "definition": "判断机身能否放入预定位置、柜体或受限空间。",
+        "terms": ["嵌入", "橱柜", "小户型", "摆放空间", "空间利用", "小厨房", "空间受限"],
+        "source_ids": ["jd", "compact"]
+      },
+      {
+        "code": "design",
+        "name": "外观与厨居协调",
+        "definition": "判断冰箱与厨房、家居材质、造型或视觉风格的协调程度。",
+        "terms": ["美学", "家居一体", "厨居一体", "家居美观", "高颜值", "设计感"],
+        "source_ids": ["caq", "avc"]
+      },
+      {
+        "code": "capacity",
+        "name": "可用储藏容量",
+        "definition": "判断有关温区是否容得下打算储存的食材。",
+        "terms": ["大容量", "大容积", "囤货", "囤鲜", "储藏空间", "储存容量"],
+        "source_ids": ["jd", "avc"]
+      },
+      {
+        "code": "fresh",
+        "name": "食材保鲜效果",
+        "definition": "以食材新鲜程度、营养、水分或保鲜期判断。",
+        "terms": ["保鲜", "新鲜度", "鲜度", "锁鲜", "营养保留"],
+        "source_ids": ["bj", "caq"]
+      },
+      {
+        "code": "layout",
+        "name": "分储能力与收纳",
+        "definition": "按存储物品和日常习惯比较内部布局和分储能力。",
+        "terms": ["分区", "分储", "精细存储", "精细化存储", "收纳"],
+        "source_ids": ["bj", "avc"]
+      },
+      {
+        "code": "hygiene",
+        "name": "储藏卫生与气味控制",
+        "definition": "比较微生物控制、除异味和间室防串味等不同要求。",
+        "terms": ["除菌", "卫生", "净味", "抗菌", "串味", "洁净"],
+        "source_ids": ["bj", "caq"]
+      },
+      {
+        "code": "ice",
+        "name": "制冰便利与洁净",
+        "definition": "比较制冰操作、速度、用冰便利及卫生要求。",
+        "terms": ["制冰", "冰饮", "用冰"],
+        "source_ids": ["gfk", "forum"]
+      },
+      {
+        "code": "energy",
+        "name": "能效与耗电",
+        "definition": "比较能效或耗电带来的长期使用成本。",
+        "terms": ["省电", "节能", "能耗", "能效"],
+        "source_ids": ["avc", "caq"]
+      },
+      {
+        "code": "quiet",
+        "name": "运行噪声",
+        "definition": "看重持续运行时的声级或安静程度。",
+        "terms": ["低噪", "静音", "安静", "噪音", "噪声"],
+        "source_ids": ["caq"]
+      },
+      {
+        "code": "budget",
+        "name": "预算与性价比",
+        "definition": "比较购买预算及在该预算下可获得的价值。",
+        "terms": ["性价比", "价格敏感", "预算", "经济实惠"],
+        "source_ids": ["avc", "compact"]
+      },
+      {
+        "code": "interact",
+        "name": "控制与管理便利",
+        "definition": "比较操控、远程功能或食材管理是否便捷。",
+        "terms": ["智能管理", "智能操控", "远程", "智能体验", "食材管理"],
+        "source_ids": ["avc", "caq"]
+      }
+    ]
+  },
+  "battlefields": [
+    {
+      "code": "integrated",
+      "name": "橱柜一体化安装",
+      "audience": "kitchen",
+      "scene": "cabinet",
+      "task": "fit",
+      "concerns": ["install"],
+      "support": ["built_in_fit"],
+      "technical_condition": "built_in",
+      "boundary": "实际橱柜净尺寸、开门和散热余量影响能否替换。"
+    },
+    {
+      "code": "compact",
+      "name": "有限空间日常储藏",
+      "audience": "compact",
+      "scene": "limited",
+      "task": "place",
+      "concerns": ["install"],
+      "support": ["compact_footprint"],
+      "technical_condition": "space",
+      "boundary": "按占地、开门方向与可用空间取舍。"
+    },
+    {
+      "code": "bulk",
+      "name": "集中采购的大容量囤鲜",
+      "audience": "bulk",
+      "scene": "stock",
+      "task": "store",
+      "concerns": ["capacity"],
+      "support": ["storage_capacity"],
+      "technical_condition": "volume",
+      "boundary": "比较整机及所需冷藏冷冻空间；不推断采购者人数。"
+    },
+    {
+      "code": "produce",
+      "name": "果蔬长效保鲜",
+      "audience": "fresh",
+      "scene": "greens",
+      "task": "fresh",
+      "concerns": ["fresh"],
+      "support": ["chilled_freshness"],
+      "technical_condition": "produce",
+      "boundary": "同为果蔬冷藏，允许控湿、控氧等不同解决方式。"
+    },
+    {
+      "code": "sorted",
+      "name": "多类食材分区储藏",
+      "audience": "organize",
+      "scene": "sort_food",
+      "task": "separate",
+      "concerns": ["layout"],
+      "support": ["storage_layout", "variable_zone"],
+      "technical_condition": "sorted",
+      "boundary": "食材按类别存放或按温区存放，逐对核对共同用途。"
+    },
+    {
+      "code": "baby",
+      "name": "母婴食品专储",
+      "audience": "baby",
+      "scene": "infant_food",
+      "task": "baby",
+      "concerns": ["layout", "hygiene", "fresh"],
+      "support": ["variable_zone", "storage_layout"],
+      "technical_condition": "baby",
+      "boundary": "需要本款直接说明母婴、辅食或母乳的专储用途。"
+    },
+    {
+      "code": "ice",
+      "name": "家庭冰饮制冰",
+      "audience": "ice",
+      "scene": "drink",
+      "task": "ice",
+      "concerns": ["ice"],
+      "support": ["ice_making"],
+      "technical_condition": "ice",
+      "boundary": "制冰设备的配置与制冰原文合读；只冷藏饮料不满足。"
+    }
+  ],
+  "comparison": {
+    "source_ids": ["avc", "caq", "gfk", "bj"],
+    "price_upper_yuan": [2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000],
+    "capacity_upper_l": [300, 500],
+    "scope": "月内同渠道有成交、跨品牌、同一购买条件；同门型、容积段、成交价段用于本版保守可比筛选。宽区间内仍展示实际价差与升数差，边界外产品保留为观察。"
+  }
+}

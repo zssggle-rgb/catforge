@@ -71,6 +71,19 @@ class CategoryGraphReviewTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             link(self.cards,self.material,self.ap,out)
 
+    def test_delegated_working_review(self):
+        receipt = self.review()
+        working = {k: receipt[k] for k in (*self.scope, "dimension", "catalog_sha256", "material_sha256")}
+        working.update(decision="working_review", reviewed_by="category-analyst", review_ref="market-study-v1")
+        self.ap.write_text(json.dumps(working))
+        linked = link(self.cards, self.material, self.ap, self.root/"working")
+        self.assertEqual(linked["review_status"], "working_candidate_links")
+        self.assertEqual(linked["covered_skus"], 2)
+        del working["review_ref"]
+        self.ap.write_text(json.dumps(working))
+        with self.assertRaises(ValueError):
+            link(self.cards, self.material, self.ap, self.root/"invalid")
+
     def test_limit_scope_and_source_roles(self):
         for catalog in ({**self.c,"items":[self.item]*21},{**self.c,"category_code":"AC"},
                         {**self.c,"dimension":"audience"},{**self.c,"items":[self.item,self.item]},

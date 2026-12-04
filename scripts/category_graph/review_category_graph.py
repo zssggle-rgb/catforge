@@ -1,4 +1,4 @@
-"""Review a category vocabulary; materialize SKU links only with its owner's approval."""
+"""Build evidence-backed SKU links from a reviewed working or owner-approved vocabulary."""
 import argparse
 import json
 import re
@@ -91,12 +91,14 @@ def link(review_dir, material, approval_path, out):
     catalog = load(catalog_path)
     manifest, evidence = examine(catalog, material)
     dim = catalog["dimension"]
-    if (approval.get("decision") != "approved" or not clean(approval.get("confirmed_by"))
-            or not clean(approval.get("confirmation_ref"))
+    working = approval.get("decision") == "working_review"
+    reviewer, reference = ("reviewed_by", "review_ref") if working else ("confirmed_by", "confirmation_ref")
+    if (approval.get("decision") not in {"approved", "working_review"} or not clean(approval.get(reviewer))
+            or not clean(approval.get(reference))
             or any(approval.get(k) != rc[k] for k in (*SCOPE,"dimension","catalog_sha256","material_sha256"))
             or sha(material / "manifest.json") != rc["material_sha256"]
             or sha(catalog_path) != rc["catalog_sha256"]):
-        raise ValueError("缺少与本期审阅包绑定的负责人确认")
+        raise ValueError("缺少与本期词典和事实绑定的工作复核或负责人确认记录")
     if dim == "battlefield":
         raise ValueError("战场须使用已审画像、逐款上游节点、渠道和规格入场；请使用品类战场匹配器")
     mappings, inverse, unmatched = [], defaultdict(set), []
@@ -139,7 +141,8 @@ def link(review_dir, material, approval_path, out):
             for item in catalog["items"]}, ensure_ascii=False, indent=2))
         (stage / "uncovered_skus.json").write_text(json.dumps(sorted(roster-covered), ensure_ascii=False))
         return {**{k: manifest[k] for k in SCOPE}, "version": catalog["version"], "dimension": dim,
-                "review_status": "candidate_links", "catalog_sha256": sha(catalog_path),
+                "review_status": "working_candidate_links" if working else "candidate_links",
+                "catalog_sha256": sha(catalog_path),
                 "material_sha256": rc["material_sha256"], "approval_sha256": sha(approval_path),
                 "skus": len(roster), "covered_skus": len(covered), "evidence_links": len(mappings),
                 "sku_item_pairs": sum(map(len, inverse.values())), "unmatched_statements": len(unmatched)}
