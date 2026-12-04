@@ -1,0 +1,33 @@
+{
+  "period": "2026-10",
+  "project_id": "catforge-test",
+  "category_code": "AC",
+  "source_sha256": {
+    "positioning": "e39cb718d2161b2d968d1aeb74f6b3e5c3d5fa86bf830851fde980c1f7bf2a5e",
+    "parameters": "71c72c8478c3662023b61f66e219d6b7d127f64d7da20b4e4002106cd57d1e68",
+    "trades": "1ccaf6938f363f579560850e885763658069c356dad2ab4a933d38dc85baf21a",
+    "supplements": "5aecefa49868ec1104eea370d3855d12986be077518b0013b75c17aa86c773d4",
+    "audience": "bf5ca65b63f3e50c42ccb80a36f42c4d9f9f14eea8f348ddcc9797875d8a69d8",
+    "demand": "d32603863b9ee458467f90a2931b2c2ecf9f72e4e8a11ac8353c4ce70f772ae5",
+    "claims": "9b5cd72a47c047e81bdf63443a69bc56093f750d38cfbeeefb1bf4533d985860"
+  },
+  "profiles_sha256": "2847592ee42ab605090824e3187ae250b6ab3d0c22b7f1b0dd95eb56563b8de4",
+  "receipt": {
+    "skus": 453,
+    "covered": 424,
+    "sku_markets": 777,
+    "channel_evidence": 1131,
+    "sku_markets_sha256": "c45d5c1716613ec58d1b5b0b5ef45d3a87bd471b92e9c8d27605f88cf3ec66d4",
+    "channel_evidence_sha256": "73a459f17e8583c7ba419faa8aad5f11ee3a65057f147325af000b7823372863",
+    "purchases_sha256": "2b8309a5acf8077baa4c40c001e02c0f996790726d8c13543603c36bc128963e",
+    "purchase_profiles_sha256": "625e076df30fae219aa5103bce8b089a64072685a683c85ba841a14479177400",
+    "fit_policy_sha256": "dea6c58af27e0d8a647c1d338a0d0cb0f6b01554bbf0d476647b8f02b574150a",
+    "decisions_sha256": "e483c11ce5d3ae5b40d2d6ca0d5260f9c4833c6338ab5843cfd0d110dfa8ffdb"
+  },
+  "entry_contract": "ac-graph-fit-v1",
+  "selection": "working_baseline",
+  "selection_date": "2026-12-03",
+  "producer_commit": "631d90a32909d329003b1b6ceb30a20b0f08ec5c",
+  "consumer_commit": "340953e421ae19a55f740c1b4c547e0393026724",
+  "basis": "https://github.com/zssggle-rgb/catforge/issues/26#issuecomment-7316421488"
+}
