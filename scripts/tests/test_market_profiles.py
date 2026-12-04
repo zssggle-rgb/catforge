@@ -52,6 +52,10 @@ class ResearchMarketTest(unittest.TestCase):
         receipt = build(mat,sold,self.cfg,prof)
         self.assertEqual(receipt,build(mat,sold,self.cfg,prof))
         self.assertEqual(receipt["dimensions"]["audience"]["covered_skus"],2)
+        with (prof/"概念反查型号.tsv").open(encoding="utf-8-sig") as stream:
+            market_only = {r["编码"]: r["去重型号数"] for r in csv.DictReader(stream, delimiter="\t")}
+        self.assertEqual(market_only["reliability"], "0")
+        self.assertEqual(market_only["aftersales"], "0")
         books = {p["sku"]:p for p in records(prof/"profiles.jsonl")}
         self.assertIn("storage_capacity",books["R1"]["audience_support"]["bulk"])
         self.assertFalse(books["R3"]["audience"])
