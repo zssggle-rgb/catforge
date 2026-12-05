@@ -1,0 +1,29 @@
+{
+  "extends": "common.json",
+  "category": {
+    "code": "REFRIGERATOR",
+    "name": "冰箱",
+    "price_labels": ["冰箱"]
+  },
+  "inputs": {
+    "sku_attributes": {
+      "table": "public.bx_dim",
+      "parameter_fields": ["prod_class", "door_class", "door_num", "tem_control", "is_frequency", "refrigeration", "energy_level", "b15", "is_cross", "online_week", "online_month", "door_diverse", "intelligent_function", "color", "refrigerating_capacity", "power_consumption", "glass_panel", "refrigerator_type", "door_num_hisense", "heterotype_door_hisense", "ice_maker"]
+    },
+    "sku_selling_points": {
+      "category_filter": {
+        "values": ["冰箱"]
+      }
+    },
+    "monthly_retail": {
+      "table": "public.bx_online_monthly_fact"
+    },
+    "weekly_retail": {
+      "table": "public.bx_online_weekly_fact"
+    }
+  },
+  "publish": {
+    "graph_code": "refrigerator-sku-facts",
+    "graph_name": "冰箱 SKU 事实图谱"
+  }
+}

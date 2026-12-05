@@ -1,128 +1,29 @@
 {
-  "config_version": 1,
-  "project_id": "catforge",
-  "category": {"code": "AC", "name": "空调"},
-  "batch_version": "r1",
-  "periods": {
-    "monthly": {"label": "26.10", "year": 2026, "month": 10, "start": "2026-10-01", "end_exclusive": "2026-11-01"},
-    "weekly": {"label": "26W47", "iso_year": 2026, "iso_week": 47, "start": "2026-11-16", "end_exclusive": "2026-11-23"},
-    "manufacturer": "2026-10"
-  },
-  "connections": {
-    "retail_and_attributes": {"driver": "postgresql", "dsn_env": "CATFORGE_RETAIL_PG_DSN", "read_only": true},
-    "manufacturer": {"driver": "postgresql", "dsn_env": "CATFORGE_MANUFACTURER_PG_DSN", "read_only": true},
-    "price_monitor": {"driver": "mysql", "profile_path_env": "CATFORGE_PRICE_MYSQL_PROFILE", "read_only": true}
+  "extends": "common.json",
+  "category": {
+    "code": "AC",
+    "name": "空调",
+    "price_labels": ["空调", "空调/挂机", "空调/柜机"]
   },
   "inputs": {
     "sku_attributes": {
-      "connection": "retail_and_attributes", "table": "public.kt_dim",
-      "sku_field": "model_code", "model_field": "model_name",
-      "brand_fields": ["brand_code", "brand_name", "sub_brand_code", "sub_brand_name"],
-      "source_time_field": "write_time", "raw_columns": "*",
-      "parameter_fields": [
-        "prod_tp_name", "if_sus", "temperature", "conpacity", "refrigeration_num",
-        "is_frequency", "energy_level", "art", "online_week", "online_month",
-        "installation_frequency_conversion", "three_series_brand", "energy_level_merge",
-        "ai_wifi", "self_cleaning", "comfortable_wind", "fresh_ac", "purification_function",
-        "intelligent_voice", "hot_value"
-      ]
+      "table": "public.kt_dim",
+      "parameter_fields": ["prod_tp_name", "if_sus", "temperature", "conpacity", "refrigeration_num", "is_frequency", "energy_level", "art", "online_week", "online_month", "installation_frequency_conversion", "three_series_brand", "energy_level_merge", "ai_wifi", "self_cleaning", "comfortable_wind", "fresh_ac", "purification_function", "intelligent_voice", "hot_value"]
     },
-    "manufacturer_statements": {
-      "connection": "manufacturer", "table": "public.model_point_comparison",
-      "row_id": "id", "sku_field": "model_code", "model_field": "model_name", "brand_field": "brand",
-      "category_filter": {"field": "category", "values": ["空调/挂机", "空调/柜机"]},
-      "period_filter": {"field": "data_period", "value_ref": "periods.manufacturer"},
-      "source_time_fields": ["created_at", "updated_at"],
-      "slot_columns": {"tag": "slot{slot}_tag", "title": "slot{slot}_title", "description": "slot{slot}_desc"},
-      "slot_groups": [
-        {"slots": [1], "role": "核心定位"}, {"slots": [2], "role": "差异化定位"},
-        {"slots": [3], "role": "厂家目标人群原文"},
-        {"slots": [4, 5, 6, 7, 8], "role": "商详卖点", "display_ranks": [1, 2, 3, 4, 5]},
-        {"slots": [9, 10, 11, 12, 13], "role": "其他厂家卖点"}
-      ]
+    "sku_selling_points": {
+      "category_filter": {
+        "values": ["空调/挂机", "空调/柜机"]
+      }
     },
     "monthly_retail": {
-      "connection": "retail_and_attributes", "table": "public.kt_online_monthly_fact",
-      "period_ref": "periods.monthly", "period_fields": {"year": "dt_year", "month": "dt_month"},
-      "fields_ref": "field_groups.retail", "channel_scope": "all_reported"
+      "table": "public.kt_online_monthly_fact"
     },
     "weekly_retail": {
-      "connection": "retail_and_attributes", "table": "public.kt_online_weekly_fact",
-      "period_ref": "periods.weekly", "period_fields": {"iso_year": "dt_year", "iso_week": "dt_week"},
-      "fields_ref": "field_groups.retail", "channel_scope": "all_reported"
-    },
-    "market_order_prices": {
-      "connection": "price_monitor", "table": "t_goods_price_monitor", "name": "市场秩序价格监控",
-      "fields_ref": "field_groups.price", "scope_ref": "price_scope",
-      "additional_fields": ["hx_model", "is_in_stock", "link_on_off", "goods_promotion", "shop_discounts", "plat_discounts"]
-    },
-    "competitor_prices": {
-      "connection": "price_monitor", "table": "t_daily_checker_data", "name": "竞品价格监控",
-      "fields_ref": "field_groups.price", "scope_ref": "price_scope",
-      "additional_fields": ["search_word", "rank"]
+      "table": "public.kt_online_weekly_fact"
     }
-  },
-  "field_groups": {
-    "retail": {
-      "row_id": "id", "sku": "model_code", "channel": "channel_type", "quantity_units": "sale_num",
-      "amount_cny": "sale_amt", "source_price_cny": "price", "source_updated_at": "write_time"
-    },
-    "price": {
-      "row_id": "id", "date": "day_dt", "hour": "day_hour", "category": "category",
-      "sku": "model_code", "model": "model", "brand": "brand", "platform": "platform",
-      "shop": "shop_name", "goods_id": "goods_id", "platform_sku": "sku_id",
-      "page_price_cny": "page_price", "low_hand_price_cny": "low_hand_price", "collected_at": "insert_time"
-    }
-  },
-  "sku_scope": {
-    "key": ["category_code", "model_code"],
-    "union_of": ["sku_attributes", "manufacturer_statements", "monthly_retail", "weekly_retail"]
-  },
-  "price_scope": {
-    "date_windows": ["periods.monthly", "periods.weekly"],
-    "include_if_any": [{"model_code_in": "sku_scope"}, {"source_category_in": ["空调", "空调/挂机", "空调/柜机"]}],
-    "evidence_key": ["source_table", "row_id"],
-    "sku_link": "exact_model_code_with_consistent_brand_and_model",
-    "unmatched_or_conflicting": "retain_observation_without_sku_link"
-  },
-  "fact_rules": {
-    "retain_source_row_and_raw_values": true, "unknown_values": [null, "", "-"], "zero_is_observed": true,
-    "retail_group_by": ["model_code", "period_kind", "period_label", "channel"],
-    "retail_average_price": "sum_amount_cny_divided_by_sum_quantity_when_positive_and_complete",
-    "missing_channel": "unknown", "missing_configured_table_or_field": "fail_before_publish"
-  },
-  "snapshot": {
-    "root_env": "CATFORGE_FACT_SNAPSHOT_ROOT",
-    "directory_template": "{project_id}/{category_code}/{monthly_label}/{weekly_label}/{batch_version}",
-    "manifest_filename": "manifest.json", "on_same_version_different_content": "reject"
   },
   "publish": {
-    "target_config_env": "CATFORGE_BRAIN_TARGET_CONFIG",
-    "expected_target_name": "catforge-graph-v2-test", "expected_id_field": "expected_brain_id",
-    "source_id": "default", "graph_code": "ac-sku-facts", "graph_name": "空调 SKU 事实图谱",
-    "gbrain_page_type": "source",
-    "batch_key_fields": ["project_id", "category_code", "monthly_label", "weekly_label", "manufacturer_period", "batch_version"],
-    "key_digest": "sha256_of_utf8_json_array",
-    "node_keys": {
-      "batch": ["batch_key"], "sku": ["model_code"], "parameter": ["model_code", "field"],
-      "statement": ["source_table", "row_id", "slot"],
-      "monthly_retail": ["model_code", "period_label", "channel"], "weekly_retail": ["model_code", "period_label", "channel"],
-      "market_order_prices": ["source_table", "row_id"], "competitor_prices": ["source_table", "row_id"]
-    },
-    "slug_template": "sources/{project_id}-{graph_code}-{batch_key}-{kind}-{key_digest}",
-    "page_titles": {
-      "batch": "{graph_name} · {monthly_label} / {weekly_label} · {batch_version}",
-      "sku": "{model_code} · {model_name}", "parameter": "{model_code} · 参数 · {field}",
-      "statement": "{model_code} · {role} · 槽位 {slot}",
-      "monthly_retail": "{model_code} · {period_label} 月度成交 · {channel}",
-      "weekly_retail": "{model_code} · {period_label} 周度成交 · {channel}",
-      "market_order_prices": "市场秩序价格观测 · {date} · {row_id}",
-      "competitor_prices": "竞品价格观测 · {date} · {row_id}"
-    },
-    "relation_names": {
-      "batch_sku": "收录型号", "sku_parameter": "本款登记参数", "sku_statement": "本款厂家原文",
-      "sku_monthly_retail": "月度渠道成交", "sku_weekly_retail": "周度渠道成交",
-      "sku_market_order_prices": "市场秩序价格观测", "sku_competitor_prices": "竞品价格观测"
-    }
+    "graph_code": "ac-sku-facts",
+    "graph_name": "空调 SKU 事实图谱"
   }
 }

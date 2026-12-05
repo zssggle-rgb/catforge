@@ -5,6 +5,12 @@ on:
   pull_request:
 
 jobs:
+  fact-graph:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tools/fact_graph -v
+
   team-brain:
     runs-on: ubuntu-latest
     steps:
