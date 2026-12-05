@@ -1,6 +1,7 @@
 """Build a private review graph for the SKUs in one category's selling-point table."""
 
 import argparse
+import csv
 import hashlib
 import json
 import re
@@ -74,7 +75,7 @@ def hash_of(value):
 class ReviewGraph:
     def __init__(self, cfg, model):
         self.cfg, self.model = cfg, model
-        self.nodes, self.edges, self.claims = {}, {}, []
+        self.nodes, self.edges, self.selling_point_rows = {}, {}, []
         self.common = {"project_id": cfg["project_id"], "category_code": cfg["category"]["code"],
                        "category_name": cfg["category"]["name"], "graph_name": cfg["publish"]["graph_name"]}
         self.common["batch_key"] = hash_of([cfg["periods"], cfg["batch_version"], cfg["review_scope"]["name"]])
@@ -170,8 +171,7 @@ class ReviewGraph:
                     data["display_rank"] = group["display_ranks"][i]
                 node = self.node(kind, data, ref)
                 self.link(kind, {"sku": product, kind: node}, ref)
-                if kind == "selling_point":
-                    self.claims.append({**data, "id": node})
+                self.selling_point_rows.append({**data, "kind": kind, "id": node})
 
     def retail(self, rows, products):
         spec, fields = self.cfg["inputs"]["weekly_retail"], self.cfg["field_groups"]["retail"]
@@ -224,13 +224,23 @@ def materialize(config, source, dest):
         out.mkdir()
         records = {"nodes": [graph.nodes[k] for k in sorted(graph.nodes)],
                    "edges": [graph.edges[k] for k in sorted(graph.edges)],
-                   "selling_points": sorted(graph.claims, key=lambda r:(r["model_code"], r["row_id"], r["slot"]))}
+                   "selling_points": sorted(graph.selling_point_rows, key=lambda r:(r["model_code"], r["row_id"], r["slot"]))}
         for k, items in records.items():
             path = out / files[k]
             with path.open("w", encoding="utf-8") as f:
                 for row in items:
                     f.write(canonical(row) + "\n")
             manifest["output_sha256"][k] = hashlib.sha256(path.read_bytes()).hexdigest()
+        columns = {"model_code": "型号编码", "period": "资料期次", "source_category": "品类原值",
+                   "source_brand": "品牌原值", "role": "栏目", "slot": "原槽位", "display_rank": "商详顺序",
+                   "tag": "标签", "title": "标题", "description": "说明", "source_table": "原表", "row_id": "原表行ID"}
+        path = out / files["selling_points_review"]
+        with path.open("w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(columns.values())
+            writer.writerows([r.get(k) for k in columns] for r in records["selling_points"])
+        manifest["output_sha256"]["selling_points_review"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest["selling_point_table_rows"] = len(records["selling_points"])
         (out / files["manifest"]).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
         out.rename(dest)
     return manifest

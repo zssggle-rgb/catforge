@@ -30,9 +30,9 @@ class ReviewTests(unittest.TestCase):
             cfg, model = load_config(ROOT / (file + ".json"))
             g = ReviewGraph(cfg, model)
             g.build(sample(cfg))
-            self.assertEqual([r["slot"] for r in g.claims], [4, 9])
-            self.assertEqual(g.claims[0]["display_rank"], 1)
-            self.assertEqual(g.claims[0]["title"], "节能")
+            self.assertEqual([r["slot"] for r in g.selling_point_rows], [1, 3, 4, 9])
+            self.assertEqual(g.selling_point_rows[2]["display_rank"], 1)
+            self.assertEqual(g.selling_point_rows[2]["title"], "节能")
             by_kind = {n["kind"]: n for n in g.nodes.values()}
             self.assertEqual(by_kind["weekly_retail"]["data"]["average_price_cny"], "3.30")
             self.assertIn("positioning", by_kind)
@@ -81,6 +81,7 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(first, second)
             self.assertIn("monthly_retail", first["omitted_inputs"])
             self.assertEqual(first["nodes"]["selling_point"], 2)
+            self.assertEqual(first["selling_point_table_rows"], 4)
             with self.assertRaises(ValueError):
                 materialize(cfg_path, source, root / "first")
             source.write_text(json.dumps({"input":"sku_attributes","table":"wrong","row":{}}))

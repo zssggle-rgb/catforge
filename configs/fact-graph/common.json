@@ -257,6 +257,7 @@
     "nodes": "nodes.jsonl",
     "edges": "edges.jsonl",
     "selling_points": "sku_selling_points.jsonl",
+    "selling_points_review": "SKU卖点表.csv",
     "manifest": "manifest.json"
   }
 }
