@@ -133,6 +133,24 @@ class BatchTest(unittest.TestCase):
             with self.assertRaises(ProviderUnavailable):
                 codex("test", self.cfg)
 
+    def test_documented_partial_need_and_text_lists(self):
+        def partial(prompt, config):
+            result = self.worker(prompt, config)
+            if "产品定义画像" in result:
+                row = result["购买决策因素画像"]["客户需求"][0]
+                row.update(购买选择标准=[], 原文依据=["E2"])
+                result["后续跨款分析"]["候选价值驱动因素"] = []
+                result["产品定义画像"]["本款价值主张"][0]["支持范围"] = ["限标称档位", "未测阅读舒适度"]
+            return result
+        batch = Batch(self.cfg, self.root, partial)
+        self.assertEqual(batch.run(1), 0)
+        result = load(batch.out / "L1" / PROFILE_FILE)
+        row = result["购买决策因素画像"]["客户需求"][0]
+        self.assertEqual(row["未关联维度"], ["购买选择标准"])
+        self.assertIn("E2", row["原文依据"])
+        self.assertEqual(row["购买选择标准"], [])
+        self.assertEqual(result["产品定义画像"]["本款价值主张"][0]["支持范围"], "限标称档位\n未测阅读舒适度")
+
 
 if __name__ == "__main__":
     unittest.main()
