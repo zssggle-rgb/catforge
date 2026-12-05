@@ -1,0 +1,246 @@
+"""逐款执行同一份两步 skill，将可恢复的阶段结果保存在本批目录。"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import fcntl
+import importlib.util
+import io
+import json
+import os
+import re
+import subprocess
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from analysis import PROFILE, SPLIT, digest, facts, index, make_detail, make_profile, packed, require
+
+
+ROOT = Path(__file__).resolve().parents[2]
+DETAIL, PROFILE_FILE = "卖点拆解.json", "选购画像.json"
+
+
+def load(path):
+    return json.loads(path.read_bytes())
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        try:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(f.name, path)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+
+
+def save(path, value):
+    write(path, (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode())
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class ProviderUnavailable(RuntimeError):
+    pass
+
+
+def codex(prompt, config):
+    # Each call only receives the supplied record. No workspace write or external tools required.
+    with tempfile.TemporaryDirectory(prefix="catforge-model-") as folder:
+        response = Path(folder) / "answer"
+        command = ["codex", "exec", "--ignore-user-config", "--skip-git-repo-check", "--ephemeral",
+                   "-s", "read-only", "-m", config["model"], "-c", 'model_reasoning_effort="low"',
+                   "-C", folder, "-o", str(response), "-"]
+        proc = subprocess.run(command, input=prompt, cwd=folder, text=True,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=config["timeout_seconds"])
+        if proc.returncode:
+            # CLI stderr echoes the entire prompt. Only retain the final diagnostic line.
+            lines = [line for line in proc.stderr.splitlines() if re.search(r"error|failed|limit|quota", line, re.I)]
+            message = (lines[-1][:400] if lines else f"Codex 退出码 {proc.returncode}")
+            if re.search(r"usage limit|quota|unauthorized|not logged in|401|sign in|rate.limit|429", message, re.I):
+                raise ProviderUnavailable(message)
+            raise RuntimeError(message)
+        value = response.read_text().strip()
+        if value.startswith("```") and value.endswith("```"):
+            value = value.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+        return json.loads(value)
+
+
+def validator(skill):
+    spec = importlib.util.spec_from_file_location("sku_skill_relations", skill / "scripts/check_relations.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.check
+
+
+class Batch:
+    def __init__(self, cfg, data_root, worker=codex):
+        self.cfg, self.worker = cfg, worker
+        self.out = data_root / cfg["output"]
+        self.skill = ROOT / cfg["skill"]
+        self.rules = (self.skill / "SKILL.md").read_text()
+        self.check = validator(self.skill)
+        inv = load(data_root / cfg["inventory"])
+        research = load(data_root / cfg["research"])
+        self.scope = research["scope"]
+        for field in ("category_code", "project_id"):
+            require(self.scope[field] == cfg[field], f"调研 {field} 与配置不符")
+        require(inv["snapshot"] == self.scope["snapshot"], "事实和行业研究快照不一致")
+        self.research_id = research["run_id"]
+        self.products = inv["products"]
+        self.order = sorted(self.products)
+        require(len(self.order) == cfg["expected_count"] and self.order, "名单数与配置不符")
+        require(all(re.fullmatch(r"[A-Za-z0-9_-]+", key) for key in self.order), "SKU 编号不能作为路径")
+        self.knowledge = index(research["knowledge"], "id")
+        self.previous = {key: data_root / name for key, name in cfg.get("previous_details", {}).items()}
+        require(self.previous.keys() <= self.products.keys(), "对照 SKU 不在本批")
+        self.manifest = {
+            "project_id": cfg["project_id"], "category_code": cfg["category_code"], "snapshot": inv["snapshot"],
+            "sku_order": self.order, "model": cfg["model"], "skill_sha256": digest(self.rules.encode()),
+            "input_sha256": digest(packed(self.products).encode()), "research_sha256": digest(packed(research).encode()),
+            "pipeline_sha256": digest(Path(__file__).read_bytes() + Path(__file__).with_name("analysis.py").read_bytes()
+                                      + (self.skill / "scripts/check_relations.py").read_bytes()),
+            "previous_sha256": {key: digest(path.read_bytes()) for key, path in self.previous.items()},
+            "source_tables": [cfg["statement_source"], cfg["parameter_source"]],
+        }
+
+    def run(self, limit=None):
+        self.out.mkdir(parents=True, exist_ok=True)
+        with (self.out / ".lock").open("a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            manifest = self.out / "运行清单.json"
+            if manifest.exists():
+                require(load(manifest) == self.manifest, "输入、规则或计算版本变化，请配置新的输出目录")
+            else:
+                save(manifest, self.manifest)
+            failed, consecutive = 0, 0
+            for number, sku in enumerate(self.order[:limit], 1):
+                try:
+                    self.process(sku)
+                    consecutive = 0
+                except ProviderUnavailable:
+                    self.report()
+                    raise
+                except (RuntimeError, ValueError, KeyError, TypeError, AttributeError, IndexError, subprocess.TimeoutExpired) as e:
+                    failed += 1
+                    consecutive += 1
+                    print(f"{number}/{len(self.order)} {sku} 待复核 {e}", flush=True)
+                    if consecutive >= 3:
+                        self.report()
+                        raise RuntimeError("连续三款未通过，保留检查点后暂停") from e
+                    continue
+                print(f"{number}/{len(self.order)} {sku} 画像已校验", flush=True)
+                if number == 1 or number % 10 == 0:
+                    self.report()
+            self.report()
+            return failed
+
+    def process(self, sku):
+        folder = self.out / sku
+        receipt_path = folder / "执行记录.json"
+        receipt = load(receipt_path) if receipt_path.exists() else {"sku": sku, "attempts": []}
+        product = self.products[sku]
+        base = dict(facts(product, self.cfg, sku), sku=sku, model=product["model"], brand=product["brand"],
+                    series=product.get("sub_brand"), fact_snapshot=self.scope["snapshot"],
+                    project_id=self.scope["project_id"], category_code=self.scope["category_code"],
+                    version=self.out.name, industry_version=self.scope["version"], industry_research_id=self.research_id,
+                    skill_sha256=self.manifest["skill_sha256"], review_status="candidate")
+        previous = self.previous.get(sku)
+        detail_file, profile_file = folder / DETAIL, folder / PROFILE_FILE
+        if detail_file.exists() and receipt.get("detail_sha256") == digest(detail_file.read_bytes()):
+            self.check(detail_file, previous_path=previous)
+        else:
+            catalog = {key: [r["title"], r["result"], r["use"]] for key, r in self.knowledge.items()}
+            data = dict(base, industry_knowledge=catalog)
+            if previous:
+                old = load(previous)
+                data["previous"] = {key: old[key] for key in ("items", "relations")}
+            self.stage("detail", SPLIT, data, detail_file, receipt_path, receipt,
+                       lambda x: make_detail(x, base, self.knowledge),
+                       lambda path: self.check(path, previous_path=previous))
+        detail = load(detail_file)
+        if profile_file.exists() and receipt.get("profile_sha256") == digest(profile_file.read_bytes()):
+            self.check(detail_file, profile_file, previous)
+        else:
+            self.stage("profile", PROFILE, detail, profile_file, receipt_path, receipt,
+                       lambda x: make_profile(x, detail, receipt["detail_sha256"]),
+                       lambda path: self.check(detail_file, path, previous))
+        receipt["validation"] = self.check(detail_file, profile_file, previous)
+        receipt["state"] = "已校验"
+        save(receipt_path, receipt)
+
+    def stage(self, name, instructions, data, target, receipt_path, receipt, materialize, validate):
+        prompt = self.rules + "\n" + instructions + "\n只返回 JSON，不调用工具。\n本款输入：\n" + packed(data)
+        feedback = ""
+        tmp = target.with_suffix(".pending.json")
+        for _ in range(self.cfg["attempts"]):
+            attempt = {"stage": name, "started": now()}
+            receipt["attempts"].append(attempt)
+            receipt["state"] = name
+            save(receipt_path, receipt)
+            answer = None
+            try:
+                answer = self.worker(prompt + feedback, self.cfg)
+                save(tmp, materialize(answer))
+                validate(tmp)
+                os.replace(tmp, target)
+                receipt[name + "_sha256"] = digest(target.read_bytes())
+                if name == "detail":
+                    receipt.pop("profile_sha256", None)
+                attempt["result"] = "ok"
+                return
+            except (RuntimeError, ValueError, KeyError, TypeError, AttributeError, IndexError, subprocess.TimeoutExpired) as exc:
+                attempt["error"] = str(exc)[:600]
+                receipt["state"] = "待重试"
+                if isinstance(exc, ProviderUnavailable):
+                    raise
+                feedback = "\n上次输出的校验错误：" + attempt["error"] + "。更正后返回完整 JSON。"
+                if answer is not None:
+                    feedback += "\n上次输出：" + packed(answer)
+            finally:
+                tmp.unlink(missing_ok=True)
+                attempt["ended"] = now()
+                save(receipt_path, receipt)
+        raise ValueError(f"{name}: {attempt['error']}")
+
+    def report(self):
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["SKU", "品牌", "型号", "执行状态", "明细SHA256", "画像SHA256", "最近错误"])
+        counts = {}
+        for key in self.order:
+            path = self.out / key / "执行记录.json"
+            row = load(path) if path.exists() else {}
+            state = row.get("state", "待处理")
+            counts[state] = counts.get(state, 0) + 1
+            attempts = row.get("attempts") or [{}]
+            writer.writerow([key, self.products[key]["brand"], self.products[key]["model"], state,
+                             row.get("detail_sha256"), row.get("profile_sha256"), attempts[-1].get("error")])
+        write(self.out / "逐款覆盖表.csv", buf.getvalue().encode("utf-8-sig"))
+        save(self.out / "运行汇总.json", {"总数": len(self.order), "统计": counts, "更新时间": now()})
+        return counts
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--data-root", type=Path, default=ROOT)
+    parser.add_argument("--limit", type=int, help="只处理有序名单前 N 款")
+    args = parser.parse_args()
+    if args.limit is not None and args.limit < 1:
+        parser.error("limit must be positive")
+    try:
+        batch = Batch(load(args.config), args.data_root.resolve())
+        return int(bool(batch.run(args.limit)))
+    except (OSError, ValueError, RuntimeError) as error:
+        parser.exit(1, f"{error}\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

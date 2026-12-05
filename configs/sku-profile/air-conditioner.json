@@ -1,0 +1,15 @@
+{
+  "project_id": "catforge",
+  "category_code": "AC",
+  "expected_count": 453,
+  "inventory": "outputs/category-research/AC-2026-12-05/第二版/底稿/inventory.json",
+  "research": "outputs/category-research/AC-2026-12-05/第二版/交付/市场研究.json",
+  "output": "outputs/sku-profiles/AC-2026-12-06",
+  "previous_details": {"AC00032358": "outputs/sku-profile-design/单款试跑/AC00032358/关系修复复核/卖点拆解.json"},
+  "skill": "skills/catforge-sku-profile",
+  "parameter_source": "kt_dim",
+  "statement_source": "model_point_comparison",
+  "model": "gpt-6.2-sol",
+  "attempts": 3,
+  "timeout_seconds": 900
+}
