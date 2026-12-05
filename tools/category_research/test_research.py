@@ -2,7 +2,6 @@ import contextlib
 import hashlib
 import io
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -95,6 +94,20 @@ class SchedulerTest(unittest.TestCase):
             self.cli("run", "--worker", "mock")
             self.cli("run", "--worker", "mock")
             self.assertEqual(mock.call_count, 1)
+
+    def test_refresh_and_unicode_model(self):
+        self.assertEqual(r.model_key("XⅡPro"), r.model_key("XIIPRO"))
+        self.assertNotEqual(r.model_key("XⅡPro"), r.model_key("XⅡ"))
+        self.run.update(guide_hashes={}, inventory_config={})
+        self.run["scope"]["project_id"] = "factory"
+        self.run["completed"]["1"] = self.row
+        newer = dict(self.run, scope=dict(self.run["scope"], version="二"), run_id="v2", completed={})
+        r.inherit(newer, self.run, [2], "新增来源")
+        self.assertEqual(r.next_task(newer)["number"], 2)
+        self.assertEqual(newer["completed"]["1"]["inherited_from"], "v1")
+        newer["scope"]["snapshot"] = "different"
+        with self.assertRaises(ValueError):
+            r.inherit(newer, self.run, [1], "新快照")
 
     def test_init_and_inventory(self):
         config = r.ROOT / "configs/category-research/air-conditioner.json"

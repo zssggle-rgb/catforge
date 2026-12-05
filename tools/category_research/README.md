@@ -21,8 +21,10 @@ python3 "$runner" --state "$WORK/state.json" report "$WORK/报告"
 | 来源 | id、title、publisher、location、period、accessed、method；引用相同来源时沿用原编号和定义 |
 | 结果 | id、section、title、result、use、kind、confidence、review_status、evidence_refs；按业务补充指标值、单位、期间、分母、型号等结构化字段 |
 | 引用 | source_id、locator，如原报告表号或原表行和卖点栏目 |
-| 型号对 | compared_by、purchase_question、models，每端保存 brand、model、match_status；本批已匹配时带 sku。核对品牌或子品牌和整段型号，仅忽略字母大小写 |
+| 型号对 | compared_by、purchase_question、models，每端保存 brand、model、match_status；本批已匹配时带 sku。核对品牌或子品牌和完整型号，统一 Unicode 兼容写法与字母大小写；出现多个匹配时须核查。代际、标点和后缀保留。 |
 
 结果分区及调研方法见 [研究包约定](../../skills/catforge-category-research/references/research-output.md)。覆盖状态包括已覆盖、部分覆盖、查过但缺证据、不适用，后三者填写具体缺口或理由。新建进度中尚未查的题目会通过 next 继续派发，全部有回执才会发布研究包、报告及覆盖表。相同回执可重放，冲突回执会报错。研究期、快照或提纲更新时，应创建新的工作目录和版本号，保留旧回执供复查。
 
 参数分布保留原值和缺失，周量价按期按渠道汇总，均价按销量加权，分位数以每个 SKU／渠道的周均价按台数展开计算。缺数量或金额、非正销量或负销额行另计。采价与成交统计分别保留。
+
+补到新证据时，更新配置中的版本号，在新的工作路径执行 init 并加上 `--previous 旧进度.json --refresh 10 --reason "补入拆机实测"`。程序验证相同快照、统计范围、型号索引和提纲，继承其余逐题回执并保存来源版本。本期范围或事实快照更新时，按新版输入重新派发全套提纲。

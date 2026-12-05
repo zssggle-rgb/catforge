@@ -7,8 +7,10 @@ import os
 import re
 import subprocess
 import tempfile
+import unicodedata
 from contextlib import contextmanager
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -107,10 +109,35 @@ def save(path, text):
 def next_task(state):
     for q in state["questions"]:
         if str(q["number"]) not in state["completed"]:
+            sources = {s["id"]: s for row in state["completed"].values() for s in row["sources"]}
             return dict(run_id=state["run_id"], scope=state["scope"], skill=state["skill"],
-                        existing_source_ids=sorted({s["id"] for r in state["completed"].values()
-                                                    for s in r["sources"]}), **q)
+                        existing_sources=[sources[k] for k in sorted(sources)], **q)
     return None
+
+
+def model_key(name):
+    return unicodedata.normalize("NFKC", name).casefold()
+
+
+def inherit(state, previous, refresh, reason):
+    """Carry reviewed receipts only across an explicitly scoped research revision."""
+    require(previous["run_id"] != state["run_id"], "请使用新的研究版本号")
+    require(bool(reason.strip()), "请说明本次复查原因")
+    require(previous["guide_hashes"] == state["guide_hashes"], "提纲或研究方法已变化，请重新逐项调研")
+    for key in ("project_id", "category_code", "region", "channel", "period", "snapshot"):
+        require(previous["scope"][key] == state["scope"][key], "研究范围或快照已变化，请重新逐项调研")
+    require(previous["sku_index"] == state["sku_index"] and previous["inventory_config"] == state["inventory_config"],
+            "型号或统计分组已变化，请重新逐项调研")
+    require(set(refresh) <= {q["number"] for q in state["questions"]} and refresh, "复查题号不在提纲内")
+    revision = dict(previous_run=previous["run_id"], previous_version=previous["scope"]["version"],
+                    previous_receipts=digest(previous["completed"]), refresh=sorted(set(refresh)), reason=reason)
+    state["scope"]["revision"] = revision
+    state["run_id"] = digest([state["run_id"], revision])
+    for key, item in previous["completed"].items():
+        if item["number"] not in refresh:
+            carried = dict(item, run_id=state["run_id"], inherited_from=previous["run_id"])
+            validate(carried, state)
+            state["completed"][key] = carried
 
 
 def validate(record, state):
@@ -142,6 +169,8 @@ def validate(record, state):
         key = finding["id"]
         require(key not in ids and finding["section"] in SECTIONS, f"记录重复或分区无效 {key}")
         ids.add(key)
+        if "sku" in finding or finding["section"] == "sku_examples":
+            require(finding.get("sku") in state["sku_index"], f"{key} 指向名单外 SKU")
         refs = array(finding, "evidence_refs")
         require(refs, f"{key} 缺证据")
         for ref in refs:
@@ -155,12 +184,14 @@ def validate(record, state):
                 strings(model, "brand model match_status")
                 require(model["match_status"] in ("本批已匹配", "本批未匹配"), "型号匹配状态无效")
                 matches = [c for c, (name, brand, sub) in state["sku_index"].items()
-                           if name.casefold() == model["model"].casefold() and model["brand"] in (brand, sub)]
+                           if model_key(name) == model_key(model["model"]) and model["brand"] in (brand, sub)]
                 if model["match_status"] == "本批已匹配":
                     require(matches == [model.get("sku")], "型号、品牌与本批 SKU 不唯一对应")
                 else:
                     require(not matches and not model.get("sku"), "型号匹配状态与事实索引不符")
-            require(len({(m["brand"], m["model"].casefold()) for m in models}) == 2, "对标型号重复")
+            require(len({(m["brand"], model_key(m["model"])) for m in models}) == 2, "对标型号重复")
+            bound = [m["sku"] for m in models if m.get("sku")]
+            require(len(bound) == len(set(bound)), "对标两端指向同一 SKU")
 
 
 def record_one(path, response):
@@ -179,13 +210,15 @@ def record_one(path, response):
 
 def package(state):
     require(next_task(state) is None, "仍有尚未调研的题目")
-    data = dict(scope=state["scope"], run_id=state["run_id"], sources=[], coverage=[], open_questions=[])
+    data = dict(scope=state["scope"], run_id=state["run_id"], schema_version=1,
+                run_status="全部题目已调研", review_status="candidate", sources=[], coverage=[], open_questions=[])
     data.update({k: [] for k in SECTIONS})
     sources = {}
     for q in state["questions"]:
         row = state["completed"][str(q["number"])]
         sources.update({s["id"]: s for s in row["sources"]})
         data["coverage"].append(dict(**q, status=row["status"], summary=row["summary"],
+                                     inherited_from=row.get("inherited_from"),
                                      source_ids=[s["id"] for s in row["sources"]],
                                      result_ids=[f["id"] for f in row["findings"]], gaps=row["gaps"]))
         for f in row["findings"]:
@@ -228,6 +261,17 @@ def render(data):
             evidence = "；".join(citation(e["source_id"]) + " " + e["locator"] for e in f["evidence_refs"])
             rows.append([f["id"] + " " + f["title"], f["result"], f["use"], evidence])
         report.append(markdown_table(["记录", "研究结果", "怎样用于本品类", "出处与定位"], rows) if rows else "本轮无已核实记录。")
+        if section == "observations":
+            for obs in data[section]:
+                detail = obs.get("brands")
+                required = {"brand", "sku_count", "units", "unit_share_pct", "amount", "amount_share_pct"}
+                if isinstance(detail, list) and detail and all(isinstance(b, dict) and required <= b.keys() for b in detail):
+                    report.append("### " + obs["title"] + "明细")
+                    report.append(markdown_table(
+                        ["品牌", "有成交型号", "销量（台）", "销量份额", "销额（元）", "销额份额"],
+                        [[b["brand"], b["sku_count"], f'{Decimal(str(b["units"])).normalize():,f}',
+                          f'{b["unit_share_pct"]:.2f}%', f'{Decimal(b["amount"]):,.2f}',
+                          f'{b["amount_share_pct"]:.2f}%'] for b in detail]))
     report.extend(["## 待补证的问题", *[f'- 第 {g["topic"]} 项　{g["question"]}' for g in data["open_questions"]]])
     catalog = markdown_table(["编号", "来源", "发布者", "观察期间", "证据范围"],
                              [[citation(k), s["title"], s["publisher"], s["period"], s["method"]] for k, s in sources.items()])
@@ -261,6 +305,9 @@ def main(argv=None):
     init.add_argument("--config", required=True, type=Path)
     init.add_argument("--manifest", required=True, type=Path)
     init.add_argument("--inventory", required=True, type=Path)
+    init.add_argument("--previous", type=Path)
+    init.add_argument("--refresh", type=int, nargs="+")
+    init.add_argument("--reason")
     sub.add_parser("next")
     rec = sub.add_parser("record")
     rec.add_argument("receipt", type=Path)
@@ -273,6 +320,9 @@ def main(argv=None):
     path = args.state
     if args.action == "init":
         state = initialize(args.config, args.manifest, args.inventory)
+        if args.previous or args.refresh or args.reason:
+            require(args.previous and args.refresh and args.reason, "续版需要 previous、refresh 和 reason")
+            inherit(state, read(args.previous), args.refresh, args.reason)
         with locked(path):
             if path.exists():
                 require(state["run_id"] == read(path)["run_id"], "输入已变更，请用新批次路径")
