@@ -1,0 +1,9 @@
+{
+  "name": "catforge-graph-v2-test",
+  "state_root": "~/.local/share/catforge/brains",
+  "gbrain_bin": "${CATFORGE_GBRAIN_BIN}",
+  "postgres_image": "${CATFORGE_POSTGRES_IMAGE}",
+  "postgres_port": 25476,
+  "mcp_port": 25477,
+  "source": "default"
+}
