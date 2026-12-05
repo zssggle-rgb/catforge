@@ -1,0 +1,14 @@
+{
+  "skill": "skills/catforge-category-research",
+  "inventory": {"category": "AC", "breakdowns": ["prod_tp_name", "if_sus", "refrigeration_num", "fresh_ac"]},
+  "scope": {
+    "project_id": "catforge",
+    "category_code": "AC",
+    "category_name": "空调",
+    "version": "2026-12-05-v1",
+    "cutoff": "2026-12-05",
+    "region": "中国大陆",
+    "channel": "全国市场公开资料及线上已审阅 SKU 名单",
+    "period": "2026 年 10 月卖点名单、26W47 零售；公开资料按各自观察期"
+  }
+}

@@ -1,0 +1,28 @@
+# 品类市场研究调度
+
+在仓库根目录运行，使用 Python 标准库。调度程序直接读取 skill 的编号提纲。执行器每次收到一道题、研究口径、批次 ID 和已用来源编号。它可以用 Codex 读原文和解释本款卖点，也可以用接入搜索和模型的其他工作程序。来源、结果、缺口逐题写入回执。业务研究由执行器完成。
+
+```sh
+cfg=configs/category-research/air-conditioner.json
+python3 tools/category_research/inventory.py "$FACT_RELEASE" "$cfg" > "$WORK/inventory.json"
+runner=tools/category_research/research.py
+python3 "$runner" --state "$WORK/state.json" init --config "$cfg" --manifest "$FACT_RELEASE/manifest.json" --inventory "$WORK/inventory.json"
+python3 "$runner" --state "$WORK/state.json" next
+python3 "$runner" --state "$WORK/state.json" record "$WORK/reply.json"
+python3 "$runner" --state "$WORK/state.json" run --worker ./my-research-worker "$WORK/inventory.json"
+python3 "$runner" --state "$WORK/state.json" report "$WORK/报告"
+```
+
+`$FACT_RELEASE` 为按品类发布的事实包目录，`$WORK` 为本次研究的私有工作目录，先创建它。按题回填时使用 next/record；自动调度时 run 依次将任务 JSON 写到执行器标准输入，读取标准输出中的一条 JSON 回执，错误或超时后可从失败题继续。每次执行器退出即检查回执。资料正文及业务运行产物保存在获准的数据目录。更换品类时修改配置中的范围、代码和分组字段，载入该品类的事实包。每题的回执应包含以下内容。
+
+| 对象 | 字段 |
+| --- | --- |
+| 回执 | 与任务一致的 run_id、number，status、summary、sources、findings、gaps |
+| 来源 | id、title、publisher、location、period、accessed、method；引用相同来源时沿用原编号和定义 |
+| 结果 | id、section、title、result、use、kind、confidence、review_status、evidence_refs；按业务补充指标值、单位、期间、分母、型号等结构化字段 |
+| 引用 | source_id、locator，如原报告表号或原表行和卖点栏目 |
+| 型号对 | compared_by、purchase_question、models，每端保存 brand、model、match_status；本批已匹配时带 sku。核对品牌或子品牌和整段型号，仅忽略字母大小写 |
+
+结果分区及调研方法见 [研究包约定](../../skills/catforge-category-research/references/research-output.md)。覆盖状态包括已覆盖、部分覆盖、查过但缺证据、不适用，后三者填写具体缺口或理由。新建进度中尚未查的题目会通过 next 继续派发，全部有回执才会发布研究包、报告及覆盖表。相同回执可重放，冲突回执会报错。研究期、快照或提纲更新时，应创建新的工作目录和版本号，保留旧回执供复查。
+
+参数分布保留原值和缺失，周量价按期按渠道汇总，均价按销量加权，分位数以每个 SKU／渠道的周均价按台数展开计算。缺数量或金额、非正销量或负销额行另计。采价与成交统计分别保留。

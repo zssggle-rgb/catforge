@@ -1,0 +1,301 @@
+"""Dispatch one research-outline question at a time and publish a reproducible dossier."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import subprocess
+import tempfile
+from contextlib import contextmanager
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SECTIONS = {
+    "market_segments": "行业怎样划分市场", "brand_classifications": "厂家怎样划分产品",
+    "competitive_references": "外部资料实际比较的 SKU", "knowledge": "卖点、技术与参数",
+    "observations": "市场规模、品牌份额与价格", "brand_assessments": "消费者怎样评价品牌",
+    "decisions": "顾客在什么情境下做选择", "sku_examples": "回到本款原文核对",
+}
+STATUSES = ("已覆盖", "部分覆盖", "查过但缺证据", "不适用")
+
+
+def read(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def dump(value):
+    return json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+
+
+def digest(value):
+    return hashlib.sha256(dump(value).encode()).hexdigest()
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def strings(obj, keys):
+    require(isinstance(obj, dict), "应为对象")
+    for key in keys.split():
+        require(isinstance(obj.get(key), str) and obj[key].strip(), f"缺少文本字段 {key}")
+
+
+def array(obj, key):
+    require(isinstance(obj.get(key), list), f"{key} 应为列表")
+    return obj[key]
+
+
+def outline(path):
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = re.fullmatch(r"\|\s*(\d+)\.\s*([^|]+)\|([^|]+)\|([^|]+)\|\s*", line)
+        if match:
+            number, title, question, method = [s.strip() for s in match.groups()]
+            rows.append(dict(number=int(number), title=title, question=question, method=method))
+    require(rows and [r["number"] for r in rows] == list(range(1, len(rows) + 1)), "提纲须有连续且唯一的题号")
+    return rows
+
+
+def initialize(config, manifest, inventory):
+    settings = read(config)
+    scope = settings["scope"].copy()
+    strings(scope, "project_id category_code category_name version cutoff region channel period")
+    date.fromisoformat(scope["cutoff"])
+    facts = read(manifest)
+    require(facts["category"] == scope["category_code"], "事实快照品类不符")
+    strings(facts, "batch_key")
+    catalogue = read(inventory)
+    require(catalogue["snapshot"] == facts["batch_key"], "型号索引与事实快照不一致")
+    identities = {k: [v["model"], v["brand"], v.get("sub_brand")] for k, v in catalogue["products"].items()}
+    require(len(identities) == facts["nodes"]["sku"], "型号索引未覆盖事实名单")
+    scope["snapshot"] = facts["batch_key"]
+    scope["fact_nodes"] = facts["nodes"]
+    skill = ROOT / settings["skill"]
+    questions = outline(skill / "references/research-questions.md")
+    guides = {name: hashlib.sha256((skill / name).read_bytes()).hexdigest()
+              for name in ("SKILL.md", "references/research-questions.md", "references/research-output.md")}
+    header = dict(scope=scope, skill=settings["skill"], guide_hashes=guides, questions=questions,
+                  sku_index=identities, inventory_config=settings["inventory"])
+    return dict(**header, run_id=digest(header), completed={})
+
+
+@contextmanager
+def locked(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_name(path.name + ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def save(path, text):
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as f:
+        temp = Path(f.name)
+        try:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
+    os.replace(temp, path)
+
+
+def next_task(state):
+    for q in state["questions"]:
+        if str(q["number"]) not in state["completed"]:
+            return dict(run_id=state["run_id"], scope=state["scope"], skill=state["skill"],
+                        existing_source_ids=sorted({s["id"] for r in state["completed"].values()
+                                                    for s in r["sources"]}), **q)
+    return None
+
+
+def validate(record, state):
+    require(record["run_id"] == state["run_id"], "回执属于其他批次")
+    number = record["number"]
+    require(type(number) is int and 1 <= number <= len(state["questions"]), "提纲题号无效")
+    strings(record, "summary status")
+    status = record["status"]
+    require(status in STATUSES, "未知核验状态")
+    sources, findings, gaps = (array(record, k) for k in ("sources", "findings", "gaps"))
+    require(all(isinstance(g, str) and g.strip() for g in gaps), "缺口应描述具体问题")
+    require(bool(gaps) == (status != "已覆盖"), "状态与缺口不一致")
+    require(bool(findings) == (status in STATUSES[:2]), "结果与覆盖状态不一致")
+    require(sources or status == "不适用", "需要登记实际查过的来源")
+    known, ids = {}, set()
+    for other in state["completed"].values():
+        if other["number"] != number:
+            known.update({s["id"]: s for s in other["sources"]})
+            ids.update(f["id"] for f in other["findings"])
+    local = set()
+    for source in sources:
+        strings(source, "id title publisher location method period accessed")
+        require(date.fromisoformat(source["accessed"]) <= date.fromisoformat(state["scope"]["cutoff"]), "来源超出研究截止日")
+        key = source["id"]
+        require(key not in local and known.get(key, source) == source, f"来源重复或定义冲突 {key}")
+        local.add(key)
+    for finding in findings:
+        strings(finding, "id section title result use kind confidence review_status")
+        key = finding["id"]
+        require(key not in ids and finding["section"] in SECTIONS, f"记录重复或分区无效 {key}")
+        ids.add(key)
+        refs = array(finding, "evidence_refs")
+        require(refs, f"{key} 缺证据")
+        for ref in refs:
+            strings(ref, "source_id locator")
+            require(ref["source_id"] in local, f"{key} 来源未登记")
+        if finding["section"] == "competitive_references":
+            strings(finding, "compared_by purchase_question")
+            models = array(finding, "models")
+            require(len(models) == 2, "对标需要两款完整型号")
+            for model in models:
+                strings(model, "brand model match_status")
+                require(model["match_status"] in ("本批已匹配", "本批未匹配"), "型号匹配状态无效")
+                matches = [c for c, (name, brand, sub) in state["sku_index"].items()
+                           if name.casefold() == model["model"].casefold() and model["brand"] in (brand, sub)]
+                if model["match_status"] == "本批已匹配":
+                    require(matches == [model.get("sku")], "型号、品牌与本批 SKU 不唯一对应")
+                else:
+                    require(not matches and not model.get("sku"), "型号匹配状态与事实索引不符")
+            require(len({(m["brand"], m["model"].casefold()) for m in models}) == 2, "对标型号重复")
+
+
+def record_one(path, response):
+    with locked(path):
+        state = read(path)
+        validate(response, state)
+        key = str(response["number"])
+        previous = state["completed"].get(key)
+        if previous == response:
+            return
+        require(previous is None, "已有不同回执，请使用新版研究批次")
+        require(next_task(state)["number"] == response["number"], "请先完成前面的提纲项")
+        state["completed"][key] = response
+        save(path, dump(state))
+
+
+def package(state):
+    require(next_task(state) is None, "仍有尚未调研的题目")
+    data = dict(scope=state["scope"], run_id=state["run_id"], sources=[], coverage=[], open_questions=[])
+    data.update({k: [] for k in SECTIONS})
+    sources = {}
+    for q in state["questions"]:
+        row = state["completed"][str(q["number"])]
+        sources.update({s["id"]: s for s in row["sources"]})
+        data["coverage"].append(dict(**q, status=row["status"], summary=row["summary"],
+                                     source_ids=[s["id"] for s in row["sources"]],
+                                     result_ids=[f["id"] for f in row["findings"]], gaps=row["gaps"]))
+        for f in row["findings"]:
+            data[f["section"]].append(dict(**f, topic=q["number"], category_code=data["scope"]["category_code"]))
+        data["open_questions"].extend(dict(topic=q["number"], question=g) for g in row["gaps"])
+    data["sources"] = list(sources.values())
+    return data
+
+
+def cell(text):
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def markdown_table(header, rows):
+    return "\n".join("| " + " | ".join(map(cell, row)) + " |" for row in [header, ["---"] * len(header), *rows])
+
+
+def render(data):
+    scope = data["scope"]
+    heading = f'{scope["category_name"]}市场研究'
+    intro = f'{scope["region"]} · {scope["channel"]} · 研究截止 {scope["cutoff"]} · {scope["period"]}'
+    sources = {s["id"]: s for s in data["sources"]}
+    def citation(key):
+        loc = sources[key]["location"]
+        return f"[{key}]({loc})" if loc.startswith("https://") else key
+    cover = ["# " + heading + "｜提纲覆盖表", intro,
+             markdown_table(["题", "调研项", "状态", "查到什么", "来源", "结果编号", "待解决的问题"],
+                            [[r["number"], r["title"], r["status"], r["summary"],
+                              "、".join(map(citation, r["source_ids"])), "、".join(r["result_ids"]),
+                              "；".join(r["gaps"]) or "本题范围已核对"] for r in data["coverage"]])]
+    report = ["# " + heading, intro, "## 产品经理摘要"]
+    for n in (4, 5, 6, 9, 10):
+        row = next((r for r in data["coverage"] if r["number"] == n), None)
+        if row:
+            report.append(f'- **{row["title"]}**　{row["summary"]}　' + "、".join(map(citation, row["source_ids"])))
+    for section, title in SECTIONS.items():
+        report.append("## " + title)
+        rows = []
+        for f in data[section]:
+            evidence = "；".join(citation(e["source_id"]) + " " + e["locator"] for e in f["evidence_refs"])
+            rows.append([f["id"] + " " + f["title"], f["result"], f["use"], evidence])
+        report.append(markdown_table(["记录", "研究结果", "怎样用于本品类", "出处与定位"], rows) if rows else "本轮无已核实记录。")
+    report.extend(["## 待补证的问题", *[f'- 第 {g["topic"]} 项　{g["question"]}' for g in data["open_questions"]]])
+    catalog = markdown_table(["编号", "来源", "发布者", "观察期间", "证据范围"],
+                             [[citation(k), s["title"], s["publisher"], s["period"], s["method"]] for k, s in sources.items()])
+    report.extend(["## 来源", catalog, f'事实快照 `{scope["snapshot"]}` · 研究版本 `{scope["version"]}`'])
+    cover.extend(["## 来源", catalog])
+    return {"市场研究.md": "\n\n".join(report) + "\n", "提纲覆盖表.md": "\n\n".join(cover) + "\n",
+            "市场研究.json": dump(data)}
+
+
+def publish(state, out):
+    files = render(package(state))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with locked(out):
+        if out.exists():
+            require(all((out / k).is_file() and (out / k).read_text(encoding="utf-8") == v
+                        for k, v in files.items()), "目标已有不同研究版本")
+            return
+        with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+            staging = Path(tmp) / "report"
+            staging.mkdir()
+            for k, v in files.items():
+                (staging / k).write_text(v, encoding="utf-8")
+            staging.rename(out)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state", required=True, type=Path)
+    sub = parser.add_subparsers(dest="action", required=True)
+    init = sub.add_parser("init")
+    init.add_argument("--config", required=True, type=Path)
+    init.add_argument("--manifest", required=True, type=Path)
+    init.add_argument("--inventory", required=True, type=Path)
+    sub.add_parser("next")
+    rec = sub.add_parser("record")
+    rec.add_argument("receipt", type=Path)
+    run = sub.add_parser("run")
+    run.add_argument("--timeout", type=int, default=600)
+    run.add_argument("--worker", nargs=argparse.REMAINDER, required=True)
+    pub = sub.add_parser("report")
+    pub.add_argument("out", type=Path)
+    args = parser.parse_args(argv)
+    path = args.state
+    if args.action == "init":
+        state = initialize(args.config, args.manifest, args.inventory)
+        with locked(path):
+            if path.exists():
+                require(state["run_id"] == read(path)["run_id"], "输入已变更，请用新批次路径")
+            else:
+                save(path, dump(state))
+    elif args.action == "record":
+        record_one(path, read(args.receipt))
+    elif args.action == "report":
+        publish(read(path), args.out)
+    elif args.action == "run":
+        require(args.worker and args.timeout > 0, "需要有效的执行器及超时秒数")
+        while task := next_task(read(path)):
+            response = subprocess.run(args.worker, input=dump(task), text=True, stdout=subprocess.PIPE,
+                                      check=True, timeout=args.timeout)
+            record = json.loads(response.stdout)
+            require(record.get("number") == task["number"], "执行器返回了其他题目")
+            record_one(path, record)
+    if args.action != "report":
+        print(dump(next_task(read(path))))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        raise SystemExit(f"研究调度失败：{exc}") from None
