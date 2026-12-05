@@ -131,7 +131,11 @@ class ReviewGraph:
             attr = attrs.get(sku)
             model = attr[dim["model_field"]] if attr and self.known(attr[dim["model_field"]]) else statements[0][sp["model_field"]]
             ref = {"table": sp["table"], "row_ids": sorted(r[sp["row_id"]] for r in statements)}
-            product = self.node("sku", {"model_code": sku, "model_name": model}, ref)
+            product_data = {"model_code": sku, "model_name": model}
+            if attr:
+                product_data["registered_brand"] = {key: attr[col] for key, col in dim["brand_columns"].items()}
+                product_data["brand_source"] = {"table": dim["table"], "model_code": sku}
+            product = self.node("sku", product_data, ref)
             products[sku] = product
             self.link("sku", {"batch": batch, "category": category, "sku": product}, ref)
             if attr:

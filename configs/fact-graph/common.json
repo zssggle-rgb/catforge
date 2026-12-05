@@ -228,7 +228,9 @@
     "gbrain_page_type": "source",
     "batch_key_fields": ["project_id", "category_code", "monthly_label", "weekly_label", "manufacturer_period", "batch_version"],
     "key_digest": "sha256_of_utf8_json_array",
-    "slug_template": "sources/{project_id}-{graph_code}-{batch_key}-{kind}-{key_digest}"
+    "slug_template": "sources/{project_id}-{graph_code}-{batch_key}-{kind}-{key_digest}",
+    "shared_entity_slug_template": "sources/{project_id}-{kind}-{key_digest}",
+    "shared_entity_kinds": ["brand", "sub_brand", "category"]
   },
   "graph_model": "sku-fact-model.json",
   "review_scope": {
