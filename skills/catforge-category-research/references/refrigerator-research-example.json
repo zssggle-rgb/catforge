@@ -1,0 +1,208 @@
+{
+  "scope": {
+    "project_id": "catforge",
+    "category_code": "REFRIGERATOR",
+    "version": "example-1",
+    "research_cutoff": "2026-12-05",
+    "region": "中国市场",
+    "status": "研究字段示例，各来源保留各自时期",
+    "review_status": "candidate"
+  },
+  "sources": [
+    {
+      "id": "industry-fig",
+      "title": "《电器》所载中国冰箱市场分析",
+      "url": "https://www.cheaa.org/upload/file/20250121/6387307031909791845131254.pdf#page=31",
+      "locator": "PDF 第 30–31 页，2024 年 1–11 月市场与门体分组"
+    },
+    {
+      "id": "gfk",
+      "title": "GfK《2023年冰箱市场总结&2024年趋势展望》",
+      "url": "https://nielseniq.cn/global/zh/insights/report/2024/gfk%E6%8A%A5%E5%91%8A%EF%BD%9C2023%E5%B9%B4%E5%86%B0%E7%AE%B1%E5%B8%82%E5%9C%BA%E6%80%BB%E7%BB%932024%E5%B9%B4%E8%B6%8B%E5%8A%BF%E5%B1%95%E6%9C%9B/",
+      "locator": "趋势四：门体高度聚焦于多门品类"
+    },
+    {
+      "id": "haier-catalog",
+      "title": "海尔冰箱产品目录及 BCD-476WGHTD7DCEU1 产品页",
+      "url": "https://www.haier.com/cooling/20211111_173034.shtml",
+      "locator": "冰箱导航与产品标题"
+    },
+    {
+      "id": "ronshen-catalog",
+      "title": "容声冰箱产品目录",
+      "url": "https://www.ronshen.com.cn/product/list/42.html",
+      "locator": "产品列表中的系列与商品名"
+    },
+    {
+      "id": "haier-tech",
+      "title": "海尔关于干湿分储的研发说明",
+      "url": "https://www.haier.com/haier-ecosystem/list/20220311_177136.shtml",
+      "locator": "HCS 生态植物膜及微风道无霜技术段落"
+    },
+    {
+      "id": "paired-model-review",
+      "title": "拒绝冰箱串味！海尔/美的/容声9款双系统冰箱深度横评（附底价）",
+      "url": "https://post.smzdm.com/p/al4mw8q8/",
+      "locator": "5,000–8,000 元档，型号介绍、保鲜比较与小结",
+      "publisher": "什么值得买作者小明侃家电",
+      "accessed_at": "2026-12-05"
+    },
+    {
+      "id": "casarte-share",
+      "title": "海尔智家 2023 年年度报告",
+      "url": "https://smart-home.haier.com/cn/gpxx/iv/P020240430527643495729.pdf#page=42",
+      "locator": "报告期内核心竞争力分析，中怡康资料、线下零售额口径"
+    },
+    {
+      "id": "cnis-brand-assessment",
+      "title": "中国标准化研究院顾客满意度测评中心发布11类耐用消费品顾客满意度调查报告",
+      "url": "https://www.cnis.ac.cn/ynbm/zlglfy/zhxw/202403/t20240329_57883.html",
+      "locator": "2024年3月公布，调查方法及分品牌评价段落"
+    }
+  ],
+  "market_segments": [
+    {
+      "id": "door-type",
+      "axis": "门体",
+      "source_groupings": [
+        {
+          "source_id": "industry-fig",
+          "labels_excerpt": [
+            "法式四门",
+            "十字四门"
+          ],
+          "period": "2024年1–11月"
+        },
+        {
+          "source_id": "gfk",
+          "labels_excerpt": [
+            "法式",
+            "十字"
+          ],
+          "period": "2023年"
+        }
+      ],
+      "finding": "两份资料均用门体形态观察冰箱市场，并分别讨论法式和十字。原分组的门数与上位分类需按各自表定义解读。"
+    }
+  ],
+  "brand_classifications": [
+    {
+      "id": "haier-cross",
+      "brand": "海尔",
+      "classification_type": "产品目录门体分类",
+      "original_path": [
+        "冰箱",
+        "十字对开门"
+      ],
+      "representative_model": "BCD-476WGHTD7DCEU1",
+      "market_segment_refs": [
+        {
+          "id": "door-type",
+          "relation": "同为门体维度；具体定义按来源核对"
+        }
+      ],
+      "source_id": "haier-catalog"
+    },
+    {
+      "id": "ronshen-double-clean",
+      "brand": "容声",
+      "classification_type": "官方商品所标系列",
+      "series": "双净平嵌系列",
+      "representative_listing": "双净平嵌系列冰箱508",
+      "market_segment_refs": [
+        {
+          "id": "door-type",
+          "relation": "系列名体现卖点及产品定位；门体归属需要型号规格另证"
+        }
+      ],
+      "source_id": "ronshen-catalog"
+    }
+  ],
+  "knowledge": [
+    {
+      "id": "capacity-litres",
+      "term": "容积",
+      "unit": "L",
+      "meaning": "表示所述冰箱或指定间室的容积。比较总容积时核对双方是否同为整机口径。",
+      "source_evidence": [
+        {
+          "source_id": "haier-catalog",
+          "example": "产品标题给出 476 升"
+        }
+      ]
+    },
+    {
+      "id": "dry-wet-storage",
+      "term": "干湿分储",
+      "brand_usages": [
+        {
+          "brand": "海尔",
+          "original_term": "干湿分储",
+          "promotional_excerpt": "干湿分储家庭储鲜方案",
+          "technical_terms": [
+            "HCS生态植物膜",
+            "微风道无霜"
+          ],
+          "manufacturer_claim": "通过差异化储存环境兼顾干货防潮与果蔬保湿。",
+          "source_id": "haier-tech",
+          "scope": "该研发说明中的方案；具体型号需另查其产品资料。"
+        }
+      ]
+    }
+  ],
+  "competitive_references": [
+    {
+      "id": "haier-502-vs-ronshen-515",
+      "subject": {
+        "brand": "海尔",
+        "model": "BCD-502WGHTD1CYXU1"
+      },
+      "object": {
+        "brand": "容声",
+        "model": "BCD-515P60FZNAD"
+      },
+      "snapshot_match": "双方完整型号均在本批各命中一个 SKU；内部业务编码留在私有批次。",
+      "speaker": "小明侃家电",
+      "relation": "第三方型号选购比较",
+      "direction": "并列比较",
+      "purchase_context": "在作者划定的 5,000–8,000 元档比较约 500 L 的嵌入式冰箱",
+      "tradeoff": "作者将海尔的保鲜与容声的净味、制冰作为两款的取舍。",
+      "source_id": "paired-model-review",
+      "review_status": "candidate"
+    }
+  ],
+  "open_questions": [
+    {
+      "about": "ronshen-double-clean",
+      "question": "系列名称与门体是不同维度，若要给具体型号确定门体分组，需要核对该型号规格。"
+    }
+  ],
+  "observations": [
+    {
+      "id": "casarte-cn-offline-high-price-2023",
+      "brand": "卡萨帝",
+      "metric": "零售额份额",
+      "value": 50,
+      "unit": "%",
+      "period": "2023年",
+      "region": "中国",
+      "channel": "线下",
+      "denominator": "中怡康所统计的中国线下单价一万五千元以上冰箱零售额",
+      "source_id": "casarte-share"
+    }
+  ],
+  "brand_assessments": [
+    {
+      "id": "haier-refrigerator-cnis-2024",
+      "brand": "海尔",
+      "category_code": "REFRIGERATOR",
+      "reported": "2024-03",
+      "evaluator": "中国标准化研究院顾客满意度测评中心调查的消费者",
+      "method": "网络调查",
+      "coverage": "11类耐用消费品的总体调查覆盖31个省级地区、250个城市；该发布页没有列出海尔冰箱子样本数。",
+      "brand_sample_n": null,
+      "assessment": "该次调查中海尔冰箱获得相对较高认可。",
+      "source_id": "cnis-brand-assessment"
+    }
+  ]
+}

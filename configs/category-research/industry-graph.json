@@ -1,0 +1,10 @@
+{
+  "graph_name": "{category_name}行业品类知识图谱",
+  "graph_code": "{category_code}-industry-knowledge",
+  "research": "${CATFORGE_RESEARCH_DIR}/市场研究.json",
+  "sku_index": "${CATFORGE_RESEARCH_DIR}/逐款原文索引.jsonl",
+  "interpretation": "${CATFORGE_INDUSTRY_INPUT}/知识释义映射.json",
+  "facts": "${CATFORGE_FACT_PACKAGE}",
+  "packages": "${CATFORGE_KNOWLEDGE_RELEASES}",
+  "link_source": "catforge-industry"
+}

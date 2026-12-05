@@ -5,6 +5,27 @@ on:
   pull_request:
 
 jobs:
+  category-research:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tools/category_research -v
+      - run: python3 -m unittest discover -s tools/industry_graph -v
+      - run: python3 -m unittest discover -s skills/catforge-sku-profile/scripts -v
+      - run: python3 -m unittest discover -s tools/sku_profiles -v
+
+  fact-graph:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tools/fact_graph -v
+
+  team-brain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tools/team_brain -v
+
   backend:
     runs-on: ubuntu-latest
     defaults:
