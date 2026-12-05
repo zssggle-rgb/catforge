@@ -1,12 +1,13 @@
 import dataclasses
 import json
+import socket
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from brain import Brain, BrainError, Target, run, save_json
-from team_mcp import TeamClient, check_page, verify_page
+from brain import Brain, BrainError, Target, free_port, run, save_json
+from team_mcp import TeamClient, check_page, post, verify_page
 
 
 class BrainTests(unittest.TestCase):
@@ -42,7 +43,7 @@ class BrainTests(unittest.TestCase):
                 self.brain.owned("container", self.brain.name)
 
     def mock_preflight(self):
-        self.enterContext(patch("brain.run", side_effect=lambda a, **k: "image" if "image" in a else "ok"))
+        self.enterContext(patch("brain.run", side_effect=lambda a, **k: "image" if "image" in a else ""))
         self.enterContext(patch("brain.shutil.which", return_value="/bin/docker"))
         self.enterContext(patch("brain.free_port"))
         self.enterContext(patch.object(self.brain, "owned", return_value=False))
@@ -58,7 +59,7 @@ class BrainTests(unittest.TestCase):
     def test_drift_and_missing_storage_refused(self):
         self.mock_preflight()
         self.brain.home.mkdir(parents=True)
-        row = {"config": dataclasses.asdict(self.t), "image_id": "other"}
+        row = {"config": self.brain.config_record(), "image_id": "other"}
         save_json(self.brain.journal, row)
         with self.assertRaisesRegex(BrainError, "differs"):
             self.brain.preflight()
@@ -70,6 +71,8 @@ class BrainTests(unittest.TestCase):
         self.mock_preflight()
         grant = self.enterContext(patch.object(self.brain, "grant", side_effect=[BrainError("offline"), None, None]))
         self.enterContext(patch.object(self.brain, "serve"))
+        self.enterContext(patch("brain.connect_team"))
+        self.enterContext(patch.object(self.brain, "check_database_binding", return_value=False))
         self.enterContext(patch.object(self.brain, "provision_db"))
         def persist_brain(*_):
             self.brain.row["brain_id"] = self.id
@@ -106,6 +109,72 @@ class BrainTests(unittest.TestCase):
         self.assertIn("--bind 127.0.0.1", unit)
         self.assertIn("GBRAIN_HOME=" + str(self.brain.home), unit)
         self.assertNotIn("postgresql://", unit)
+
+    def test_existing_database_real_binding_and_expected_id(self):
+        binding = ["image", [{"Destination": "/var/lib/postgresql/data", "Name": self.brain.volume}],
+                   {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(self.t.postgres_port)}]}, True]
+        with patch("brain.run", return_value=json.dumps(binding)):
+            self.brain.check_database_binding("image")
+            with self.assertRaisesRegex(BrainError, "volume or loopback"):
+                self.brain.check_database_binding("foreign")
+        self.mock_preflight()
+        self.brain.t = dataclasses.replace(self.t, expected_brain_id=self.id)
+        with self.assertRaisesRegex(BrainError, "Expected GBrain"):
+            self.brain.preflight()
+
+    def test_database_init_once_and_grant_resume(self):
+        self.brain.home.mkdir(parents=True)
+        self.brain.row = {"owner": "unique", "image_id": "image"}
+        def native(*args, extra=None):
+            if args[0] == "init":
+                cfg = self.brain.home / ".gbrain/config.json"
+                cfg.parent.mkdir()
+                save_json(cfg, {"database_url": extra["GBRAIN_DATABASE_URL"]})
+        native_mock = self.enterContext(patch.object(self.brain, "native", side_effect=native))
+        self.enterContext(patch("brain.run"))
+        self.enterContext(patch("brain.socket.create_connection"))
+        with patch.object(self.brain, "sql", side_effect=["1", self.id, "1", self.id]):
+            self.brain.provision_db({"container_exists": False, "volume_exists": False})
+            self.brain.provision_db({"container_exists": True, "volume_exists": True})
+        self.assertEqual(native_mock.call_count, 1)
+        with patch.object(self.brain, "sql", side_effect=["default", "existing-client"]):
+            self.brain.grant()
+        self.assertIn("--resume", native_mock.call_args.args)
+        (self.brain.home / "pg-password").unlink()
+        with self.assertRaisesRegex(BrainError, "credential"):
+            self.brain.provision_db({"container_exists": True, "volume_exists": True})
+
+    def test_service_and_receipt(self):
+        self.brain.home.mkdir(parents=True)
+        self.brain.row = {"owner": "unique", "ready": True, "brain_id": self.id}
+        with patch("brain.run"), patch("brain.socket.create_connection"):
+            self.brain.serve()
+            self.assertEqual(self.brain.unit.read_text(), self.brain.service_text())
+        with patch.object(self.brain, "sql", return_value=self.id), patch("brain.verify_page", return_value={"marker": "test"}):
+            self.brain.verify()
+        self.assertEqual(json.loads((self.brain.home / "verify-test.json").read_text()), {"marker": "test"})
+        self.assertEqual(json.loads(self.brain.journal.read_text())["last_proof"]["marker"], "test")
+
+    def test_busy_port(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            with self.assertRaisesRegex(BrainError, "occupied"):
+                free_port(sock.getsockname()[1])
+
+    def test_http_formats_and_mcp_errors(self):
+        response = MagicMock()
+        response.read.return_value = b'data: {"ok":true}\n\n'
+        response.headers.get_content_type.return_value = "text/event-stream"
+        with patch("team_mcp.request.build_opener") as factory:
+            factory.return_value.open.return_value.__enter__.return_value = response
+            self.assertEqual(post("http://localhost/", b"{}", {}), {"ok": True})
+        client = TeamClient.__new__(TeamClient)
+        client.endpoint, client.headers = "http://localhost/mcp", {}
+        with patch("team_mcp.post", return_value={"result": {"content": [{"text": "{}"}]}}):
+            self.assertEqual(client.call("whoami"), {})
+        with patch("team_mcp.post", return_value={"error": {"code": -1}}):
+            with self.assertRaises(BrainError):
+                client.call("whoami")
 
     def test_readback_fresh_client_and_complete_body(self):
         save_json(self.cfg, {"client_id": "team"})

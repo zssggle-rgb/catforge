@@ -17,7 +17,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from team_mcp import BrainError, verify_page
+from team_mcp import BrainError, connect_team, verify_page
 
 
 @dataclass(frozen=True)
@@ -29,6 +29,7 @@ class Target:
     postgres_port: int
     mcp_port: int
     source: str
+    expected_brain_id: str | None = None
 
     @classmethod
     def load(cls, path):
@@ -41,6 +42,8 @@ class Target:
                 raise BrainError(f"Expected an absolute, unit-safe path for {key}")
             raw[key] = str(p)
         target = cls(**raw)
+        if target.expected_brain_id is not None:
+            uuid.UUID(target.expected_brain_id)
         for key in ("name", "source"):
             if not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", getattr(target, key)):
                 raise BrainError(f"Invalid {key}")
@@ -136,31 +139,54 @@ class Brain:
             raise BrainError("Install the configured Docker and GBrain runtimes on the target host")
         version = run([self.t.gbrain_bin, "--version"], env=self.native_env(), cwd="/")
         image = run(["docker", "image", "inspect", "--format", "{{.Id}}", self.t.postgres_image])
-        run(["systemctl", "--user", "show-environment"])
+        run(["systemctl", "--user", "show", "--property=Version", "--value"])
         if self.home.is_symlink() or self.journal.is_symlink():
             raise BrainError("Target directory or registry is a symlink")
         if self.home.exists():
             if not self.journal.is_file():
                 raise BrainError("Target directory exists without its ownership record")
             self.row = json.loads(self.journal.read_text())
-            if self.row["config"] != asdict(self.t) or self.row["image_id"] != image:
+            if self.row["config"] != self.config_record() or self.row["image_id"] != image:
                 raise BrainError("Stored target configuration or image differs")
+        if self.t.expected_brain_id and self.t.expected_brain_id != self.row.get("brain_id"):
+            raise BrainError("Expected GBrain instance does not match the registry")
         container, volume = self.owned("container", self.name), self.owned("volume", self.volume)
         if self.row.get("brain_id") and not (container and volume):
             raise BrainError("Registered database storage or container is missing")
         if container and not volume:
             raise BrainError("Database volume missing from an existing target")
+        if container and self.check_database_binding(image) and self.row.get("brain_id"):
+            if self.sql("select brain_id from persistence_brain where singleton=1") != self.row["brain_id"]:
+                raise BrainError("Stored and running GBrain instance IDs differ")
         if not container:
             free_port(self.t.postgres_port)
         if self.unit.exists() or self.unit.is_symlink():
             if self.unit.is_symlink() or not self.row or self.unit.read_text() != self.service_text():
                 raise BrainError("Service file conflicts with the target ownership record")
         else:
+            if run(["systemctl", "--user", "show", self.unit.name, "-p", "FragmentPath", "--value"]):
+                raise BrainError("An existing systemd service owns this unit name")
             free_port(self.t.mcp_port)
         return {"target": self.t.name, "source": self.t.source, "gbrain_version": version,
                 "image_id": image, "brain_id": self.row.get("brain_id"),
                 "action": "reuse" if self.row.get("ready") else "resume" if self.row else "create",
                 "container_exists": container, "volume_exists": volume}
+
+    def config_record(self):
+        record = asdict(self.t)
+        record.pop("expected_brain_id")
+        return record
+
+    def check_database_binding(self, image):
+        # Limit inspection to the fields needed to prove isolation.
+        fields = '["{{.Image}}",{{json .Mounts}},{{json .HostConfig.PortBindings}},{{.State.Running}}]'
+        running_image, mounts, ports, running = json.loads(run(["docker", "container", "inspect",
+                                                                "--format", fields, self.name]))
+        volumes = [m.get("Name") for m in mounts if m["Destination"] == "/var/lib/postgresql/data"]
+        expected_ports = {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(self.t.postgres_port)}]}
+        if running_image != image or volumes != [self.volume] or ports != expected_ports:
+            raise BrainError("Database image, volume or loopback port differs from registry")
+        return running
 
     def service_text(self):
         return (f"# CatForge owner {self.row['owner']}\n[Unit]\nDescription=CatForge {self.t.name}\n"
@@ -178,7 +204,7 @@ class Brain:
     def provision_db(self, plan):
         password = self.home / "pg-password"
         if not password.exists():
-            if plan["container_exists"]:
+            if plan["volume_exists"] or plan["container_exists"]:
                 raise BrainError("Database credential is missing for existing storage")
             save(password, secrets.token_urlsafe(40))
         label = "catforge.owner=" + self.row["owner"]
@@ -201,6 +227,8 @@ class Brain:
                 if attempt == 59:
                     raise
                 time.sleep(1)
+        else:
+            raise BrainError("Database did not return its readiness query")
         url = f"postgresql://gbrain:{password.read_text()}@127.0.0.1:{self.t.postgres_port}/gbrain"
         cfg = self.home / ".gbrain/config.json"
         if not cfg.exists():
@@ -250,7 +278,7 @@ class Brain:
 
     def ensure(self, plan):
         if not self.row:
-            row = {"config": asdict(self.t), "image_id": plan["image_id"], "owner": str(uuid.uuid4())}
+            row = {"config": self.config_record(), "image_id": plan["image_id"], "owner": str(uuid.uuid4())}
             with tempfile.TemporaryDirectory(dir=self.root) as tmp:
                 staged = Path(tmp) / "target"
                 staged.mkdir(mode=0o700)
@@ -260,6 +288,7 @@ class Brain:
         self.provision_db(plan)
         self.grant()
         self.serve()
+        connect_team(self.endpoint, self.handoff, self.row["brain_id"], self.t.source)
         self.row["ready"] = True
         save_json(self.journal, self.row)
         return {**plan, "brain_id": self.row["brain_id"], "status": "ready"}

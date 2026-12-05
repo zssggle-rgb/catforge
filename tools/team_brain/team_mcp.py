@@ -49,7 +49,7 @@ class TeamClient:
         reply = post(self.endpoint, json.dumps(rpc).encode(), self.headers)
         result = reply.get("result", {})
         if "error" in reply or result.get("isError") or not result.get("content"):
-            message = result.get("content", [{}])[0].get("text", "")
+            message = (result.get("content") or [{}])[0].get("text", "")
             try:
                 code = json.loads(message).get("code", "rejected")
             except ValueError:
@@ -74,15 +74,14 @@ def check_page(page, proof):
         raise BrainError("Page source, slug or complete body digest differs")
 
 
-def verify_page(endpoint, handoff, brain_id, source, previous=None):
+def connect_team(endpoint, handoff, brain_id, source):
     credentials = json.loads(Path(handoff).read_text())
+    client = TeamClient(endpoint, credentials)
+    client.check_identity(brain_id, source, credentials["client_id"])
+    return client
 
-    def connect():
-        client = TeamClient(endpoint, credentials)
-        client.check_identity(brain_id, source, credentials["client_id"])
-        return client
-
-    writer = connect()
+def verify_page(endpoint, handoff, brain_id, source, previous=None):
+    writer = connect_team(endpoint, handoff, brain_id, source)
     if previous:
         check_page(writer.call("get_page", slug=previous["slug"], source_id=source), previous)
     marker = str(uuid.uuid4())
@@ -92,7 +91,7 @@ def verify_page(endpoint, handoff, brain_id, source, previous=None):
              "body_sha256": hashlib.sha256(body.encode()).hexdigest()}
     writer.call("put_page", slug=slug, content="---\ntype: note\n---\n\n" + body,
                 request_id=marker)
-    reader = connect()
+    reader = connect_team(endpoint, handoff, brain_id, source)
     page = reader.call("get_page", slug=slug, source_id=source)
     check_page(page, proof)
     return {**proof, "revision": page.get("revision"), "profile": "memory-writer",

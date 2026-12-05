@@ -12,7 +12,7 @@
    python3 tools/team_brain/brain.py verify --config /path/to/target.json
    ```
 
-3. 两次 ensure 的 `brain_id` 相同，第二次返回 `reuse`。verify 通过一次 OAuth 连接写入一页带 UUID 的验收记录，再通过新取得的 OAuth 令牌读回。每次连接都比对身份、来源和 GBrain 实例，回读校验页面全文摘要。再次 verify 也会检查上一张验收页。
+3. 两次 ensure 的 `brain_id` 相同，第二次返回 `reuse`。建立后可将此 ID 填入配置的可选字段 `expected_brain_id`，防止在其他主机或空登记目录误建同名脑。verify 通过一次 OAuth 连接写入一页带 UUID 的验收记录，再通过新取得的 OAuth 令牌读回。每次连接都比对身份、来源和 GBrain 实例，回读校验页面全文摘要。再次 verify 也会检查上一张验收页。
 4. `state_root/name/target.json` 保存目标登记，`verify-<UUID>.json` 保存各次回执。发布客户端从该目录的私有 `team-writer.json` 获取源绑定的 OAuth 配置。客户端在主机本地使用回环地址；跨机访问通过获准的 SSH 隧道或独立配置的安全入口。真实凭据文件只交付给获准的运行身份。数据库端口和 MCP 服务均绑定回环。
 
 同名但归属不符、已登记的存储丢失或实例 ID 改变会产生错误。中断后用原配置再次 ensure。迁移到新实例时使用新目标名与新的空闲端口，分别留存两个目标的回执，之后由 CatForge 发布器重放资产包。建脑阶段只写技术验收页，SKU 数据源由建图程序单独配置。
