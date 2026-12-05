@@ -4,6 +4,7 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import re
 import tempfile
 from collections import Counter, defaultdict
@@ -39,15 +40,16 @@ def literal(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def review_sql(cfg):
-    """Take a single read-only snapshot when all three PG sources are on the same connection."""
+def review_sql(cfg, *, selected=None, roster_codes=None):
+    """Select the configured inputs in one source-local read-only transaction."""
     inputs, periods = cfg["inputs"], cfg["periods"]
     sp, dim, week = (inputs[k] for k in ("sku_selling_points", "sku_attributes", "weekly_retail"))
     categories = ", ".join(literal(v) for v in sp["category_filter"]["values"])
     roster = (f"select * from {ident(sp['table'])} where {ident(sp['category_filter']['field'])} in ({categories}) "
               f"and {ident(sp['period_filter']['field'])} = {literal(periods['manufacturer'])}")
     sku = ident(sp["sku_field"])
-    chosen = f" in (select {sku} from roster)"
+    chosen = (f" in (select {sku} from roster)" if roster_codes is None else
+              " in (" + ", ".join(literal(code) for code in sorted(roster_codes)) + ")")
     week_terms = [f"{ident(col)}::integer = {int(periods['weekly'][key])}" for key, col in week["period_fields"].items()]
     fields = cfg["field_groups"]["retail"]
     data = {
@@ -57,10 +59,13 @@ def review_sql(cfg):
     }
     if set(data) != set(cfg["review_scope"]["inputs"]):
         raise ValueError("Review extraction and configured review scope differ")
+    if roster_codes is not None and (not roster_codes or "sku_selling_points" in (selected or data)):
+        raise ValueError("An external SKU roster requires a nonempty list and attribute/retail inputs")
     selects = [f"select json_build_object('input',{literal(k)},'table',{literal(inputs[k]['table'])},"
-               f"'row',row_to_json(r))::text from ({q}) r" for k, q in data.items()]
+               f"'row',row_to_json(r))::text from ({data[k]}) r" for k in (selected or data)]
+    prefix = "WITH roster AS (" + roster + ")\n" if roster_codes is None else ""
     return ("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n"
-            "SET LOCAL statement_timeout='120s';\nWITH roster AS (" + roster + ")\n"
+            "SET LOCAL statement_timeout='120s';\n" + prefix
             + "\nUNION ALL\n".join(selects) + ";\nCOMMIT;\n")
 
 
@@ -72,13 +77,27 @@ def hash_of(value):
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
 
+def snapshot_dir(cfg):
+    storage = cfg["snapshot"]
+    leaf = Path(storage["directory_template"].format(
+        project_id=cfg["project_id"], category_code=cfg["category"]["code"],
+        manufacturer_period=cfg["periods"]["manufacturer"], weekly_label=cfg["periods"]["weekly"]["label"],
+        batch_version=cfg["batch_version"]))
+    if leaf.is_absolute() or ".." in leaf.parts:
+        raise ValueError("Snapshot directory template must be relative to its configured root")
+    return Path(os.environ[storage["root_env"]]) / leaf
+
+
 class ReviewGraph:
-    def __init__(self, cfg, model):
+    def __init__(self, cfg, model, scope=None):
         self.cfg, self.model = cfg, model
         self.nodes, self.edges, self.selling_point_rows = {}, {}, []
         self.common = {"project_id": cfg["project_id"], "category_code": cfg["category"]["code"],
                        "category_name": cfg["category"]["name"], "graph_name": cfg["publish"]["graph_name"]}
-        self.common["batch_key"] = hash_of([cfg["periods"], cfg["batch_version"], cfg["review_scope"]["name"]])
+        self.scope = scope or cfg["review_scope"]["name"]
+        batch = {**self.common, "weekly_label": cfg["periods"]["weekly"]["label"],
+                 "manufacturer_period": cfg["periods"]["manufacturer"], "batch_version": cfg["batch_version"]}
+        self.common["batch_key"] = hash_of([batch[k] for k in cfg["publish"]["batch_key_fields"]])
         self.missing = cfg["fact_rules"]["unknown_values"]
 
     def known(self, value):
@@ -124,7 +143,7 @@ class ReviewGraph:
             if sku not in rows or sku in attrs:
                 raise ValueError(f"Unexpected or duplicate attribute row: {sku}")
             attrs[sku] = r
-        batch = self.node("batch", {"scope": self.cfg["review_scope"]["name"]})
+        batch = self.node("batch", {"scope": self.scope})
         category = self.node("category", {"category_name": self.cfg["category"]["name"]})
         products = {}
         for sku, statements in sorted(rows.items()):
@@ -143,6 +162,7 @@ class ReviewGraph:
             for r in statements:
                 self.selling_points(sku, product, r, sp)
         self.retail(inputs["weekly_retail"], products)
+        return products
 
     def attributes(self, sku, product, row, spec):
         ref = {"table": spec["table"], "model_code": sku, "source_time": row[spec["source_time_field"]]}
@@ -200,7 +220,7 @@ class ReviewGraph:
             self.link("weekly_retail", {"sku": products[sku], "weekly_retail": node}, ref)
 
 
-def materialize(config, source, dest):
+def materialize(config, source, dest, *, price_snapshot=None, reviewed_manifest=None):
     cfg, model = load_config(config)
     inputs = {k: [] for k in cfg["review_scope"]["inputs"]}
     digest = hashlib.sha256()
@@ -212,15 +232,29 @@ def materialize(config, source, dest):
                 raise ValueError("Source does not match input mapping")
             inputs[kind].append(obj["row"])
             digest.update(line)
-    graph = ReviewGraph(cfg, model)
-    graph.build(inputs)
+    if reviewed_manifest:
+        previous = json.loads(reviewed_manifest.read_text())
+        if previous["category"] != cfg["category"]["code"] or previous["source_sha256"] != digest.hexdigest():
+            raise ValueError("Core snapshot differs from reviewed input")
+    scope = cfg["publication_scope"]["name"] if price_snapshot else cfg["review_scope"]["name"]
+    graph = ReviewGraph(cfg, model, scope)
+    products = graph.build(inputs)
+    if reviewed_manifest:
+        core_nodes = dict(Counter(n["kind"] for n in graph.nodes.values()))
+        if core_nodes != previous["nodes"] or len(graph.selling_point_rows) != previous["selling_point_table_rows"]:
+            raise ValueError("SKU roster or fact totals differ from reviewed graph")
+    stats = {k: len(v) for k, v in inputs.items()}
+    supplement = {}
+    if price_snapshot:
+        from prices import attach_prices
+        supplement = attach_prices(graph, products, price_snapshot, stats)
     if dest.exists():
         raise ValueError("Use a fresh directory for each review")
     dest.parent.mkdir(parents=True, exist_ok=True)
     files = cfg["outputs"]
-    manifest = {"category": cfg["category"]["code"], "scope": cfg["review_scope"]["name"],
+    manifest = {"category": cfg["category"]["code"], "scope": scope, "batch_key": graph.common["batch_key"],
                 "source_sha256": digest.hexdigest(), "config_sha256": hash_of([cfg, model]),
-                "input_rows": {k: len(v) for k,v in inputs.items()}, "omitted_inputs": sorted(cfg["inputs"].keys()-inputs.keys()),
+                "input_rows": stats, "omitted_inputs": sorted(cfg["inputs"].keys()-stats.keys()), **supplement,
                 "nodes": dict(Counter(n["kind"] for n in graph.nodes.values())),
                 "edges": dict(Counter(e["kind"] for e in graph.edges.values())), "output_sha256": {}}
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:

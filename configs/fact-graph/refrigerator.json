@@ -15,9 +15,6 @@
         "values": ["冰箱"]
       }
     },
-    "monthly_retail": {
-      "table": "public.bx_online_monthly_fact"
-    },
     "weekly_retail": {
       "table": "public.bx_online_weekly_fact"
     }

@@ -79,7 +79,7 @@ class ReviewTests(unittest.TestCase):
             first = materialize(cfg_path, source, root / "first")
             second = materialize(cfg_path, source, root / "second")
             self.assertEqual(first, second)
-            self.assertIn("monthly_retail", first["omitted_inputs"])
+            self.assertEqual(first["omitted_inputs"], ["competitor_prices", "market_order_prices"])
             self.assertEqual(first["nodes"]["selling_point"], 2)
             self.assertEqual(first["selling_point_table_rows"], 4)
             with self.assertRaises(ValueError):

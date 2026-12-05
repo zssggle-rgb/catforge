@@ -3,10 +3,7 @@
   "project_id": "catforge",
   "batch_version": "r1",
   "periods": {
-    "monthly": {
-      "label": "26.10",
-      "year": 2026,
-      "month": 10,
+    "october_price_window": {
       "start": "2026-10-01",
       "end_exclusive": "2026-11-01"
     },
@@ -44,16 +41,6 @@
       "brand_columns": {"brand_code": "brand_code", "brand_name": "brand_name", "sub_brand_code": "sub_brand_code", "sub_brand_name": "sub_brand_name"},
       "source_time_field": "write_time",
       "raw_columns": "*"
-    },
-    "monthly_retail": {
-      "connection": "retail_and_attributes",
-      "period_ref": "periods.monthly",
-      "period_fields": {
-        "year": "dt_year",
-        "month": "dt_month"
-      },
-      "fields_ref": "field_groups.retail",
-      "channel_scope": "all_reported"
     },
     "weekly_retail": {
       "connection": "retail_and_attributes",
@@ -185,10 +172,10 @@
   },
   "sku_scope": {
     "key": ["category_code", "model_code"],
-    "union_of": ["sku_attributes", "sku_selling_points", "monthly_retail", "weekly_retail"]
+    "roster_input": "sku_selling_points"
   },
   "price_scope": {
-    "date_windows": ["periods.monthly", "periods.weekly"],
+    "date_windows": ["periods.october_price_window", "periods.weekly"],
     "include_if_any": [
       {
         "model_code_in": "sku_scope"
@@ -216,7 +203,7 @@
   },
   "snapshot": {
     "root_env": "CATFORGE_FACT_SNAPSHOT_ROOT",
-    "directory_template": "{project_id}/{category_code}/{monthly_label}/{weekly_label}/{batch_version}",
+    "directory_template": "{project_id}/{category_code}/{manufacturer_period}/{weekly_label}/{batch_version}",
     "manifest_filename": "manifest.json",
     "on_same_version_different_content": "reject"
   },
@@ -226,13 +213,20 @@
     "expected_id_field": "expected_brain_id",
     "source_id": "default",
     "gbrain_page_type": "source",
-    "batch_key_fields": ["project_id", "category_code", "monthly_label", "weekly_label", "manufacturer_period", "batch_version"],
+    "batch_key_fields": ["project_id", "category_code", "weekly_label", "manufacturer_period", "batch_version"],
     "key_digest": "sha256_of_utf8_json_array",
     "slug_template": "sources/{project_id}-{graph_code}-{batch_key}-{kind}-{key_digest}",
     "shared_entity_slug_template": "sources/{project_id}-{kind}-{key_digest}",
     "shared_entity_kinds": ["brand", "sub_brand", "category"]
   },
   "graph_model": "sku-fact-model.json",
+  "publication_scope": {
+    "name": "selling_point_cohort_with_prices",
+    "price_inputs": ["market_order_prices", "competitor_prices"],
+    "unlinked_price_observations": "keep_evidence_without_creating_sku",
+    "native_link_type": "mentions",
+    "native_link_source": "catforge-facts"
+  },
   "review_scope": {
     "name": "manufacturer_cohort",
     "roster_input": "sku_selling_points",

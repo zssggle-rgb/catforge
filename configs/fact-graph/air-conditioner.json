@@ -15,9 +15,6 @@
         "values": ["空调/挂机", "空调/柜机"]
       }
     },
-    "monthly_retail": {
-      "table": "public.kt_online_monthly_fact"
-    },
     "weekly_retail": {
       "table": "public.kt_online_weekly_fact"
     }
