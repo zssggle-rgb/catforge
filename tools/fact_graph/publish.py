@@ -62,15 +62,21 @@ def load_package(config, directory):
 
 
 class Projection:
-    def __init__(self, cfg, manifest, nodes, edges):
+    def __init__(self, cfg, manifest, nodes, edges, references=()):
         self.source = cfg["publish"]["source_id"]
         self.pages, self.proofs, self.links, self.by_id = {}, {}, {}, {}
         self.tag = cfg["publication_scope"]["native_link_source"] + "-" + manifest["batch_key"][:24]
         self.root = None
+        self.required = set()
+        for uid, slug, proof in references:
+            if uid in self.by_id or slug in self.proofs:
+                raise ValueError("Duplicate external graph identity")
+            self.by_id[uid], self.proofs[slug] = slug, proof
+            self.required.add(slug)
         for n in nodes:
             page, proof = page_for(cfg, manifest["batch_key"], n)
             slug = page["slug"]
-            if n["id"] != n["kind"] + "-" + hash_of(n["key"]) or slug in self.pages:
+            if n["id"] != n["kind"] + "-" + hash_of(n["key"]) or slug in self.proofs or n["id"] in self.by_id:
                 raise ValueError("Invalid or duplicate native identity")
             self.pages[slug], self.proofs[slug], self.by_id[n["id"]] = page, proof, slug
             if n["kind"] == "batch":
@@ -93,13 +99,15 @@ class Projection:
         data = brain.sql("select json_build_array(slug,type,title,frontmatter->>'catforge_node_id',"
                          "encode(sha256(convert_to(btrim(compiled_truth,E'\\n\\r '),'UTF8')),'hex'),deleted_at) "
                          f"from pages where source_id={source}")
-        pages = set(self.pages)
+        pages = set(self.proofs)
         for line in data.splitlines():
             slug, *values, deleted = json.loads(line)
             if slug in pages:
                 if deleted or values != self.proofs[slug]:
                     raise ValueError("Existing page differs: " + slug)
                 pages.remove(slug)
+        if pages & self.required:
+            raise ValueError("Referenced fact page missing in target: " + min(pages & self.required))
         links = set(self.links)
         sql = ("select json_build_array(f.slug,t.slug,l.link_type,l.context) from links l "
                "join pages f on f.id=l.from_page_id join pages t on t.id=l.to_page_id "
@@ -153,6 +161,11 @@ def execute(action, config, package, target_path):
         package = snapshot_dir(load_config(config)[0]) / "graph"
     cfg, manifest, nodes, edges = load_package(config, package)
     projection = Projection(cfg, manifest, nodes, edges)
+    return deliver(action, cfg, manifest, projection, target_path)
+
+
+def deliver(action, cfg, manifest, projection, target_path, on_verified=None):
+    """Publish an immutable package; optional release activation runs under the same target lock."""
     target = Target.load(target_path or os.environ[cfg["publish"]["target_config_env"]])
     if (target.name != cfg["publish"]["expected_target_name"] or target.source != projection.source
             or not target.expected_brain_id):
@@ -183,8 +196,10 @@ def execute(action, config, package, target_path):
         projection.check_client(reader())
         receipt = {"status": "verified", "manifest_sha256": fingerprint, "brain_id": target.expected_brain_id,
                    "source": target.source, "graph": cfg["publish"]["graph_name"], "entry": projection.root,
-                   "pages_verified": len(nodes), "links_verified": len(edges), "sample_bidirectional": True,
+                   "pages_verified": len(projection.pages), "links_verified": len(projection.links), "sample_bidirectional": True,
                    "pages_missing_before": len(pages), "links_missing_before": len(links)}
+        if on_verified:
+            receipt.update(on_verified(brain, reader(), projection))
         if action == "publish":
             save_json(state, receipt)
         return receipt

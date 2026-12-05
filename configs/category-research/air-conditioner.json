@@ -1,6 +1,7 @@
 {
   "skill": "skills/catforge-category-research",
   "research_protocol": 2,
+  "industry_graph": "industry-graph.json",
   "fact_config": "configs/fact-graph/air-conditioner.json",
   "inventory": {
     "category": "AC",

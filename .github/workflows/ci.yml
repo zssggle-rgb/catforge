@@ -10,6 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s tools/category_research -v
+      - run: python3 -m unittest discover -s tools/industry_graph -v
 
   fact-graph:
     runs-on: ubuntu-latest
