@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import inventory
 import research as r
+import source_review
 
 
 class SchedulerTest(unittest.TestCase):
@@ -136,3 +137,57 @@ class SchedulerTest(unittest.TestCase):
         node_path.write_text("")
         with self.assertRaises(ValueError):
             inventory.summarize(self.base, r.read(config)["inventory"])
+
+    def test_term_trace_and_cross_brand_source_validation(self):
+        state = dict(self.run, research_protocol=2, review_fields=["clean", "unused"],
+                     review_products={}, price_bands=[])
+        samples = []
+        for sku,(model,brand,_) in self.run["sku_index"].items():
+            item = dict(kind="selling_point", slot=6, row_id=1, title="品牌术语", description="烘干，另项功能。")
+            state["review_products"][sku] = dict(model=model, brand=brand, parameters={"clean":"是"}, statements=[item])
+            samples.append(dict(sku=sku, model=model, brand=brand, slot=6, row_id=1, quote=item["description"],
+                                feature_specs=["烘干"], attributes={"clean":"是"}))
+        pair = dict(axis="机内清洁", basis="按清洁的部位比较", samples=samples)
+        r.validate_benchmark(pair, state)
+        for wrong in (dict(feature_specs=["56℃"]), dict(attributes={"clean":"否"}), dict(model="另一型号"),
+                      dict(quote="另一句"), dict(slot=9)):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                r.validate_benchmark(dict(pair,samples=[dict(samples[0],**wrong),samples[1]]),state)
+        with self.assertRaises(ValueError):
+            r.validate_benchmark(dict(pair,samples=samples[:1]*2),state)
+        r.validate_benchmark(dict(axis="测温",basis="仅核到本批叫法",gap="另一品牌原文待核"),state)
+        card = dict(self.row["findings"][0], section="knowledge", id="K", aliases=["烘干"], brands=["甲"],
+                    term_scope="品牌称呼", comparison="看部位", benchmark=pair)
+        external = dict(self.row["sources"][0], location="https://example.org/term")
+        r.validate(dict(self.row, sources=[external],findings=[card]),state)
+        with self.assertRaises(ValueError):
+            r.validate(dict(self.row,findings=[card]),state)
+        data = dict(sources=[external],knowledge=[card],sample_checks=[],field_review=[
+            dict(field="clean",knowledge_ids=["K"],disposition="选品",result="功能开关"),
+            dict(field="unused",knowledge_ids=[],disposition="核对",result="无值")])
+        rows,hits,unmatched = source_review.trace(state,data)
+        self.assertEqual((len(rows),len(hits["K"]),unmatched),(2,1,1))
+        self.assertEqual(rows[0]["claims"][0]["clauses_without_terms"],["另项功能"])
+        state["scope"]["fact_nodes"] = {"selling_point":2}
+        files = source_review.supplements(state,data)
+        self.assertIn("机内清洁",files["品牌术语与跨品牌功能对照.md"])
+        self.assertEqual(len(files["逐款原文索引.jsonl"].splitlines()),2)
+        data["field_review"].pop()
+        with self.assertRaises(ValueError):
+            source_review.trace(state,data)
+
+    def test_industry_price_band_edges_and_sample_scope(self):
+        nodes = [("sku",dict(model_code="1",model_name="型号")),("parameter",dict(model_code="1",field="形态",raw="挂"))]
+        for price,channel in [("1599.99","甲"),("1600","乙"),("2200","丙")]:
+            nodes.append(("weekly_retail",dict(model_code="1",channel=channel,period_label="W",quantity_units="1",amount_cny=price)))
+        raw = "".join(r.dump(dict(kind=k,data=v)).replace("\n","") + "\n" for k,v in nodes).encode()
+        (self.base/"nodes.jsonl").write_bytes(raw)
+        (self.base/"manifest.json").write_text(r.dump(dict(category="AC",batch_key="a",output_sha256={"nodes":hashlib.sha256(raw).hexdigest()})))
+        band = dict(id="price",source_id="industry",filters={"形态":"挂"},edges=[1600,2200])
+        cfg = dict(category="AC",breakdowns=[],price_bands=[band,dict(band,id="other",filters={"形态":"柜"})])
+        result = inventory.summarize(self.base,cfg)["price_bands"]
+        self.assertEqual(len(result),1)
+        self.assertEqual(result[0]["amounts_cny"],["1599.99","1600","2200"])
+        self.assertEqual(result[0]["sku_count"],1)
+        with self.assertRaises(ValueError):
+            inventory.summarize(self.base,dict(cfg,price_bands=[dict(band,edges=[])]))

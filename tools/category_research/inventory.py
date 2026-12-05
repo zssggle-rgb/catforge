@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from decimal import Decimal
 from pathlib import Path
@@ -38,11 +39,18 @@ def summarize(folder, config):
     for kind in ("positioning", "audience_text", "selling_point"):
         for item in nodes[kind]:
             products[item["model_code"]]["statements"].append(
-                {k: item.get(k) for k in ("row_id", "slot", "title", "description", "role")})
+                dict(kind=kind, **{k: item.get(k) for k in ("row_id", "slot", "title", "description", "role")}))
     for product in products.values():
         product["statements"].sort(key=lambda x: x["slot"])
     # Keep separate periods, channels and explicitly configured analytical breakdowns.
     groups = defaultdict(list)
+    band_specs = config.get("price_bands", [])
+    bands = {}
+    for spec in band_specs:
+        edges = [Decimal(str(v)) for v in spec["edges"]]
+        require(edges and all(v.is_finite() and v > 0 for v in edges) and
+                edges == sorted(set(edges)) and spec["id"] not in bands, "价格档边界或编号错误")
+        bands[spec["id"]] = (edges, defaultdict(list))
     excluded = Counter()
     for row in nodes["weekly_retail"]:
         if row["quantity_units"] is None or row["amount_cny"] is None:
@@ -58,6 +66,10 @@ def summarize(folder, config):
         axes.update({field: product["parameters"].get(field, "未知") for field in config["breakdowns"]})
         for axis, value in axes.items():
             groups[(row["period_label"], axis, value)].append((amount / qty, qty, amount, code))
+        for spec in band_specs:
+            if all(product["parameters"].get(k) == v for k, v in spec["filters"].items()):
+                edges, periods = bands[spec["id"]]
+                periods[row["period_label"]].append((bisect_right(edges, amount / qty), amount, code))
     stats = []
     for (period, axis, value), rows in sorted(groups.items()):
         qty = sum(r[1] for r in rows)
@@ -71,7 +83,18 @@ def summarize(folder, config):
         stats.append(dict(period=period, axis=axis, value=value, models=len({r[3] for r in rows}),
                           rows=len(rows), units=str(qty), amount=str(amount), mean=str(round(amount/qty, 2)),
                           unit_weighted_quartiles=quantiles))
-    return dict(snapshot=manifest["batch_key"], brand_roster=dict(brands), products=products,
+    price_bands = []
+    for spec in band_specs:
+        edges, periods = bands[spec["id"]]
+        for period, entries in sorted(periods.items()):
+            amounts = [Decimal(0)] * (len(edges) + 1)
+            for band, amount, _ in entries:
+                amounts[band] += amount
+            total = sum(amounts)
+            price_bands.append(dict(**spec, period=period, sku_count=len({c for _, _, c in entries}),
+                                    total_cny=str(total), amounts_cny=list(map(str, amounts)),
+                                    shares_pct=[str(round(100 * a / total, 2)) if total else None for a in amounts]))
+    return dict(snapshot=manifest["batch_key"], brand_roster=dict(brands), products=products, price_bands=price_bands,
                 field_counts={k: dict(v) for k, v in values.items()}, weekly=stats, excluded=dict(excluded),
                 prices=manifest.get("price_match_counts", {}))
 

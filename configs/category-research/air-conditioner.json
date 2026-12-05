@@ -1,11 +1,20 @@
 {
   "skill": "skills/catforge-category-research",
-  "inventory": {"category": "AC", "breakdowns": ["prod_tp_name", "if_sus", "refrigeration_num", "fresh_ac"]},
+  "research_protocol": 2,
+  "fact_config": "configs/fact-graph/air-conditioner.json",
+  "inventory": {
+    "category": "AC",
+    "breakdowns": ["prod_tp_name", "if_sus", "refrigeration_num", "fresh_ac"],
+    "price_bands": [
+      {"id": "wall-1.5p", "source_id": "S05", "filters": {"if_sus": "挂式", "refrigeration_num": "1匹半"}, "edges": [1600, 2200, 3000]},
+      {"id": "cabinet-3p", "source_id": "S05", "filters": {"if_sus": "柜式", "refrigeration_num": "3匹"}, "edges": [4000, 5000, 5500, 6000, 7000, 8000, 9000]}
+    ]
+  },
   "scope": {
     "project_id": "catforge",
     "category_code": "AC",
     "category_name": "空调",
-    "version": "2026-12-05-v1.1",
+    "version": "2026-12-05-v2",
     "cutoff": "2026-12-05",
     "region": "中国大陆",
     "channel": "全国市场公开资料及线上已审阅 SKU 名单",

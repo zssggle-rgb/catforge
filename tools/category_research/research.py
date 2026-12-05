@@ -21,6 +21,7 @@ SECTIONS = {
     "decisions": "顾客在什么情境下做选择", "sku_examples": "回到本款原文核对",
 }
 STATUSES = ("已覆盖", "部分覆盖", "查过但缺证据", "不适用")
+SUPPORT = {"field_review", "sample_checks", "sample_comparisons"}
 
 
 def read(path):
@@ -82,6 +83,11 @@ def initialize(config, manifest, inventory):
               for name in ("SKILL.md", "references/research-questions.md", "references/research-output.md")}
     header = dict(scope=scope, skill=settings["skill"], guide_hashes=guides, questions=questions,
                   sku_index=identities, inventory_config=settings["inventory"])
+    if settings.get("research_protocol") == 2:
+        field_config = read(ROOT / settings["fact_config"])
+        header.update(research_protocol=2, review_products=catalogue["products"],
+                      review_fields=field_config["inputs"]["sku_attributes"]["parameter_fields"],
+                      price_bands=catalogue["price_bands"])
     return dict(**header, run_id=digest(header), completed={})
 
 
@@ -167,7 +173,8 @@ def validate(record, state):
     for finding in findings:
         strings(finding, "id section title result use kind confidence review_status")
         key = finding["id"]
-        require(key not in ids and finding["section"] in SECTIONS, f"记录重复或分区无效 {key}")
+        sections = SECTIONS.keys() | SUPPORT if state.get("research_protocol") == 2 else SECTIONS
+        require(key not in ids and finding["section"] in sections, f"记录重复或分区无效 {key}")
         ids.add(key)
         if "sku" in finding or finding["section"] == "sku_examples":
             require(finding.get("sku") in state["sku_index"], f"{key} 指向名单外 SKU")
@@ -176,6 +183,31 @@ def validate(record, state):
         for ref in refs:
             strings(ref, "source_id locator")
             require(ref["source_id"] in local, f"{key} 来源未登记")
+        if state.get("research_protocol") == 2:
+            cited = {ref["source_id"] for ref in refs}
+            internal = {s["id"] for s in sources if s["location"].startswith("fact-pack:")}
+            section = finding["section"]
+            if section in ("knowledge", "observations"):
+                require(bool(cited - internal), f"{key} 只有名单统计或原字段，请归入数据核对")
+            if section == "knowledge":
+                require("observed_skus" not in finding and "raw_examples" not in finding,
+                        "字段覆盖与枚举转入数据核对")
+                if "aliases" in finding:
+                    strings(finding, "term_scope comparison")
+                    require(isinstance(finding["aliases"], list) and finding["aliases"]
+                            and all(isinstance(a,str) and a.strip() for a in finding["aliases"]), "缺原词")
+                    if finding.get("brands") or "benchmark" in finding:
+                        validate_benchmark(finding.get("benchmark"), state)
+            if section == "field_review":
+                strings(finding, "field disposition")
+                array(finding, "knowledge_ids")
+            if section == "sample_comparisons":
+                strings(finding, "scope_difference external_basis")
+                require(cited & internal and cited - internal, "对照须同时引用行业资料和本批数据")
+                if "band_id" in finding:
+                    matches = [b for b in state["price_bands"] if b["id"] == finding["band_id"] and b["period"] == finding["sample"]["period"]]
+                    require(matches == [finding["sample"]] and matches[0]["source_id"] in cited
+                            and len(finding["external_shares_pct"]) == len(matches[0]["shares_pct"]), "价带对照与实算结果不符")
         if finding["section"] == "competitive_references":
             strings(finding, "compared_by purchase_question")
             models = array(finding, "models")
@@ -192,6 +224,33 @@ def validate(record, state):
             require(len({(m["brand"], model_key(m["model"])) for m in models}) == 2, "对标型号重复")
             bound = [m["sku"] for m in models if m.get("sku")]
             require(len(bound) == len(set(bound)), "对标两端指向同一 SKU")
+
+
+def validate_benchmark(benchmark, state):
+    strings(benchmark, "axis basis")
+    if benchmark.get("gap"):
+        strings(benchmark, "gap")
+        require(not benchmark.get("samples"), "待补的对照不能同时登记为已匹配")
+        return
+    samples = array(benchmark, "samples")
+    require(len(samples) == 2, "品牌词功能对照需要两端")
+    brands = []
+    for sample in samples:
+        product = state["review_products"].get(sample["sku"])
+        require(product and product["model"] == sample["model"], "型号与对照原文不符")
+        brand = product.get("sub_brand") or product["brand"]
+        require(brand == sample["brand"], "品牌与对照原文不符")
+        brands.append(brand)
+        items = [s for s in product["statements"] if s["kind"] == "selling_point" and
+                 (s["row_id"], s["slot"]) == (sample["row_id"], sample["slot"])]
+        require(len(items) == 1 and items[0]["description"] == sample["quote"], "对照原文或位置不符")
+        features = array(sample, "feature_specs")
+        require(features and all(isinstance(v, str) and v.strip() and v in sample["quote"] for v in features),
+                "底层配置或参数须摘自该端卖点原文")
+        require(isinstance(sample.get("attributes"), dict), "需要该端的配置字段映射")
+        for k, v in sample["attributes"].items():
+            require(k in state["review_fields"] and product["parameters"].get(k) == v, "对照配置与本款不符")
+    require(brands[0] != brands[1], "需要不同品牌的功能对照")
 
 
 def record_one(path, response):
@@ -213,6 +272,8 @@ def package(state):
     data = dict(scope=state["scope"], run_id=state["run_id"], schema_version=1,
                 run_status="全部题目已调研", review_status="candidate", sources=[], coverage=[], open_questions=[])
     data.update({k: [] for k in SECTIONS})
+    if state.get("research_protocol") == 2:
+        data.update({k: [] for k in SUPPORT}, schema_version=2)
     sources = {}
     for q in state["questions"]:
         row = state["completed"][str(q["number"])]
@@ -221,6 +282,9 @@ def package(state):
                                      inherited_from=row.get("inherited_from"),
                                      source_ids=[s["id"] for s in row["sources"]],
                                      result_ids=[f["id"] for f in row["findings"]], gaps=row["gaps"]))
+        if state.get("research_protocol") == 2:
+            data["coverage"][-1]["result_ids"] = [f["id"] for f in row["findings"]
+                                                   if f["section"] not in {"sample_checks","field_review"}]
         for f in row["findings"]:
             data[f["section"]].append(dict(**f, topic=q["number"], category_code=data["scope"]["category_code"]))
         data["open_questions"].extend(dict(topic=q["number"], question=g) for g in row["gaps"])
@@ -250,17 +314,35 @@ def render(data):
                               "、".join(map(citation, r["source_ids"])), "、".join(r["result_ids"]),
                               "；".join(r["gaps"]) or "本题范围已核对"] for r in data["coverage"]])]
     report = ["# " + heading, intro, "## 产品经理摘要"]
+    if data.get("schema_version") == 2:
+        report.append("查一个厂家的宣传词时，从[品牌术语与跨品牌功能对照](品牌术语与跨品牌功能对照.md)进入。"
+                      "常用参数的含义与选品方向见[卖点与配置释义](卖点与配置释义.md)。")
     for n in (4, 5, 6, 9, 10):
         row = next((r for r in data["coverage"] if r["number"] == n), None)
         if row:
             report.append(f'- **{row["title"]}**　{row["summary"]}　' + "、".join(map(citation, row["source_ids"])))
-    for section, title in SECTIONS.items():
+    sections = dict(SECTIONS)
+    if data.get("schema_version") == 2:
+        sections["sample_comparisons"] = "行业研究如何用于本批产品"
+    for section, title in sections.items():
         report.append("## " + title)
         rows = []
         for f in data[section]:
             evidence = "；".join(citation(e["source_id"]) + " " + e["locator"] for e in f["evidence_refs"])
-            rows.append([f["id"] + " " + f["title"], f["result"], f["use"], evidence])
+            meaning = f'{f["term_scope"]}。{f["result"]}' if f.get("term_scope") else f["result"]
+            rows.append([f["id"] + " " + f["title"], meaning, f.get("comparison", f["use"]), evidence])
         report.append(markdown_table(["记录", "研究结果", "怎样用于本品类", "出处与定位"], rows) if rows else "本轮无已核实记录。")
+        if section == "sample_comparisons":
+            for f in data[section]:
+                if "band_id" not in f:
+                    continue
+                band = f["sample"]
+                edges = band["edges"]
+                spans = [f"低于 {edges[0]}"] + [f"{a} 至不足 {b}" for a, b in zip(edges, edges[1:])] + [f"{edges[-1]} 及以上"]
+                report.extend(["### " + f["title"], f["scope_difference"],
+                               markdown_table(["成交价（元）", f["external_basis"], band["period"] + " 名单内销额占比"],
+                                              [[s, f"{a}%", f"{b}%" if b is not None else "无销额"] for s,a,b in
+                                               zip(spans, f["external_shares_pct"], band["shares_pct"])])])
         if section == "observations":
             for obs in data[section]:
                 detail = obs.get("brands")
@@ -282,7 +364,11 @@ def render(data):
 
 
 def publish(state, out):
-    files = render(package(state))
+    data = package(state)
+    files = render(data)
+    if state.get("research_protocol") == 2:
+        from source_review import supplements
+        files.update(supplements(state, data))
     out.parent.mkdir(parents=True, exist_ok=True)
     with locked(out):
         if out.exists():
