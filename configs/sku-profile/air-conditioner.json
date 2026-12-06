@@ -13,6 +13,14 @@
   "parameter_source": "kt_dim",
   "statement_source": "model_point_comparison",
   "model": "gpt-6.2-sol",
+  "service_tier": "ultrafast",
+  "scheduling": {
+    "initial_workers": 4,
+    "max_workers": 8,
+    "sku_retries": 2,
+    "rate_limit_retries": 6,
+    "rate_limit_wait_seconds": 60
+  },
   "attempts": 3,
   "timeout_seconds": 900
 }

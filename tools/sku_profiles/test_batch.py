@@ -1,4 +1,5 @@
 import json
+import fcntl
 import tempfile
 import unittest
 from pathlib import Path
@@ -199,6 +200,75 @@ class BatchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "重名"):
             validate_scenes([need], items, edges)
 
+    def _completed_release(self):
+        release = load(ROOT / "configs/sku-profile/air-conditioner.json")
+        cfg = dict(self.cfg, model_io="five_dimensions", profile_views=True, skill_version=release["skill_version"],
+                   skill_sha256=release["skill_sha256"], scheduling={"initial_workers": 1, "max_workers": 2})
+        answer = {"pos": ["阅读时按需调光", "E2"], "items": [
+            ["S1", "灯光可调", "调整阅读照明", "明", "主", "E2.1", ""]],
+            "groups": [["主", "阅读时按需调光", "S1"]], "notes": {}, "relations": [], "questions": [], "drivers": []}
+        batch = Batch(cfg, self.root, lambda *_: answer)
+        self.assertEqual(batch.run(), 0)
+        return batch
+
+    def test_release_resume_checks_manifest_and_only_repairs_damaged_sku(self):
+        batch = self._completed_release()
+        path = batch.out / "运行清单.json"
+        old = dict(load(path), pipeline_sha256="e2f5356859ed08bbbba27ee99673fbafc6cfe30f5354e98bb6860cd2790557ae")
+        save(path, old)
+        with patch.object(batch, "worker", wraps=batch.worker) as model:
+            batch.cfg["scheduling"] = {"max_workers": 1}
+            self.assertEqual(batch.run(), 0)
+            model.assert_not_called()
+            (batch.out / "L2/五维分析.json").write_text("{}")
+            self.assertEqual(batch.run(), 0)
+            self.assertEqual(model.call_count, 1)
+            self.assertTrue(batch.cached_result("L2"))
+        self.assertEqual(load(path), old)
+        for change in ({"pipeline_sha256": "unknown"}, {"model": "different"}, {"input_sha256": "changed"}):
+            save(path, dict(old, **change))
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "输入、规则或计算版本变化"):
+                batch.audit()
+
+    def test_readback_validates_source_evidence_and_scope_without_model(self):
+        batch = self._completed_release()
+        with patch.object(batch, "worker", side_effect=AssertionError("unexpected model call")):
+            summary = batch.audit()
+            self.assertEqual(summary["SKU数"], 2)
+            self.assertEqual(len(summary["需业务复核"]), 2)
+            folder = batch.out / "L1"
+            row = load(folder / "五维分析.json")
+            row["items"][0]["evidence"][0]["excerpt"] = "不属于这个型号"
+            save(folder / "五维分析.json", row)
+            receipt = load(folder / "执行记录.json")
+            receipt["original_sha256"] = digest((folder / "五维分析.json").read_bytes())
+            save(folder / "执行记录.json", receipt)
+            with self.assertRaisesRegex(ValueError, "L1 核验失败.*条目原文"):
+                batch.audit()
+
+    def test_only_one_writer_or_auditor_at_a_time(self):
+        batch = self._completed_release()
+        with (batch.out / ".lock").open("a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            for operation in (batch.run, batch.audit):
+                with self.assertRaises(BlockingIOError):
+                    operation()
+
+    def test_cli_audit_and_resume_with_configured_concurrency(self):
+        batch = self._completed_release()
+        config = self.root / "category.json"
+        save(config, batch.cfg)
+        common = ["batch.py", "--config", str(config), "--data-root", str(self.root)]
+        from batch import main
+        for args in (common, common + ["--audit-only"]):
+            with patch("sys.argv", args), patch("profile_engine.subprocess.run", side_effect=AssertionError):
+                self.assertEqual(main(), 0)
+        with patch("sys.argv", common + ["--audit-only", "--limit", "1"]), self.assertRaises(SystemExit):
+            main()
+        (batch.out / "运行清单.json").unlink()
+        with self.assertRaisesRegex(ValueError, "缺运行清单"):
+            batch.run()
+
     def test_incomplete_detail_or_unverifiable_quote(self):
         for mutate in (lambda d: d["items"].pop(0),
                        lambda d: d["items"][0]["evidence"][0].update(excerpt="编造"),
@@ -238,9 +308,9 @@ class BatchTest(unittest.TestCase):
             self.assertEqual(kwargs["input"], "test")
             Path(command[command.index("-o") + 1]).write_text('```json\n{"sample":true}\n```')
             return type("Done", (), {"returncode": 0})
-        with patch("batch.subprocess.run", side_effect=invoke):
+        with patch("profile_engine.subprocess.run", side_effect=invoke):
             self.assertEqual(codex("test", self.cfg), {"sample": True})
-        with patch("batch.subprocess.run", return_value=type("Failed", (), {
+        with patch("profile_engine.subprocess.run", return_value=type("Failed", (), {
             "returncode": 1, "stderr": "ERROR: usage limit reached"})):
             with self.assertRaises(ProviderUnavailable):
                 codex("test", self.cfg)

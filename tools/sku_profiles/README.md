@@ -2,7 +2,27 @@
 
 空调配置锁定 `skills/catforge-sku-profile/SKILL.md` 的 SHA-256。沿用首轮的整款通读、五维拆解与证据规则，同一次模型分析提炼客户需求、本款价值主张和候选价值驱动因素。`profile_views: true` 将它们与五维条目保存在同一份 `五维分析.json` 中。每项候选因素引用本款承诺、具体购买需求及其目标、适用客群与场景、选择标准和产品回应，保留比较指标、假设、证据范围。程序核对编号、维度和关系，沿证据回查厂家材料及本款参数。格式校验失败的重试另计。已审阅样例只供运行完成后独立对照。
 
-从仓库根目录运行。将 `DATA_ROOT` 设置为实际保存本批输入和工作成果的目录。
+## 全量运行与续跑
+
+从仓库根目录运行。将 `DATA_ROOT` 设置为实际保存本批输入和工作成果的目录。首次运行、故障恢复和复用已有批次使用同一条命令。
+
+```sh
+python3 tools/sku_profiles/batch.py --config configs/sku-profile/air-conditioner.json --data-root "$DATA_ROOT"
+```
+
+并行参数放在品类配置的 `scheduling` 对象中。空调的设置如下。
+
+| 配置项 | 空调取值 | 作用 |
+| --- | ---: | --- |
+| `initial_workers` | 4 | 启动时同时处理的 SKU 上限。完成 4 款后升至最大并行数。 |
+| `max_workers` | 8 | 同时处理的 SKU 上限。两项并行数都设为 1 即可串行。省略整个调度配置时默认串行。 |
+| `sku_retries` | 2 | 一款用尽原有 `attempts` 次模型调用后，最多回到队尾重试两轮。 |
+| `rate_limit_retries` | 6 | 单款收到服务限流后可重新排队的次数。额度用尽或身份验证失败时，保留进度并退出。 |
+| `rate_limit_wait_seconds` | 60 | 限流后停止派发新款的最低等待秒数。服务给出更长等待时间时采用其要求；恢复后降低并行上限。 |
+
+每个 SKU 独立读取本款材料和规则，单独保存结果与执行记录，调度器统一写进度。调度事件写到 `调度记录.jsonl`。同一批次目录一次只允许一个运行或核验进程。调度参数可以在续跑前修改。程序校验运行清单、结果摘要及身份信息后复用已完成项。空调配置固定本批实际使用的 `service_tier: ultrafast`。
+
+## 单款试跑
 
 ```sh
 python3 tools/sku_profiles/batch.py --config configs/sku-profile/air-conditioner.json --data-root "$DATA_ROOT" --sku AC00032358 --output outputs/sku-profile-trials/hisense
@@ -13,6 +33,20 @@ python3 tools/sku_profiles/batch.py --config configs/sku-profile/air-conditioner
 单款试验只处理所选 SKU。模型输出中的片段编号回填为精确原文，程序保留原表行、参数和栏目。执行记录保存每次调用的实耗秒数以及输入和回复字节数。相同目录会复用已有产物，重新计时应指定新的目录。可通过 `--service-tier` 显式选择获准的模型服务档位。对照时按业务含义核对各维条目和关联，复跑结果属于待审候选。
 
 文件夹顶层的 `运行清单.json` 固定范围、输入、skill、程序及模型，`逐款覆盖表.csv` 和 `运行汇总.json` 记录进度。更换批次、模型或规则时使用新的输出目录。早前批次中的 `卖点拆解.json` 和 `选购画像.json` 属于后续实验版本的产物。
+
+## 全批回读核验
+
+整批通过后，程序自动从磁盘回读每款结果，核对厂家原文、参数、角色依据、关系和完整名单，并写出三份报告。单独复核既有批次可执行以下命令，全程无需模型。
+
+```sh
+python3 tools/sku_profiles/batch.py --config configs/sku-profile/air-conditioner.json --data-root "$DATA_ROOT" --audit-only
+```
+
+- `逐款核验.csv` 记录各款的条目、关系与候选因素数、累计调用次数、耗时和结果摘要。
+- `业务复核清单.csv` 标明主推组或购买因素需要业务复核的型号与原因。
+- `全量核验汇总.json` 保存覆盖、耗时、规则版本、事实快照和复核明细。结果保留候选状态。
+
+程序支持回读和续跑 v1.0.0 的原始运行清单。只接受已核对的旧程序摘要与新执行引擎摘要的对应关系，快照、输入、模型档位、规则和分析格式仍须匹配。其他品类使用各自的配置、输入和输出目录，核验范围取自该批次的实际名单。
 
 ## 版本维护
 
