@@ -31,10 +31,10 @@ class SlotReview(TypedDict):
     evidence_id: str
 
 
-def options(config, bindings):
+def options(config, bindings, graph_setting="common_claim_graph"):
     profile, local = read(config), read(bindings)
     rc = ROOT / profile["category_research_config"]
-    category, base = read(rc), read(config.parent / profile["common_claim_graph"])
+    category, base = read(rc), read(config.parent / profile[graph_setting])
     scope = category["scope"]
     require(all(scope[k] == profile[k] for k in ("category_code", "project_id")), "配置品类不符")
     allowed = {"review", "approved_review_sha256", "edition", "previous", "facts", "packages", "target",
@@ -47,25 +47,25 @@ def options(config, bindings):
     for k in ("facts", "review", "packages", "target", "industry_package", "parsed_package"):
         if k in opt:
             opt[k] = bindings.parent / Path(opt[k]).expanduser()
-    if profile.get("common_claim_knowledge"):
+    if graph_setting == "common_claim_graph" and profile.get("common_claim_knowledge"):
         opt["knowledge"] = config.parent / profile["common_claim_knowledge"]
     if "knowledge" in opt:
         opt["industry_config"] = rc.parent / category["industry_graph"]
-    if "parsed_package" in opt:
+    if "parsed_package" in opt or graph_setting == "audience_graph":
         opt["parsed_config"] = config.parent / profile["parsed_graph"]
     return category, opt
 
 
-def load_review(directory, approved_hash):
+def load_review(directory, approved_hash, tables=(TABLE, LINKS, SLOTS), other=("粗组去向.csv",)):
     receipt = (directory / "核对.json").read_bytes()
     require(hashlib.sha256(receipt).hexdigest() == approved_hash, "审定的核对清单摘要不符")
     m = json.loads(receipt)
-    require(set(m["files"]) == {TABLE, LINKS, SLOTS, "粗组去向.csv"}, "审阅包文件不完整")
+    require(set(m["files"]) == set(tables) | set(other), "审阅包文件不完整")
     rows = {}
     for name, sha in m["files"].items():
         path = directory / name
         require(hashlib.sha256(path.read_bytes()).hexdigest() == sha, "文件摘要不符 " + name)
-        if name in (TABLE, LINKS, SLOTS):
+        if name in tables:
             with path.open(encoding="utf-8-sig", newline="") as stream:
                 rows[name] = list(csv.DictReader(stream))
     return m, rows

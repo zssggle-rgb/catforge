@@ -165,7 +165,7 @@ def execute(action, config, package, target_path):
     return deliver(action, cfg, manifest, projection, target_path)
 
 
-def deliver(action, cfg, manifest, projection, target_path, on_verified=None, *, timings=None):
+def deliver(action, cfg, manifest, projection, target_path, on_verified=None, *, timings=None, before_verify=None):
     """Publish an immutable package; optional release activation runs under the same target lock."""
     target = Target.load(target_path or os.environ[cfg["publish"]["target_config_env"]])
     if (target.name != cfg["publish"]["expected_target_name"] or target.source != projection.source
@@ -181,6 +181,8 @@ def deliver(action, cfg, manifest, projection, target_path, on_verified=None, *,
     journal.mkdir(mode=0o700, exist_ok=True)
     with (journal / "publish.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if before_verify:
+            before_verify(brain, reader())
         state = journal / (hash_of(projection.root) + ".json")
         fingerprint = hash_of(manifest)
         if state.exists() and json.loads(state.read_text())["manifest_sha256"] != fingerprint:
