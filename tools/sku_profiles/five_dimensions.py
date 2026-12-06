@@ -1,5 +1,7 @@
 """Wire format for one invocation of the original SKU skill. No second analysis prompt."""
 
+import re
+
 from analysis import index, require
 from compact import DIMENSIONS, excerpts, ids
 
@@ -18,7 +20,7 @@ notes 为 {栏目号:重复、遗漏或证据缺口的简短说明}。引用串�
 PROFILE_FORMAT = """
 同一个 JSON 追加 groups、questions、drivers；复用 items 的编号。完整拆出所有有依据的卖点，A/U/T/C 仅围绕有选购依据的需求设置，不逐个翻译配套功能。
 groups 每行=[主或配,顾客利益或配套作用,"S编号串"]。pos 是整款概括。各卖点至少出现一次。
-questions 每行=[购买问题,"A编号串","U编号串","T编号串",标准行列表]。每个标准行=[C编号,具体选择标准,"直接回应S串","作为比较前提的S串",比较条件及证据边界]。
+questions 每行=[购买问题,"A编号串","U编号串","T编号串",标准行列表]。每个标准行=[C编号,具体选择标准,"直接回应S串","作为比较前提的S@T组合串",比较条件及证据边界]。写比较条件时，凡须保持某项本款能力开启、相近或达到门槛，每项用 S@T 同时引用该卖点和它服务的目标；可选的开启条件在支持范围里注明。只有外部环境、测量方法等条件可只写在文字里。
 如某维缺乏依据用空串。两种S的作用分开保存；程序将标准行的直接回应存入 C→S 关系，原生关系仍应覆盖所有有据的 A→C/U、U→T/C、T→C/S、C→S 和 S→P。多项独立任务各自核对直接回应。
 items 的出处用 E1.1 这类输入中真实存在的片段编号。参数引用仅用输入参数的完整键。notes 可留空对象。
 groups 的主组仅承载 pos 的核心选购理由，支持其他关切用配。drivers 每行=[Q编号,C编号,"关联的整款价值主张M编号串","本因素适用的A/U/T编号串",差异因素名称,跨款比较指标,可比条件与改选假设,"选购侧原文片段编号串"]。groups、questions 按出现顺序从 M1、Q1 编号。逐条选出解释顾客关切或差异化选择的原文片段，例如编号 E2.1；单纯的规格或功能描述只作产品侧证据。只能引用该需求已选的 A/U/T 和标准 C，包含顾客和目标；仅有使用背景可不列场景。具体卖点可来自配套组，由标准自动引用；整款定位引用主组。没有成立的候选时返回空数组。
@@ -69,9 +71,15 @@ def record(answer, base, snippets, knowledge):
     indexed = index(items, "id")
     require(indexed, "条目为空")
     notes = {}
+    general_notes = []
     for ref, value in answer.get("notes", {}).items():
         slot = snippets[ref][0] if ref in snippets else ref
-        require(slot in slots and isinstance(value, str), f"栏目备注须用原文栏目或片段编号：{ref}")
+        require(isinstance(value, str), f"备注须为文本：{ref}")
+        if slot not in slots:
+            require(not re.match(r"^(E\d|P\.)", ref), f"栏目备注引用未知编号：{ref}")
+            if value.strip():
+                general_notes.append(f"{ref}：{value}")
+            continue
         if value.strip():
             notes[slot] = " ".join(filter(None, (notes.get(slot), value)))
     for k, v in slots.items():
@@ -95,7 +103,7 @@ def record(answer, base, snippets, knowledge):
             refs = list(dict.fromkeys([e["ref"] for e in indexed[key]["evidence"]] + [param]))
             relations.append({"from": key, "relation": "关联本款参数", "to": param, "evidence": refs})
     result.update(items=items, relations=relations, industry_knowledge={k:knowledge[k] for k in sorted(used)},
-                  review_observations=list(notes.values()))
+                  review_observations=list(notes.values()) + general_notes)
     return result
 
 
@@ -129,7 +137,18 @@ def add_profiles(answer, record):
         for focus, label, direct, conditional, scope in standards:
             require(members(focus, "关注点") == [focus] and isinstance(label, str) and label.strip()
                     and isinstance(scope, str) and scope.strip(), "标准或支持范围无效")
-            responses, conditions = members(direct, "卖点"), members(conditional, "卖点")
+            responses = members(direct, "卖点")
+            conditions, condition_jobs = [], []
+            for pair in ids(conditional):
+                sell, sep, job = pair.partition("@")
+                require(sep and members(sell, "卖点") == [sell] and members(job, "任务") == [job],
+                        f"比较前提须同时引用本款卖点和目标 S@T：{pair}")
+                if sell not in conditions:
+                    conditions.append(sell)
+                if job not in condition_jobs:
+                    condition_jobs.append(job)
+                if job not in jobs:
+                    jobs.append(job)
             require(set(responses).isdisjoint(conditions), "同一标准中须区分直接回应与比较前提")
             for sell in responses:
                 edge = (focus, "由卖点回应", sell)
@@ -138,6 +157,9 @@ def add_profiles(answer, record):
                                                 "evidence": list(dict.fromkeys(evidence[focus] + evidence[sell]))})
                     edges.add(edge)
             criteria.append({"关注点": focus, "选择标准": label, "直接回应": responses, "比较前提": conditions,
+                             "比较前提目标": condition_jobs, "比较前提关联": [
+                                 {"卖点": pair.split("@")[0], "目标": pair.split("@")[1]}
+                                 for pair in dict.fromkeys(ids(conditional))],
                              "支持范围": scope, "产品分组": list(dict.fromkeys(
                                  g for s in responses + conditions for g in owners[s]))})
         require(people or situations or jobs or criteria, "购买问题没有本款依据")
@@ -172,11 +194,13 @@ def decision_drivers(rows, needs, groups, record):
         require(set(refs) == {ref for values in context.values() for ref in values} and context["用户任务"],
                 f"因素须引用该需求的目标与有效维度 {q}/{dimension_refs}")
         require(context["目标客群"], f"因素缺有依据的目标客群 {q}")
+        context["用户任务"] = list(dict.fromkeys(context["用户任务"] + standard["比较前提目标"]))
         reasons = list(dict.fromkeys(ids(reason_refs)))
         require(reasons and all(k in snippets for k in reasons), f"因素缺选购侧原文片段 {q}/{reason_refs}")
         require(all(isinstance(x, str) and x.strip() for x in (name, metric, hypothesis)), "因素缺名称、指标或假设")
         sells = standard["直接回应"] + standard["比较前提"]
-        anchors = list(dict.fromkeys(e["ref"] for key in refs + [c] + sells for e in item_index[key]["evidence"]))
+        anchors = list(dict.fromkeys(e["ref"] for key in refs + standard["比较前提目标"] + [c] + sells
+                                     for e in item_index[key]["evidence"]))
         parameters = list(dict.fromkeys(e["to"] for e in record["relations"] if e["from"] in sells
                                         and e["relation"] == "关联本款参数" and e["to"] in record["parameters"]))
         drivers.append({"编号": f"D{len(drivers) + 1}", "名称": name, "客户需求": q, **context, "关注点": c,

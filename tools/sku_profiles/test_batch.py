@@ -118,12 +118,14 @@ class BatchTest(unittest.TestCase):
         answer = {"pos": ["阅读照明", "E2"], "items": [
             ["A1", "读者", "阅读人群", "明", "定位", "E1.1", ""],
             ["T1", "阅读", "看清书页", "归", "需", "E1.1", ""],
+            ["T2", "选择亮度档位", "切换档位", "归", "需", "E2.2", ""],
             ["S1", "调光", "可调灯光", "明", "主", "E2.1", ""],
             ["S2", "三级", "三档", "明", "配", "E2.2", ""],
             ["C1", "灯光可调性", "能否调光", "归", "需", "E2.1", ""]],
             "groups": [["主", "按需调光", "S1 S2"]], "relations": [],
+            "notes": {"参数": "档数不能表示亮度范围"},
             "questions": [["阅读时能调光吗", "A1", "", "T1", [
-                ["C1", "能否调节", "S1", "S2", "同档位比较"]]]],
+                ["C1", "能否调节", "S1", "S2@T2", "同档位比较"]]]],
             "drivers": [["Q1", "C1", "M1", "A1 T1", "可用调光范围", "亮度范围", "相同光源下比较可用范围", "E1.1"]]}
         calls = []
         def worker(prompt, _):
@@ -138,8 +140,10 @@ class BatchTest(unittest.TestCase):
         standard = result["购买决策因素画像"]["购买问题"][0]["选择标准"][0]
         self.assertEqual((standard["产品分组"], standard["比较前提"]), (["M1"], ["S2"]))
         self.assertEqual(result["产品定义画像"]["整款定位"], result["positioning"])
+        self.assertEqual(standard["比较前提关联"], [{"卖点": "S2", "目标": "T2"}])
+        self.assertIn("参数：档数不能表示亮度范围", result["review_observations"])
         driver, = result["候选价值驱动因素"]
-        self.assertEqual((driver["客户需求"], driver["本款价值主张"], driver["用户任务"]), ("Q1", ["M1"], ["T1"]))
+        self.assertEqual((driver["客户需求"], driver["本款价值主张"], driver["用户任务"]), ("Q1", ["M1"], ["T1", "T2"]))
         self.assertEqual((driver["直接回应卖点"], driver["比较前提卖点"]), (["S1"], ["S2"]))
         self.assertEqual(set(driver["原文依据"]), {"E1", "E2"})
         from five_dimensions import add_profiles
