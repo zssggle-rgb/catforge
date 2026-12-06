@@ -278,17 +278,19 @@ def activate(brain, client, projection, cfg, manifest, publish=True):
     )
     body = header + "\n\n[[" + projection.root + "]]\n\n" + canonical(state)
     changed = True
+    write_options = {}
     if existing:
         owner, old, deleted = json.loads(existing)
         require(owner == name and not deleted, "Current entry is owned by another graph")
         previous = json.loads(old.strip().split("\n\n")[-1])
         changed = previous != state
-        if not publish and changed:
-            check_page(
-                client.call("get_page", slug=slug, source_id=projection.source),
-                {"slug": slug, "source": projection.source, "body_sha256": digest(old.strip())},
-            )
-            return {"current_entry": slug, "is_current": False, "current_changed": False}
+        if changed:
+            prior = client.call("get_page", slug=slug, source_id=projection.source, include_content=True)
+            check_page(prior, {"slug": slug, "source": projection.source, "body_sha256": digest(old.strip())})
+            if not publish:
+                return {"current_entry": slug, "is_current": False, "current_changed": False}
+            require(prior.get("revision"), "Current entry revision missing")
+            write_options["expected_revision"] = prior["revision"]
         require(
             not changed or previous["batch"] == manifest["previous"],
             "Current version changed; supply its batch as previous",
@@ -310,8 +312,9 @@ def activate(brain, client, projection, cfg, manifest, publish=True):
             source_id=projection.source,
             slug=slug,
             content=content,
+            **write_options,
             request_id=str(
-                uuid.uuid5(uuid.NAMESPACE_URL, hash_of([slug, manifest["batch_key"], hash_of(manifest)]))
+                uuid.uuid5(uuid.NAMESPACE_URL, hash_of([slug, manifest["batch_key"], hash_of(manifest), write_options]))
             ),
         )
     check_page(

@@ -288,9 +288,12 @@ class KnowledgeTest(unittest.TestCase):
 
         def call(method, **kwargs):
             if method == "put_page":
+                self.assertEqual(kwargs.get("expected_revision"), data.get("revision"))
+                data["revision"] = "current-test-revision"
                 data["body"] = kwargs["content"].split("---\n\n", 1)[1]
             else:
-                return {"source_id": "default", "slug": kwargs["slug"], "compiled_truth": data["body"]}
+                return {"source_id": "default", "slug": kwargs["slug"], "compiled_truth": data["body"],
+                        "revision": data["revision"]}
 
         client.call.side_effect = call
         self.assertTrue(industry.activate(brain, client, p, cfg, m)["current_changed"])
