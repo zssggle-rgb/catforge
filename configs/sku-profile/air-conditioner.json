@@ -11,6 +11,7 @@
   "common_audiences": "audiences/air-conditioner.json",
   "common_scenes": "scenes/air-conditioner.json",
   "common_tasks": "tasks/air-conditioner.json",
+  "common_criteria": "criteria/air-conditioner.json",
   "audience_graph": "audience-graph.json",
   "scene_graph": "scene-graph.json",
   "task_graph": "task-graph.json",
