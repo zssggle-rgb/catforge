@@ -4,7 +4,7 @@
 
 ## 全量运行与续跑
 
-空调配置通过 `category_research_config` 读取行业图共用的字段字典。程序只向模型传本款已有参数的业务注释，原值仍单独传递。新增字典使用独立批次目录，清单记录字典版本和摘要。回读原 453 款可用 `--audit-only --output outputs/sku-profiles/AC-sku-profile-v1.0.0`。
+启动新品类或新版卖点分析前，先完成市场调研和[属性字段业务注释](../industry_graph/README.md#属性字段业务注释)。空调配置通过 `category_research_config` 读取行业图共用的字段字典。程序只向模型传本款已有参数的业务注释，原值仍单独传递。新增字典使用独立批次目录，清单记录字典版本和摘要。回读原 453 款可用 `--audit-only --output outputs/sku-profiles/AC-sku-profile-v1.0.0`。
 
 从仓库根目录运行。将 `DATA_ROOT` 设置为实际保存本批输入和工作成果的目录。首次运行、故障恢复和复用已有批次使用同一条命令。
 

@@ -25,6 +25,8 @@ python3 "$runner" --state "$WORK/state.json" report "$WORK/报告"
 
 结果分区及调研方法见 [研究包约定](../../skills/catforge-category-research/references/research-output.md)。覆盖状态包括已覆盖、部分覆盖、查过但缺证据、不适用，后三者填写具体缺口或理由。新建进度中尚未查的题目会通过 next 继续派发，全部有回执才会发布研究包、报告及覆盖表。相同回执可重放，冲突回执会报错。研究期、快照或提纲更新时，应创建新的工作目录和版本号，保留旧回执供复查。
 
+研究包交付后，把 `市场研究.json` 中的 `field_review` 和被引用的 `knowledge` 交给[属性字段业务注释](../industry_graph/README.md#属性字段业务注释)步骤。完成字段核对后再启动逐款卖点分析。
+
 参数分布保留原值和缺失，周量价按期按渠道汇总，均价按销量加权，分位数以每个 SKU／渠道的周均价按台数展开计算。缺数量或金额、非正销量或负销额行另计。采价与成交统计分别保留。
 
 使用 `research_protocol: 2` 时，`fact_config` 读取同品类事实图的配置字段清单；`inventory.price_bands` 按行业资料的形态、匹数和价带边界计算本批销额分布。行业报告、名单对照和纯数据核对分别留档。
