@@ -9,6 +9,7 @@
   "parsed_graph": "parsed-selling-points.json",
   "common_claim_graph": "common-claim-graph.json",
   "common_audiences": "audiences/air-conditioner.json",
+  "common_scenes": "scenes/air-conditioner.json",
   "audience_graph": "audience-graph.json",
   "common_claim_knowledge": "common-selling-points/air-conditioner-knowledge.json",
   "claim_grouping": "claim-grouping.json",

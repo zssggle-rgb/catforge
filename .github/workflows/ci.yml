@@ -28,6 +28,7 @@ jobs:
       - run: python3 -m unittest discover -s tools/common_claim_graph -v
       - run: python3 -m unittest discover -s tools/audience_groups -v
       - run: python3 -m unittest discover -s tools/audience_graph -v
+      - run: python3 -m unittest discover -s tools/scene_groups -v
 
   fact-graph:
     runs-on: ubuntu-latest
