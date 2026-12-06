@@ -19,7 +19,19 @@ from parsed import options, read, require
 from encoder import Encoder, cached_vectors
 
 
-def load_items(folder, profile, selected=None):
+def original_selling_points(source):
+    """Use each manufacturer selling-point slot once, without profile annotations."""
+    slots = [(key, slot) for key, slot in source["source_slots"].items() if slot["kind"] == "selling_point"]
+    for key, slot in sorted(slots, key=lambda pair: pair[1]["slot"]):
+        title = (slot.get("title") or "").strip()
+        description = (slot.get("description") or "").strip()
+        require((title or description) and slot.get("evidence_id"), f"{source['sku']}/{key} 缺少原文或原表定位")
+        yield dict(item_id=key, name=title, statement=description, evidence_id=slot["evidence_id"],
+                   slot=slot["slot"], role=slot["role"])
+
+
+def load_items(folder, profile, selected=None, source_kind="parsed"):
+    require(source_kind in ("parsed", "original"), "未知的卖点输入口径")
     manifest = read(folder / "运行清单.json")
     require(all(manifest[k] == profile[k] for k in ("project_id", "category_code")), "输入品类或项目不符")
     roster = manifest["sku_order"]
@@ -37,6 +49,12 @@ def load_items(folder, profile, selected=None):
                 and sha == receipt["original_sha256"] and source["fact_snapshot"] == manifest["snapshot"]
                 and all(source[k] == manifest[k] for k in ("category_code", "project_id", "skill_sha256")),
                 f"{sku} 的身份、摘要或事实版本不符")
+        if source_kind == "original":
+            raw_items = list(original_selling_points(source))
+            require(raw_items and len({i["slot"] for i in raw_items}) == len(raw_items), f"{sku} 原文槽位缺失或重复")
+            items.extend(dict(item, sku=sku, brand=source["brand"], model=source["model"],
+                              result_sha256=sha) for item in raw_items)
+            continue
         ids = set()
         for item in source["items"]:
             if item["dimension"] == "卖点":
@@ -130,11 +148,14 @@ def run(config, bindings, probe=None):
     profile, _, _, opt = options(config, bindings.parent / local["parsed_bindings"])
     settings = read(config.parent / profile["claim_grouping"])
     enc = settings["encoder"]
-    manifest, items = load_items(opt["profiles"], profile, opt.get("skus"))
+    source_kind = local.get("source_kind", "parsed")
+    manifest, items = load_items(opt["profiles"], profile, opt.get("skus"), source_kind)
     if probe is not None:
         require(probe > 0, "测速条数须为正")
         items = items[:probe]
     texts = [i["name"] + "。" + i["statement"] for i in items]
+    if source_kind == "original":
+        texts = ["。".join(dict.fromkeys(t for t in (i["name"], i["statement"]) if t)) for i in items]
     encoder = Encoder(bindings.parent / local["model_dir"], enc)
     ready = perf_counter()
     vectors, encoded = cached_vectors(texts, encoder, bindings.parent / local["cache"], enc["batch_size"])
@@ -144,7 +165,8 @@ def run(config, bindings, probe=None):
                                       algorithm["join_similarity"], algorithm["review_margin"])
 
     def group_id(g):
-        return f"G{g + 1:04d}"
+        prefix = "R" if source_kind == "original" else "G"
+        return f"{prefix}{g + 1:04d}"
     members, summary = [], []
     for i, (g, score, other, gap, peer, peer_score, flag) in enumerate(decisions):
         item = items[i]
@@ -156,9 +178,13 @@ def run(config, bindings, probe=None):
                             对比条目=items[peer]["item_id"] if peer is not None else "",
                             对比相似度=round(peer_score, 5) if peer_score is not None else "",
                             待复核原因=flag, 原JSON摘要=item["result_sha256"]))
+        if source_kind == "original":
+            row = members[-1]
+            row.update(原文标题=row.pop("解析卖点"), 原文说明=row.pop("已有含义"), 栏目=item["role"],
+                       槽位=item["slot"], 原表证据=item["evidence_id"])
     for g, indices in enumerate(groups):
         rep = items[reps[g][0]]
-        summary.append(dict(粗组=group_id(g), 代表卖点=rep["name"], 代表SKU=rep["sku"], 代表条目=rep["item_id"],
+        summary.append(dict(粗组=group_id(g), 代表卖点=rep["name"] or rep["statement"], 代表SKU=rep["sku"], 代表条目=rep["item_id"],
                             卖点数=len(indices), SKU数=len({items[i]["sku"] for i in indices}),
                             品牌数=len({items[i]["brand"] for i in indices}),
                             待复核条数=sum(bool(decisions[i][-1]) for i in indices)))
@@ -170,6 +196,9 @@ def run(config, bindings, probe=None):
                 encoder=enc, encoder_fingerprint=encoder.namespace, grouping=algorithm, sku_count=len({r["sku"] for r in items}),
                 item_count=len(items), groups=len(groups), singletons=sum(len(g) == 1 for g in groups),
                 review_items=sum(bool(v[-1]) for v in decisions), status="candidate", probe=probe)
+    if source_kind == "original":
+        info.update(source_kind=source_kind, text_fields=["source_slots.title", "source_slots.description"],
+                    slot_kind="selling_point", unique_text_count=len(set(texts)))
     if probe is None:
         root = bindings.parent / local["output"]
         root.mkdir(parents=True, exist_ok=True)
