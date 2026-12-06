@@ -39,14 +39,16 @@ def options(config, bindings, graph_setting="common_claim_graph"):
     require(all(scope[k] == profile[k] for k in ("category_code", "project_id")), "配置品类不符")
     allowed = {"review", "approved_review_sha256", "edition", "previous", "facts", "packages", "target",
                "source_id", "expected_target_name", "industry_package", "parsed_package"}
-    if graph_setting == "scene_graph":
+    if graph_setting in ("scene_graph", "task_graph"):
         allowed.add("audience_package")
+    if graph_setting == "task_graph":
+        allowed.add("scene_package")
     require(set(local) <= allowed, "未知部署配置项")
     opt = {**base, **local}
     opt["graph_name"] = base["graph_name"].format_map(scope)
     opt["graph_code"] = base["graph_code"].format_map(scope).lower()
     require(re.fullmatch("[a-z0-9-]+", opt["graph_code"]), "图编码无效")
-    for k in ("facts", "review", "packages", "target", "industry_package", "parsed_package", "audience_package"):
+    for k in ("facts", "review", "packages", "target", "industry_package", "parsed_package", "audience_package", "scene_package"):
         if k in opt:
             opt[k] = bindings.parent / Path(opt[k]).expanduser()
     if graph_setting == "common_claim_graph" and profile.get("common_claim_knowledge"):
@@ -55,9 +57,11 @@ def options(config, bindings, graph_setting="common_claim_graph"):
         opt["industry_config"] = rc.parent / category["industry_graph"]
     if "parsed_package" in opt or graph_setting == "audience_graph":
         opt["parsed_config"] = config.parent / profile["parsed_graph"]
-    if graph_setting == "scene_graph":
+    if graph_setting in ("scene_graph", "task_graph"):
         opt["audience_config"] = config.parent / profile["audience_graph"]
         opt["parsed_config"] = config.parent / profile["parsed_graph"]
+    if graph_setting == "task_graph":
+        opt["scene_config"] = config.parent / profile["scene_graph"]
     return category, opt
 
 
