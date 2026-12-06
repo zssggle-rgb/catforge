@@ -8,6 +8,7 @@
   "category_research_config": "configs/category-research/air-conditioner.json",
   "parsed_graph": "parsed-selling-points.json",
   "common_claim_graph": "common-claim-graph.json",
+  "common_audiences": "audiences/air-conditioner.json",
   "common_claim_knowledge": "common-selling-points/air-conditioner-knowledge.json",
   "claim_grouping": "claim-grouping.json",
   "model_io": "five_dimensions",
