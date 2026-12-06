@@ -1,3 +1,4 @@
+import csv
 import json
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ from unittest.mock import Mock, patch
 
 import parsed
 import queries
+import batch_check
 from analysis import facts as profile_facts
 from graph import Facts
 from publish import Projection, canonical, hash_of
@@ -214,3 +216,74 @@ class ParsedTest(unittest.TestCase):
         brain.sql.return_value=canonical(["to","from",canonical({"kind":"relation"})])
         self.assertEqual(queries.neighbours(brain,p,["to"],"in")["to"]["from"]["kind"],"relation")
         self.assertIn("t.slug in ('to')",brain.sql.call_args.args[0])
+
+    def test_native_batch_audit_against_saved_source(self):
+        self.result["items"].append(dict(self.result["items"][0], id="S2", name="无参数关联"))
+        self.save_result()
+        m = self.build()
+        path = Path(m["package"])
+        _, _, cat, opt = parsed.options(self.config, self.binding)
+        cfg = parsed.projection_config(self.cfg, opt)
+        _, _, _, p, _ = parsed.read_archive(cat["scope"], opt, cfg, path)
+        nodes = {n["id"]: n for n in self.nodes}
+        nodes.update((n["id"], n) for n in map(json.loads, (path / "nodes.jsonl").read_text().splitlines()))
+        brain, omit_backlink = Mock(), False
+
+        def sql(query):
+            if "compiled_truth" in query:
+                return "\n".join(canonical([slug, "# " + title + "\n\n" + canonical(nodes[uid])])
+                                 for slug, (_, title, uid, _) in p.proofs.items())
+            backwards = "and t.slug in" in query
+            links = []
+            for (a, b, _), context in p.links.items():
+                if backwards and omit_backlink and json.loads(context)["evidence"][0]["relation"] == parsed.FROM:
+                    continue
+                links.append(canonical([b, a, context] if backwards else [a, b, context]))
+            return "\n".join(links)
+
+        brain.sql.side_effect = sql
+        out = self.root / "audit"
+        def run():
+            return batch_check.audit_release(brain, p, m, opt, path, out)
+
+        summary = run()
+        self.assertEqual((summary["一致"], summary["汇总"]["有参数的卖点"]), (1, 1))
+        self.assertEqual([summary["汇总"][k] for k in ("反查所属SKU", "原文反查卖点", "参数反查卖点")], [2, 6, 1])
+        self.assertTrue(any("and f.slug in" in call.args[0] for call in brain.sql.call_args_list))
+        omit_backlink = True
+        with self.assertRaisesRegex(ValueError, "1 款有差异"):
+            run()
+        omit_backlink = False
+        # A consistent native package cannot mask a changed original quote or parameter relationship.
+        actual = batch_check.compare_original
+        for changed in ("quote", "parameter"):
+            def different(result, sha, detail, fact):
+                if changed == "quote":
+                    result["items"][0]["evidence"][0]["excerpt"] = "错误引文"
+                else:
+                    result["relations"][0]["scope"] = "其他条件"
+                return actual(result, sha, detail, fact)
+            with self.subTest(changed=changed), patch.object(batch_check, "compare_original", side_effect=different):
+                with self.assertRaisesRegex(ValueError, "1 款有差异"):
+                    run()
+                with (out / "逐款核对.csv").open(encoding="utf-8-sig") as stream:
+                    report = next(csv.DictReader(stream))
+                self.assertEqual((report["SKU"], report["结果"]), ("X01", "差异"))
+                self.assertTrue(report["说明"])
+        (self.folder / "五维分析.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "1 款有差异"):
+            run()
+
+    def test_audit_requires_current_published_package(self):
+        out = self.root / "audit"
+        with self.assertRaisesRegex(ValueError, "图包"):
+            parsed.execute("audit", self.config, self.binding, report_dir=out)
+        package = Path(self.build()["package"])
+        def verify(action, cfg, manifest, p, target, callback):
+            self.assertEqual(action, "verify")
+            return callback(Mock(), Mock(), p)
+        with patch.object(parsed, "deliver", side_effect=verify), \
+             patch.object(parsed, "activate", return_value={"is_current": False}):
+            with self.assertRaisesRegex(ValueError, "当前发布版本"):
+                parsed.execute("audit", self.config, self.binding, package, report_dir=out)
+        self.assertFalse(out.exists())

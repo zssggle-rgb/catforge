@@ -178,7 +178,9 @@ def prepare(profile, research_config, category, opt):
     return freeze_graph(g, opt, fc, edition, audit, metadata)
 
 
-def execute(action, config, bindings, package=None, sku=None):
+def execute(action, config, bindings, package=None, sku=None, report_dir=None):
+    if action == "audit":
+        require(package and report_dir, "逐款验收须指定已发布的图包和报告目录")
     profile, rc, category, opt = options(config, bindings)
     if package:
         cfg = projection_config(load_config(ROOT / category["fact_config"])[0], opt)
@@ -192,6 +194,14 @@ def execute(action, config, bindings, package=None, sku=None):
     if action == "query":
         from queries import inspect_sku
         return inspect_sku(cfg, manifest, opt, projection, path, sku)
+    if action == "audit":
+        from batch_check import audit_release
+        def check_batch(brain, client, p):
+            current = activate(brain, client, p, cfg, manifest, False)
+            require(current["is_current"], "指定版本并非当前发布版本")
+            return dict(current, audit=audit_release(brain, p, manifest, opt, path, report_dir))
+
+        return deliver("verify", cfg, manifest, projection, opt.get("target"), check_batch)
     require(action in ("publish", "verify"), "未知操作")
     receipt = deliver(action, cfg, manifest, projection, opt.get("target"),
                       lambda brain, client, p: activate(brain, client, p, cfg, manifest, action == "publish"))
@@ -200,15 +210,18 @@ def execute(action, config, bindings, package=None, sku=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("build", "publish", "verify", "query"))
+    parser.add_argument("action", choices=("build", "publish", "verify", "query", "audit"))
     parser.add_argument("--config", type=Path, required=True, help="品类画像配置")
     parser.add_argument("--bindings", type=Path, required=True)
     parser.add_argument("--package", type=Path, help="直接回放不可变版本包")
     parser.add_argument("--sku", help="查询本款解析卖点和双向关联")
+    parser.add_argument("--report-dir", type=Path, help="逐款验收 CSV 和汇总 JSON 的输出目录")
     args = parser.parse_args()
     if (args.action == "query") != bool(args.sku):
         parser.error("query 需要 --sku，其他操作通过配置指定发布范围")
+    if (args.action == "audit") != bool(args.report_dir):
+        parser.error("audit 需要 --report-dir")
     try:
-        print(canonical(execute(args.action, args.config, args.bindings, args.package, args.sku)))
+        print(canonical(execute(args.action, args.config, args.bindings, args.package, args.sku, args.report_dir)))
     except (OSError, RuntimeError, KeyError, TypeError, ValueError) as exc:
         parser.exit(1, canonical({"action": args.action, "error": str(exc)}) + "\n")

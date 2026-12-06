@@ -22,6 +22,7 @@ python3 tools/parsed_graph/parsed.py build --config "$PROFILE_CONFIG" --bindings
 python3 tools/parsed_graph/parsed.py publish --config "$PROFILE_CONFIG" --bindings "$BINDINGS" --package "$PACKAGE"
 python3 tools/parsed_graph/parsed.py verify --config "$PROFILE_CONFIG" --bindings "$BINDINGS" --package "$PACKAGE"
 python3 tools/parsed_graph/parsed.py query --config "$PROFILE_CONFIG" --bindings "$BINDINGS" --package "$PACKAGE" --sku "$SKU"
+python3 tools/parsed_graph/parsed.py audit --config "$PROFILE_CONFIG" --bindings "$BINDINGS" --package "$PACKAGE" --report-dir "$REPORT_DIR"
 ```
 
 ## 证据与回查
@@ -33,5 +34,7 @@ python3 tools/parsed_graph/parsed.py query --config "$PROFILE_CONFIG" --bindings
 | 解析卖点 → 关联本款参数 → 参数 | 已核验的参数原值、源表、字段解释边界及原始关系引用的证据。查询可区分卖点的来源栏目与参数关系实际引用的栏目。 |
 
 `query` 读取指定版本的真实页面和关系，从 SKU 返回全部解析项，再从厂家原文和参数反查解析项，逐边比对归档证据并报告是否为当前发布版本。原表只登记功能有无时，具体技术和效果仍回查本款厂家说明。
+
+`audit` 对当前发布版本执行只读验收。它校验运行清单和逐款原 JSON 的 SHA-256，在测试脑按起点和终点分别读取关系，再逐款核对卖点编号与内容、厂家栏目与引文、属性原值、关系的证据引用和适用条件。`逐款核对.csv` 保留原件、正查、反查的数量及各款差异原因，`核对汇总.json` 给出总数与差异名单。成功退出表示清单中的每款均通过。缺少参数关联的卖点按原件保留。
 
 本款条目编号只在该份分析结果内有效。身份包含品类、事实批次、SKU、结果摘要和本款编号。修订上游结果后另出版本包，沿用现有事实页。相同版本可重复发布，无需重跑模型。迁移测试脑时先恢复相同的事实包，再用归档图包发布与核验。

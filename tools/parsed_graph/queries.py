@@ -25,33 +25,45 @@ def neighbours(brain, projection, endpoints, direction):
     return adjacency
 
 
+def link_index(p):
+    expected_out, expected_in = defaultdict(dict), defaultdict(set)
+    for (a, b, _), context in p.links.items():
+        expected_out[a][b] = context
+        expected_in[b].add(a)
+    return expected_out, expected_in
+
+
 def trace(brain, client, p, coverage):
     def page(slug):
         value = client.call("get_page", slug=slug, source_id=p.source)
         check_page(value, {"slug": slug, "source": p.source, "body_sha256": p.proofs[slug][-1]})
         return json.loads(value["compiled_truth"].strip().split("\n\n")[-1])
 
+    return trace_sku(p, coverage, page, lambda keys, direction: neighbours(brain, p, keys, direction),
+                     *link_index(p))
+
+
+def trace_sku(p, coverage, page, adjacent, expected_out, expected_in, with_evidence=False):
     sku_slug = p.by_id[coverage["sku_node"]]
-    expected_out, expected_in = defaultdict(dict), defaultdict(set)
-    for (a, b, _), context in p.links.items():
-        expected_out[a][b] = context
-        expected_in[b].add(a)
     sku = page(sku_slug)
-    owned = neighbours(brain, p, [sku_slug], "out")[sku_slug]
+    owned = adjacent([sku_slug], "out")[sku_slug]
     expected = {p.by_id[uid] for uid in coverage["items"].values()}
     require(set(owned) == expected and all(any(v["relation"] == "有解析卖点" for v in e["evidence"])
             for e in owned.values()), "从 SKU 读回的解析卖点与版本包不符")
-    outgoing = neighbours(brain, p, expected, "out")
+    outgoing = adjacent(expected, "out")
     destinations = {dest for edges in outgoing.values() for dest in edges}
-    incoming = neighbours(brain, p, destinations | expected, "in")
+    incoming = adjacent(destinations | expected, "in")
     original_pages = {dest: page(dest) for dest in destinations}
     points = []
     for slug in sorted(owned, key=lambda s: (len(owned[s]["evidence"][0]["item"]), owned[s]["evidence"][0]["item"])):
         parsed = page(slug)["data"]
-        require(incoming[slug].get(sku_slug) == owned[slug], "解析卖点无法反查所属 SKU")
+        require(incoming[slug] == {sku_slug: owned[slug]}, "解析卖点反查所属 SKU 不一致")
         edges = outgoing[slug]
         require(edges.keys() == expected_out[slug].keys(), "原文或参数关联覆盖不符")
         detail = {"编号": parsed["id"], "名称": parsed["name"], "含义": parsed["statement"], "厂家原文": [], "本款属性": []}
+        if with_evidence:
+            detail["解析记录"] = parsed
+            detail["归属依据"] = owned[slug]["evidence"]
         for dest, edge in edges.items():
             require(incoming[dest].get(slug) == edge == json.loads(expected_out[slug][dest]), "关联与证据双向回读不符")
             node = original_pages[dest]
@@ -63,6 +75,8 @@ def trace(brain, client, p, coverage):
                 detail["厂家原文"].append(dict(原表=values["source_table"], 行=values["row_id"], 栏=values["slot"],
                                               标题=values["title"], 说明=values["description"],
                                               引文=[v["excerpt"] for v in edge["evidence"]]))
+                if with_evidence:
+                    detail["厂家原文"][-1].update(类型=node["kind"], 关系依据=edge["evidence"])
         points.append(detail)
     reverse = []
     for slug, n in original_pages.items():
