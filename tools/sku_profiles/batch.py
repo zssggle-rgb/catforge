@@ -18,6 +18,7 @@ from pathlib import Path
 
 from analysis import PROFILE, SPLIT, digest, facts, index, make_detail, make_profile, packed, require
 import compact
+import five_dimensions
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,6 +60,8 @@ def codex(prompt, config):
         command = ["codex", "exec", "--ignore-user-config", "--skip-git-repo-check", "--ephemeral",
                    "-s", "read-only", "-m", config["model"], "-c", 'model_reasoning_effort="low"',
                    "-C", folder, "-o", str(response), "-"]
+        if config.get("service_tier"):
+            command[2:2] = ["-c", "service_tier=" + json.dumps(config["service_tier"])]
         proc = subprocess.run(command, input=prompt, cwd=folder, text=True,
                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=config["timeout_seconds"])
         if proc.returncode:
@@ -87,6 +90,8 @@ class Batch:
         self.out = data_root / cfg["output"]
         self.skill = ROOT / cfg["skill"]
         self.rules = (self.skill / "SKILL.md").read_text()
+        if cfg.get("skill_sha256"):
+            require(digest(self.rules.encode()) == cfg["skill_sha256"], "实际 skill 与配置指定的审阅版本不同")
         self.check = validator(self.skill)
         inv = load(data_root / cfg["inventory"])
         research = load(data_root / cfg["research"])
@@ -106,7 +111,8 @@ class Batch:
             require(sku in self.products, f"清单内没有 SKU {sku}")
             self.order = [sku]
         self.compact = cfg.get("model_io", "full") == "compact"
-        require(cfg.get("model_io", "full") in ("full", "compact"), "未知 model_io")
+        self.five_dimensions = cfg.get("model_io") == "five_dimensions"
+        require(cfg.get("model_io", "full") in ("full", "compact", "five_dimensions"), "未知 model_io")
         self.manifest = {
             "project_id": cfg["project_id"], "category_code": cfg["category_code"], "snapshot": inv["snapshot"],
             "sku_order": self.order, "model": cfg["model"], "skill_sha256": digest(self.rules.encode()),
@@ -119,6 +125,9 @@ class Batch:
         if self.compact:
             self.manifest["model_io"] = "compact"
             self.manifest["compact_sha256"] = digest(Path(compact.__file__).read_bytes())
+        if self.five_dimensions:
+            self.manifest.update(model_io="five_dimensions", service_tier=cfg.get("service_tier", "default"),
+                                 wire_sha256=digest(Path(five_dimensions.__file__).read_bytes() + Path(compact.__file__).read_bytes()))
 
     def run(self, limit=None):
         self.out.mkdir(parents=True, exist_ok=True)
@@ -161,6 +170,18 @@ class Batch:
                     project_id=self.scope["project_id"], category_code=self.scope["category_code"],
                     version=self.out.name, industry_version=self.scope["version"], industry_research_id=self.research_id,
                     skill_sha256=self.manifest["skill_sha256"], review_status="candidate")
+        if self.five_dimensions:
+            target = folder / "五维分析.json"
+            if not target.is_file() or digest(target.read_bytes()) != receipt.get("original_sha256"):
+                data, snippets = five_dimensions.inputs(base, self.knowledge)
+                def materialize_original(answer):
+                    return five_dimensions.record(answer, base, snippets, self.knowledge)
+                self.stage("original", five_dimensions.FORMAT, data, target, receipt_path, receipt,
+                           materialize_original, load)
+            receipt["state"] = "已校验"
+            receipt["output"] = target.name
+            save(receipt_path, receipt)
+            return
         previous = self.previous.get(sku)
         detail_file, profile_file = folder / DETAIL, folder / PROFILE_FILE
         if detail_file.exists() and receipt.get("detail_sha256") == digest(detail_file.read_bytes()):
@@ -259,7 +280,7 @@ class Batch:
             counts[state] = counts.get(state, 0) + 1
             attempts = row.get("attempts") or [{}]
             writer.writerow([key, self.products[key]["brand"], self.products[key]["model"], state,
-                             row.get("detail_sha256"), row.get("profile_sha256"), attempts[-1].get("error")])
+                             row.get("original_sha256") or row.get("detail_sha256"), row.get("profile_sha256"), attempts[-1].get("error")])
         write(self.out / "逐款覆盖表.csv", buf.getvalue().encode("utf-8-sig"))
         save(self.out / "运行汇总.json", {"总数": len(self.order), "统计": counts, "更新时间": now()})
         return counts
@@ -274,6 +295,7 @@ def main():
     selection.add_argument("--sku", help="只运行这个 SKU，须指定独立输出目录")
     parser.add_argument("--output", type=Path, help="覆盖配置中的输出目录")
     parser.add_argument("--compact", action="store_true", help="使用紧凑模型输入输出")
+    parser.add_argument("--service-tier", choices=("priority", "ultrafast"), help="本次模型调用的服务档位")
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error("limit must be positive")
@@ -285,7 +307,11 @@ def main():
         if args.output:
             cfg["output"] = str(args.output)
         if args.compact:
+            if cfg.get("model_io") == "five_dimensions":
+                parser.error("首轮 skill 使用单次五维分析格式")
             cfg["model_io"] = "compact"
+        if args.service_tier:
+            cfg["service_tier"] = args.service_tier
         batch = Batch(cfg, data_root, sku=args.sku)
         return int(bool(batch.run(args.limit)))
     except (OSError, ValueError, RuntimeError) as error:

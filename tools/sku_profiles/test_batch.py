@@ -74,6 +74,31 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(self.calls[-1], ("L1", True))
         self.assertEqual(len(self.calls), 5)
 
+    def test_original_one_pass_without_baseline(self):
+        from batch import ROOT, digest
+        rules = (ROOT / self.cfg["skill"] / "SKILL.md").read_bytes()
+        cfg = dict(self.cfg, model_io="five_dimensions", skill_sha256=digest(rules))
+        prompts = []
+        def worker(prompt, _):
+            prompts.append(prompt)
+            return {"pos": ["阅读照明", "E1.1"], "items": [
+                ["A1", "读者", "经常阅读", "明", "定位", "E1.1", ""],
+                ["S1", "调光", "可调灯光", "明", "主推", "E2.1 P.level", ""]],
+                "relations": [["A1", "看重", "S1", "E1 E2"]],
+                "notes": {"E2.1": "亮度口径未说明", "E1": ""}}
+        batch = Batch(cfg, self.root, worker, sku="L1")
+        self.assertEqual(batch.run(), 0)
+        self.assertEqual(batch.run(), 0)
+        self.assertEqual(len(prompts), 1)
+        self.assertTrue(prompts[0].startswith(rules.decode()))
+        result = load(batch.out / "L1/五维分析.json")
+        self.assertEqual(result["source_slots"]["E2"]["item_ids"], ["S1"])
+        self.assertEqual(result["relations"][0]["relation"], "看重")
+        self.assertIn("P.level", result["relations"][1]["evidence"])
+        self.assertFalse((batch.out / "L1" / PROFILE_FILE).exists())
+        with self.assertRaisesRegex(ValueError, "审阅版本不同"):
+            Batch(dict(cfg, skill_sha256="wrong"), self.root, worker)
+
     def test_profile_failure_resume_from_detail(self):
         def failing(prompt, config):
             value = self.worker(prompt, config)
