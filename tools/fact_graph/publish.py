@@ -11,6 +11,7 @@ import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
+from time import perf_counter
 
 from review import canonical, hash_of, literal, load_config, snapshot_dir
 
@@ -164,7 +165,7 @@ def execute(action, config, package, target_path):
     return deliver(action, cfg, manifest, projection, target_path)
 
 
-def deliver(action, cfg, manifest, projection, target_path, on_verified=None):
+def deliver(action, cfg, manifest, projection, target_path, on_verified=None, *, timings=None):
     """Publish an immutable package; optional release activation runs under the same target lock."""
     target = Target.load(target_path or os.environ[cfg["publish"]["target_config_env"]])
     if (target.name != cfg["publish"]["expected_target_name"] or target.source != projection.source
@@ -187,8 +188,13 @@ def deliver(action, cfg, manifest, projection, target_path, on_verified=None):
         pages, links = projection.missing(brain)
         if action == "publish":
             save_json(state, {"manifest_sha256": fingerprint, "status": "verifying"})
+            if timings is not None:
+                timings["native_write"] = 0.0
             if pages or links:
+                write_started = perf_counter()
                 projection.write(brain, pages, links)
+                if timings is not None:
+                    timings["native_write"] = perf_counter() - write_started
                 if any(projection.missing(brain)):
                     raise ValueError("Incomplete native readback after import")
         elif pages or links:

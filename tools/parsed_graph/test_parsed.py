@@ -274,6 +274,24 @@ class ParsedTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "1 款有差异"):
             run()
 
+    def test_publish_one_command_with_optional_timings(self):
+        def deliver(action, cfg, manifest, projection, target, callback, *, timings):
+            self.assertEqual((action, manifest["scope"]["category_code"]), ("publish", self.result["category_code"]))
+            if timings is not None:
+                timings["native_write"] = 1.25
+            return {"status": "verified"}
+
+        with patch.object(parsed, "deliver", side_effect=deliver):
+            plain = parsed.execute("publish", self.config, self.binding)
+            self.assertNotIn("timings_seconds", plain)
+            with patch.object(parsed, "perf_counter", side_effect=[100, 102, 106]):
+                measured = parsed.execute("publish", self.config, self.binding, show_timings=True)
+            self.assertEqual(measured.pop("timings_seconds"),
+                             {"prepare": 2, "native_write": 1.25, "publish_other": 2.75, "total": 6})
+            self.assertEqual(plain, measured)
+        with self.assertRaisesRegex(ValueError, "publish"):
+            parsed.execute("build", self.config, self.binding, show_timings=True)
+
     def test_audit_requires_current_published_package(self):
         out = self.root / "audit"
         with self.assertRaisesRegex(ValueError, "图包"):

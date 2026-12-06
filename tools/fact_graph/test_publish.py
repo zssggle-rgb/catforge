@@ -166,8 +166,16 @@ class FactReleaseTests(unittest.TestCase):
                 return publish.execute(action, self.config, self.package, Path("mock"))
             with self.assertRaisesRegex(ValueError, "Missing native"):
                 run("verify")
-            self.assertEqual(run("publish")["status"], "verified")
-            self.assertEqual(run("publish")["pages_missing_before"], 0)
+            cfg, manifest, nodes, edges = publish.load_package(self.config, self.package)
+            p = publish.Projection(cfg, manifest, nodes, edges)
+            timings = {}
+            with patch.object(publish, "perf_counter", side_effect=[10, 13.5]):
+                first = publish.deliver("publish", cfg, manifest, p, Path("mock"), timings=timings)
+            self.assertEqual(first["status"], "verified")
+            self.assertEqual(timings["native_write"], 3.5)
+            again = publish.deliver("publish", cfg, manifest, p, Path("mock"), timings=timings)
+            self.assertEqual(again["pages_missing_before"], 0)
+            self.assertEqual(timings["native_write"], 0)
             self.assertEqual(run("verify")["links_missing_before"], 0)
             self.assertEqual(len(calls), 1)
             manifest = self.package / "manifest.json"

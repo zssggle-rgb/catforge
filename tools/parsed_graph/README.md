@@ -15,7 +15,21 @@
 | `edition`、`previous` | 本次版本名。第一次发布可省略 `previous`，更新已有入口时填上个包的 `batch_key`。 |
 | `target` | 已登记的目标脑配置，含预期实例 ID。来源和预期脑名沿用事实图配置，可在绑定中指定。 |
 
-在仓库根目录运行。先看 `build` 返回的关系计数和 `package/review.json` 中的逐款来源摘要、缺少属性关联的条目，再向测试脑发布。若输入冲突，命令返回非零状态，标准错误给出型号和差异。
+接入新品类时，品类画像配置引用对应的品类研究和事实配置，并继续引用共用的 `parsed-selling-points.json`。在部署绑定中填写该品类的已有结果目录、对应事实包、版本和目标脑。SKU 名单来自配置选定的运行清单。图名和图编码由配置中的品类名称与编码生成；各品类使用同一程序和三类业务关系。
+
+### 日常更新
+
+在仓库根目录执行一条发布命令。它根据绑定读取已有 SKU 结果、核对原件摘要、生成版本包，随后写入目标脑。程序仅写入缺少的页面和关系，完成自检后切换当前版本。重试同一批次时沿用同一绑定。上游数据更新后，在绑定中指定新输入、版本名和前一版标识。
+
+```sh
+python3 tools/parsed_graph/parsed.py publish --config "$PROFILE_CONFIG" --bindings "$BINDINGS" --timings
+```
+
+`--timings` 可省略。启用后标准输出包含 `timings_seconds`。其中 `prepare` 是读取输入并组包（指定归档包时为载入包），`native_write` 是提交缺少的页面和关系，`publish_other` 包含目标连接、等待发布锁、自检、当前版本切换及回执处理，`total` 是合计秒数。耗时只在本次命令输出中显示。输入冲突或写入失败时命令以非零状态退出。
+
+### 按需操作
+
+预览版本包用 `build`，迁移或回放已有版本用带 `--package` 的 `publish`，独立复核用 `verify`。查询单款用 `query`，需要逐款对照原 JSON 时用 `audit`。
 
 ```sh
 python3 tools/parsed_graph/parsed.py build --config "$PROFILE_CONFIG" --bindings "$BINDINGS"
