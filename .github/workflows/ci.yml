@@ -29,6 +29,7 @@ jobs:
       - run: python3 -m unittest discover -s tools/audience_groups -v
       - run: python3 -m unittest discover -s tools/audience_graph -v
       - run: python3 -m unittest discover -s tools/scene_groups -v
+      - run: python3 -m unittest discover -s tools/task_groups -v
       - run: python3 -m unittest discover -s tools/scene_graph -v
 
   fact-graph:
