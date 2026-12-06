@@ -128,8 +128,9 @@ class Graph:
 
 
 class Builder:
-    def __init__(self, report, mapping, graph):
+    def __init__(self, report, mapping, graph, dictionary=None):
         self.r, self.map, self.g, self.facts = report, mapping, graph, graph.facts
+        self.dictionary = dictionary
         self.sources = {s["id"]: s for s in report["sources"]}
         require(len(self.sources) == len(report["sources"]), "Duplicate source IDs")
         self.terms, self.segments = {}, {}
@@ -392,25 +393,29 @@ class Builder:
                             },
                         )
         for f in r["field_review"]:
-            for rid in f["knowledge_ids"]:
-                entry = self.terms[rid]
+            terms = list(f["knowledge_ids"])
+            if self.dictionary:
+                d = self.dictionary
+                key = f["field"]
+                item = d.fields[key]
+                data = dict(item, field=key, record=f["id"], evidence_refs=f["evidence_refs"],
+                            source_table=d.source_table, dictionary_version=d.stamp["version"], basis=d.basis,
+                            missing_policy=d.missing_policy, review_status=f["review_status"])
+                field = g.node("attribute_definition", [key], item["label"] + " · " + key, data)
+                g.link(self.facts.ref(self.facts.category), "有属性字段", field, {"record": f["id"], "field": key})
+                terms.extend(item.get("additional_knowledge", []))
+            elif terms:
                 field = g.concept("attribute_definition", f["field"])
+            else:
+                continue
+            for rid in dict.fromkeys(terms):
+                entry = self.terms[rid]
                 g.link(entry, "解释配置字段", field, {"record": f["id"], "origin": "catforge"})
-            if f["knowledge_ids"]:
-                for (sku, key), param in self.facts.params.items():
-                    if key == f["field"]:
-                        g.link(
-                            self.facts.ref(param["id"]),
-                            "字段定义",
-                            field,
-                            {
-                                "record": f["id"],
-                                "origin": "fact",
-                                "sku": sku,
-                                "field": key,
-                                "raw": param["data"]["raw"],
-                            },
-                        )
+            for (sku, key), param in self.facts.params.items():
+                if key == f["field"]:
+                    g.link(self.facts.ref(param["id"]), "字段定义", field, {
+                        "record": f["id"], "origin": "fact", "sku": sku, "field": key, "raw": param["data"]["raw"],
+                    })
         for mention in self.map.get("mentions", []):
             sku, rid, slot = mention["sku"], mention["row_id"], mention["slot"]
             claim = self.facts.claims[sku, rid, slot]

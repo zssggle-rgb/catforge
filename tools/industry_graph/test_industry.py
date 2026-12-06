@@ -226,6 +226,41 @@ class KnowledgeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Damaged"):
             industry.replay_package(self.config, self.bindings, package)
 
+    def test_field_dictionary_links_existing_facts_and_keeps_unknown_fields_without_values(self):
+        category = industry.read(self.config)
+        self.config.write_text(canonical(dict(category, field_dictionary="dictionary.json")))
+        self.cfg["inputs"]["sku_attributes"] = {"table": "test.dim", "parameter_fields": ["feature", "empty"]}
+        item = dict(label="功能登记", meaning="是否具备该类功能", boundary="具体技术另查", status="有据可释")
+        data = dict(project_id="project", category_code="OTHER", version="1", source_table="test.dim",
+                    missing_policy="缺值未知", basis="本期字段研究",
+                    fields=dict(feature=dict(item, additional_knowledge=["term1"]),
+                                empty=dict(item, label="待确认字段", status="待核")))
+        path = self.root / "dictionary.json"
+        path.write_text(canonical(data))
+        self.mapping["field_dictionary_version"] = "1"
+        self.report["field_review"].append(dict(id="f2", field="empty", knowledge_ids=[]))
+        for row in self.report["field_review"]:
+            row.update(evidence_refs=[dict(source_id="b", locator=row["field"])], review_status="candidate")
+        self.save_inputs()
+        _, _, manifest, _, folder = industry.prepare(self.config, self.bindings)
+        self.assertEqual(manifest["nodes"]["attribute_definition"], 2)
+        self.assertEqual(manifest["field_dictionary"]["version"], "1")
+        def rows(file):
+            return [json.loads(s) for s in (folder / file).read_text().splitlines()]
+        nodes = {n["data"]["field"]: n for n in rows("nodes.jsonl") if n["kind"] == "attribute_definition"}
+        self.assertEqual(nodes["empty"]["data"]["status"], "待核")
+        edges = rows("edges.jsonl")
+        annotations = [(e["to"], v["raw"]) for e in edges for v in e["evidence"] if v["relation"] == "字段定义"]
+        self.assertEqual(annotations, [(nodes["feature"]["id"], "否")] * 2)
+        self.assertEqual({e["to"] for e in edges if any(v["relation"] == "有属性字段" for v in e["evidence"])},
+                         {n["id"] for n in nodes.values()})
+        self.assertEqual(industry.review_template(self.config, self.bindings)["field_dictionary_version"], "1")
+        for changes, message in (({"category_code": "wrong"}, "品类"), ({"fields": {}}, "清单"),
+                                 ({"version": "2"}, "version"), ({"fields": dict(data["fields"], empty={})}, "缺业务")):
+            path.write_text(canonical(dict(data, **changes)))
+            with self.subTest(change=changes), self.assertRaisesRegex(ValueError, message):
+                industry.prepare(self.config, self.bindings)
+
     def test_reject_wrong_evidence_scope_and_incomplete_index(self):
         self.mapping["records"]["pair"]["statements"][0]["sources"] = ["b"]
         self.save_inputs()

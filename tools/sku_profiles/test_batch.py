@@ -211,6 +211,40 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(batch.run(), 0)
         return batch
 
+    def test_field_notes_reach_model_and_pin_a_new_run(self):
+        report = load(self.root / self.cfg["research"])
+        fields = ["level", "empty"]
+        report["field_review"] = [dict(field=k, knowledge_ids=[]) for k in fields]
+        save(self.root / self.cfg["research"], report)
+        old = self._completed_release()
+        config = self.root / "category.json"
+        facts = self.root / "facts.json"
+        save(facts, {"inputs": {"sku_attributes": {"table": "dim", "parameter_fields": fields}}})
+        save(config, dict(scope=report["scope"], field_dictionary="fields.json", fact_config=str(facts)))
+        item = dict(label="档位", meaning="可选范围", boundary="照度另查", status="已解释")
+        dictionary = dict(version="1", project_id="p", category_code="LAMP", source_table="dim",
+                          fields=dict.fromkeys(fields, item), basis="原表", missing_policy="缺值未知")
+        save(self.root / "fields.json", dictionary)
+        cfg = dict(old.cfg, category_research_config=str(config))
+        self.assertEqual(Batch(cfg, self.root).audit()["SKU数"], 2)
+        with self.assertRaisesRegex(ValueError, "新的输出目录"):
+            Batch(cfg, self.root).run()
+        inputs = []
+        def worker(prompt, config):
+            inputs.append(json.loads(prompt.split("本款输入：\n")[-1]))
+            return old.worker(prompt, config)
+        cfg["output"] = "annotated"
+        new = Batch(cfg, self.root, worker)
+        self.assertEqual(new.run(), 0)
+        self.assertEqual(inputs[0]["参数"], {"P.level": 3})
+        self.assertEqual(inputs[0]["属性字段释义"], {"P.level": list(item.values())})
+        self.assertEqual(load(new.out / "运行清单.json")["field_dictionary"], new.dictionary.stamp)
+        with self.assertRaisesRegex(ValueError, "没有定义"):
+            new.dictionary.for_parameters(["P.unknown"])
+        save(self.root / "fields.json", dict(dictionary, basis="修订"))
+        with self.assertRaisesRegex(ValueError, "新的输出目录"):
+            Batch(cfg, self.root).run()
+
     def test_release_resume_checks_manifest_and_only_repairs_damaged_sku(self):
         batch = self._completed_release()
         path = batch.out / "运行清单.json"

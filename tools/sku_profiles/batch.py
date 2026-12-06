@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import csv
 import fcntl
 import io
+import sys
 from pathlib import Path
 
 from analysis import digest, require
@@ -12,6 +13,9 @@ from audit import audit_batch
 from profile_engine import (DETAIL, PROFILE_FILE, ROOT, ProfileEngine, ProviderUnavailable,
                             codex, load, now, release_version, save, write)
 from scheduler import Schedule, run_queue
+
+sys.path.insert(0, str(ROOT / "tools/category_research"))
+from field_dictionary import load_dictionary
 
 
 # The v1.0.0 digest also covered scheduling and CLI code. Accept only the verified
@@ -23,6 +27,26 @@ LEGACY_PIPELINES = {
 
 
 class Batch(ProfileEngine):
+    def __init__(self, cfg, data_root, worker=codex, *, sku=None):
+        super().__init__(cfg, data_root, worker, sku=sku)
+        self.dictionary = None
+        if "category_research_config" in cfg:
+            config_path = ROOT / cfg["category_research_config"]
+            category = load(config_path)
+            self.dictionary = load_dictionary(config_path, load(data_root / cfg["research"]),
+                                              load(ROOT / category["fact_config"]))
+            source_table = self.dictionary.source_table
+            require(cfg["parameter_source"] in (source_table, source_table.rsplit(".", 1)[-1]),
+                    "画像的参数源表与属性字段字典不一致")
+            self.manifest["field_dictionary"] = self.dictionary.stamp
+
+    def stage(self, name, instructions, data, target, receipt_path, receipt, materialize, validate):
+        if name == "original" and self.dictionary:
+            definitions = self.dictionary.for_parameters(data["参数"])
+            data = dict(data, 属性字段释义=definitions, 缺值口径=self.dictionary.missing_policy)
+            instructions += "\n属性字段释义依次为业务名、含义、使用边界和确认状态。按本款原文与实际参数判断关联，通用释义本身不能证明本款采用某项技术。"
+        return super().stage(name, instructions, data, target, receipt_path, receipt, materialize, validate)
+
     @contextmanager
     def _locked(self, *, create):
         if create:
@@ -36,6 +60,9 @@ class Batch(ProfileEngine):
                 save(path, self.manifest)
             stored = load(path)
             expected = self.manifest
+            if not create and "field_dictionary" not in stored:
+                # Historical read-only audits use the original input contract.
+                expected = {k: v for k, v in expected.items() if k != "field_dictionary"}
             if stored != expected and expected["pipeline_sha256"] in LEGACY_PIPELINES:
                 expected = dict(expected, pipeline_sha256=LEGACY_PIPELINES[expected["pipeline_sha256"]])
             require(stored == expected, "输入、规则或计算版本变化，请配置新的输出目录")

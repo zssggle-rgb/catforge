@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import tempfile
 import uuid
 from collections import Counter
@@ -15,6 +16,8 @@ from publish import Projection, canonical, deliver, digest, hash_of, literal, lo
 from team_mcp import check_page
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/category_research"))
+from field_dictionary import load_dictionary
 
 
 def read(path):
@@ -56,7 +59,7 @@ def review_template(config, bindings):
     )
     records = [r["id"] for section in RESEARCH_SECTIONS for r in report[section]]
     require(len(records) == len(set(records)), "Duplicate research record")
-    return dict(
+    template = dict(
         run_id=report["run_id"],
         research_sha256=hash_of(report),
         edition=report["scope"]["version"],
@@ -64,6 +67,9 @@ def review_template(config, bindings):
         records={rid: {"pending": True} for rid in records},
         mentions=[],
     )
+    if "field_dictionary" in category:
+        template["field_dictionary_version"] = read(config.parent / category["field_dictionary"])["version"]
+    return template
 
 
 def freeze(directory, files):
@@ -114,7 +120,11 @@ def prepare(config, bindings):
     version = mapping.get("edition", scope["version"])
     require(isinstance(version, str) and version.strip(), "Missing edition")
     g = Graph(scope, opt["graph_name"], facts, version)
-    audit = Builder(report, mapping, g).build()
+    dictionary = None
+    if "field_dictionary_version" in mapping:
+        dictionary = load_dictionary(config, report, fact_cfg)
+        require(dictionary.stamp["version"] == mapping["field_dictionary_version"], "Field dictionary version differs")
+    audit = Builder(report, mapping, g, dictionary).build()
     batch = hash_of([scope["project_id"], scope["category_code"], opt["graph_code"], version])
     cfg = projection_config(fact_cfg, opt)
     rows = sorted(g.nodes.values(), key=lambda n: n["id"])
@@ -148,6 +158,8 @@ def prepare(config, bindings):
         output_sha256={k: sha(v) for k, v in files.items()},
     )
     directory = opt["packages"] / opt["graph_code"] / batch
+    if dictionary:
+        manifest["field_dictionary"] = dictionary.stamp
     files["manifest.json"] = (canonical(manifest) + "\n").encode()
     freeze(directory, files)
     return opt, cfg, manifest, make_projection(cfg, manifest, rows, edges, refs), directory
