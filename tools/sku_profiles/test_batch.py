@@ -113,6 +113,36 @@ class BatchTest(unittest.TestCase):
         Batch(self.cfg, self.root, self.worker).run(1)
         self.assertEqual(self.calls.count(("L1", False)), 1)
 
+    def test_two_views_share_one_analysis_and_keep_conditions_separate(self):
+        cfg = dict(self.cfg, model_io="five_dimensions", profile_views=True)
+        answer = {"pos": ["阅读照明", "E2"], "items": [
+            ["A1", "读者", "阅读人群", "明", "定位", "E1.1", ""],
+            ["S1", "调光", "可调灯光", "明", "主", "E2.1", ""],
+            ["S2", "三级", "三档", "明", "配", "E2.2", ""],
+            ["C1", "灯光可调性", "能否调光", "归", "需", "E2.1", ""]],
+            "groups": [["主", "按需调光", "S1 S2"]], "relations": [],
+            "questions": [["阅读时能调光吗", "A1", "", "", [
+                ["C1", "能否调节", "S1", "S2", "同档位比较"]]]]}
+        calls = []
+        def worker(prompt, _):
+            calls.append(prompt)
+            return answer
+        batch = Batch(cfg, self.root, worker, sku="L1")
+        self.assertEqual(batch.run(), 0)
+        self.assertEqual(batch.run(), 0)
+        self.assertEqual(len(calls), 1)
+        result = load(batch.out / "L1/五维分析.json")
+        self.assertEqual([(r["from"], r["to"]) for r in result["relations"]], [("C1", "S1")])
+        standard = result["购买决策因素画像"]["购买问题"][0]["选择标准"][0]
+        self.assertEqual((standard["产品分组"], standard["比较前提"]), (["M1"], ["S2"]))
+        self.assertEqual(result["产品定义画像"]["整款定位"], result["positioning"])
+        from five_dimensions import add_profiles
+        for groups in ([["配", "少了一项", "S1"]], [["主", "引用客群", "A1"]]):
+            with self.assertRaises(ValueError):
+                add_profiles(dict(answer, groups=groups), result)
+        with self.assertRaisesRegex(ValueError, "比较前提"):
+            add_profiles(dict(answer, questions=[["问题", "A1", "", "", [["C1", "标准", "S1", "S1", "档位"]]]]), result)
+
     def test_incomplete_detail_or_unverifiable_quote(self):
         for mutate in (lambda d: d["items"].pop(0),
                        lambda d: d["items"][0]["evidence"][0].update(excerpt="编造"),

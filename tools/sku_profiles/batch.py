@@ -127,6 +127,7 @@ class Batch:
             self.manifest["compact_sha256"] = digest(Path(compact.__file__).read_bytes())
         if self.five_dimensions:
             self.manifest.update(model_io="five_dimensions", service_tier=cfg.get("service_tier", "default"),
+                                 profile_views=cfg.get("profile_views", False),
                                  wire_sha256=digest(Path(five_dimensions.__file__).read_bytes() + Path(compact.__file__).read_bytes()))
 
     def run(self, limit=None):
@@ -174,9 +175,12 @@ class Batch:
             target = folder / "五维分析.json"
             if not target.is_file() or digest(target.read_bytes()) != receipt.get("original_sha256"):
                 data, snippets = five_dimensions.inputs(base, self.knowledge)
+                views = self.manifest["profile_views"]
+                wire = five_dimensions.FORMAT + (five_dimensions.PROFILE_FORMAT if views else "")
                 def materialize_original(answer):
-                    return five_dimensions.record(answer, base, snippets, self.knowledge)
-                self.stage("original", five_dimensions.FORMAT, data, target, receipt_path, receipt,
+                    result = five_dimensions.record(answer, base, snippets, self.knowledge)
+                    return five_dimensions.add_profiles(answer, result) if views else result
+                self.stage("original", wire, data, target, receipt_path, receipt,
                            materialize_original, load)
             receipt["state"] = "已校验"
             receipt["output"] = target.name
