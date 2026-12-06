@@ -169,6 +169,40 @@ class ParsedTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"字典"):
             self.build()
 
+    def test_connect_saved_batch_without_dictionary_or_profile_views(self):
+        del self.run["field_dictionary"]
+        self.save_run()
+        for name in ("dictionary", "report"):
+            (self.root / name).unlink()
+        profile = parsed.read(self.config)
+        del profile["research"]
+        profile["skill_version"] = "2.0.0"
+        self.config.write_text(canonical(profile))
+        for name in ("产品定义画像", "购买决策因素画像", "候选价值驱动因素"):
+            del self.result[name]
+        # These independent items cite the same original. Only S1 has a saved parameter edge.
+        self.result["items"].append(dict(self.result["items"][0], id="S2", name="另一项"))
+        self.save_result()
+        file = self.folder / "五维分析.json"
+        before = file.read_bytes()
+        manifest = self.build()
+        self.assertEqual(manifest["coverage"], {parsed.HAS: 2, parsed.FROM: 6, parsed.PARAM: 1})
+        self.assertNotIn("field_dictionary", manifest)
+        self.assertEqual(manifest["skill_version"], "1.0.0")
+        package = Path(manifest["package"])
+        record = parsed.read(package / "review.json")["skus"]["X01"]
+        self.assertEqual(record["without_parameter"], ["S2"])
+        edges = [json.loads(line) for line in (package / "edges.jsonl").read_text().splitlines()]
+        edge = next(e for e in edges if e["evidence"][0]["relation"] == parsed.PARAM)
+        self.assertEqual(edge["from"], record["items"]["S1"])
+        self.assertEqual(edge["evidence"][0]["raw"], "否")
+        self.assertNotIn("field_meaning", edge["evidence"][0])
+        self.assertEqual(file.read_bytes(), before)
+
+        file.write_bytes(before + b"\n")
+        with self.assertRaisesRegex(ValueError, "摘要"):
+            self.build()
+
     def test_explicit_selection_and_reverse_sql(self):
         facts = Facts(self.cfg,self.fact_manifest,self.nodes)
         with self.assertRaisesRegex(ValueError,"显式"):

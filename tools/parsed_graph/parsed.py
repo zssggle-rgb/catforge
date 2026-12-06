@@ -11,7 +11,9 @@ ROOT = Path(__file__).resolve().parents[2]
 for directory in ("industry_graph", "sku_profiles", "category_research"):
     sys.path.insert(0, str(ROOT / "tools" / directory))
 
-from audit import read_verified_sku
+from analysis import index
+from audit import read_profile_sources, verify_item_quotes
+from compact import excerpts
 from field_dictionary import load_dictionary
 from graph import Facts, Graph, require
 from industry import activate, freeze_graph, projection_config, read, read_archive
@@ -40,8 +42,11 @@ def options(config, bindings):
     require(re.fullmatch("[a-z0-9-]+", opt["graph_code"]), "图编码无效")
     opt["graph_name"] = base["graph_name"].format_map(variables) + (" · 试跑" if publication == "trial" else "")
     data_root = bindings.parent / local.get("data_root", ".")
-    for key, fallback in (("profiles", "output"), ("research", "research")):
-        opt[key] = bindings.parent / local[key] if key in local else data_root / profile[fallback]
+    opt["profiles"] = bindings.parent / local["profiles"] if "profiles" in local else data_root / profile["output"]
+    if "research" in local:
+        opt["research"] = bindings.parent / local["research"]
+    elif "research" in profile:
+        opt["research"] = data_root / profile["research"]
     for key in ("facts", "packages", "target"):
         if key in local:
             opt[key] = bindings.parent / local[key]
@@ -75,15 +80,14 @@ def emit_sku(g, product, result, receipt, dictionary):
         sources[ref] = n
     for ref, param in result["parameters"].items():
         n = facts.params[sku, param["field"]]
-        require(n["evidence"]["table"] == dictionary.source_table and
+        require(n["evidence"]["table"] == facts.cfg["inputs"]["sku_attributes"]["table"] and
                 canonical(n["data"]["raw"]) == canonical(param["raw"]), f"{ref} 本款参数来源或原值不符")
         parameters[ref] = n
     endpoints = {**sources, **parameters}
     items = {}
-    for item in result["items"]:
-        if item["dimension"] != "卖点":
-            continue
-        key = item["id"]
+    selling_points = index([item for item in result["items"] if item["dimension"] == "卖点"], "id")
+    verify_item_quotes(selling_points, excerpts(result["source_slots"]))
+    for key, item in selling_points.items():
         require(set(item["knowledge"]) <= result["industry_knowledge"].keys(), f"{key} 行业知识编号不符")
         data = dict(item, sku=sku, model=result["model"], fact_snapshot=result["fact_snapshot"],
                     result_sha256=digest, profile_version=result["version"], skill_version=result["skill_version"],
@@ -108,9 +112,11 @@ def emit_sku(g, product, result, receipt, dictionary):
         n = parameters[ref]
         field = n["data"]["field"]
         ev = dict(field=field, raw=n["data"]["raw"], source_table=n["evidence"]["table"],
-                  evidence_id=result["parameters"][ref]["evidence_id"], field_meaning=dictionary.fields[field]["meaning"],
-                  field_boundary=dictionary.fields[field]["boundary"], field_status=dictionary.fields[field]["status"],
+                  evidence_id=result["parameters"][ref]["evidence_id"],
                   references=[{"ref": k, "fact_id": facts.ref(endpoints[k]["id"])} for k in e["evidence"]])
+        if dictionary is not None:
+            note = dictionary.fields[field]
+            ev.update(field_meaning=note["meaning"], field_boundary=note["boundary"], field_status=note["status"])
         if e.get("scope"):
             ev["scope"] = e["scope"]
         g.link(items[key], PARAM, facts.ref(n["id"]), ev)
@@ -123,16 +129,20 @@ def prepare(profile, research_config, category, opt):
     fc, fm, nodes, _ = load_package(ROOT / category["fact_config"], opt["facts"])
     facts = Facts(fc, fm, nodes)
     run = read(opt["profiles"] / "运行清单.json")
-    report = read(opt["research"])
     scope = {k: run[k] for k in ("project_id", "category_code", "snapshot")}
     require(scope == dict(project_id=fc["project_id"], category_code=fm["category"], snapshot=fm["batch_key"])
-            and all(report["scope"][k] == v for k, v in scope.items()), "画像、研究及事实快照不相符")
-    dictionary = load_dictionary(research_config, report, fc)
-    require(run.get("field_dictionary") == dictionary.stamp and run["research_sha256"] == hash_of(report),
-            "研究或字段字典与画像运行清单不符")
-    require(all(run[k] == profile[k] for k in ("skill_sha256", "skill_version"))
-            and run["source_tables"] == [profile["statement_source"], profile["parameter_source"]], "画像规则或源表不符")
-    for key, alias in (("sku_attributes", profile["parameter_source"]), ("sku_selling_points", profile["statement_source"])):
+            and all(scope[k] == profile[k] for k in ("project_id", "category_code")), "画像与事实快照不相符")
+    dictionary = None
+    if "field_dictionary" in run:
+        require("research" in opt, "带字段注释的批次缺少同版研究文件配置")
+        report = read(opt["research"])
+        dictionary = load_dictionary(research_config, report, fc)
+        require(run["field_dictionary"] == dictionary.stamp and run["research_sha256"] == hash_of(report)
+                and all(report["scope"][k] == v for k, v in scope.items()), "研究或字段字典与画像运行清单不符")
+        knowledge = index(report["knowledge"], "id")
+    statement_source, parameter_source = run["source_tables"]
+    source_cfg = dict(scope, statement_source=statement_source, parameter_source=parameter_source)
+    for key, alias in (("sku_attributes", parameter_source), ("sku_selling_points", statement_source)):
         table = fc["inputs"][key]["table"]
         require(alias in (table, table.rsplit(".", 1)[-1]), "画像源表与事实配置不符")
     selected = select_skus(opt, run, facts)
@@ -147,12 +157,11 @@ def prepare(profile, research_config, category, opt):
     coverage = {}
     for sku in selected:
         try:
-            result, receipt, _ = read_verified_sku(opt["profiles"] / sku, sku, products[sku], profile, run)
-            require(result["industry_research_id"] == report["run_id"] and
-                    result["industry_version"] == report["scope"]["version"], "画像引用的研究版本不符")
-            require(all(report_item == result["industry_knowledge"][report_item["id"]]
-                        for report_item in report["knowledge"] if report_item["id"] in result["industry_knowledge"])
-                    and result["industry_knowledge"].keys() <= {i["id"] for i in report["knowledge"]}, "行业知识条目不符")
+            result, receipt = read_profile_sources(opt["profiles"] / sku, sku, products[sku], source_cfg, run)
+            if dictionary is not None:
+                require(result["industry_research_id"] == report["run_id"]
+                        and result["industry_version"] == report["scope"]["version"], "画像引用的研究版本不符")
+                require(all(knowledge.get(k) == v for k, v in result["industry_knowledge"].items()), "行业知识条目不符")
             coverage[sku] = emit_sku(g, products[sku], result, receipt, dictionary)
         except (KeyError, IndexError, TypeError, ValueError, OSError) as exc:
             raise ValueError(f"{sku} 入图核对失败：{exc}") from exc
@@ -163,7 +172,9 @@ def prepare(profile, research_config, category, opt):
     metadata = dict(previous=opt.get("previous"), review_status="candidate", fact_manifest_hash=hash_of(fm),
                     profile_manifest_hash=hash_of(run), research_hash=run["research_sha256"],
                     skill_version=run["skill_version"], skill_sha256=run["skill_sha256"],
-                    field_dictionary=dictionary.stamp, publication=opt["publication"], sku_count=len(selected))
+                    publication=opt["publication"], sku_count=len(selected))
+    if dictionary is not None:
+        metadata["field_dictionary"] = dictionary.stamp
     return freeze_graph(g, opt, fc, edition, audit, metadata)
 
 

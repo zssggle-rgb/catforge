@@ -22,7 +22,8 @@ def _verify_sku(batch, sku):
     return read_verified_sku(batch.out / sku, sku, batch.products[sku], batch.cfg, batch.manifest)
 
 
-def read_verified_sku(folder, sku, product, cfg, manifest):
+def read_profile_sources(folder, sku, product, cfg, manifest):
+    """Read the saved result and verify its receipt, identity and original SKU facts."""
     record = load(folder / "执行记录.json")
     raw = (folder / "五维分析.json").read_bytes()
     result = json.loads(raw)
@@ -42,12 +43,21 @@ def read_verified_sku(folder, sku, product, cfg, manifest):
             "厂家栏目或本款参数不符")
     for ref, original in source["source_slots"].items():
         require(all(slots[ref].get(k) == v for k, v in original.items()), f"厂家原文有差异 {ref}")
-    snippets = excerpts(slots)
+    return result, record
+
+
+def verify_item_quotes(items, snippets):
     quotes = set(snippets.values())
-    items = index(result["items"], "id")
     for item in items.values():
         require(item["evidence"] and all((e["ref"], e["excerpt"]) in quotes for e in item["evidence"]),
                 f"条目原文引用不符 {item['id']}")
+
+
+def read_verified_sku(folder, sku, product, cfg, manifest):
+    result, record = read_profile_sources(folder, sku, product, cfg, manifest)
+    snippets = excerpts(result["source_slots"])
+    items = index(result["items"], "id")
+    verify_item_quotes(items, snippets)
     for edge in result["relations"]:
         require(edge["from"] in items and (edge["to"] in items or edge["to"] in result["parameters"]),
                 "关系端点不属于本款")
