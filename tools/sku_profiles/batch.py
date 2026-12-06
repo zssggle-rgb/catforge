@@ -1,4 +1,4 @@
-"""逐款执行同一份两步 skill，将可恢复的阶段结果保存在本批目录。"""
+"""按配置锁定的定版 skill 逐款分析 SKU，保存可追溯的运行结果。"""
 
 from __future__ import annotations
 
@@ -23,6 +23,18 @@ import five_dimensions
 
 ROOT = Path(__file__).resolve().parents[2]
 DETAIL, PROFILE_FILE = "卖点拆解.json", "选购画像.json"
+
+
+def release_version(cfg):
+    """Validate the selected release before reading any business input."""
+    version = cfg.get("skill_version")
+    require(isinstance(version, str) and re.fullmatch(r"\d+\.\d+\.\d+", version), "配置缺有效的 skill_version")
+    require(cfg.get("model_io") == "five_dimensions" and cfg.get("profile_views") is True,
+            "定版仅支持单次五维分析与购买决策因素输出")
+    require(bool(cfg.get("skill_sha256")), "定版配置缺少 skill_sha256")
+    actual = (ROOT / cfg["skill"] / "VERSION").read_text().strip()
+    require(actual == version, f"配置的 skill_version {version} 与 skill 目录版本 {actual} 不一致")
+    return version
 
 
 def load(path):
@@ -90,6 +102,7 @@ class Batch:
         self.out = data_root / cfg["output"]
         self.skill = ROOT / cfg["skill"]
         self.rules = (self.skill / "SKILL.md").read_text()
+        self.skill_version = release_version(cfg) if "skill_version" in cfg else None
         if cfg.get("skill_sha256"):
             require(digest(self.rules.encode()) == cfg["skill_sha256"], "实际 skill 与配置指定的审阅版本不同")
         self.check = validator(self.skill)
@@ -129,6 +142,8 @@ class Batch:
             self.manifest.update(model_io="five_dimensions", service_tier=cfg.get("service_tier", "default"),
                                  profile_views=cfg.get("profile_views", False),
                                  wire_sha256=digest(Path(five_dimensions.__file__).read_bytes() + Path(compact.__file__).read_bytes()))
+        if self.skill_version:
+            self.manifest["skill_version"] = self.skill_version
 
     def run(self, limit=None):
         self.out.mkdir(parents=True, exist_ok=True)
@@ -171,6 +186,9 @@ class Batch:
                     project_id=self.scope["project_id"], category_code=self.scope["category_code"],
                     version=self.out.name, industry_version=self.scope["version"], industry_research_id=self.research_id,
                     skill_sha256=self.manifest["skill_sha256"], review_status="candidate")
+        if self.skill_version:
+            base["skill_version"] = self.skill_version
+            receipt.update(skill_version=self.skill_version, skill_sha256=base["skill_sha256"])
         if self.five_dimensions:
             target = folder / "五维分析.json"
             if not target.is_file() or digest(target.read_bytes()) != receipt.get("original_sha256"):
@@ -298,22 +316,18 @@ def main():
     selection.add_argument("--limit", type=int, help="只处理有序名单前 N 款")
     selection.add_argument("--sku", help="只运行这个 SKU，须指定独立输出目录")
     parser.add_argument("--output", type=Path, help="覆盖配置中的输出目录")
-    parser.add_argument("--compact", action="store_true", help="使用紧凑模型输入输出")
     parser.add_argument("--service-tier", choices=("priority", "ultrafast"), help="本次模型调用的服务档位")
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error("limit must be positive")
     try:
         cfg = load(args.config)
+        require("skill_version" in cfg, "此入口需要已定版的 skill_version 配置")
         data_root = args.data_root.resolve()
         if args.sku and (not args.output or (data_root / args.output).resolve() == (data_root / cfg["output"]).resolve()):
             parser.error("--sku 必须使用独立的 --output 目录")
         if args.output:
             cfg["output"] = str(args.output)
-        if args.compact:
-            if cfg.get("model_io") == "five_dimensions":
-                parser.error("首轮 skill 使用单次五维分析格式")
-            cfg["model_io"] = "compact"
         if args.service_tier:
             cfg["service_tier"] = args.service_tier
         batch = Batch(cfg, data_root, sku=args.sku)

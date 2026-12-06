@@ -6,6 +6,9 @@ from analysis import index, require
 from compact import DIMENSIONS, excerpts, ids
 
 
+BUYING_ROLES = ("核心选购因素", "重点比较因素", "辅助考虑因素")
+
+
 FORMAT = """
 仅约定 JSON 传输格式，业务判断按上面的 SKILL.md。返回单个对象：
 pos=[整款摘要,"引文编号串"]；
@@ -20,7 +23,7 @@ notes 为 {栏目号:重复、遗漏或证据缺口的简短说明}。引用串�
 PROFILE_FORMAT = """
 同一个 JSON 追加 groups、questions、drivers；复用 items 的编号。完整拆出所有有依据的卖点，A/U/T/C 仅围绕有选购依据的需求设置，不逐个翻译配套功能。
 groups 每行=[主或配,顾客利益或配套作用,"S编号串"]。pos 是整款概括。各卖点至少出现一次。
-questions 每行=[购买问题,"A编号串","U编号串","T编号串",标准行列表]。每个标准行=[C编号,具体选择标准,"直接回应S串","作为比较前提的S@T组合串",比较条件及证据边界]。写比较条件时，凡须保持某项本款能力开启、相近或达到门槛，每项用 S@T 同时引用该卖点和它服务的目标；可选的开启条件在支持范围里注明。只有外部环境、测量方法等条件可只写在文字里。
+questions 每行=[因素名称,本款角色,"角色依据的原文片段编号串",购买问题,"A编号串","U编号串","T编号串",标准行列表]。本款角色用 skill 定义的三个正式名称之一。每个标准行=[C编号,具体选择标准,"直接回应S串","作为比较前提的S@T组合串",比较条件及证据边界]。写比较条件时，凡须保持某项本款能力开启、相近或达到门槛，每项用 S@T 同时引用该卖点和它服务的目标；可选的开启条件在支持范围里注明。只有外部环境、测量方法等条件可只写在文字里。
 如某维缺乏依据用空串。两种S的作用分开保存；程序将标准行的直接回应存入 C→S 关系，原生关系仍应覆盖所有有据的 A→C/U、U→T/C、T→C/S、C→S 和 S→P。多项独立任务各自核对直接回应。
 items 的出处用 E1.1 这类输入中真实存在的片段编号。参数引用仅用输入参数的完整键。notes 可留空对象。
 groups 的主组仅承载 pos 的核心选购理由，支持其他关切用配。drivers 每行=[Q编号,C编号,"关联的整款价值主张M编号串","本因素适用的A/U/T编号串",差异因素名称,跨款比较指标,可比条件与改选假设,"选购侧原文片段编号串","差异化选购理由的原文片段编号串"]。groups、questions 按出现顺序从 M1、Q1 编号。分别引用顾客关切的原文和明确体现相对备选的差异或具体取舍的原文。单纯的规格或偏好不能自行推出改选理由。只能引用该需求已选的 A/U/T 和标准 C，包含顾客和目标。具体卖点可来自配套组，由标准自动引用；整款定位引用主组。没有成立的候选时返回空数组。
@@ -131,7 +134,12 @@ def add_profiles(answer, record):
 
     edges = {(e["from"], e["relation"], e["to"]) for e in record["relations"]}
     needs = []
-    for question, audience, scenes, tasks, standards in answer["questions"]:
+    snippets = excerpts(record["source_slots"])
+    for factor, role, role_refs, question, audience, scenes, tasks, standards in answer["questions"]:
+        require(isinstance(factor, str) and factor.strip(), "购买决策因素缺名称")
+        require(role in BUYING_ROLES, f"购买决策因素角色无效 {role}")
+        refs = list(dict.fromkeys(ids(role_refs)))
+        require(refs and all(k in snippets for k in refs), f"购买决策因素角色缺原文依据 {role_refs}")
         require(isinstance(question, str) and question.strip(), "购买问题缺表述")
         people, situations, jobs = members(audience, "客群"), members(scenes, "场景"), members(tasks, "任务")
         criteria = []
@@ -164,7 +172,9 @@ def add_profiles(answer, record):
                              "支持范围": scope, "产品分组": list(dict.fromkeys(
                                  g for s in responses + conditions for g in owners[s]))})
         require(people or situations or jobs or criteria, "购买问题没有本款依据")
-        needs.append({"编号": f"Q{len(needs)+1}", "购买问题": question, "目标客群": people,
+        needs.append({"编号": f"Q{len(needs)+1}", "因素名称": factor, "本款角色": role,
+                      "角色依据": [{"片段": k, "原文": snippets[k][1]} for k in refs],
+                      "购买问题": question, "目标客群": people,
                       "使用场景": situations, "用户任务": jobs, "选择标准": criteria})
     validate_scenes(needs, items, edges)
     record["产品定义画像"] = {"整款定位": record["positioning"], "产品分组": groups}

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from batch import Batch, DETAIL, PROFILE_FILE, ProviderUnavailable, codex, load, save
+from batch import Batch, DETAIL, PROFILE_FILE, ROOT, ProviderUnavailable, codex, digest, load, release_version, save
 from compact import apply_edits, expand_detail, expand_profile, excerpts, relevant_terms
 
 
@@ -75,7 +75,6 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(len(self.calls), 5)
 
     def test_original_one_pass_without_baseline(self):
-        from batch import ROOT, digest
         rules = (ROOT / self.cfg["skill"] / "SKILL.md").read_bytes()
         cfg = dict(self.cfg, model_io="five_dimensions", skill_sha256=digest(rules))
         prompts = []
@@ -113,8 +112,21 @@ class BatchTest(unittest.TestCase):
         Batch(self.cfg, self.root, self.worker).run(1)
         self.assertEqual(self.calls.count(("L1", False)), 1)
 
+    def test_release_configuration_and_discovery(self):
+        cfg = load(ROOT / "configs/sku-profile/air-conditioner.json")
+        skill = ROOT / cfg["skill"]
+        self.assertEqual(release_version(cfg), (skill / "VERSION").read_text().strip())
+        self.assertEqual(cfg["skill_sha256"], digest((skill / "SKILL.md").read_bytes()))
+        self.assertTrue((ROOT / ".agents/skills/catforge-sku-profile").samefile(skill))
+        for change in ({"skill_version": None}, {"skill_version": "0.0.0"}, {"skill_sha256": ""},
+                       {"model_io": "compact"}, {"profile_views": False}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                release_version(dict(cfg, **change))
+
     def test_two_views_share_one_analysis_and_keep_conditions_separate(self):
-        cfg = dict(self.cfg, model_io="five_dimensions", profile_views=True)
+        release = load(ROOT / "configs/sku-profile/air-conditioner.json")
+        cfg = dict(self.cfg, model_io="five_dimensions", profile_views=True,
+                   skill_sha256=release["skill_sha256"], skill_version=release["skill_version"])
         answer = {"pos": ["阅读照明", "E2"], "items": [
             ["A1", "读者", "阅读人群", "明", "定位", "E1.1", ""],
             ["T1", "阅读", "看清书页", "归", "需", "E1.1", ""],
@@ -124,7 +136,7 @@ class BatchTest(unittest.TestCase):
             ["C1", "灯光可调性", "能否调光", "归", "需", "E2.1", ""]],
             "groups": [["主", "按需调光", "S1 S2"]], "relations": [],
             "notes": {"参数": "档数不能表示亮度范围"},
-            "questions": [["阅读时能调光吗", "A1", "", "T1", [
+            "questions": [["阅读照明调节", "核心选购因素", "E2.1", "阅读时能调光吗", "A1", "", "T1", [
                 ["C1", "能否调节", "S1", "S2@T2", "同档位比较"]]]],
             "drivers": [["Q1", "C1", "M1", "A1 T1", "可用调光范围", "亮度范围", "相同光源下比较可用范围", "E1.1", "E2.2"]]}
         calls = []
@@ -137,7 +149,14 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         result = load(batch.out / "L1/五维分析.json")
         self.assertEqual([(r["from"], r["to"]) for r in result["relations"]], [("C1", "S1")])
-        standard = result["购买决策因素画像"]["购买问题"][0]["选择标准"][0]
+        receipt = load(batch.out / "L1/执行记录.json")
+        for record in (load(batch.out / "运行清单.json"), receipt, result):
+            self.assertEqual(record["skill_version"], cfg["skill_version"])
+            self.assertEqual(record["skill_sha256"], cfg["skill_sha256"])
+        need = result["购买决策因素画像"]["购买问题"][0]
+        self.assertEqual((need["因素名称"], need["本款角色"]), ("阅读照明调节", "核心选购因素"))
+        self.assertEqual(need["角色依据"], [{"片段": "E2.1", "原文": "灯光可调"}])
+        standard = need["选择标准"][0]
         self.assertEqual((standard["产品分组"], standard["比较前提"]), (["M1"], ["S2"]))
         self.assertEqual(result["产品定义画像"]["整款定位"], result["positioning"])
         self.assertEqual(standard["比较前提关联"], [{"卖点": "S2", "目标": "T2"}])
@@ -152,7 +171,11 @@ class BatchTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 add_profiles(dict(answer, groups=groups), result)
         with self.assertRaisesRegex(ValueError, "比较前提"):
-            add_profiles(dict(answer, questions=[["问题", "A1", "", "", [["C1", "标准", "S1", "S1", "档位"]]]]), result)
+            add_profiles(dict(answer, questions=[["照明", "辅助考虑因素", "E2.1", "问题", "A1", "", "", [["C1", "标准", "S1", "S1", "档位"]]]]), result)
+        for name, role, refs in (("", "重点比较因素", "E1.1"), ("照明", "不明角色", "E2.1"),
+                                 ("照明", "重点比较因素", "E9.9")):
+            with self.subTest(name=name, role=role), self.assertRaisesRegex(ValueError, "购买决策因素"):
+                add_profiles(dict(answer, questions=[[name, role, refs, *answer["questions"][0][3:]]]), result)
         for position, wrong in ((0, "Q2"), (1, "C9"), (2, "M2"), (3, "A1 U9 T1"), (3, "T1"), (3, "A1"), (7, "E9.9"), (8, "")):
             row = list(answer["drivers"][0])
             row[position] = wrong

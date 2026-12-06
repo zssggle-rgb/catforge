@@ -8,8 +8,18 @@
 python3 tools/sku_profiles/batch.py --config configs/sku-profile/air-conditioner.json --data-root "$DATA_ROOT" --sku AC00032358 --output outputs/sku-profile-trials/hisense
 ```
 
-配置中的 inventory、research、previous_details 和 output 相对于数据目录，skill 相对于仓库。输入需要同一事实快照的产品清单和市场研究 JSON。若本款有先前审阅的拆解，配置其文件以校验旧关系。用 `--limit 1` 检查名单首款，其后去掉该选项继续。需要 Python 3.10+、支持文件锁的系统和已经登录的 Codex CLI。
+配置中的 inventory、research 和 output 相对于数据目录，skill 相对于仓库。输入需要同一事实快照的产品清单和市场研究 JSON。用 `--limit 1` 可检查名单首款。需要 Python 3.10+、支持文件锁的系统和已经登录的 Codex CLI。
 
 单款试验只处理所选 SKU。模型输出中的片段编号回填为精确原文，程序保留原表行、参数和栏目。执行记录保存每次调用的实耗秒数以及输入和回复字节数。相同目录会复用已有产物，重新计时应指定新的目录。可通过 `--service-tier` 显式选择获准的模型服务档位。对照时按业务含义核对各维条目和关联，复跑结果属于待审候选。
 
 文件夹顶层的 `运行清单.json` 固定范围、输入、skill、程序及模型，`逐款覆盖表.csv` 和 `运行汇总.json` 记录进度。更换批次、模型或规则时使用新的输出目录。早前批次中的 `卖点拆解.json` 和 `选购画像.json` 属于后续实验版本的产物。
+
+## 版本维护
+
+正式规则维护在 `skills/catforge-sku-profile/`。Codex 通过 `.agents/skills/catforge-sku-profile` 的相对链接读取同一目录。批处理从品类配置读取 skill 路径、`skill_version` 和 `skill_sha256`，启动时核对目录里的 `VERSION` 和 `SKILL.md`。运行清单、每款分析和执行记录都保存版本号与规则摘要。此前实验方案可通过 Git 历史和既有产物查阅。
+
+v1.0.0 一次分析同一款产品的材料。购买决策因素保存在 `购买决策因素画像.购买问题`，每项含因素名称、本款角色、顾客的购买问题及维度关联。核心选购、重点比较、辅助考虑三种角色按本款证据判定。
+
+后续修改在同一目录维护。兼容修正递增补丁号，兼容新增递增次版本，改变既有业务含义或破坏输出兼容性递增主版本。在同一提交中更新规则、相关程序、测试、`VERSION` 和品类配置的版本及摘要；用 `shasum -a 256 skills/catforge-sku-profile/SKILL.md` 计算摘要。核对代表 SKU 后，给该提交打上独立标签 `catforge-sku-profile/vX.Y.Z`。每个标签固定当次规则、配置和程序，发布后的标签保留原指向。
+
+复核旧结果时，从执行记录取版本，在独立工作目录检出对应标签，使用运行清单记录的输入与模型，另设输出目录。模型再次生成时，业务对照以原批次留存的结果为准。
