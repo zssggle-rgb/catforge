@@ -7,6 +7,7 @@
   "output": "outputs/sku-profiles/AC-sku-profile-v1.0.0-fields-v1",
   "category_research_config": "configs/category-research/air-conditioner.json",
   "parsed_graph": "parsed-selling-points.json",
+  "claim_grouping": "claim-grouping.json",
   "model_io": "five_dimensions",
   "profile_views": true,
   "skill_version": "1.0.0",
