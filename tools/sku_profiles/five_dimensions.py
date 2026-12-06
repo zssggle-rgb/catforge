@@ -16,11 +16,12 @@ notes 为 {栏目号:重复、遗漏或证据缺口的简短说明}。引用串�
 """
 
 PROFILE_FORMAT = """
-同一个 JSON 追加 groups、questions 两项；复用 items 的编号，不重复生成条目。
+同一个 JSON 追加 groups、questions、drivers；复用 items 的编号。完整拆出所有有依据的卖点，A/U/T/C 仅围绕有选购依据的需求设置，不逐个翻译配套功能。
 groups 每行=[主或配,顾客利益或配套作用,"S编号串"]。pos 是整款概括。各卖点至少出现一次。
 questions 每行=[购买问题,"A编号串","U编号串","T编号串",标准行列表]。每个标准行=[C编号,具体选择标准,"直接回应S串","作为比较前提的S串",比较条件及证据边界]。
 如某维缺乏依据用空串。两种S的作用分开保存；程序将标准行的直接回应存入 C→S 关系，原生关系仍应覆盖所有有据的 A→C/U、U→T/C、T→C/S、C→S 和 S→P。多项独立任务各自核对直接回应。
 items 的出处用 E1.1 这类输入中真实存在的片段编号。参数引用仅用输入参数的完整键。notes 可留空对象。
+groups 的主组仅承载 pos 的核心选购理由，支持其他关切用配。drivers 每行=[Q编号,C编号,"关联的整款价值主张M编号串","本因素适用的A/U/T编号串",差异因素名称,跨款比较指标,可比条件与改选假设,"选购侧原文片段编号串"]。groups、questions 按出现顺序从 M1、Q1 编号。逐条选出解释顾客关切或差异化选择的原文片段，例如编号 E2.1；单纯的规格或功能描述只作产品侧证据。只能引用该需求已选的 A/U/T 和标准 C，包含顾客和目标；仅有使用背景可不列场景。具体卖点可来自配套组，由标准自动引用；整款定位引用主组。没有成立的候选时返回空数组。
 """
 
 
@@ -146,4 +147,42 @@ def add_profiles(answer, record):
     record["购买决策因素画像"] = {"目标客群原文": {k: v["description"] or v["title"] for k, v in
                                             record["source_slots"].items() if v["kind"] == "audience_text"},
                               "购买问题": needs}
+    record["候选价值驱动因素"] = decision_drivers(answer["drivers"], needs, groups, record)
     return record
+
+
+def decision_drivers(rows, needs, groups, record):
+    """Resolve each proposed difference through its own buying criterion and product promise."""
+    by_need = index(needs, "编号")
+    promises = {g["编号"] for g in groups if g["角色"] == "本款价值主张"}
+    item_index = index(record["items"], "id")
+    drivers = []
+    require(isinstance(rows, list), "候选价值驱动因素应为数组")
+    snippets = excerpts(record["source_slots"])
+    for q, c, claim_refs, dimension_refs, name, metric, hypothesis, reason_refs in rows:
+        require(q in by_need, f"候选因素引用未知购买问题 {q}")
+        need = by_need[q]
+        criteria = [s for s in need["选择标准"] if s["关注点"] == c]
+        require(len(criteria) == 1 and criteria[0]["直接回应"], f"因素须引用该需求唯一且有卖点回应的标准 {q}/{c}")
+        standard = criteria[0]
+        claims = list(dict.fromkeys(ids(claim_refs)))
+        require(claims and set(claims) <= promises, f"因素缺有效整款价值主张 {claim_refs}")
+        refs = list(dict.fromkeys(ids(dimension_refs)))
+        context = {dim: [ref for ref in refs if ref in need[dim]] for dim in ("目标客群", "使用场景", "用户任务")}
+        require(set(refs) == {ref for values in context.values() for ref in values} and context["用户任务"],
+                f"因素须引用该需求的目标与有效维度 {q}/{dimension_refs}")
+        require(context["目标客群"], f"因素缺有依据的目标客群 {q}")
+        reasons = list(dict.fromkeys(ids(reason_refs)))
+        require(reasons and all(k in snippets for k in reasons), f"因素缺选购侧原文片段 {q}/{reason_refs}")
+        require(all(isinstance(x, str) and x.strip() for x in (name, metric, hypothesis)), "因素缺名称、指标或假设")
+        sells = standard["直接回应"] + standard["比较前提"]
+        anchors = list(dict.fromkeys(e["ref"] for key in refs + [c] + sells for e in item_index[key]["evidence"]))
+        parameters = list(dict.fromkeys(e["to"] for e in record["relations"] if e["from"] in sells
+                                        and e["relation"] == "关联本款参数" and e["to"] in record["parameters"]))
+        drivers.append({"编号": f"D{len(drivers) + 1}", "名称": name, "客户需求": q, **context, "关注点": c,
+                        "本款价值主张": claims, "回应产品分组": standard["产品分组"], "直接回应卖点": standard["直接回应"],
+                        "比较前提卖点": standard["比较前提"], "比较指标": metric, "选择假设": hypothesis,
+                        "证据范围": standard["支持范围"], "原文依据": anchors, "关联参数": parameters,
+                        "选购依据": [{"片段": k, "原文": snippets[k][1]} for k in reasons],
+                        "验证状态": "候选，待跨款及顾客选择验证"})
+    return drivers
