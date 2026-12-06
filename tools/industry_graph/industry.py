@@ -125,6 +125,16 @@ def prepare(config, bindings):
         dictionary = load_dictionary(config, report, fact_cfg)
         require(dictionary.stamp["version"] == mapping["field_dictionary_version"], "Field dictionary version differs")
     audit = Builder(report, mapping, g, dictionary).build()
+    metadata = dict(previous=mapping.get("previous"), review_status=report["review_status"],
+                    run_id=report["run_id"], research_hash=hash_of(report), interpretation_hash=hash_of(mapping),
+                    fact_manifest_hash=hash_of(fact_manifest), sku_index_hash=hashlib.sha256(opt["sku_index"].read_bytes()).hexdigest())
+    if dictionary:
+        metadata["field_dictionary"] = dictionary.stamp
+    return freeze_graph(g, opt, fact_cfg, version, audit, metadata)
+
+
+def freeze_graph(g, opt, fact_cfg, version, audit, metadata):
+    scope, facts = g.scope, g.facts
     batch = hash_of([scope["project_id"], scope["category_code"], opt["graph_code"], version])
     cfg = projection_config(fact_cfg, opt)
     rows = sorted(g.nodes.values(), key=lambda n: n["id"])
@@ -144,22 +154,14 @@ def prepare(config, bindings):
         batch_key=batch,
         graph=opt["graph_code"],
         version=version,
-        previous=mapping.get("previous"),
-        review_status=report["review_status"],
         scope=scope,
-        run_id=report["run_id"],
-        research_hash=hash_of(report),
-        interpretation_hash=hash_of(mapping),
-        fact_manifest_hash=hash_of(fact_manifest),
-        sku_index_hash=sha(opt["sku_index"].read_bytes()),
+        **metadata,
         nodes=dict(Counter(n["kind"] for n in rows)),
         edges=dict(Counter(e["kind"] for e in edges)),
         fact_references=len(refs),
         output_sha256={k: sha(v) for k, v in files.items()},
     )
     directory = opt["packages"] / opt["graph_code"] / batch
-    if dictionary:
-        manifest["field_dictionary"] = dictionary.stamp
     files["manifest.json"] = (canonical(manifest) + "\n").encode()
     freeze(directory, files)
     return opt, cfg, manifest, make_projection(cfg, manifest, rows, edges, refs), directory
@@ -190,11 +192,15 @@ def replay_package(config, bindings, directory):
 
     category, opt = paths(config, bindings, replay=True)
     cfg = projection_config(load_config(ROOT / category["fact_config"])[0], opt)
+    return read_archive(category["scope"], opt, cfg, directory)
+
+
+def read_archive(expected_scope, opt, cfg, directory):
     manifest = read(directory / "manifest.json")
     scope = manifest["scope"]
     require(
-        scope["project_id"] == category["scope"]["project_id"]
-        and scope["category_code"] == category["scope"]["category_code"]
+        scope["project_id"] == expected_scope["project_id"]
+        and scope["category_code"] == expected_scope["category_code"]
         and manifest["graph"] == opt["graph_code"]
         and manifest["schema_version"] == 1
         and manifest["batch_key"]

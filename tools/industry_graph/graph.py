@@ -30,10 +30,11 @@ def require(condition, message):
 
 
 class Facts:
-    def __init__(self, cfg, manifest, nodes, index):
+    def __init__(self, cfg, manifest, nodes, index=None):
         self.cfg, self.batch = cfg, manifest["batch_key"]
         self.by_id = {n["id"]: n for n in nodes}
         self.skus, self.claims, self.params, self.brands = {}, {}, {}, {}
+        self.statements = defaultdict(dict)
         self.used = {}
         for n in nodes:
             k, v = n["kind"], n["data"]
@@ -43,12 +44,18 @@ class Facts:
                 self.release = n["id"]
             elif k == "sku":
                 self.skus[v["model_code"]] = n
-            elif k == "selling_point":
-                self.claims[v["model_code"], v["row_id"], v["slot"]] = n
+            elif k in ("selling_point", "positioning", "audience_text"):
+                self.statements[v["model_code"]][v["row_id"], v["slot"]] = n
+                if k == "selling_point":
+                    self.claims[v["model_code"], v["row_id"], v["slot"]] = n
             elif k == "parameter":
                 self.params[v["model_code"], v["field"]] = n
             elif k == "brand":
                 self.brands[v["brand_name"]] = n
+        if index is not None:
+            self.validate_index(index)
+
+    def validate_index(self, index):
         seen, claims = set(), set()
         for line in index:
             row = json.loads(line)
@@ -88,10 +95,11 @@ class Facts:
 
 
 class Graph:
-    def __init__(self, scope, name, facts, edition):
+    def __init__(self, scope, name, facts, edition, relation_name="行业知识关联"):
         self.scope, self.facts = scope, facts
         self.prefix = [scope["project_id"], scope["category_code"]]
         self.nodes, self.edges = {}, {}
+        self.relation_name = relation_name
         self.root = self.node(
             "batch",
             ["release", edition],
@@ -117,7 +125,7 @@ class Graph:
         # Native GBrain has one link per pair/type. Keep all business uses and evidence together.
         require(a != b and evidence, "Invalid graph relation")
         edge = self.edges.setdefault(
-            (a, b), dict(kind="relation", name="行业知识关联", **{"from": a, "to": b}, evidence=[])
+            (a, b), dict(kind="relation", name=self.relation_name, **{"from": a, "to": b}, evidence=[])
         )
         binding = {"relation": kind, **evidence}
         if binding not in edge["evidence"]:

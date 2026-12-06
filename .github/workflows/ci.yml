@@ -13,6 +13,7 @@ jobs:
       - run: python3 -m unittest discover -s tools/industry_graph -v
       - run: python3 -m unittest discover -s skills/catforge-sku-profile/scripts -v
       - run: python3 -m unittest discover -s tools/sku_profiles -v
+      - run: python3 -m unittest discover -s tools/parsed_graph -v
 
   fact-graph:
     runs-on: ubuntu-latest

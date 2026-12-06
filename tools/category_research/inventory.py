@@ -10,17 +10,7 @@ from pathlib import Path
 from research import dump, read, require
 
 
-def summarize(folder, config):
-    manifest = read(folder / "manifest.json")
-    require(manifest["category"] == config["category"], "事实包与字段配置品类不一致")
-    nodes = defaultdict(list)
-    hasher = hashlib.sha256()
-    with (folder / "nodes.jsonl").open("rb") as stream:
-        for line in stream:
-            hasher.update(line)
-            node = json.loads(line)
-            nodes[node["kind"]].append(node["data"])
-    require(hasher.hexdigest() == manifest["output_sha256"]["nodes"], "节点摘要不符")
+def product_inputs(nodes):
     params = defaultdict(dict)
     values = defaultdict(Counter)
     for node in nodes["parameter"]:
@@ -42,6 +32,21 @@ def summarize(folder, config):
                 dict(kind=kind, **{k: item.get(k) for k in ("row_id", "slot", "title", "description", "role")}))
     for product in products.values():
         product["statements"].sort(key=lambda x: x["slot"])
+    return products, values, brands
+
+
+def summarize(folder, config):
+    manifest = read(folder / "manifest.json")
+    require(manifest["category"] == config["category"], "事实包与字段配置品类不一致")
+    nodes = defaultdict(list)
+    hasher = hashlib.sha256()
+    with (folder / "nodes.jsonl").open("rb") as stream:
+        for line in stream:
+            hasher.update(line)
+            node = json.loads(line)
+            nodes[node["kind"]].append(node["data"])
+    require(hasher.hexdigest() == manifest["output_sha256"]["nodes"], "节点摘要不符")
+    products, values, brands = product_inputs(nodes)
     # Keep separate periods, channels and explicitly configured analytical breakdowns.
     groups = defaultdict(list)
     band_specs = config.get("price_bands", [])

@@ -19,22 +19,24 @@ REVIEW_FIELDS = ("SKU", "品牌", "型号", "复核原因", "主组数", "主组
 
 
 def _verify_sku(batch, sku):
-    folder = batch.out / sku
+    return read_verified_sku(batch.out / sku, sku, batch.products[sku], batch.cfg, batch.manifest)
+
+
+def read_verified_sku(folder, sku, product, cfg, manifest):
     record = load(folder / "执行记录.json")
     raw = (folder / "五维分析.json").read_bytes()
     result = json.loads(raw)
-    product = batch.products[sku]
     require(record["state"] == "已校验" and record["original_sha256"] == digest(raw), "执行状态或结果摘要不符")
     require(record["attempts"][-1].get("result") == "ok", "缺成功调用记录")
     require(result["sku"] == record["sku"] == sku and result["model"] == product["model"]
             and result["brand"] == product["brand"], "产品身份不符")
-    require(result["skill_version"] == record["skill_version"] == batch.skill_version
-            and result["skill_sha256"] == record["skill_sha256"] == batch.manifest["skill_sha256"], "skill 版本不符")
-    require(result["fact_snapshot"] == batch.scope["snapshot"] and result["category_code"] == batch.cfg["category_code"]
-            and result["project_id"] == batch.cfg["project_id"] and result["review_status"] == "candidate",
+    require(result["skill_version"] == record["skill_version"] == manifest["skill_version"]
+            and result["skill_sha256"] == record["skill_sha256"] == manifest["skill_sha256"], "skill 版本不符")
+    require(result["fact_snapshot"] == manifest["snapshot"] and result["category_code"] == cfg["category_code"]
+            and result["project_id"] == cfg["project_id"] and result["review_status"] == "candidate",
             "事实批次、品类、项目或候选状态不符")
 
-    source = facts(product, batch.cfg, sku)
+    source = facts(product, cfg, sku)
     slots = result["source_slots"]
     require(slots.keys() == source["source_slots"].keys() and result["parameters"] == source["parameters"],
             "厂家栏目或本款参数不符")
