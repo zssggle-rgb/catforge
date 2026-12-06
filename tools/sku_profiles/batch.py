@@ -12,10 +12,12 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from analysis import PROFILE, SPLIT, digest, facts, index, make_detail, make_profile, packed, require
+import compact
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -80,7 +82,7 @@ def validator(skill):
 
 
 class Batch:
-    def __init__(self, cfg, data_root, worker=codex):
+    def __init__(self, cfg, data_root, worker=codex, *, sku=None):
         self.cfg, self.worker = cfg, worker
         self.out = data_root / cfg["output"]
         self.skill = ROOT / cfg["skill"]
@@ -100,6 +102,11 @@ class Batch:
         self.knowledge = index(research["knowledge"], "id")
         self.previous = {key: data_root / name for key, name in cfg.get("previous_details", {}).items()}
         require(self.previous.keys() <= self.products.keys(), "对照 SKU 不在本批")
+        if sku is not None:
+            require(sku in self.products, f"清单内没有 SKU {sku}")
+            self.order = [sku]
+        self.compact = cfg.get("model_io", "full") == "compact"
+        require(cfg.get("model_io", "full") in ("full", "compact"), "未知 model_io")
         self.manifest = {
             "project_id": cfg["project_id"], "category_code": cfg["category_code"], "snapshot": inv["snapshot"],
             "sku_order": self.order, "model": cfg["model"], "skill_sha256": digest(self.rules.encode()),
@@ -109,6 +116,9 @@ class Batch:
             "previous_sha256": {key: digest(path.read_bytes()) for key, path in self.previous.items()},
             "source_tables": [cfg["statement_source"], cfg["parameter_source"]],
         }
+        if self.compact:
+            self.manifest["model_io"] = "compact"
+            self.manifest["compact_sha256"] = digest(Path(compact.__file__).read_bytes())
 
     def run(self, limit=None):
         self.out.mkdir(parents=True, exist_ok=True)
@@ -156,37 +166,57 @@ class Batch:
         if detail_file.exists() and receipt.get("detail_sha256") == digest(detail_file.read_bytes()):
             self.check(detail_file, previous_path=previous)
         else:
-            catalog = {key: [r["title"], r["result"], r["use"]] for key, r in self.knowledge.items()}
-            data = dict(base, industry_knowledge=catalog)
-            if previous:
-                old = load(previous)
+            old = load(previous) if previous else None
+            if self.compact:
+                snippets = compact.excerpts(base["source_slots"])
+                catalog = compact.relevant_terms(base, self.knowledge, old)
+                data = compact.detail_input(base, snippets, catalog, old)
+                selected = {k: self.knowledge[k] for k in catalog}
+                instructions = compact.SPLIT_FORMAT
+                def materialize(answer):
+                    return make_detail(compact.expand_detail(answer, snippets), base, selected)
+            else:
+                catalog = {key: [r["title"], r["result"], r["use"]] for key, r in self.knowledge.items()}
+                data = dict(base, industry_knowledge=catalog)
+                instructions = SPLIT
+                def materialize(answer):
+                    return make_detail(answer, base, self.knowledge)
+            if old and not self.compact:
                 data["previous"] = {key: old[key] for key in ("items", "relations")}
-            self.stage("detail", SPLIT, data, detail_file, receipt_path, receipt,
-                       lambda x: make_detail(x, base, self.knowledge),
+            self.stage("detail", instructions, data, detail_file, receipt_path, receipt, materialize,
                        lambda path: self.check(path, previous_path=previous))
         detail = load(detail_file)
         if profile_file.exists() and receipt.get("profile_sha256") == digest(profile_file.read_bytes()):
             self.check(detail_file, profile_file, previous)
         else:
-            self.stage("profile", PROFILE, detail, profile_file, receipt_path, receipt,
-                       lambda x: make_profile(x, detail, receipt["detail_sha256"]),
+            self.stage("profile", compact.PROFILE_FORMAT if self.compact else PROFILE,
+                       compact.profile_input(detail) if self.compact else detail, profile_file, receipt_path, receipt,
+                       lambda x: make_profile(compact.expand_profile(x, detail) if self.compact else x,
+                                              detail, receipt["detail_sha256"]),
                        lambda path: self.check(detail_file, path, previous))
         receipt["validation"] = self.check(detail_file, profile_file, previous)
         receipt["state"] = "已校验"
         save(receipt_path, receipt)
 
     def stage(self, name, instructions, data, target, receipt_path, receipt, materialize, validate):
-        prompt = self.rules + "\n" + instructions + "\n只返回 JSON，不调用工具。\n本款输入：\n" + packed(data)
+        rules = self.rules
+        if self.compact:
+            first, sep, second = rules.partition("## 第二步")
+            if sep:
+                rules = first if name == "detail" else sep + second
+        prompt = rules + "\n" + instructions + "\n只返回 JSON，不调用工具。\n本款输入：\n" + packed(data)
         feedback = ""
         tmp = target.with_suffix(".pending.json")
         for _ in range(self.cfg["attempts"]):
-            attempt = {"stage": name, "started": now()}
+            start = time.monotonic()
+            attempt = {"stage": name, "started": now(), "prompt_bytes": len((prompt + feedback).encode())}
             receipt["attempts"].append(attempt)
             receipt["state"] = name
             save(receipt_path, receipt)
             answer = None
             try:
                 answer = self.worker(prompt + feedback, self.cfg)
+                attempt["reply_bytes"] = len(packed(answer).encode())
                 save(tmp, materialize(answer))
                 validate(tmp)
                 os.replace(tmp, target)
@@ -206,6 +236,7 @@ class Batch:
             finally:
                 tmp.unlink(missing_ok=True)
                 attempt["ended"] = now()
+                attempt["elapsed_seconds"] = round(time.monotonic() - start, 3)
                 save(receipt_path, receipt)
         raise ValueError(f"{name}: {attempt['error']}")
 
@@ -231,12 +262,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--data-root", type=Path, default=ROOT)
-    parser.add_argument("--limit", type=int, help="只处理有序名单前 N 款")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--limit", type=int, help="只处理有序名单前 N 款")
+    selection.add_argument("--sku", help="只运行这个 SKU，须指定独立输出目录")
+    parser.add_argument("--output", type=Path, help="覆盖配置中的输出目录")
+    parser.add_argument("--compact", action="store_true", help="使用紧凑模型输入输出")
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error("limit must be positive")
     try:
-        batch = Batch(load(args.config), args.data_root.resolve())
+        cfg = load(args.config)
+        data_root = args.data_root.resolve()
+        if args.sku and (not args.output or (data_root / args.output).resolve() == (data_root / cfg["output"]).resolve()):
+            parser.error("--sku 必须使用独立的 --output 目录")
+        if args.output:
+            cfg["output"] = str(args.output)
+        if args.compact:
+            cfg["model_io"] = "compact"
+        batch = Batch(cfg, data_root, sku=args.sku)
         return int(bool(batch.run(args.limit)))
     except (OSError, ValueError, RuntimeError) as error:
         parser.exit(1, f"{error}\n")

@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from batch import Batch, DETAIL, PROFILE_FILE, ProviderUnavailable, codex, load, save
+from compact import expand_detail, expand_profile, excerpts, relevant_terms
 
 
 def split():
@@ -150,6 +151,62 @@ class BatchTest(unittest.TestCase):
         self.assertIn("E2", row["原文依据"])
         self.assertEqual(row["购买选择标准"], [])
         self.assertEqual(result["产品定义画像"]["本款价值主张"][0]["支持范围"], "限标称档位\n未测阅读舒适度")
+
+    def test_compact_runs_only_selected_sku_and_reads_verified_detail(self):
+        data = load(self.root / "inventory.json")
+        for p in data["products"].values():
+            for r in p["statements"]:
+                r["role"] = r["kind"]
+        save(self.root / "inventory.json", data)
+        calls = []
+        def worker(prompt, config):
+            data = json.loads(prompt.split("本款输入：\n", 1)[1])
+            calls.append(data["sku"])
+            if "原句" in data:
+                return {"pos": ["阅读灯", "E1 E2"], "items": [
+                    ["S01", "调光", "E2.1", "", "主", "明", "可调灯光"],
+                    ["A01", "读者", "E1.1", "", "需", "明", "读者"],
+                    ["T01", "看书", "E1.2", "", "需", "归", "看清书页"],
+                    ["C01", "调光范围", "E2.1", "", "需", "归", "比较档位"]],
+                    "edges": [["S01", "P.level", "档数"], ["T01", "C01", "阅读"],
+                              ["C01", "S01", "可调"]]}
+            self.assertTrue((self.root / "trial/L2" / DETAIL).is_file())
+            return {"claims": [["M1", "主", "S01", "可调光", "阅读", "只指档位"]],
+                    "needs": [["Q1", "看清书页", "A01", "", "T01", "阅读",
+                               [["C01", "档位多少", "", "S01", [["S01", "P.level", "按档位比较"]], "三级"]]]],
+                    "fields": [["B1", "阅读", "Q1", "需要调光"]], "drivers": [
+                        ["D1", "B1", "Q1", "C01", "M1", "档数", "相同光源", "档位", "标称"]]}
+        cfg = dict(self.cfg, model_io="compact", output="trial")
+        b = Batch(cfg, self.root, worker, sku="L2")
+        self.assertEqual(b.run(), 0)
+        self.assertEqual(calls, ["L2", "L2"])
+        self.assertEqual(load(b.out / "运行清单.json")["sku_order"], ["L2"])
+        self.assertFalse((b.out / "L1").exists())
+        receipt = load(b.out / "L2/执行记录.json")
+        self.assertTrue(all(a["prompt_bytes"] and a["reply_bytes"] for a in receipt["attempts"]))
+        value = load(b.out / "L2" / PROFILE_FILE)
+        replies = value["购买决策因素画像"]["客户需求"][0]["购买选择标准"][0]["回应"]
+        self.assertEqual([r["依据作用"] for r in replies], ["直接回应", "比较条件"])
+        self.assertEqual(replies[1]["条件依据"], ["P.level"])
+        with self.assertRaisesRegex(ValueError, "没有 SKU"):
+            Batch(cfg, self.root, worker, sku="absent")
+
+    def test_compact_rejects_missing_evidence_and_ambiguous_claim(self):
+        base = {"source_slots": {"E1": {"title": "调光", "description": "读书，三级调光。"}},
+                "parameters": {}}
+        anchors = excerpts(base["source_slots"])
+        self.assertEqual(anchors["E1.3"], ("E1", "三级调光"))
+        terms = {"K1": {"title": "亮度", "aliases": ["调光"], "result": "", "use": ""},
+                 "K2": {"title": "声音", "result": "", "use": ""}}
+        self.assertEqual(set(relevant_terms(base, terms, None)), {"K1"})
+        with self.assertRaises(KeyError):
+            expand_detail({"pos": ["定位", "E1"], "items": [
+                ["S01", "灯光", "E1.99", "", "主", "明", "可调"]], "edges": []}, anchors)
+        answer = {"claims": [[k, "主", "S01", "灯光", "阅读", "档数"] for k in ("M1", "M2")],
+                  "needs": [["Q1", "阅读", "", "", "", "", [["C01", "档数", "", "S01", [], "灯"]]]],
+                  "fields": [], "drivers": []}
+        with self.assertRaisesRegex(ValueError, "指定所属主张"):
+            expand_profile(answer, {"positioning": {"statement": "阅读"}, "items": [{"id": "S01"}]})
 
 
 if __name__ == "__main__":
