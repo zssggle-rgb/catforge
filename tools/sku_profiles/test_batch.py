@@ -126,7 +126,7 @@ class BatchTest(unittest.TestCase):
             "notes": {"参数": "档数不能表示亮度范围"},
             "questions": [["阅读时能调光吗", "A1", "", "T1", [
                 ["C1", "能否调节", "S1", "S2@T2", "同档位比较"]]]],
-            "drivers": [["Q1", "C1", "M1", "A1 T1", "可用调光范围", "亮度范围", "相同光源下比较可用范围", "E1.1"]]}
+            "drivers": [["Q1", "C1", "M1", "A1 T1", "可用调光范围", "亮度范围", "相同光源下比较可用范围", "E1.1", "E2.2"]]}
         calls = []
         def worker(prompt, _):
             calls.append(prompt)
@@ -146,18 +146,35 @@ class BatchTest(unittest.TestCase):
         self.assertEqual((driver["客户需求"], driver["本款价值主张"], driver["用户任务"]), ("Q1", ["M1"], ["T1", "T2"]))
         self.assertEqual((driver["直接回应卖点"], driver["比较前提卖点"]), (["S1"], ["S2"]))
         self.assertEqual(set(driver["原文依据"]), {"E1", "E2"})
+        self.assertEqual(driver["差异化依据"][0]["片段"], "E2.2")
         from five_dimensions import add_profiles
         for groups in ([["配", "少了一项", "S1"]], [["主", "引用客群", "A1"]]):
             with self.assertRaises(ValueError):
                 add_profiles(dict(answer, groups=groups), result)
         with self.assertRaisesRegex(ValueError, "比较前提"):
             add_profiles(dict(answer, questions=[["问题", "A1", "", "", [["C1", "标准", "S1", "S1", "档位"]]]]), result)
-        for position, wrong in ((0, "Q2"), (1, "C9"), (2, "M2"), (3, "A1 U9 T1"), (3, "T1"), (3, "A1"), (7, "E9.9")):
+        for position, wrong in ((0, "Q2"), (1, "C9"), (2, "M2"), (3, "A1 U9 T1"), (3, "T1"), (3, "A1"), (7, "E9.9"), (8, "")):
             row = list(answer["drivers"][0])
             row[position] = wrong
             with self.subTest(position=position, wrong=wrong), self.assertRaises(ValueError):
                 add_profiles(dict(answer, drivers=[row]), result)
         self.assertEqual(add_profiles(dict(answer, drivers=[]), result)["候选价值驱动因素"], [])
+
+    def test_scene_changes_a_linked_choice_and_differs_from_goal(self):
+        from five_dimensions import validate_scenes
+        items = {"U1": {"dimension": "场景", "name": "同住者已经入睡"},
+                 "T1": {"dimension": "任务", "name": "看清书页"}}
+        need = {"使用场景": ["U1"], "用户任务": ["T1"], "选择标准": [{"关注点": "C1"}]}
+        edges = {("U1", "对应关注点", "C1")}
+        validate_scenes([need], items, edges)
+        validate_scenes([dict(need, 使用场景=[])], {"T1": items["T1"]}, set())
+        with self.assertRaisesRegex(ValueError, "受影响的目标或标准"):
+            validate_scenes([need], items, {("U1", "对应关注点", "C2")})
+        with self.assertRaisesRegex(ValueError, "没有对应的购买需求"):
+            validate_scenes([], items, edges)
+        items["U1"]["name"] = "看清书页"
+        with self.assertRaisesRegex(ValueError, "重名"):
+            validate_scenes([need], items, edges)
 
     def test_incomplete_detail_or_unverifiable_quote(self):
         for mutate in (lambda d: d["items"].pop(0),

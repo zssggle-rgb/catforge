@@ -7,7 +7,7 @@
   "output": "outputs/sku-profiles/AC-购买决策与候选价值驱动因素",
   "model_io": "five_dimensions",
   "profile_views": true,
-  "skill_sha256": "102e41fb5841d90dc6a1ece29630fa7fb0974d332a2b48ab3ae6fcf5e684c7c8",
+  "skill_sha256": "04b5470f36739c71798858b5f166c72f3ec0349f4c9e0dd61f877fa5f5522f2a",
   "skill": "skills/catforge-sku-profile",
   "parameter_source": "kt_dim",
   "statement_source": "model_point_comparison",

@@ -23,7 +23,8 @@ groups 每行=[主或配,顾客利益或配套作用,"S编号串"]。pos 是整�
 questions 每行=[购买问题,"A编号串","U编号串","T编号串",标准行列表]。每个标准行=[C编号,具体选择标准,"直接回应S串","作为比较前提的S@T组合串",比较条件及证据边界]。写比较条件时，凡须保持某项本款能力开启、相近或达到门槛，每项用 S@T 同时引用该卖点和它服务的目标；可选的开启条件在支持范围里注明。只有外部环境、测量方法等条件可只写在文字里。
 如某维缺乏依据用空串。两种S的作用分开保存；程序将标准行的直接回应存入 C→S 关系，原生关系仍应覆盖所有有据的 A→C/U、U→T/C、T→C/S、C→S 和 S→P。多项独立任务各自核对直接回应。
 items 的出处用 E1.1 这类输入中真实存在的片段编号。参数引用仅用输入参数的完整键。notes 可留空对象。
-groups 的主组仅承载 pos 的核心选购理由，支持其他关切用配。drivers 每行=[Q编号,C编号,"关联的整款价值主张M编号串","本因素适用的A/U/T编号串",差异因素名称,跨款比较指标,可比条件与改选假设,"选购侧原文片段编号串"]。groups、questions 按出现顺序从 M1、Q1 编号。逐条选出解释顾客关切或差异化选择的原文片段，例如编号 E2.1；单纯的规格或功能描述只作产品侧证据。只能引用该需求已选的 A/U/T 和标准 C，包含顾客和目标；仅有使用背景可不列场景。具体卖点可来自配套组，由标准自动引用；整款定位引用主组。没有成立的候选时返回空数组。
+groups 的主组仅承载 pos 的核心选购理由，支持其他关切用配。drivers 每行=[Q编号,C编号,"关联的整款价值主张M编号串","本因素适用的A/U/T编号串",差异因素名称,跨款比较指标,可比条件与改选假设,"选购侧原文片段编号串","差异化选购理由的原文片段编号串"]。groups、questions 按出现顺序从 M1、Q1 编号。分别引用顾客关切的原文和明确体现相对备选的差异或具体取舍的原文。单纯的规格或偏好不能自行推出改选理由。只能引用该需求已选的 A/U/T 和标准 C，包含顾客和目标。具体卖点可来自配套组，由标准自动引用；整款定位引用主组。没有成立的候选时返回空数组。
+逐个 U 检验是否为独立于行动的具体处境，在含义里写明改变了什么取舍，并用 U→T 或 U→C 关联受影响的目标或标准。没有这种处境就无 U 项，该需求的 U 引用为空。
 """
 
 
@@ -165,12 +166,28 @@ def add_profiles(answer, record):
         require(people or situations or jobs or criteria, "购买问题没有本款依据")
         needs.append({"编号": f"Q{len(needs)+1}", "购买问题": question, "目标客群": people,
                       "使用场景": situations, "用户任务": jobs, "选择标准": criteria})
+    validate_scenes(needs, items, edges)
     record["产品定义画像"] = {"整款定位": record["positioning"], "产品分组": groups}
     record["购买决策因素画像"] = {"目标客群原文": {k: v["description"] or v["title"] for k, v in
                                             record["source_slots"].items() if v["kind"] == "audience_text"},
                               "购买问题": needs}
     record["候选价值驱动因素"] = decision_drivers(answer["drivers"], needs, groups, record)
     return record
+
+
+def validate_scenes(needs, items, edges):
+    """Each published context must affect a goal or criterion of the need that cites it."""
+    scenes = {key for key, row in items.items() if row["dimension"] == "场景"}
+    goal_names = {row["name"].strip() for row in items.values() if row["dimension"] == "任务"}
+    cited = set()
+    for need in needs:
+        for scene in need["使用场景"]:
+            require(items[scene]["name"].strip() not in goal_names, f"场景与用户目标重名 {scene}")
+            affects_goal = any((scene, "对应任务", t) in edges for t in need["用户任务"])
+            affects_choice = any((scene, "对应关注点", c["关注点"]) in edges for c in need["选择标准"])
+            require(affects_goal or affects_choice, f"场景未关联本需求中受影响的目标或标准 {scene}")
+            cited.add(scene)
+    require(scenes == cited, f"场景没有对应的购买需求 {sorted(scenes - cited)}")
 
 
 def decision_drivers(rows, needs, groups, record):
@@ -181,7 +198,7 @@ def decision_drivers(rows, needs, groups, record):
     drivers = []
     require(isinstance(rows, list), "候选价值驱动因素应为数组")
     snippets = excerpts(record["source_slots"])
-    for q, c, claim_refs, dimension_refs, name, metric, hypothesis, reason_refs in rows:
+    for q, c, claim_refs, dimension_refs, name, metric, hypothesis, reason_refs, difference_refs in rows:
         require(q in by_need, f"候选因素引用未知购买问题 {q}")
         need = by_need[q]
         criteria = [s for s in need["选择标准"] if s["关注点"] == c]
@@ -197,6 +214,8 @@ def decision_drivers(rows, needs, groups, record):
         context["用户任务"] = list(dict.fromkeys(context["用户任务"] + standard["比较前提目标"]))
         reasons = list(dict.fromkeys(ids(reason_refs)))
         require(reasons and all(k in snippets for k in reasons), f"因素缺选购侧原文片段 {q}/{reason_refs}")
+        differences = list(dict.fromkeys(ids(difference_refs)))
+        require(differences and all(k in snippets for k in differences), f"因素缺差异化选购依据 {q}/{difference_refs}")
         require(all(isinstance(x, str) and x.strip() for x in (name, metric, hypothesis)), "因素缺名称、指标或假设")
         sells = standard["直接回应"] + standard["比较前提"]
         anchors = list(dict.fromkeys(e["ref"] for key in refs + standard["比较前提目标"] + [c] + sells
@@ -208,5 +227,6 @@ def decision_drivers(rows, needs, groups, record):
                         "比较前提卖点": standard["比较前提"], "比较指标": metric, "选择假设": hypothesis,
                         "证据范围": standard["支持范围"], "原文依据": anchors, "关联参数": parameters,
                         "选购依据": [{"片段": k, "原文": snippets[k][1]} for k in reasons],
+                        "差异化依据": [{"片段": k, "原文": snippets[k][1]} for k in differences],
                         "验证状态": "候选，待跨款及顾客选择验证"})
     return drivers
