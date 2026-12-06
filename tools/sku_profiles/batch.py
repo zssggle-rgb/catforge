@@ -206,6 +206,7 @@ class Batch:
                 rules = first if name == "detail" else sep + second
         prompt = rules + "\n" + instructions + "\n只返回 JSON，不调用工具。\n本款输入：\n" + packed(data)
         feedback = ""
+        previous_answer = None
         tmp = target.with_suffix(".pending.json")
         for _ in range(self.cfg["attempts"]):
             start = time.monotonic()
@@ -217,6 +218,8 @@ class Batch:
             try:
                 answer = self.worker(prompt + feedback, self.cfg)
                 attempt["reply_bytes"] = len(packed(answer).encode())
+                if self.compact and isinstance(answer, dict) and set(answer) == {"edits"}:
+                    answer = compact.apply_edits(previous_answer, answer["edits"])
                 save(tmp, materialize(answer))
                 validate(tmp)
                 os.replace(tmp, target)
@@ -231,8 +234,12 @@ class Batch:
                 if isinstance(exc, ProviderUnavailable):
                     raise
                 feedback = "\n上次输出的校验错误：" + attempt["error"] + "。更正后返回完整 JSON。"
-                if answer is not None:
-                    feedback += "\n上次输出：" + packed(answer)
+                if answer is not None and isinstance(answer, dict) and "edits" not in answer:
+                    previous_answer = answer
+                if previous_answer is not None:
+                    feedback += "\n上次输出：" + packed(previous_answer)
+                    if self.compact:
+                        feedback += '\n小范围修订优先只返回 {"edits":[[路径数组,新值]]}，数组从0开始，末位 "-" 表示追加。程序合并后重新执行完整校验。'
             finally:
                 tmp.unlink(missing_ok=True)
                 attempt["ended"] = now()

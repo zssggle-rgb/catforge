@@ -1,6 +1,7 @@
 """Lossless source lookup and compact model I/O for the two existing stages."""
 
 import re
+from copy import deepcopy
 
 from analysis import packed, require
 
@@ -32,6 +33,26 @@ fields 每行=[B编号,名称,"Q编号串",入围理由]；drivers 每行=[D编�
 def ids(value):
     require(isinstance(value, str), f"引用串应为文本：{value}")
     return value.split()
+
+
+def apply_edits(previous, edits):
+    """Apply model-selected field replacements on a copy, then validate the entire result."""
+    require(isinstance(previous, dict) and isinstance(edits, list) and edits, "缺少可修订的上次输出")
+    candidate = deepcopy(previous)
+    for path, value in edits:
+        require(isinstance(path, list) and path, "修订路径不能为空")
+        parent = candidate
+        for key in path[:-1]:
+            parent = parent[key]
+        key = path[-1]
+        if isinstance(parent, list) and key == "-":
+            parent.append(value)
+        else:
+            require(isinstance(parent, (dict, list)), "路径终点不是容器")
+            if isinstance(parent, list):
+                require(type(key) is int and 0 <= key < len(parent), "无效数组位置")
+            parent[key] = value
+    return candidate
 
 
 def excerpts(slots):
@@ -67,6 +88,8 @@ def detail_input(base, snippets, terms, old):
 
 def expand_detail(answer, snippets):
     statement, refs = answer["pos"]
+    # A precise excerpt is also a valid source-column citation for positioning.
+    source_refs = list(dict.fromkeys(snippets[ref][0] if ref in snippets else ref for ref in ids(refs)))
     items = []
     for key, name, quotes, knowledge, rank, origin, meaning in answer["items"]:
         evidence = [{"ref": snippets[q][0], "excerpt": snippets[q][1]} for q in ids(quotes)]
@@ -88,7 +111,7 @@ def expand_detail(answer, snippets):
                 require(target.startswith("C"), f"关系终点无效 {target}")
                 relation = "对应关注点"
             edges.append({"from": source, "relation": relation, "to": target, "scope": scope})
-    return {"positioning": {"statement": statement, "evidence": ids(refs)}, "items": items, "relations": edges,
+    return {"positioning": {"statement": statement, "evidence": source_refs}, "items": items, "relations": edges,
             "relation_changes": answer.get("relation_changes", []), "slot_dispositions": answer.get("slot_dispositions", {})}
 
 
@@ -98,7 +121,7 @@ def profile_input(detail):
             "参数": {k: r["raw"] for k, r in detail["parameters"].items()},
             "术语": {k: [r["title"], r["result"]] for k, r in detail["industry_knowledge"].items()},
             "条目": [[r["id"], r["name"], r["statement"], r["prominence"],
-                    list(dict.fromkeys(e["ref"] for e in r["evidence"])), r.get("未关联原因", "")]
+                    list(dict.fromkeys(e["ref"] for e in r["evidence"])), r["knowledge"], r.get("未关联原因", "")]
                    for r in detail["items"]],
             "关系": [[r["from"], r["to"], r["scope"]] for r in detail["relations"]]}
 

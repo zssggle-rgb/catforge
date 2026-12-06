@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from batch import Batch, DETAIL, PROFILE_FILE, ProviderUnavailable, codex, load, save
-from compact import expand_detail, expand_profile, excerpts, relevant_terms
+from compact import apply_edits, expand_detail, expand_profile, excerpts, relevant_terms
 
 
 def split():
@@ -163,7 +163,7 @@ class BatchTest(unittest.TestCase):
             data = json.loads(prompt.split("本款输入：\n", 1)[1])
             calls.append(data["sku"])
             if "原句" in data:
-                return {"pos": ["阅读灯", "E1 E2"], "items": [
+                return {"pos": ["阅读灯", "E1.1 E2 E2.1"], "items": [
                     ["S01", "调光", "E2.1", "", "主", "明", "可调灯光"],
                     ["A01", "读者", "E1.1", "", "需", "明", "读者"],
                     ["T01", "看书", "E1.2", "", "需", "归", "看清书页"],
@@ -181,6 +181,7 @@ class BatchTest(unittest.TestCase):
         self.assertEqual(b.run(), 0)
         self.assertEqual(calls, ["L2", "L2"])
         self.assertEqual(load(b.out / "运行清单.json")["sku_order"], ["L2"])
+        self.assertEqual(load(b.out / "L2" / DETAIL)["positioning"]["evidence"], ["E1", "E2"])
         self.assertFalse((b.out / "L1").exists())
         receipt = load(b.out / "L2/执行记录.json")
         self.assertTrue(all(a["prompt_bytes"] and a["reply_bytes"] for a in receipt["attempts"]))
@@ -207,6 +208,14 @@ class BatchTest(unittest.TestCase):
                   "fields": [], "drivers": []}
         with self.assertRaisesRegex(ValueError, "指定所属主张"):
             expand_profile(answer, {"positioning": {"statement": "阅读"}, "items": [{"id": "S01"}]})
+
+    def test_repair_preserves_prior_answer(self):
+        before = {"edges": [["C1", "S1"]]}
+        after = apply_edits(before, [[["edges", 0, 1], "S2"], [["edges", "-"], ["C2", "S1"]]])
+        self.assertEqual(after["edges"], [["C1", "S2"], ["C2", "S1"]])
+        self.assertEqual(before["edges"], [["C1", "S1"]])
+        with self.assertRaises(ValueError):
+            apply_edits(before, [[["edges", -1], "invalid"]])
 
 
 if __name__ == "__main__":
