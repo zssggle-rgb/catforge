@@ -35,6 +35,7 @@ jobs:
       - run: python3 -m unittest discover -s tools/task_graph -v
       - run: python3 -m unittest discover -s tools/criterion_graph -v
       - run: python3 -m unittest discover -s tools/value_battlefields -v
+      - run: python3 -m unittest discover -s tools/battlefield_graph -v
 
   fact-graph:
     runs-on: ubuntu-latest
