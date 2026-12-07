@@ -12,7 +12,7 @@ from audiences import csv_bytes, freeze
 
 FIELDS = {
     "候选表":"编码 通用关注点 定义 原关注点数 选择标准数 SKU数 有直接回应SKU数 对应任务 对应客群 对应场景 代表SKU 代表品牌 代表型号 代表选择标准 代表直接卖点 易混反例",
-    "逐款归属":"SKU 品牌 型号 购买问题编号 关注点编号 题内序号 本款关注点 含义 来源性质 厂家引文 购买问题 选择标准 支持范围 编码 通用关注点 直接回应 本次采用卖点 原比较前提 本款任务 本款客群 本款场景 对应任务 对应客群 对应场景 审阅说明",
+    "逐款归属":"SKU 品牌 型号 购买问题编号 关注点编号 题内序号 本款关注点 含义 来源性质 厂家引文 购买问题 选择标准 支持范围 编码 通用关注点 证据可信度 直接回应 本次采用卖点 原比较前提 本款任务 本款客群 本款场景 对应任务 对应客群 对应场景 审阅说明",
     "逐项卖点依据":"SKU 购买问题编号 关注点编号 题内序号 编码 作用 卖点编号 解析卖点 厂家引文 本款已关联参数 前提目标 同题已核路径 待核上游路径",
     "缺口与待核":"SKU 型号 购买问题编号 关注点编号 题内序号 本款关注点 选择标准 编码 类型 原因",
     "原标准无直接回应":"SKU 品牌 型号 购买问题编号 关注点编号 题内序号 本款关注点 选择标准 支持范围 原比较前提",
@@ -73,7 +73,8 @@ def project(products, groups, work):
                 for v in r["conditions"]:
                     files["逐项卖点依据"].append(dict(ident,编码=code,作用="比较前提",卖点编号=v["sid"],解析卖点=v["name"],
                         厂家引文=v["quote"],本款已关联参数=canonical(v["parameters"]),前提目标=v["tid"]+" "+v["target"],同题已核路径="[]",待核上游路径="[]"))
-                detail = dict(base,编码=code,通用关注点=groups[code]["name"] if code else "",本次采用卖点=canonical(points),
+                support = "本款直接依据" if points else "缺直接依据" if code else "未归属"
+                detail = dict(base,编码=code,通用关注点=groups[code]["name"] if code else "",证据可信度=support,本次采用卖点=canonical(points),
                               审阅说明=explanation,**{"对应"+k:" ｜ ".join(sorted(scope[k])) for k in ("任务","客群","场景")})
                 files["逐款归属"].append(detail)
                 issues = []

@@ -116,6 +116,7 @@ class CriteriaReviewTest(unittest.TestCase):
         self.assertEqual(len(pending),1)
         self.assertNotIn(path,json.loads(pending[0]["同题已核路径"]))
         self.assertEqual(len([r for r in self.rows("缺口与待核") if r["类型"]=="原卖点未直接回答本项"]),1)
+        self.assertEqual({r["证据可信度"] for r in self.rows("逐款归属")},{"本款直接依据","缺直接依据","未归属"})
         self.assertEqual({r["SKU数"] for r in self.rows("候选表")},{"1"})
 
     def test_invalid_work_and_mixed_versions(self):
