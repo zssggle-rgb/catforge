@@ -19,6 +19,9 @@ sys.path.insert(0, str(ROOT / "tools/audience_groups"))
 from audiences import csv_bytes, evidence, freeze, read, roster
 
 
+MAX_BATTLEFIELDS = 20
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -30,7 +33,9 @@ def validate(cfg):
     require(cfg["round_steps"] and min(x[0] for x in cfg["round_steps"]) == 0
             and all(x[1] > 0 for x in cfg["round_steps"]), "价格取整配置无效")
     themes = cfg["themes"]
-    require(0 < len({t["code"] for t in themes}) == len(themes) <= 20, "主题编码无效")
+    require(0 < len(themes) <= MAX_BATTLEFIELDS, "每个品类最多 20 个候选价值战场")
+    require(len({t["code"] for t in themes}) == len({t["name"].strip() for t in themes}) == len(themes),
+            "同品类的价值战场编码与名称须各自唯一")
     for code, patterns in cfg.get("promise_evidence", {}).items():
         require(code in {t["code"] for t in themes} and len(patterns) == 2 and
                 all(not re.compile(p).search("") for p in patterns), "主张及卖点规则无效")
@@ -121,12 +126,53 @@ def compute(sources, attrs, prices, brands, ids, links, cfg):
                 同带可比SKU数=len(covered[t]), 仅跨带补入SKU数=len(boundary[t]-covered[t]),
                 市场渠道单元数=sum(c["主题"] == t for c in cells), 易混反例=theme["exclude_example"]))
     overview.sort(key=lambda r: (-r["同带可比SKU数"], -r["主张匹配SKU数"], r["主题"]))
-    return {"价带校准": calibration, "规格价格市场": markets, "主张主题": overview, "分市场战场": cells,
+    catalogue, roster_rows = battlefield_catalogue(overview, members, evidence_rows)
+    return {"品类价值战场": catalogue, "战场成员": roster_rows,
+            "价带校准": calibration, "规格价格市场": markets, "主张主题": overview, "战场内市场明细": cells,
             "逐款归属": members, "逐对可比": pairs, "主张证据": evidence_rows, "语义缺口": gaps, "跨规格待核": alternatives}
 
 
+def battlefield_catalogue(overview, observations, evidence_rows):
+    """One battlefield per priority need, one member per (battlefield, SKU)."""
+    by_member = defaultdict(list)
+    for row in observations:
+        if row["归属"] == "同带有可比款":
+            by_member[row["主题"], row["SKU"]].append(row)
+    proof = defaultdict(list)
+    for row in evidence_rows:
+        key = (row["主题"], row["SKU"])
+        if key in by_member:
+            proof[key].append(row)
+    catalogue, members = [], []
+    for theme in overview:
+        code = theme["主题"]
+        skus = sorted(sku for t, sku in by_member if t == code)
+        require(len(skus) == theme["同带可比SKU数"], "战场成员与逐对可比记录计数不符")
+        if not skus:
+            continue
+        for sku in skus:
+            observations_sku = by_member[code, sku]
+            first = observations_sku[0]
+            paths = proof[code, sku]
+            require(paths, "战场成员缺少本款价值主张和卖点依据")
+            members.append(dict(战场编码=code, 价值战场=theme["购买目的"], SKU=sku, 品牌=first["品牌"],
+                型号=first["型号"], 规格=first["规格"], 本款价值主张=" ｜ ".join(sorted({p["价值主张"] for p in paths})),
+                本款直接卖点编号=" | ".join(sorted({p["直接卖点编号"] for p in paths})),
+                同带比较记录=" ｜ ".join(f'{r["渠道"]} · {r["均价"]}元 · {r["价带"]}' for r in observations_sku)))
+        examples = (p for sku in skus for p in proof[code, sku])
+        sample = max(examples, key=lambda p: (bool(p["核心问题"]), bool(p["客群"]), bool(p["场景"])))
+        catalogue.append(dict(战场编码=code, 价值战场=theme["购买目的"], 优先问题=theme["共同结果"],
+            成员SKU数=len(skus), 仅相邻带补充SKU数=theme["仅跨带补入SKU数"], 代表SKU=sample["SKU"],
+            代表型号=sample["型号"], 本款客群=sample["客群"], 本款场景=sample["场景"],
+            本款核心购买问题=sample["核心问题"], 本款价值主张=sample["价值主张"], 易混反例=theme["易混反例"]))
+    require(len(catalogue) <= MAX_BATTLEFIELDS, "品类价值战场超过 20 个")
+    return catalogue, members
+
+
 FIELDS_IF_EMPTY = {"跨规格待核": ["SKU","品牌","型号","核心问题编号","选择标准","核心问题","直接卖点编号","直接卖点"],
-    "语义缺口": ["SKU","品牌","型号","编号","内容","原因"], "分市场战场":["规格","渠道","价带","主题","购买目的","SKU数","注册品牌数","SKU"],
+    "品类价值战场":["战场编码","价值战场","优先问题","成员SKU数","仅相邻带补充SKU数","代表SKU","代表型号","本款客群","本款场景","本款核心购买问题","本款价值主张","易混反例"],
+    "战场成员":["战场编码","价值战场","SKU","品牌","型号","规格","本款价值主张","本款直接卖点编号","同带比较记录"],
+    "语义缺口": ["SKU","品牌","型号","编号","内容","原因"], "战场内市场明细":["规格","渠道","价带","主题","购买目的","SKU数","注册品牌数","SKU"],
     "逐对可比":["规格","渠道","主题","关系","SKU甲","品牌甲","型号甲","价格甲","价带甲","SKU乙","品牌乙","型号乙","价格乙","价带乙","价差率"],
     "规格价格市场":["规格","渠道","价带","SKU数","最低实价","最高实价"], "主张主题":["主题","购买目的","共同结果","主张匹配SKU数","同带可比SKU数","仅跨带补入SKU数","市场渠道单元数","易混反例"],
     "主张证据":["SKU","品牌","型号","主题","主张编号","价值主张","核心问题编号","核心问题","标准编号","题内序号","选择标准","关注点编码","客群","场景","任务","直接卖点编号","直接卖点","厂家原文","原文依据","比较前提","支持范围"]}
@@ -159,7 +205,8 @@ def run(profile_path, binding_path):
         sample=len(sources), specs=len({r["规格"] for r in rows}), observed=len({s for s,ch in prices}),
         missing_price=len(sources)-len({s for s,ch in prices}), propositions_matched=len(matched),
         same_band=len(same), boundary_only=len(near-same), paired=len(same|near), matched_unpaired=len(matched-(same|near)),
-        themes=len(tables["主张主题"]), cells=len(tables["分市场战场"]), price_observations=len(prices),
+        themes=len(tables["主张主题"]), battlefields=len(tables["品类价值战场"]), battlefield_limit=MAX_BATTLEFIELDS,
+        battlefield_memberships=len(tables["战场成员"]), cells=len(tables["战场内市场明细"]), price_observations=len(prices),
         comparisons=len(tables["逐对可比"]), facts_sha256=facts_sha, criteria_sha256=bind["approved_criteria_sha256"],
         market_research_sha256=digest(path("research").read_bytes()), rules_sha256=digest(cfg_path.read_bytes()),
         skill_sha256=digest((ROOT/"skills/catforge-value-battlefields/SKILL.md").read_bytes()),

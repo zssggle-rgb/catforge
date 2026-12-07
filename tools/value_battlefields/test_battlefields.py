@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from battlefields import digest, run, validate
+from battlefields import battlefield_catalogue, digest, run, validate
 from markets import band_name, compatible, cutpoints, positive
 from propositions import analyse
 from audiences import evidence, hash_of
@@ -69,6 +69,19 @@ class MarketsTest(unittest.TestCase):
     def test_empty_semantic_rule(self):
         with self.assertRaises(ValueError):
             validate(dict(RULE, themes=[dict(RULE["themes"][0], question_pattern=".*")]))
+
+    def test_category_limit_and_duplicate_names(self):
+        themes = [dict(RULE["themes"][0], code=f"T{i}", name=f"购买目的{i}") for i in range(21)]
+        validate(dict(RULE, themes=themes[:20]))
+        with self.assertRaisesRegex(ValueError, "最多 20"):
+            validate(dict(RULE, themes=themes))
+        with self.assertRaisesRegex(ValueError, "唯一"):
+            validate(dict(RULE, themes=[themes[0], dict(themes[0], code="DUP")]))
+
+    def test_pending_theme_with_boundary_evidence_only(self):
+        overview = [dict(主题="T", 同带可比SKU数=0)]
+        rows = [dict(主题="T", SKU="A", 归属="仅相邻带有可比款")]
+        self.assertEqual(battlefield_catalogue(overview, rows, []), ([], []))
 
     def test_explicit_promise_with_no_decision_edge(self):
         d = sku_doc("one", "A")
@@ -142,3 +155,26 @@ class MarketsTest(unittest.TestCase):
             (p/"c/核对.json").write_text("{}")
             with self.assertRaisesRegex(ValueError,"关注点批次"):
                 run(p/"conf.json",p/"bind.json")
+
+    def test_multiple_markets_share_one_battlefield(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory)
+            self.fixture(p)
+            channels = [f"渠道{i}" for i in range(21)]
+            (p/"rules.json").write_bytes(encoded(dict(RULE, channels=channels)))
+            nodes = [json.loads(line) for line in (p/"f/nodes.jsonl").read_bytes().splitlines()]
+            weekly = [n for n in nodes if n["kind"] == "weekly_retail"]
+            raw_nodes = [n for n in nodes if n["kind"] != "weekly_retail"]
+            for ch in channels:
+                raw_nodes.extend(dict(n, id=n["id"]+ch, data=dict(n["data"], channel=ch)) for n in weekly)
+            raw = b"\n".join(encoded(n) for n in raw_nodes)
+            (p/"f/nodes.jsonl").write_bytes(raw)
+            facts = json.loads((p/"f/manifest.json").read_bytes())
+            facts["output_sha256"]["nodes"] = digest(raw)
+            (p/"f/manifest.json").write_bytes(encoded(facts))
+            audit = run(p/"conf.json", p/"bind.json")
+            self.assertEqual((audit["battlefields"], audit["cells"], audit["battlefield_memberships"]), (1, 21, 2))
+            with (p/"out/v1/战场成员.csv").open(encoding="utf-8-sig") as f:
+                members = list(csv.DictReader(f))
+            self.assertEqual([(r["战场编码"], r["SKU"]) for r in members], [("KEEP", "A"), ("KEEP", "B")])
+            self.assertTrue(all(len(r["同带比较记录"].split(" ｜ ")) == 21 for r in members))
