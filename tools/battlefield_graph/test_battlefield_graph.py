@@ -1,4 +1,6 @@
 import copy
+import hashlib
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -95,6 +97,21 @@ class MembershipTests(unittest.TestCase):
              patch.object(cli, "projection_config"), patch.object(cli, "activate", return_value={"is_current":False}):
             with self.assertRaisesRegex(ValueError, "上游图已换版"):
                 cli.check_sources(None, None, {"scope":{}}, {"parsed_config":"test"}, {}, SimpleNamespace(source="default"), manifest)
+
+    def test_both_bulk_directions_cover_each_typed_edge_and_its_entire_evidence(self):
+        graph = SimpleNamespace(links={("sku","field","related"):"厂家依据"}, tag="release", source="default")
+        proof = hashlib.sha256("厂家依据".encode()).hexdigest()
+        outgoing = json.dumps(["sku","field","related",proof])
+        incoming = json.dumps(["field","sku","related",proof])
+        for back in (incoming, "", outgoing, incoming + "\n" + incoming, incoming.replace(proof, "bad")):
+            brain = Mock()
+            brain.sql.side_effect = [outgoing, back]
+            with self.subTest(back=back):
+                if back == incoming:
+                    self.assertEqual(cli.verify_edges(brain, graph), {"out":1,"in":1})
+                else:
+                    with self.assertRaises(ValueError):
+                        cli.verify_edges(brain, graph)
 
     def test_query_excludes_other_and_conditional_reasons_from_same_question(self):
         direct = self.rows[model.PATHS][0]

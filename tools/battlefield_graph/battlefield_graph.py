@@ -1,6 +1,8 @@
 """Build, publish, verify or query an approved category battlefield graph."""
 
 import argparse
+import hashlib
+import json
 import os
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -9,8 +11,8 @@ from types import SimpleNamespace
 from battlefield_model import (FIELDS, MEMBERS, OTHER, PATHS, QUESTIONS, ROOT, SKUS, TABLES,
                                UPSTREAM, indexed, load_review, prepare, read, require)
 from common import activate, options, projection_config, read_archive
-from lookup import adjacent, check_directions, pages
-from publish import Brain, Target, canonical, connect_team, deliver, load_config
+from lookup import adjacent, pages
+from publish import Brain, Target, canonical, connect_team, deliver, literal, load_config
 
 
 def check_sources(brain, client, category, opt, fact_config, graph, manifest):
@@ -63,6 +65,25 @@ def supporting_paths(brain, graph, audit, members):
     return result
 
 
+def verify_edges(brain, graph):
+    """Two indexed joins on the release tag; compare every endpoint, type and full evidence hash."""
+    expected = {k: hashlib.sha256(v.encode()).hexdigest() for k, v in graph.links.items()}
+    counts = {}
+    for direction, anchor, peer in (("out", "from_page_id", "to_page_id"), ("in", "to_page_id", "from_page_id")):
+        sql = ("select json_build_array(a.slug,b.slug,l.link_type,encode(sha256(convert_to(l.context,'UTF8')),'hex')) "
+               f"from pages a join links l on l.{anchor}=a.id join pages b on b.id=l.{peer} "
+               f"where l.link_source={literal(graph.tag)} and a.source_id={literal(graph.source)} "
+               "and b.source_id=a.source_id and a.deleted_at is null and b.deleted_at is null")
+        remaining = dict(expected)
+        for line in brain.sql(sql).splitlines():
+            a, b, kind, digest = json.loads(line)
+            key = (a, b, kind) if direction == "out" else (b, a, kind)
+            require(remaining.pop(key, None) == digest, "关系端点、类型或证据回读不符 " + direction)
+        require(not remaining, "回读缺少关系 " + direction)
+        counts[direction] = len(expected)
+    return counts
+
+
 def reconcile(brain, graph, audit, rows):
     live_members = read_members(brain, graph, audit)
     require(indexed(live_members, "SKU", "战场编码") == indexed(rows[MEMBERS], "SKU", "战场编码"), "回读成员明细不符")
@@ -77,7 +98,7 @@ def reconcile(brain, graph, audit, rows):
         key = (r["SKU"], r["问题编号"])
         page = live[graph.by_id[audit["questions"][canonical(key)]]]["data"]
         require(page["detail"] == r and page["paths"] == details[key], "逐题角色、依据或条件回读不符 " + str(key))
-    directions = check_directions(brain, graph)
+    directions = verify_edges(brain, graph)
     return dict(directions=directions, differences=0, skus=len(rows[SKUS]), memberships=len(live_members),
                 markets=len(audit["markets"]), fields=len(field_pages), questions=len(live), evidence_rows=len(rows[PATHS]))
 
