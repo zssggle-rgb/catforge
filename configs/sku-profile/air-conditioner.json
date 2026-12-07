@@ -15,6 +15,7 @@
   "audience_graph": "audience-graph.json",
   "scene_graph": "scene-graph.json",
   "task_graph": "task-graph.json",
+  "criterion_graph": "criterion-graph.json",
   "common_claim_knowledge": "common-selling-points/air-conditioner-knowledge.json",
   "claim_grouping": "claim-grouping.json",
   "model_io": "five_dimensions",
