@@ -234,7 +234,7 @@ def finish_question(rows, hits, fields, question, qid, checked):
             else "选配或条件待核"
             if row["条件归属"]
             else "规格待核"
-            if not market
+            if not row["基础市场"]
             else "缺直接卖点"
             if not row["卖点编号"]
             else "未归入本市场目录"
