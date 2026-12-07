@@ -1,0 +1,177 @@
+"""Replay a category battlefield review from sealed fact and profile inputs."""
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+from bisect import bisect_right
+from collections import defaultdict
+from itertools import combinations
+from pathlib import Path
+from statistics import median
+
+from markets import band_name, compatible, cutpoints, load_facts, positive, require
+from propositions import analyse, approved_links
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/audience_groups"))
+from audiences import csv_bytes, evidence, freeze, read, roster
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def validate(cfg):
+    require(cfg["spec_fields"] and cfg["channels"] and len(set(cfg["channels"])) == len(cfg["channels"]), "规格或渠道无效")
+    require(2 <= cfg["median_min"] <= cfg["quartile_min"] and 0 <= cfg["boundary_gap"] <= cfg["price_gap"]
+            and cfg["capacity_gap"] >= 0, "样本或可比阈值无效")
+    require(cfg["round_steps"] and min(x[0] for x in cfg["round_steps"]) == 0
+            and all(x[1] > 0 for x in cfg["round_steps"]), "价格取整配置无效")
+    themes = cfg["themes"]
+    require(0 < len({t["code"] for t in themes}) == len(themes) <= 20, "主题编码无效")
+    for code, patterns in cfg.get("promise_evidence", {}).items():
+        require(code in {t["code"] for t in themes} and len(patterns) == 2 and
+                all(not re.compile(p).search("") for p in patterns), "主张及卖点规则无效")
+    for t in themes:
+        require(all(t[k] for k in ("code", "name", "outcome", "criteria", "exclude_example")), "主题定义无效")
+        for key in ("question_pattern", "focus_pattern", "point_pattern"):
+            if key in t:
+                require(not re.compile(t[key]).search(""), "主题语义条件过宽")
+
+
+def compute(sources, attrs, prices, brands, ids, links, cfg):
+    channels = cfg["channels"]
+    specs, capacity, themes = {}, {}, {t["code"]: t for t in cfg["themes"]}
+    evidence_rows, gaps, alternatives = [], [], []
+    claims, byspec = defaultdict(set), defaultdict(list)
+    for sku, d in sources.items():
+        values = tuple(attrs[sku].get(k, "") for k in cfg["spec_fields"])
+        specs[sku] = values if all(v not in ("", "-", "未知") for v in values) else ()
+        byspec[specs[sku]].append(sku)
+        capacity[sku] = positive(attrs[sku].get(cfg["capacity_field"]))
+        paths, missing, options = analyse(d, links, themes.values(), evidence, cfg.get("promise_evidence"))
+        evidence_rows.extend(paths)
+        gaps.extend(missing)
+        claims[sku].update(x["主题"] for x in paths)
+        for o in options:
+            text = o["核心问题"] + o["选择标准"]
+            if any(re.search(exp, text) for form, exp in cfg.get("alternative_forms", {}).items() if form in values):
+                if o not in alternatives:
+                    alternatives.append(o)
+    members, calibration, markets, cells, pairs = [], [], [], [], []
+    covered, boundary, peers = defaultdict(set), defaultdict(set), defaultdict(set)
+    for spec, sku_list in sorted(byspec.items()):
+        spec_name = " · ".join(spec) or "规格待核"
+        series = [[prices[s, ch] for s in sku_list if (s, ch) in prices] for ch in channels]
+        cuts = cutpoints(series, cfg) if spec else []
+        qualified = bool(spec)
+        broad = any(v in cfg["broad_values"] for v in spec)
+        for ch, vals in zip(channels, series):
+            calibration.append(dict(规格=spec_name, 渠道=ch, 名单SKU数=len(sku_list), 有价SKU数=len(vals),
+                                    渠道中位价=round(median(vals), 2) if vals else "", 共用分界=" / ".join(map(str, cuts))))
+            observed = sorted(s for s in sku_list if (s, ch) in prices)
+            bands = {s: bisect_right(cuts, prices[s, ch]) for s in observed}
+            for band in range(len(cuts) + 1):
+                part = [s for s in observed if bands[s] == band]
+                if part:
+                    markets.append(dict(规格=spec_name, 渠道=ch, 价带=band_name(cuts, band), SKU数=len(part),
+                                        最低实价=round(min(prices[s, ch] for s in part), 2),
+                                        最高实价=round(max(prices[s, ch] for s in part), 2)))
+            eligible = defaultdict(set)
+            for a, b in combinations(observed, 2):
+                common = claims[a] & claims[b]
+                if not qualified or not common:
+                    continue
+                pa, pb = prices[a, ch], prices[b, ch]
+                kind = compatible((pa, capacity[a], brands[a]), (pb, capacity[b], brands[b]), cuts, cfg, broad)
+                if not kind:
+                    continue
+                for t in sorted(common):
+                    peers[a, ch, t].add(b)
+                    peers[b, ch, t].add(a)
+                    if kind == "同带":
+                        eligible[bands[a], t].update((a, b))
+                        covered[t].update((a, b))
+                    else:
+                        boundary[t].update((a, b))
+                    pairs.append(dict(规格=spec_name, 渠道=ch, 主题=t, 关系=kind, SKU甲=a, 品牌甲=brands[a],
+                        型号甲=sources[a]["model"], 价格甲=round(pa, 2), 价带甲=band_name(cuts,bands[a]),
+                        SKU乙=b, 品牌乙=brands[b], 型号乙=sources[b]["model"], 价格乙=round(pb, 2),
+                        价带乙=band_name(cuts,bands[b]), 价差率=round(max(pa,pb)/min(pa,pb)-1, 5)))
+            for (band, t), matched in sorted(eligible.items()):
+                cells.append(dict(规格=spec_name, 渠道=ch, 价带=band_name(cuts, band), 主题=t, 购买目的=themes[t]["name"],
+                                  SKU数=len(matched), 注册品牌数=len({brands[s] for s in matched}), SKU=" | ".join(sorted(matched))))
+            for s in sku_list:
+                for t in sorted(claims[s]) or [""]:
+                    same = t and s in eligible[bands.get(s, -1), t]
+                    matching = peers[s, ch, t]
+                    status = ("本渠道缺有效价" if s not in bands else "规格待核" if not spec else "核心主张待核" if not t
+                              else "同带有可比款" if same else "仅相邻带有可比款" if matching else "本渠道尚无可比款")
+                    members.append(dict(SKU=s, 品牌=sources[s]["brand"], 注册品牌=brands[s], 型号=sources[s]["model"],
+                        规格=spec_name, 额定能力=capacity[s] or "", 渠道=ch, 均价=round(prices[s,ch],2) if s in bands else "",
+                        价带=band_name(cuts,bands[s]) if s in bands else "", 零售依据=ids.get((s,ch), ""), 主题=t,
+                        购买目的=themes[t]["name"] if t else "", 归属=status, 可比型号编码=" | ".join(sorted(matching))))
+    overview = []
+    for t, theme in themes.items():
+        members_t = {s for s, assigned in claims.items() if t in assigned}
+        if members_t:
+            overview.append(dict(主题=t, 购买目的=theme["name"], 共同结果=theme["outcome"], 主张匹配SKU数=len(members_t),
+                同带可比SKU数=len(covered[t]), 仅跨带补入SKU数=len(boundary[t]-covered[t]),
+                市场渠道单元数=sum(c["主题"] == t for c in cells), 易混反例=theme["exclude_example"]))
+    overview.sort(key=lambda r: (-r["同带可比SKU数"], -r["主张匹配SKU数"], r["主题"]))
+    return {"价带校准": calibration, "规格价格市场": markets, "主张主题": overview, "分市场战场": cells,
+            "逐款归属": members, "逐对可比": pairs, "主张证据": evidence_rows, "语义缺口": gaps, "跨规格待核": alternatives}
+
+
+FIELDS_IF_EMPTY = {"跨规格待核": ["SKU","品牌","型号","核心问题编号","选择标准","核心问题","直接卖点编号","直接卖点"],
+    "语义缺口": ["SKU","品牌","型号","编号","内容","原因"], "分市场战场":["规格","渠道","价带","主题","购买目的","SKU数","注册品牌数","SKU"],
+    "逐对可比":["规格","渠道","主题","关系","SKU甲","品牌甲","型号甲","价格甲","价带甲","SKU乙","品牌乙","型号乙","价格乙","价带乙","价差率"],
+    "规格价格市场":["规格","渠道","价带","SKU数","最低实价","最高实价"], "主张主题":["主题","购买目的","共同结果","主张匹配SKU数","同带可比SKU数","仅跨带补入SKU数","市场渠道单元数","易混反例"],
+    "主张证据":["SKU","品牌","型号","主题","主张编号","价值主张","核心问题编号","核心问题","标准编号","题内序号","选择标准","关注点编码","客群","场景","任务","直接卖点编号","直接卖点","厂家原文","原文依据","比较前提","支持范围"]}
+
+
+def run(profile_path, binding_path):
+    profile, bind = read(profile_path), read(binding_path)
+    cfg_path = profile_path.parent / profile["market_battlefields"]
+    cfg = read(cfg_path)
+    validate(cfg)
+    def path(key):
+        return binding_path.parent / bind[key]
+    require(re.fullmatch(r"[\w.-]+", bind["edition"]) and bind["edition"] not in (".", ".."), "版本名称无效")
+    sources, scope = roster(path("profiles"), profile)
+    require(len(sources) == profile["expected_count"], "画像数量与品类配置不符")
+    attrs, prices, brands, ids, facts_sha = load_facts(path("facts"), scope, sources, cfg)
+    links = approved_links(path("criteria"), scope, bind["approved_criteria_sha256"], require)
+    research = read(path("research"))
+    require(all(research["scope"][k] == scope[k] for k in ("category_code","project_id")), "市场研究范围不符")
+    segments = {r["id"]: r for r in research["market_segments"]}
+    refs = [segments[k] for k in cfg["research_segments"]]
+    tables = compute(sources, attrs, prices, brands, ids, links, cfg)
+    files = {k+".csv": csv_bytes(v, list(v[0]) if v else FIELDS_IF_EMPTY[k]) for k,v in tables.items()}
+    files["研究参考.json"] = json.dumps(refs, ensure_ascii=False, indent=2).encode()
+    rows = tables["逐款归属"]
+    matched = {r["SKU"] for r in rows if r["主题"]}
+    same = {r["SKU"] for r in rows if r["归属"] == "同带有可比款"}
+    near = {r["SKU"] for r in rows if r["归属"] == "仅相邻带有可比款"}
+    audit = dict(**scope, version=bind["edition"], status="候选，待业务确认", period=cfg["period"],
+        sample=len(sources), specs=len({r["规格"] for r in rows}), observed=len({s for s,ch in prices}),
+        missing_price=len(sources)-len({s for s,ch in prices}), propositions_matched=len(matched),
+        same_band=len(same), boundary_only=len(near-same), paired=len(same|near), matched_unpaired=len(matched-(same|near)),
+        themes=len(tables["主张主题"]), cells=len(tables["分市场战场"]), price_observations=len(prices),
+        comparisons=len(tables["逐对可比"]), facts_sha256=facts_sha, criteria_sha256=bind["approved_criteria_sha256"],
+        market_research_sha256=digest(path("research").read_bytes()), rules_sha256=digest(cfg_path.read_bytes()),
+        skill_sha256=digest((ROOT/"skills/catforge-value-battlefields/SKILL.md").read_bytes()),
+        files={k:digest(v) for k,v in files.items()})
+    files["核对.json"] = json.dumps(audit, ensure_ascii=False, indent=2, sort_keys=True).encode()
+    freeze(path("output") / bind["edition"], files)
+    return {k:v for k,v in audit.items() if k not in ("files",) and not k.endswith("sha256")}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", type=Path, required=True)
+    parser.add_argument("--bindings", type=Path, required=True)
+    args = parser.parse_args()
+    print(json.dumps(run(args.profile, args.bindings), ensure_ascii=False))
