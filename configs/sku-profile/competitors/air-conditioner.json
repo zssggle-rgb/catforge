@@ -1,0 +1,23 @@
+{
+  "project_id": "catforge",
+  "category_code": "AC",
+  "version": "1.0.0",
+  "market_config": "../market-battlefields/air-conditioner.json",
+  "criteria_config": "../criteria/air-conditioner.json",
+  "brand_groups": [["海信", "科龙"]],
+  "size_ladders": [
+    [["挂式 · 小1匹", "挂式 · 1匹"], ["挂式 · 小1匹半", "挂式 · 1匹半"], ["挂式 · 小2匹"], ["挂式 · 2匹及以上"]],
+    [["柜式 · 小2匹", "柜式 · 2匹"], ["柜式 · 3匹"], ["柜式 · 小4匹", "柜式 · 4匹及以上"]]
+  ],
+  "special": {
+    "vent": "VENT", "air": "AIR", "sound": "SOUND", "sleep_scene": "Z",
+    "sleep_tasks": ["SLEEP", "QUIET"], "air_task": "AIR",
+    "vent_attr": "fresh_ac", "air_attr": "purification_function",
+    "sleep_words": "睡|卧室|夜间|深夜|夜晚|整晚",
+    "room_air": "空气中|室内空气|PM2[.]5|过敏原|浮尘|颗粒物|去除甲醛|净化空气|HEPA",
+    "vent_condition": "新风|换气",
+    "vent_sound": "(?<!创)新风.{0,10}(?:低至|低噪|静音|降噪|分贝)|低噪新风",
+    "sleep_benefits": ["LIGHT", "STABLE", "FEEL", "HUM"], "score_secondary_overlap": ["FEEL"],
+    "secondary": {"ENERGY": "节电|节能|省电|耗电|用电", "FEEL": "直吹|柔风|风感", "STABLE": "控温|温度稳定|稳温"}
+  }
+}

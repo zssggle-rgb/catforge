@@ -1,0 +1,13 @@
+{
+  "brand": "海信",
+  "facts": "input/fact-snapshot",
+  "profiles": "input/sku-profiles",
+  "roster": "input/逐款市场归属.csv",
+  "reasons": "input/逐条购买依据.csv",
+  "tasks": "input/逐款任务归属.csv",
+  "scenes": "input/购买问题与卖点证据.csv",
+  "audiences": "input/直接支撑卖点.csv",
+  "references": "input/型号比选.csv",
+  "price_checks": "input/两表价格核对.csv",
+  "output": "results/品牌竞品"
+}
