@@ -139,7 +139,7 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
     business = any(kind == "业务对照" for kind, _ in external)
     chs = market["channels"]
     budgets = {c: budget(prices.get((ids[0], c)), prices.get((ids[1], c)), cuts, market) for c in chs}
-    match, conflicts = matches(anchor, peer, cfg, business)
+    match, conflicts = matches(anchor, peer, cfg, business, cross_form=scope == CROSS_FORM)
     if scope == CROSS_FORM:
         match = [m for m in match if m.left.criterion in cfg["different_form"]["criteria"]]
     status, reason, qualified = classify(anchor, peer, scope, budgets, match, conflicts, external, cfg)
@@ -218,6 +218,8 @@ def run(config, bindings):
      snapshot, hashes, checks) = load(config, bindings)
     anchors = [p for p in products.values() if p.row["品牌"] == brand]
     require(bool(anchors), "本品品牌没有 SKU")
+    minimum = cfg.get("minimum_competitors", 3)
+    require(type(minimum) is int and minimum > 0, "每款最低竞品数必须为正整数")
     family = {brand}.union(*(group for group in cfg["brand_groups"] if brand in group))
     results, overview = [], []
     peers = [p for p in products.values() if p.row["品牌"] not in family]
@@ -258,6 +260,8 @@ def run(config, bindings):
                    brand=brand, period=market["period"], snapshot=snapshot, price_bands=cuts, input_hashes=hashes,
                    anchors=len(anchors), candidates=len(results), statuses=dict(Counter(r["结论"] for r in results)),
                    uncovered=[r["本品SKU"] for r in overview if not r["认定"]],
+                   minimum_competitors=minimum,
+                   below_minimum={r["本品SKU"]: r["认定"] for r in overview if r["认定"] < minimum},
                    review_status="算法认定，待业务审阅", excluded_brand_group=sorted(family))
     (out / "运行摘要.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
     return summary
@@ -270,5 +274,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     s = run(args.config, args.bindings)
     print(s["anchors"], s["candidates"], s["statuses"])
-    if s["uncovered"]:
-        parser.exit(2, "竞品覆盖异常，须回查候选范围与事实依据：" + "、".join(s["uncovered"]) + "\n")
+    if s["below_minimum"]:
+        gaps = "、".join(f"{sku}({n}款)" for sku, n in s["below_minimum"].items())
+        parser.exit(2, f"竞品覆盖不足 {s['minimum_competitors']} 款，须回查候选范围与事实依据：{gaps}\n")

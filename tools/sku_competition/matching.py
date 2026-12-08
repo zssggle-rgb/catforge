@@ -104,7 +104,7 @@ class Match:
     supporting: str = ""
 
 
-def matches(anchor, peer, cfg, reference):
+def matches(anchor, peer, cfg, reference, cross_form=False):
     sp = cfg.get("special", {})
     found = {}
     conflicts = set()
@@ -151,8 +151,12 @@ def matches(anchor, peer, cfg, reference):
                         else:
                             condition = "仅卧室安睡优先时成立，未证实新风开启时的声级"
                 else:
-                    if not b.priority or not (a.tasks & b.tasks or a.fields & b.fields):
+                    if not b.priority:
                         continue
+                    if not (a.tasks & b.tasks or a.fields & b.fields):
+                        if not (cross_form and b.priority == 2 and a.scenes & b.scenes and a.audiences & b.audiences):
+                            continue
+                        condition = "两款的直接卖点在同一使用场景回应同一客群的核心选择标准"
                     if a.scenes and b.scenes and not a.scenes & b.scenes and not a.tasks & b.tasks:
                         continue
                 features.add(outcome)
@@ -186,8 +190,9 @@ def scoring_facts(matched):
 
 
 ADJACENT = "相邻规格，推荐面积重合"
+BROAD_AREA = "同基础市场，不同额定能力的推荐面积重合"
 CROSS_FORM = "不同安装形式，额定能力相近"
-ADMISSIBLE_SCOPES = {"同基础市场", ADJACENT, CROSS_FORM}
+ADMISSIBLE_SCOPES = {"同基础市场", ADJACENT, BROAD_AREA, CROSS_FORM}
 
 
 def size_scope(a, b, size_map, market):
@@ -205,11 +210,17 @@ def size_scope(a, b, size_map, market):
 
 def comparison_scope(a, b, sizes, market, cfg, allow_cross_form):
     scope = size_scope(a.row, b.row, sizes, market)
-    if scope.startswith("相邻规格") and a.area and b.area:
+    area_scope = ADJACENT if scope.startswith("相邻规格") else ""
+    if (scope == "同市场，覆盖能力待核" and cfg.get("area_comparison_max_capacity_ratio")
+            and sizes[a.row["原始规格"]][0] == sizes[b.row["原始规格"]][0]):
+        pair = [float(p.row["额定能力原值"] or 0) for p in (a,b)]
+        if min(pair) > 0 and max(pair) <= min(pair) * cfg["area_comparison_max_capacity_ratio"]:
+            area_scope = BROAD_AREA
+    if area_scope and a.area and b.area:
         lo, hi = max(a.area[0], b.area[0]), min(a.area[1], b.area[1])
         if lo <= hi:
             span = f"{lo:g}" if lo == hi else f"{lo:g}–{hi:g}"
-            return ADJACENT, f"按推荐面积交集 {span} ㎡ 比较，制热工况须另核。依据 {a.area[2]} 和 {b.area[2]}"
+            return area_scope, f"按推荐面积交集 {span} ㎡ 比较，制热工况须另核。依据 {a.area[2]} 和 {b.area[2]}"
     policy = cfg.get("different_form")
     if scope or not policy or not allow_cross_form:
         return scope, ""

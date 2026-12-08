@@ -1,5 +1,6 @@
 import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -66,6 +67,8 @@ class TestBrandRun(unittest.TestCase):
     def test_end_to_end(self):
         first = job.run(self.cfg, self.bind)
         self.assertEqual(first["uncovered"], ["h"])
+        self.assertEqual(first["minimum_competitors"], 3)
+        self.assertEqual(first["below_minimum"], {"a":1,"h":0})
         self.assertEqual((first["anchors"], first["candidates"], first["statuses"]), (2, 3, {"认定": 1, "待核": 2}))
         path = self.root/"results"/"逐对候选核验.csv"
         sig = job.digest(path)
@@ -173,6 +176,56 @@ class TestBrandRun(unittest.TestCase):
         self.assertEqual(rules.comparison_scope(a,c,sizes,self.market,cfg,False)[0],"")
         a.by_code["F"] = [replace(a.by_code["F"][0],text="必须壁挂")]
         self.assertEqual(rules.comparison_scope(a,c,sizes,self.market,cfg,True)[0],"")
+
+    def test_two_competitors_fail_three_sku_gate_without_promotion(self):
+        path = self.root / "roster.csv"
+        rows = job.read_csv(path)
+        for row in rows:
+            row.update(基础市场="小", 原始规格="小")
+        job.export_csv(path, rows, rows[0])
+        args = [sys.executable, "-B", "-m", "tools.sku_competition.competition",
+                "--config", str(self.cfg), "--bindings", str(self.bind)]
+        result = subprocess.run(args, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 2)
+        out = self.root / "results"
+        summary = json.loads((out / "运行摘要.json").read_bytes())
+        self.assertEqual(summary["uncovered"], [])
+        self.assertEqual(summary["below_minimum"], {"a":2, "h":2})
+        roster_before = (out / "逐款竞品全榜.csv").read_bytes()
+        self.write(self.cfg, {**self.config, "minimum_competitors":2})
+        self.assertEqual(job.run(self.cfg,self.bind)["below_minimum"], {})
+        self.assertEqual((out / "逐款竞品全榜.csv").read_bytes(), roster_before)
+
+    def test_broad_market_requires_capacities_and_supported_area_overlap(self):
+        products = job.load(self.cfg,self.bind)[4]
+        a,b = products["a"],products["b"]
+        for p, capacity, area in [(a,"7200",(30,50,"A")), (b,"5000",(22,33,"B"))]:
+            p.row.update(原始规格="柜 · 宽",基础市场="柜",额定能力原值=capacity)
+            p.area = area
+        sizes = {"柜 · 宽":(0,0)}
+        cfg = {"area_comparison_max_capacity_ratio":1.5}
+        def scope():
+            return rules.comparison_scope(a,b,sizes,self.market,cfg,False)
+        self.assertEqual(scope()[0], rules.BROAD_AREA)
+        self.assertIn("30–33", scope()[1])
+        b.area = (18,25,"B")
+        self.assertIn("待核",scope()[0])
+        b.area = (22,33,"B")
+        for capacity in ["4600", ""]:
+            b.row["额定能力原值"] = capacity
+            self.assertIn("待核",scope()[0])
+
+    def test_cross_form_requires_same_core_criterion_scene_and_audience(self):
+        a = job.load(self.cfg,self.bind)[4]["a"]
+        r = replace(a.by_code["E"][0], tasks=frozenset(), fields=frozenset(),
+                    scenes=frozenset(["shop"]), audiences=frozenset(["operator"]))
+        a = replace(a, by_code={"E":[r]})
+        def matched(peer, cross=True):
+            return rules.matches(a,replace(a,by_code={"E":[peer]}),self.config,False,cross_form=cross)[0]
+        self.assertTrue(matched(r))
+        self.assertFalse(matched(r,False))
+        for other in [replace(r,priority=1),replace(r,scenes=frozenset()),replace(r,audiences=frozenset(["other"]))]:
+            self.assertFalse(matched(other))
 
     def test_one_benefit_in_three_roles(self):
         key = ("Q1","S7","FEEL")
