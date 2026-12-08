@@ -1,6 +1,6 @@
 # CatForge 品类大脑实施顺序
 
-系列分支 `codex/catforge-brain-platform` 从 CatForge `main` 的 `9a7da24f` 建立。总任务见 [#39](https://github.com/zssggle-rgb/catforge/issues/39)，首项建脑程序见 [#40](https://github.com/zssggle-rgb/catforge/issues/40)。本文记录待实现的程序契约和验收顺序。
+系列分支 `codex/catforge-brain-platform` 从 CatForge `main` 的 `9a7da24f` 建立。总任务见 [#39](https://github.com/zssggle-rgb/catforge/issues/39)，首项建脑程序见 [#40](https://github.com/zssggle-rgb/catforge/issues/40)。本文保留立项时的程序契约与验收顺序。当前程序入口、实际前后依赖、前十名并列入图口径及新品类复测条件见[从源数据到 SKU 竞品图谱](category-to-competitors.md)。
 
 ## 第一次交付如何建脑
 
