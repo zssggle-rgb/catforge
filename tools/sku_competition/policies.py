@@ -15,6 +15,15 @@ class Response:
     core_bonus: bool = True
 
 
+def explicit_same_benefit(left, right):
+    """Resolve literal source equivalence without treating an empty or shared code as proof."""
+    claim = left.claim.strip()
+    same_test = (left.standard.strip() and left.standard.strip() == right.standard.strip())
+    same_question = left.name.strip() and left.name.strip() == right.name.strip()
+    return bool(len(claim) >= 4 and claim == right.claim.strip() and claim in left.quote and claim in right.quote
+                and (same_test or same_question))
+
+
 class CategoryPolicy:
     def evidence_rejected(self, scope, claim, quote):
         """False for claims the quote explicitly denies, e.g. 不支持洁净制冰 (not 无异味)."""
@@ -26,26 +35,30 @@ class CategoryPolicy:
         segments = [s.strip() for s in re.split(separator, quote)] + [claim]
         return any(pattern.search(s) for s in segments if s)
 
+    def scope_status(self, product, reason, scope):
+        """Return the original qualifying quotation, and any explicit counter-evidence."""
+        pattern = scope["evidence"]
+        if not re.search(pattern, reason.claim):
+            return "", ""
+        quote_pattern = scope.get("quote_evidence", pattern)
+        quotes = re.split(scope.get("quote_separator", "｜|;|；"), reason.quote)
+        quote = next((q.strip() for q in quotes if re.search(quote_pattern, q)), "")
+        if not quote:
+            return "", ""
+        if self.evidence_rejected(scope, reason.claim, reason.quote):
+            return quote, "原文有否定或限制"
+        attribute = scope.get("attribute")
+        if attribute and product.attr(attribute) in scope["absent_values"]:
+            return quote, f"{attribute}={product.attr(attribute)} 与卖点矛盾"
+        return quote, ""
+
     def check_scoped_benefits(self, anchor, peer, a, b, cfg):
-        """Both sides must carry direct evidence when a scoped benefit is in play."""
         for scope in cfg.get("benefit_scopes", []):
-            when = re.compile(scope["when"])
-            if not (when.search(a.standard) or when.search(a.claim)
-                    or when.search(b.standard) or when.search(b.claim)):
-                continue
-            evidence = re.compile(scope["evidence"])
-            separator = scope.get("quote_separator", "｜|;|；")
-            attribute = scope.get("attribute")
-            for product, reason in ((anchor, a), (peer, b)):
-                if attribute and product.attr(attribute) in scope["absent_values"]:
-                    return False
-                if not evidence.search(reason.claim):
-                    return False
-                if self.evidence_rejected(scope, reason.claim, reason.quote):
-                    return False
-                segments = [s.strip() for s in re.split(separator, reason.quote)]
-                if not any(evidence.search(s) for s in segments):
-                    return False
+            if any(re.search(scope["when"], text) for r in (a, b) for text in (r.standard, r.claim)):
+                for product, reason in ((anchor, a), (peer, b)):
+                    quote, conflict = self.scope_status(product, reason, scope)
+                    if not quote or conflict:
+                        return False
         return True
 
     def context(self, cfg, scenes, tasks, text):
@@ -61,8 +74,13 @@ class CategoryPolicy:
             return None
         if rule.get("candidate_quote") and not re.search(rule["candidate_quote"], b.claim + b.quote):
             return None
-        fit = Response(a.criterion)
-        if not (a.tasks & b.tasks or a.fields & b.fields):
+        # Independently sourced proof of the same configured benefit also reaches an
+        # unclassified purchase problem whose taxonomy edges do not yet exist.
+        common = a.benefit_id and a.benefit_id == b.benefit_id and not (a.benefit_conflict or b.benefit_conflict)
+        literal = (not (a.benefit_id or b.benefit_id) and (not a.criterion or a.criterion != b.criterion)
+                   and explicit_same_benefit(a, b))
+        fit = Response(a.benefit_id if common else a.criterion or "原文利益/" + a.claim)
+        if not (common or literal or a.tasks & b.tasks or a.fields & b.fields):
             if not (cross_form and b.priority == 2 and a.scenes & b.scenes and a.audiences & b.audiences):
                 return None
             fit.condition = "两款的直接卖点在同一使用场景回应同一客群的核心选择标准"

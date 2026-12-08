@@ -69,7 +69,7 @@ class TestBenefitScopes(unittest.TestCase):
         anchor = product({"ICE": (CLEAN_ICE, "制冰机｜" + CLEAN_ICE)}, {"P.ice_maker": {"raw": "是"}})
         peer = product({"ICE": (CLEAN_ICE, CLEAN_ICE)}, {"P.ice_maker": {"raw": "是"}})
         found, conflicts = matches(anchor, peer, CFG, reference=False)
-        self.assertEqual([m.outcome for m in found], ["ICE"])
+        self.assertEqual([m.outcome for m in found], ["CLEAN_ICE"])
         self.assertEqual(conflicts, [])
 
     def test_real_response_rejects_clean_segment_only_in_peer_quote(self):

@@ -3,7 +3,7 @@
 from collections import defaultdict
 from math import isfinite
 
-from tools.sku_competition.matching import Reason
+from tools.sku_competition.matching import Reason, label_benefits
 from tools.value_battlefields.markets import require
 
 
@@ -40,7 +40,7 @@ def apply_reviews(document, products, cfg, snapshot):
         evidence = defaultdict(list)
         for f in replacement["reasons"]:
             code = f["criterion"]
-            require(code in cfg["labels"] and all(f[k] for k in ("question", "name", "text", "claim", "quote", "source")),
+            require((not code or code in cfg["labels"]) and all(f[k] for k in ("question", "name", "text", "point", "claim", "quote", "source")),
                     "复核理由缺定义或原文依据")
             evidence[code].append(Reason(f["question"], 2, f["name"], f["text"], code, f["point"],
                                          f["claim"], f["source"], f["quote"], f["standard"], frozenset(),
@@ -48,7 +48,10 @@ def apply_reviews(document, products, cfg, snapshot):
         require(bool(evidence) and replacement["proposal"] and replacement["source"], "复核画像为空")
         p.review_source = replacement["source"]
         p.by_code = evidence
+        label_benefits(p, cfg)
         p.core = list(dict.fromkeys(r.question for rs in evidence.values() for r in rs))
+        # Core names must match the replaced reasons, so no stale pre-replacement name survives.
+        p.question_names = {r.question: r.name for rs in evidence.values() for r in rs}
         p.proposal = replacement["proposal"]
         p.drivers = ""
         p.support = set()

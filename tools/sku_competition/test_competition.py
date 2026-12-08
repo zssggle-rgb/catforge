@@ -99,6 +99,30 @@ class TestBrandRun(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(content))
 
+    def test_anchor_subset_preserves_competitor_pool(self):
+        full = job.run(self.cfg, self.bind)
+        baseline = job.read_csv(self.root / "results" / "逐对候选核验.csv")
+        sub = job.run(self.cfg, self.bind, anchor_skus=["a"])
+        self.assertEqual((full["anchors"], sub["anchors"], sub["selected_anchor_skus"]), (2, 1, ["a"]))
+        self.assertEqual(job.read_csv(self.root / "results" / "逐对候选核验.csv"),
+                         [r for r in baseline if r["本品SKU"] == "a"])
+        for invalid in ([], ["a", "a"], ["b"], ["missing"]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                job.run(self.cfg, self.bind, anchor_skus=invalid)
+
+    def test_independent_focus_ranks_only_the_same_core_tier(self):
+        def run(signatures):
+            items = [dict(features={"A"}, budgets={}, core_signature=signature, secondary_features=focus)
+                     for signature, focus in zip(signatures, [{"X","Y"}, {"X"}, {"Z"}, set()])]
+            rules.rank(items, {})
+            return items
+        same = frozenset({("Q1", "A")})
+        ranked = run([same] * 4)
+        self.assertEqual([i["rank"] for i in ranked], [1, 2, 2, 4])
+        self.assertEqual([i["focus_wins"] for i in ranked], [2, 1, 1, 0])
+        self.assertEqual({i["score"] for i in ranked}, {0})
+        self.assertEqual([i["rank"] for i in run([same, same, frozenset(), same])], [1] * 4)
+
     def test_end_to_end(self):
         first = job.run(self.cfg, self.bind)
         self.assertEqual(first["uncovered"], ["h"])

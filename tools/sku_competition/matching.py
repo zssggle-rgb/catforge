@@ -3,10 +3,10 @@
 import re
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
-from tools.sku_competition.policies import category_policy
+from tools.sku_competition.policies import category_policy, explicit_same_benefit
 
 
 def codes(value):
@@ -35,6 +35,10 @@ class Reason:
     audiences: frozenset
     context_match: bool
 
+    benefit_id: str = ""
+    benefit_quote: str = ""
+    benefit_conflict: str = ""
+
     def cite(self):
         return f"{self.question} {self.name} / {self.point} {self.claim}〔{self.source}〕"
 
@@ -51,6 +55,8 @@ class Product:
     attributes: dict
     comparison_range: tuple = ()
     review_source: str = ""
+
+    question_names: dict = field(default_factory=dict)
 
     def attr(self, key):
         raw = self.attributes.get("P." + key, {}).get("raw")
@@ -78,7 +84,7 @@ def product(row, doc, evidence, tasks, scenes, audiences, cfg):
         linked = set().union(*(task_points[t, key[1]] for t in codes(r["用户任务"])))
         question_tasks = set().union(*(task_codes[t] for t in codes(r["用户任务"])))
         context_match = policy.context(cfg, scene_codes[key], question_tasks, r["购买问题"] + r["厂家引文"])
-        for c in sorted(codes(r["通用关注点"])):
+        for c in sorted(codes(r["通用关注点"]) or {""}):
             by_code[c].append(Reason(key[0], {"核心选购因素": 2, "重点比较因素": 1}.get(r["角色"], 0),
                                      r["因素名称"], r["购买问题"], c, key[1], r["直接卖点"], r["原文依据"],
                                      r["厂家引文"], r.get("选择标准", ""), codes(r["战场编码"]), frozenset(linked),
@@ -91,7 +97,30 @@ def product(row, doc, evidence, tasks, scenes, audiences, cfg):
     core = [q["编号"] for q in questions if q["本款角色"] == "核心选购因素"]
     drivers = doc.get("候选价值驱动因素", [])
     driver_text = unique(str(x.get("名称", x.get("因素名称", ""))) for x in drivers if isinstance(x, dict))
-    return Product(row["SKU"], row, by_code, core, proposal, driver_text, support, doc["parameters"])
+    names = {r["问题编号"]: r["因素名称"] for r in evidence}
+    names.update({q["编号"]: q["因素名称"] for q in questions if q.get("因素名称")})
+    result = Product(row["SKU"], row, by_code, core, proposal, driver_text, support, doc["parameters"],
+                     question_names=names)
+    label_benefits(result, cfg)
+    return result
+
+
+def label_benefits(product, cfg):
+    """Keep the original question and criterion on each independently supported scoped benefit."""
+    policy = category_policy(cfg)
+    for code, reasons in product.by_code.items():
+        labelled = []
+        for reason in reasons:
+            proofs = []
+            for scope in cfg.get("benefit_scopes", []):
+                if not scope.get("benefit_id"):
+                    continue
+                quote, conflict = policy.scope_status(product, reason, scope)
+                if quote:
+                    proofs.append(replace(reason, benefit_id=scope["benefit_id"], benefit_quote=quote,
+                                          benefit_conflict=conflict))
+            labelled.extend(proofs or [reason])
+        product.by_code[code] = labelled
 
 
 @dataclass
@@ -110,11 +139,21 @@ def matches(anchor, peer, cfg, reference, cross_form=False, focused=False):
     found = {}
     conflicts = set()
     for criterion, reasons in anchor.by_code.items():
-        other = peer.by_code.get(criterion, [])
+
         for a in reasons:
             if a.question not in anchor.core and not (focused and a.priority == 1):
                 continue
-            for b in other:
+            others = list(peer.by_code.get(criterion, ()))
+            others.extend(b for k, rs in peer.by_code.items() if k != criterion for b in rs
+                          if (a.benefit_id and b.benefit_id == a.benefit_id)
+                          or (not (a.benefit_id or b.benefit_id) and explicit_same_benefit(a, b)))
+            for b in others:
+                if (a.benefit_id or b.benefit_id) and a.benefit_id != b.benefit_id:
+                    continue
+                if a.benefit_conflict or b.benefit_conflict:
+                    continue
+                if not (criterion or a.benefit_id or explicit_same_benefit(a, b)):
+                    continue
                 fit = policy.response(anchor, peer, a, b, cfg, reference, cross_form, conflicts)
                 if fit is None:
                     continue
@@ -133,6 +172,18 @@ def matches(anchor, peer, cfg, reference, cross_form=False, focused=False):
 
 
 def scoring_facts(matched):
+    # Preserve every match for audit. Collapse equivalent raw-code aliases only for scoring.
+    counted = []
+    seen_pairs = set()
+    for m in matched:
+        if isinstance(m, Match) and explicit_same_benefit(m.left, m.right):
+            proof = (m.left.source, m.left.point, m.right.source, m.right.point,
+                     m.left.claim, m.right.claim, m.left.benefit_id)
+            if proof in seen_pairs:
+                continue
+            seen_pairs.add(proof)
+        counted.append(m)
+    matched = counted
     features = set().union(*(m.features for m in matched))
     sources = defaultdict(set)
     for m in matched:
@@ -260,5 +311,21 @@ def rank(accepted, quantities):
             total_wins += Decimal(weighted_wins) / sum(quantities[ch] for ch in shared)
         item["scores"] = {c: Decimal(100 * wins[c]) / n for c,n in comparisons.items()}
         item["score"] = 100 * total_wins / divisor
+    tiers = defaultdict(list)
     for item in accepted:
-        item["rank"] = 1 + sum(o["score"] > item["score"] for o in accepted)
+        tiers[item["score"]].append(item)
+    position = 1
+    for score in sorted(tiers, reverse=True):
+        tier = tiers[score]
+        signatures = {item.get("core_signature") for item in tier}
+        comparable = len(tier) > 1 and len(signatures) == 1 and all(signatures)
+        for item in tier:
+            item["rank"] = position
+            if comparable:
+                facts = item["secondary_features"]
+                item["focus_wins"] = sum(facts > other["secondary_features"] for other in tier)
+                item["focus_peers"] = len(tier) - 1
+        if comparable:
+            for item in tier:
+                item["rank"] += sum(other["focus_wins"] > item["focus_wins"] for other in tier)
+        position += len(tier)
