@@ -5,6 +5,8 @@
   "home_sheet": "本品机型",
   "pool_sheet": "机型池",
   "target": "./private/test-brain.json",
+  "previous_battlefield": null,
+  "previous_competitors": {},
   "fact_config": "../fact-graph/refrigerator.json",
   "category_options": "./refrigerator.json",
   "claim_seed": "./refrigerator-claims.json",

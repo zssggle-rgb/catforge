@@ -129,7 +129,8 @@ def battle(work, profile, options):
     review_root=work/"battle-reviews"
     criteria=work/"criteria-reviews"/edition
     criteria_digest = digest(criteria/"核对.json")
-    revision = fingerprint([digest(market), criteria_digest,
+    previous = options.get("previous_battlefield")
+    revision = fingerprint([digest(market), criteria_digest, previous,
                             digest(CODE/"tools/value_battlefields/demand_review.py")])
     review_edition = f"{edition}-{revision[:12]}"
     binding=work/"battle-review-bind.json"
@@ -143,9 +144,12 @@ def battle(work, profile, options):
         ("industry","industry"),("parsed","parsed"),("audience","audiences"),("scene","scenes"),
         ("task","tasks"),("criterion","criteria"))}
     review_digest = digest(review/"核对.json")
-    write_state(binding,dict(shared,edition=review_edition,
-                 profiles=str(work/read(profile)["output"]),research=str(work/"research/市场研究.json"),
-                 review=str(review),approved_review_sha256=review_digest,**deps))
+    target_binding = dict(shared, edition=review_edition, profiles=str(work/read(profile)["output"]),
+                          research=str(work/"research/市场研究.json"),
+                          review=str(review), approved_review_sha256=review_digest, **deps)
+    if previous:
+        target_binding["previous"] = previous
+    write_state(binding, target_binding)
     result = publish(Path("tools/battlefield_graph/battlefield_graph.py"),scoped,binding,work/"battle-verify.json")
     write_state(work/"battle-review.json", dict(path=str(review), sha256=review_digest))
     return result
@@ -184,9 +188,13 @@ def competition(work, profile, options):
             continue
         proof={name:digest(folder/name) for name in ("运行摘要.json","本品汇总.csv","逐款竞品全榜.csv")}
         publish_binding=work/f"competitor-{key}-bind.json"
-        release = fingerprint(proof)
-        write_state(publish_binding,dict(shared,edition=f"{edition}-{key}-{release[:12]}",brand=brand,top_n=10,
-                                         excel_scope=str(scope_path),review=str(folder),approved_review_sha256=release))
+        previous = options.get("previous_competitors", {}).get(brand)
+        release = fingerprint([proof, previous])
+        target_binding = dict(shared, edition=f"{edition}-{key}-{release[:12]}", brand=brand, top_n=10,
+                              excel_scope=str(scope_path), review=str(folder), approved_review_sha256=fingerprint(proof))
+        if previous:
+            target_binding["previous"] = previous
+        write_state(publish_binding, target_binding)
         receipt=publish(Path("tools/competitor_graph/competitor_graph.py"),profile,publish_binding,work/f"competitor-{key}-verify.json")
         result[brand].update(status=receipt["status"],written=receipt["directions"]["out"],receipt=receipt)
     if sum(r["anchors"] for r in result.values()) != len(scope["anchors"]):

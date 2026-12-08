@@ -101,7 +101,11 @@ def prepare(path):
     plan = work/"pipeline.json"
     write_state(plan,dict(run_id=edition,workspace=str(work),stages=stages))
     deployment_binding = work/"runtime-deployment.json"
-    write_state(deployment_binding,{"coarse":{k:str((path.parent/val).resolve()) for k,val in deployment["coarse"].items()}})
+    write_state(deployment_binding, dict(
+        coarse={k:str((path.parent/val).resolve()) for k,val in deployment["coarse"].items()},
+        previous_battlefield=deployment.get("previous_battlefield"),
+        previous_competitors=deployment.get("previous_competitors", {}),
+    ))
     complete_plan(plan,profile_template,options,absolute("claim_seed"),deployment_binding,parsed_bind)
     # Downstream commands refer to the materialized configuration. Planner metadata can use the template.
     config = read(plan)

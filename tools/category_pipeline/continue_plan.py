@@ -28,9 +28,11 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     write_state(claim_options, dict(model=model, graph=graph, workers=cfg["scheduling"]["max_workers"],
                                     coarse=target["coarse"]))
     battle_options = work / "battle-options.json"
-    write_state(battle_options, dict(model=model, graph=graph, market=category["market"]))
+    write_state(battle_options, dict(model=model, graph=graph, market=category["market"],
+                                     previous_battlefield=target.get("previous_battlefield")))
     competitor_options = work / "competitor-options.json"
-    write_state(competitor_options, dict(graph=graph, competition=category["competition"]))
+    write_state(competitor_options, dict(graph=graph, competition=category["competition"],
+                                         previous_competitors=target.get("previous_competitors", {})))
     audience_options = work / "dimension-graph-options.json"
     write_state(audience_options,graph)
     stages = {s["name"]:s for s in plan["stages"]}
