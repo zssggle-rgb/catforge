@@ -204,6 +204,17 @@ def run(config, bindings):
     family = {brand}.union(*(group for group in cfg["brand_groups"] if brand in group))
     results, overview = [], []
     peers = [p for p in products.values() if p.row["品牌"] not in family]
+    batch = json.loads(bindings.read_bytes())
+    if "excel_scope" in batch:
+        scope_path = bindings.parent / batch["excel_scope"]
+        raw = scope_path.read_bytes()
+        require(hashlib.sha256(raw).hexdigest() == hashes["excel_scope"], "运行中 Excel 名单发生变化")
+        scope = json.loads(raw)
+        home, pool = set(scope["anchors"]), set(scope["candidates"])
+        require(not home & pool and home | pool == products.keys(), "Excel 本品与外牌范围须完整对应本批事实")
+        anchors = [p for p in anchors if p.sku in home]
+        peers = [p for p in peers if p.sku in pool]
+        require(anchors and peers, "Excel 本品名单或品牌组过滤后的候选为空")
     for a in anchors:
         items = []
         allow_cross_form = not any(size_scope(a.row, b.row, size_map, market) == "同基础市场" for b in peers)

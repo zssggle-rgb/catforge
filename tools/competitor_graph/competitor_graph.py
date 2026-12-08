@@ -1,6 +1,8 @@
 """Publish tie-inclusive, directional SKU rankings to an existing CatForge brain."""
 
 import argparse
+import hashlib
+import json
 import os
 import sys
 from collections import Counter
@@ -35,6 +37,16 @@ def prepare(category, opt, source):
     facts = Facts(fc, fm, nodes)
     brand_skus = {sku for sku, node in facts.skus.items()
                  if (node["data"].get("registered_brand") or {}).get("brand_name") == summary["brand"]}
+    scope_hash = summary["input_hashes"].get("excel_scope")
+    if scope_hash or "excel_scope" in opt:
+        require(scope_hash and "excel_scope" in opt, "必须为评分与发布绑定同一份 Excel 名单")
+        raw = opt["excel_scope"].read_bytes()
+        require(hashlib.sha256(raw).hexdigest() == scope_hash, "竞品榜与 Excel 名单版本不符")
+        workbook = json.loads(raw)
+        home, pool = set(workbook["anchors"]), set(workbook["candidates"])
+        require(not home & pool and home | pool == facts.skus.keys(), "Excel 名单与发布事实不一致")
+        require({p["detail"]["候选SKU"] for items in selected.values() for p in items} <= pool, "榜单含机型池外候选")
+        brand_skus &= home
     require(brand_skus == set(selected), "本品榜未覆盖事实快照的完整品牌名单")
     g = Graph(scope, opt["graph_name"], facts, opt["edition"], relation_name="SKU竞品榜关联")
     anchors, ids, lists = {}, {}, {}

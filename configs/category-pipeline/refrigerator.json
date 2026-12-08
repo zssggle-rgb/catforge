@@ -1,0 +1,81 @@
+{
+  "attribute_table": "public.bx_dim",
+  "model": {
+    "model": "deepseek-flash",
+    "timeout_seconds": 120,
+    "max_output_tokens": 8192
+  },
+  "market": {
+    "period": "26W47",
+    "channels": ["专业电商", "平台电商"],
+    "spec_fields": ["prod_class"],
+    "capacity_field": "b15",
+    "broad_values": ["单门", "两门", "三门", "对开门", "多门"],
+    "capacity_gap": 0.22,
+    "price_gap": 0.32,
+    "boundary_gap": 0.22,
+    "median_min": 8,
+    "quartile_min": 20,
+    "round_steps": [[0, 100], [2000, 200], [5000, 500]],
+    "battlefield_limit": 20,
+    "base_markets": [
+      {"name": "单门与两门冰箱", "specs": [["单门"], ["两门"]], "limit": 5},
+      {"name": "三门冰箱", "specs": [["三门"]], "limit": 5},
+      {"name": "对开门冰箱", "specs": [["对开门"]], "limit": 5},
+      {"name": "多门冰箱", "specs": [["多门"]], "limit": 5}
+    ]
+  },
+  "competition": {
+    "version": "1.0.0-fridge-test",
+    "policy": "generic",
+    "minimum_competitors": 3,
+    "size_ladders": [
+      [["单门"], ["两门"], ["三门"]],
+      [["对开门"], ["多门"]]
+    ]
+  },
+  "sources": [
+    {
+      "id": "GFK-2023",
+      "title": "2023年冰箱市场总结与2024年趋势展望",
+      "publisher": "GfK",
+      "period": "2023 年与 2024 年展望",
+      "url": "https://nielseniq.cn/global/zh/insights/report/2024/gfk%E6%8A%A5%E5%91%8A%EF%BD%9C2023%E5%B9%B4%E5%86%B0%E7%AE%B1%E5%B8%82%E5%9C%BA%E6%80%BB%E7%BB%93%262024%E5%B9%B4%E8%B6%8B%E5%8A%BF%E5%B1%95%E6%9C%9B/"
+    },
+    {
+      "id": "CHEARI-2025",
+      "title": "2025年中国冰箱行业市场分析",
+      "publisher": "中国家用电器研究院",
+      "period": "2025 年",
+      "url": "https://cheari.ac.cn/index.php/Show/cid/14/aid/4136"
+    },
+    {
+      "id": "HAIER-CATALOG",
+      "title": "海尔冰箱产品资料",
+      "publisher": "海尔",
+      "period": "采集日公开资料",
+      "url": "https://www.haier.com/cooling/20211111_173034.shtml"
+    },
+    {
+      "id": "HAIER-TECH",
+      "title": "海尔干湿分储技术与产品资料",
+      "publisher": "海尔",
+      "period": "采集日公开资料",
+      "url": "https://www.haier.com/haier-ecosystem/list/20220311_177136.shtml"
+    },
+    {
+      "id": "RONSHEN-CATALOG",
+      "title": "容声冰箱产品目录",
+      "publisher": "容声",
+      "period": "采集日公开资料",
+      "url": "https://www.ronshen.com.cn/product/list/42.html"
+    },
+    {
+      "id": "REFRIGERATION-2024",
+      "title": "2024年中国冰箱市场",
+      "publisher": "制冷品牌",
+      "period": "2024 年",
+      "url": "https://zlsq.hvacr.cn/Pages/ArticleDetail.aspx?aid=32617"
+    }
+  ]
+}

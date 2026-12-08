@@ -10,6 +10,7 @@ from pathlib import Path
 
 from analysis import digest, require
 from audit import audit_batch
+from model_api import deepseek
 from profile_engine import (DETAIL, PROFILE_FILE, ROOT, ProfileEngine, ProviderUnavailable,
                             codex, load, now, release_version, save, write)
 from scheduler import Schedule, run_queue
@@ -27,8 +28,17 @@ LEGACY_PIPELINES = {
 
 
 class Batch(ProfileEngine):
-    def __init__(self, cfg, data_root, worker=codex, *, sku=None):
-        super().__init__(cfg, data_root, worker, sku=sku)
+    def __init__(self, cfg, data_root, worker=None, *, sku=None):
+        provider = cfg.get("model_provider", "codex")
+        workers = {"codex": codex, "deepseek": deepseek}
+        require(provider in workers, "未知画像模型执行器")
+        super().__init__(cfg, data_root, worker or workers[provider], sku=sku)
+        if provider != "codex":
+            self.manifest["model_provider"] = {
+                "name": provider,
+                "max_output_tokens": cfg.get("max_output_tokens", 8192),
+                "implementation_sha256": digest(Path(__file__).with_name("model_api.py").read_bytes()),
+            }
         self.dictionary = None
         if "category_research_config" in cfg:
             config_path = ROOT / cfg["category_research_config"]
