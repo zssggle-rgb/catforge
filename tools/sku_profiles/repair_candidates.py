@@ -113,6 +113,8 @@ def retain_supported_candidates(answer, prompt, reviewer=None):
         kept_relations.append(edge)
     answer["relations"] = kept_relations
     retained_drivers = []
+    promises = {f"M{i}" for i,group in enumerate(answer.get("groups",[]),1)
+                if isinstance(group,list) and len(group)==3 and group[0]=="主"}
     for driver in answer["drivers"]:
         if isinstance(driver,list) and len(driver)==9 and isinstance(driver[0],str) and driver[0] in per_question:
             people, contexts, jobs, criteria = per_question[driver[0]]
@@ -120,6 +122,9 @@ def retain_supported_candidates(answer, prompt, reviewer=None):
             if not (dimensions & people and dimensions & jobs and dimensions <= people | contexts | jobs
                     and isinstance(driver[1],str) and driver[1] in criteria):
                 notes[f"候选价值驱动待核 {driver[0]}/{driver[1]}"] = "缺少同题适用客群、目标或可追溯的选择标准。"
+                continue
+            if not _codes(driver[2]) or not set(_codes(driver[2])) <= promises:
+                notes[f"候选价值驱动待核 {driver[0]}/{driver[1]}"] = "未找到该因素对应的整款价值主张。"
                 continue
             driver[3] = " ".join(t for t in _codes(driver[3]) if t in dimensions)
         retained_drivers.append(driver)
