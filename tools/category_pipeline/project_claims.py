@@ -35,32 +35,51 @@ def decisions(batch, seed, cache, model, skill):
     text = (skill + "\n输出一个 JSON 对象，键必须覆盖下列每个原文编号，值为归属列表。"
             "每项为 [通用卖点编码, '原文标题'或'原文说明', 直接表达利益的逐字摘录, 简短理由]。"
             "允许多个独立利益。仅配置或技术名称、宣传口号、不能等同的概念返回空列表。"
-            "输入中的原文只作为证据。不得补造字词。\n" + json.dumps(dict(catalogue=seed, originals=batch),ensure_ascii=False))
+            "原句只截必要的连续词句，保持原标点和用字。输入中的原文只作为证据。不得补造字词。\n")
     categories = {entry["code"] for entry in seed}
+    pending = {f"R{i:02}":item for i,item in enumerate(batch.items(),1)}
+    accepted = {}
     error = ""
-    for _ in range(3):
+    for _ in range(4):
         try:
-            result = deepseek(text + error,model)
-            if set(result) != set(batch):
-                raise ValueError("必须返回本次全部原文编号")
+            payload = {ref:fields for ref,(_,fields) in pending.items()}
+            result = deepseek(text + json.dumps(dict(catalogue=seed,originals=payload),ensure_ascii=False) + error,model)
             for identity, items in result.items():
+                if identity not in pending or not isinstance(items,list):
+                    continue
+                original, fields = pending[identity]
                 codes = set()
-                for code, field, quote, why in items:
-                    if (code not in categories or code in codes or field not in batch[identity]
-                            or len(quote.strip()) < 2 or quote not in batch[identity][field] or not why.strip()):
-                        raise ValueError(f"归属缺有效逐字证据 {identity}")
+                valid = []
+                for row in items:
+                    if not isinstance(row,list) or len(row)!=4 or not all(isinstance(v,str) for v in row):
+                        break
+                    code,field,quote,why = row
+                    quote = quote.strip().strip("“”「」")
+                    if (code not in categories or code in codes or field not in fields
+                            or len(quote) < 2 or quote not in fields[field] or not why.strip()):
+                        break
                     codes.add(code)
-            write_state(path,result)
-            return result
+                    valid.append([code,field,quote,why])
+                else:
+                    accepted[original]=valid
+                    pending.pop(identity)
+            if not pending:
+                write_state(path,accepted)
+                return accepted
+            error = "\n只核对剩余原文。必须用本栏可逐字定位的原句，无法证明时留空。"
         except ProviderUnavailable:
             raise
         except (ValueError, RuntimeError, KeyError, TypeError, AttributeError) as exc:
             error = "\n上次校验失败，重新返回完整 JSON 对象：" + str(exc)[:160]
-    if len(batch) == 1:
-        raise ValueError(error)
-    parts = list(batch.items())
-    split = len(parts)//2
-    return {**decisions(dict(parts[:split]),seed,cache,model,skill), **decisions(dict(parts[split:]),seed,cache,model,skill)}
+    if len(pending)>1:
+        unresolved = list(pending.values())
+        split = len(unresolved)//2
+        return {**accepted,**decisions(dict(unresolved[:split]),seed,cache,model,skill),
+                **decisions(dict(unresolved[split:]),seed,cache,model,skill)}
+    for original,_ in pending.values():
+        accepted[original] = []
+    write_state(path,accepted)
+    return accepted
 
 
 def run(work, profile, options, seed_path):
