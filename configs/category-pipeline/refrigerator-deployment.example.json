@@ -9,6 +9,7 @@
   "category_options": "./refrigerator.json",
   "claim_seed": "./refrigerator-claims.json",
   "required_parameters": ["prod_class", "b15"],
+  "profile_repair_model": "deepseek-v4-pro",
   "coarse": {
     "python": "./private/onnx/bin/python",
     "model_dir": "./private/bge-small-zh"

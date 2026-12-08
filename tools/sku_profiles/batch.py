@@ -7,6 +7,7 @@ import fcntl
 import io
 import sys
 from pathlib import Path
+from threading import local
 
 from analysis import digest, require
 from audit import audit_batch
@@ -29,7 +30,7 @@ LEGACY_PIPELINES = {
 
 
 class Batch(ProfileEngine):
-    def __init__(self, cfg, data_root, worker=None, *, sku=None):
+    def __init__(self, cfg, data_root, worker=None, *, sku=None, repair_model=None):
         provider = cfg.get("model_provider", "codex")
         workers = {"codex": codex, "deepseek": deepseek}
         require(provider in workers, "未知画像模型执行器")
@@ -45,6 +46,12 @@ class Batch(ProfileEngine):
             version = {k: self.manifest.get(k) for k in ("pipeline_sha256", "wire_sha256", "model_provider")}
             self.responses = ValidatedResponses(data_root / cfg["result_cache"], self.worker, version)
             self.worker = self.responses.call
+        self.repair_model = repair_model
+        self.active = local()
+        if repair_model:
+            require(provider == "deepseek" and repair_model.startswith("deepseek-"), "修复模型须使用 DeepSeek")
+            self.base_worker = self.worker
+            self.worker = self.repair_response
         self.dictionary = None
         if "category_research_config" in cfg:
             config_path = ROOT / cfg["category_research_config"]
@@ -56,6 +63,11 @@ class Batch(ProfileEngine):
                     "画像的参数源表与属性字段字典不一致")
             self.manifest["field_dictionary"] = self.dictionary.stamp
 
+    def repair_response(self, prompt, cfg):
+        attempt = self.active.receipt["attempts"][-1]
+        attempt["effective_model"] = self.repair_model
+        return self.base_worker(prompt, {**cfg, "model": self.repair_model})
+
     def stage(self, name, instructions, data, target, receipt_path, receipt, materialize, validate):
         if name == "original" and self.dictionary:
             definitions = self.dictionary.for_parameters(data["参数"])
@@ -66,6 +78,8 @@ class Batch(ProfileEngine):
             if self.responses:
                 self.responses.validated()
 
+        if self.repair_model:
+            self.active.receipt = receipt
         return super().stage(name, instructions, data, target, receipt_path, receipt, materialize, validate_and_cache)
 
     @contextmanager
@@ -133,6 +147,7 @@ def main():
     parser.add_argument("--output", type=Path, help="覆盖配置中的输出目录")
     parser.add_argument("--service-tier", choices=("default", "priority", "ultrafast"), help="覆盖配置中的服务档位")
     parser.add_argument("--audit-only", action="store_true", help="仅回读并核验已完成的名单")
+    parser.add_argument("--repair-model", help="仅对未通过项目使用的 DeepSeek 修复模型，逐次记录实际模型")
     args = parser.parse_args()
     if args.audit_only and args.limit is not None:
         parser.error("--audit-only 核验运行清单的全部 SKU，不能与 --limit 同用")
@@ -150,7 +165,7 @@ def main():
             cfg.pop("service_tier", None)
         elif args.service_tier:
             cfg["service_tier"] = args.service_tier
-        batch = Batch(cfg, data_root, sku=args.sku)
+        batch = Batch(cfg, data_root, sku=args.sku, repair_model=args.repair_model)
         if args.audit_only:
             summary = batch.audit()
             print(f"已回读 {summary['SKU数']} 款，需业务复核 {len(summary['需业务复核'])} 款")

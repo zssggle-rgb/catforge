@@ -89,7 +89,8 @@ def prepare(path):
         [industry_bind],["industry-verify.json"],["research"],{"industry-verify.json":checks})
     add("profile-config",Path(__file__),["bind-profile",profile_template,work/"excel-scope.json",profile_path],
         [profile_template],["profile-config.json"],["scope"])
-    add("profiles",CODE/"tools/sku_profiles/batch.py",["--config",profile_path,"--data-root",work],
+    repair = ["--repair-model",deployment["profile_repair_model"]] if deployment.get("profile_repair_model") else []
+    add("profiles",TOOLS/"profile_stage.py",[profile_path,work,*repair],
         [CODE/"tools/sku_profiles/model_api.py"],["profiles/运行清单.json","profiles/全量核验汇总.json"],
         ["industry-graph","profile-config"])
     add("parsed-graph",TOOLS/"graph_stage.py",["tools/parsed_graph/parsed.py",profile_path,parsed_bind,work/"parsed-verify.json"],
