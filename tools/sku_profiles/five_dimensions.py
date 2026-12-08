@@ -182,6 +182,80 @@ def add_profiles(answer, record):
                                             record["source_slots"].items() if v["kind"] == "audience_text"},
                               "购买问题": needs}
     record["候选价值驱动因素"] = decision_drivers(answer["drivers"], needs, groups, record)
+    return repair_task_links(record)
+
+
+_PAIR = re.compile(r"(?<![A-Za-z0-9])(S\d+)\s*@\s*(T\d+)(?![0-9])")
+_PREMISE = ("仅作比较前提", "不支持", "不成立", "无法证明", "未能证实", "待核", "仅当", "如果", "仅在")
+_SPLIT = re.compile(r"[;；。]")
+
+
+def _shared_excerpt(record, left, right):
+    """Return a shared (ref, excerpt) whose original slot title or description carries it verbatim."""
+    slots = record.get("source_slots", {})
+    right_text = {(e["ref"], e["excerpt"]) for e in right.get("evidence", [])
+                  if isinstance(e.get("ref"), str) and isinstance(e.get("excerpt"), str)}
+    for entry in left.get("evidence", []):
+        ref, excerpt = entry.get("ref"), entry.get("excerpt")
+        if not isinstance(ref, str) or not isinstance(excerpt, str) or not excerpt.strip():
+            continue
+        if (ref, excerpt) not in right_text or ref not in slots:
+            continue
+        row = slots[ref]
+        if any(isinstance(row.get(field), str) and excerpt in row[field] for field in ("title", "description")):
+            return ref
+    return None
+
+
+def _affirmed(scope, sell, job):
+    """True when this exact S@T pair appears in a segment with no premise-only or negative wording."""
+    for segment in _SPLIT.split(scope):
+        pairs = [(m.group(1), m.group(2)) for m in _PAIR.finditer(segment)]
+        if (sell, job) in pairs and not any(word in segment for word in _PREMISE):
+            return True
+    return False
+
+
+def repair_task_links(record):
+    """Close T→S only from an explicit affirmative S@T pair and evidence shared with the C→S edge."""
+    needs = record.get("购买决策因素画像", {}).get("购买问题")
+    if not isinstance(needs, list):
+        return record
+    items = index(record["items"], "id")
+    edges = {(r["from"], r["relation"], r["to"]): r for r in record["relations"] if isinstance(r, dict)}
+    for need in needs:
+        if not isinstance(need, dict):
+            continue
+        jobs = [t for t in need.get("用户任务", []) if t in items and items[t]["dimension"] == "任务"]
+        for standard in need.get("选择标准", []):
+            if not isinstance(standard, dict):
+                continue
+            scope = standard.get("支持范围", "")
+            premises = standard.get("比较前提关联")
+            cid = standard.get("关注点")
+            if not jobs or not isinstance(scope, str) or not scope.strip():
+                continue
+            for sell in standard.get("直接回应", []):
+                if sell not in items or items[sell]["dimension"] != "卖点":
+                    continue
+                if (cid, "由卖点回应", sell) not in edges:
+                    continue
+                if sell in (standard.get("比较前提") or []):
+                    continue
+                withheld = {(p.get("卖点"), p.get("目标")) for p in (premises or []) if isinstance(p, dict)}
+                for job in jobs:
+                    if (job, "对应关注点", cid) not in edges or (job, "由卖点回应", sell) in edges:
+                        continue
+                    if (sell, job) in withheld:
+                        continue
+                    if not _affirmed(scope, sell, job):
+                        continue
+                    shared = _shared_excerpt(record, items[job], items[sell])
+                    if shared is None:
+                        continue
+                    record["relations"].append({"from": job, "relation": "由卖点回应", "to": sell,
+                                                "evidence": [shared]})
+                    edges[(job, "由卖点回应", sell)] = record["relations"][-1]
     return record
 
 

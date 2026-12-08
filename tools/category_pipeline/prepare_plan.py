@@ -94,7 +94,8 @@ def prepare(path):
         [profile_template],["profile-config.json"],["scope"])
     repair = ["--repair-model",deployment["profile_repair_model"]] if deployment.get("profile_repair_model") else []
     add("profiles",TOOLS/"profile_stage.py",[profile_path,work,*repair],
-        [CODE/"tools/sku_profiles/model_api.py"],["profiles/运行清单.json","profiles/全量核验汇总.json"],
+        [CODE/"tools/sku_profiles/model_api.py",CODE/"tools/sku_profiles/five_dimensions.py"],
+        ["profiles/运行清单.json","profiles/全量核验汇总.json"],
         ["industry-graph","profile-config"])
     add("parsed-graph",TOOLS/"graph_stage.py",["tools/parsed_graph/parsed.py",profile_path,parsed_bind,work/"parsed-verify.json"],
         [parsed_bind],["parsed-verify.json"],["profiles"],{"parsed-verify.json":checks})

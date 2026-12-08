@@ -16,11 +16,45 @@ class Response:
 
 
 class CategoryPolicy:
+    def evidence_rejected(self, scope, claim, quote):
+        """False for claims the quote explicitly denies, e.g. 不支持洁净制冰 (not 无异味)."""
+        patterns = scope.get("exclude_evidence")
+        if not patterns:
+            return False
+        pattern = re.compile(patterns)
+        separator = scope.get("quote_separator", "｜|;|；")
+        segments = [s.strip() for s in re.split(separator, quote)] + [claim]
+        return any(pattern.search(s) for s in segments if s)
+
+    def check_scoped_benefits(self, anchor, peer, a, b, cfg):
+        """Both sides must carry direct evidence when a scoped benefit is in play."""
+        for scope in cfg.get("benefit_scopes", []):
+            when = re.compile(scope["when"])
+            if not (when.search(a.standard) or when.search(a.claim)
+                    or when.search(b.standard) or when.search(b.claim)):
+                continue
+            evidence = re.compile(scope["evidence"])
+            separator = scope.get("quote_separator", "｜|;|；")
+            attribute = scope.get("attribute")
+            for product, reason in ((anchor, a), (peer, b)):
+                if attribute and product.attr(attribute) in scope["absent_values"]:
+                    return False
+                if not evidence.search(reason.claim):
+                    return False
+                if self.evidence_rejected(scope, reason.claim, reason.quote):
+                    return False
+                segments = [s.strip() for s in re.split(separator, reason.quote)]
+                if not any(evidence.search(s) for s in segments):
+                    return False
+        return True
+
     def context(self, cfg, scenes, tasks, text):
         return False
 
     def response(self, anchor, peer, a, b, cfg, reference, cross_form, conflicts):
         if not b.priority:
+            return None
+        if not self.check_scoped_benefits(anchor, peer, a, b, cfg):
             return None
         rule = cfg.get("criterion_rules", {}).get(a.criterion, {})
         if any(peer.attr(k) not in values for k, values in rule.get("candidate_attributes", {}).items()):

@@ -224,6 +224,31 @@ class TestBrandRun(unittest.TestCase):
         self.assertEqual(job.compare(anchor, peer, "同基础市场", cfg, market, [], {}, {}, {}, {},
                                      focused=True)["row"]["结论"], "待核")
 
+    def test_review_focused_if_short_sends_focused_only_pairs_to_review(self):
+        from dataclasses import replace
+
+        self.write(self.cfg, {**self.config, "review_focused_if_short": True})
+        loaded = job.load(self.cfg, self.bind)
+        cfg, market, products = loaded[2:5]
+        anchor, peer = products["a"], products["b"]
+        anchor.core = []
+        anchor.by_code = {code: [replace(r, priority=1) for r in reasons]
+                          for code, reasons in anchor.by_code.items()}
+        self.assertFalse(rules.matches(anchor, peer, cfg, False)[0])
+        self.assertTrue(rules.matches(anchor, peer, cfg, False, focused=True)[0])
+        review = job.compare(anchor, peer, "同基础市场", cfg, market, [], {}, {}, {}, {}, focused=True)
+        self.assertEqual(review["row"]["结论"], "认定")
+        self.assertIn("按重点购买问题比较", review["row"]["逐题已证取舍"])
+
+        with patch.object(job, "load", return_value=loaded):
+            result = job.run(self.cfg, self.bind)
+        rows = job.read_csv(self.root / "results" / "逐对候选核验.csv")
+        row = next(r for r in rows if r["本品SKU"] == "a" and r["候选SKU"] == "b")
+        self.assertIn("a", result["below_minimum"])
+        self.assertEqual(row["结论"], "待核")
+        self.assertIn("按重点购买问题比较", row["逐题已证取舍"])
+        self.assertFalse(row["名次"] or row["综合分"] or row["计分事实"])
+
     def test_tied_ranking(self):
         def candidate(features, price):
             return dict(channels=["甲"], budgets={"甲":(True,price,"")}, features=set(features))

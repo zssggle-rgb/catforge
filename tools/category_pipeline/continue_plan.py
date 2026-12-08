@@ -5,13 +5,28 @@ import json
 import sys
 from pathlib import Path
 
-from run import write_state
+from run import digest, write_state
 
 TOOLS = Path(__file__).resolve().parent
 
 
 def read(path):
     return json.loads(path.read_bytes())
+
+
+def rule_options(key, value, options_file):
+    """Resolve one category rule set, preserving source-relative evidence references."""
+    if isinstance(value, dict):
+        return {key: value}
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{key} expects an inline object or a category-relative JSON path")
+    path = (Path(options_file).parent / value).resolve()
+    rule = read(path)
+    if not isinstance(rule, dict):
+        raise ValueError(f"{key} source must contain a JSON object")
+    if key == "competition" and rule.get("reviewed_evidence_dir"):
+        rule["reviewed_evidence_dir"] = str((path.parent / rule["reviewed_evidence_dir"]).resolve())
+    return {key: rule, key + "_source": str(path), key + "_sha256": digest(path)}
 
 
 def configure(plan_path, profile_path, category_options, seed, deployment, parsed_bindings):
@@ -28,10 +43,10 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     write_state(claim_options, dict(model=model, graph=graph, workers=cfg["scheduling"]["max_workers"],
                                     coarse=target["coarse"]))
     battle_options = work / "battle-options.json"
-    write_state(battle_options, dict(model=model, graph=graph, market=category["market"],
+    write_state(battle_options, dict(model=model, graph=graph, **rule_options("market", category["market"], category_options),
                                      previous_battlefield=target.get("previous_battlefield")))
     competitor_options = work / "competitor-options.json"
-    write_state(competitor_options, dict(graph=graph, competition=category["competition"],
+    write_state(competitor_options, dict(graph=graph, **rule_options("competition", category["competition"], category_options),
                                          previous_competitors=target.get("previous_competitors", {})))
     audience_options = work / "dimension-graph-options.json"
     write_state(audience_options,graph)
@@ -57,10 +72,17 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
             [parent],{verify:verification})
         parent = dim
     market_rules = TOOLS.parent / "value_battlefields" / "demand_review.py"
-    add("battle","project_market.py",["battle",work,profile_path,battle_options],[profile_path,battle_options,market_rules],
+    battle_inputs = [profile_path,battle_options,market_rules]
+    reference = read(battle_options).get("market_source")
+    if reference:
+        battle_inputs.append(reference)
+    add("battle","project_market.py",["battle",work,profile_path,battle_options],battle_inputs,
         ["battle-verify.json","market-criteria.json","battle-review.json"],
         ["criteria","common-claims","industry-graph"],{"battle-verify.json":verification})
     score_rules = [TOOLS.parent / "sku_competition" / f"{name}.py" for name in ("competition", "matching", "policies")]
+    rule_source = read(competitor_options).get("competition_source")
+    if rule_source:
+        score_rules.append(rule_source)
     add("competitors","project_market.py",["competition",work,profile_path,competitor_options],
         [profile_path,competitor_options,"excel-scope.json",*score_rules],
         ["competitors-verify.json"],["battle"],{"competitors-verify.json":{"status":"verified"}})

@@ -15,6 +15,9 @@ from stages import CODE, run_json
 sys.path.insert(0, str(CODE / "tools/sku_profiles"))
 from model_api import deepseek
 
+REVISION = "v2-market-rules-2"
+MAX_REPRESENTATIVES = 3
+
 
 def read(path):
     return json.loads(path.read_bytes())
@@ -25,24 +28,72 @@ def table(path):
         return list(csv.DictReader(stream))
 
 
+def spec_of(attrs, shape):
+    return tuple(attrs["parameters"].get(k) for k in shape["spec_fields"])
+
+
+def direct_response(row, points):
+    """Map the adopted S codes of one criterion row to the same SKU's named 卖点 points."""
+    try:
+        selected = json.loads(row["本次采用卖点"])
+        direct = json.loads(row["直接回应"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"直接回应/本次采用卖点 不是合法 JSON：{exc}") from exc
+    if not isinstance(selected, list) or not all(isinstance(sid, str) and sid for sid in selected):
+        raise ValueError("本次采用卖点 must be a list of selling-point codes")
+    if not isinstance(direct, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in direct.items()):
+        raise ValueError("直接回应 must be a JSON object of selling-point codes to names")
+    adopted = []
+    for sid in selected:
+        if sid not in direct:
+            raise ValueError(f"本次采用卖点 {sid} is not answered in 直接回应")
+        point = points.get(sid)
+        if point is None:
+            raise ValueError(f"本次采用卖点 {sid} is not in this SKU's profile")
+        if point.get("dimension") != "卖点":
+            raise ValueError(f"本次采用卖点 {sid} is not a selling point")
+        adopted.append(dict(sid=sid, name=point.get("name") or sid))
+    return adopted
+
+
+def load_points(profiles, attrs, questions):
+    """Point names and direct responses come from the same SKU profile as the question role."""
+    result = {}
+    for sku in attrs:
+        doc = read(profiles / sku / "五维分析.json")
+        result[sku] = {item["id"]: item for item in doc["items"]}
+        for q in doc["购买决策因素画像"]["购买问题"]:
+            questions.setdefault(sku, {})[q["编号"]] = dict(
+                core=q["本款角色"] == "核心选购因素", question=q["购买问题"])
+    return result
+
+
 def group_market(market, entries, research, model):
-    expected = {row["code"] for row in entries}
-    prompt = ("按这一基础市场归纳消费者为了同一购买目的会一起比较的价值战场。"
+    # Give the model only real observed rows (already carrying named S codes and sources).
+    prompt = ("按这一基础市场归纳消费者在同一购买目的下会一起比较的价值战场。"
               "输入 observed 中的 code 均能回查该市场中实际 SKU 的直接依据。"
-              "主题由不同选择标准择一提供直接依据。相近标准可归同一主题，不合并无关需求。"
+              "每条含真实购买问题、选择标准、本款采用的卖点(名称与S编号)及适用 SKU；不同购买问题可归同一购买目的。"
+              "各条 evidence 是该编码的真实逐款直接依据行，可核对其购买问题、选择标准、采用的S编号与来源。"
+              "一个主题须有至少一款 SKU 的同一核心购买问题直接支持其全部编码，相近标准可归同一主题，不合并无关需求。"
               "先覆盖核心 SKU 数较多的理由，再覆盖其他购买需求；保留能改变备选范围的需求。"
               "使用核心 SKU 数衡量本市场优先级。主题名省略基础市场名。"
-              "输出 JSON {fields:[{name,outcome,needs:[原编码]}]}。每个编码只使用一次，主题数不得超过市场 limit。\n"
+              "输出 JSON {fields:[{name,outcome,needs:[原编码]}]}。每个编码只使用一次，编码取自输入原编码，主题数不得超过市场 limit。\n"
               + json.dumps(dict(market=market,observed=entries,research=research),ensure_ascii=False))
     for _ in range(4):
         answer = deepseek(prompt,model)
-        fields, used, names = [], set(), set()
+        fields, names = [], set()
         for item in answer.get("fields",[]):
-            name,outcome = item.get("name","").strip(),item.get("outcome","").strip()
-            needs = [code for code in dict.fromkeys(item.get("needs",[])) if code in expected-used]
+            if not isinstance(item, dict):
+                continue
+            name, outcome = item.get("name"), item.get("outcome")
+            if not isinstance(name, str) or not isinstance(outcome, str):
+                continue
+            name, outcome = name.strip(), outcome.strip()
+            needs = item.get("needs")
+            needs = (list(dict.fromkeys(needs)) if isinstance(needs, list)
+                     and all(isinstance(code, str) and code for code in needs) else [])
             if name and outcome and needs and name not in names:
                 fields.append(dict(name=name,outcome=outcome,needs=needs))
-                used.update(needs)
                 names.add(name)
             if len(fields)>=market["limit"]:
                 break
@@ -50,76 +101,134 @@ def group_market(market, entries, research, model):
             break
     else:
         raise ValueError(f"Market {market['name']} has no grounded candidate themes")
-    missing = expected-used
-    for _ in range(3):
-        if not missing:
-            break
-        clarification = ("核对剩余选择标准是否服务已提炼的某个购买目的。"
-                         "仅有合理关系才归入，返回 JSON {assignments:{原标准编码:主题序号}}。"
-                         "序号是从1起的整数，无法归入填0。不要发明编号。\n")
-        result=deepseek(clarification+json.dumps(dict(themes=fields,remaining=[r for r in entries if r["code"] in missing]),ensure_ascii=False),model)
-        for code,position in result.get("assignments",{}).items():
-            if code in missing and type(position) is int and 0<position<=len(fields):
-                fields[position-1]["needs"].append(code)
-                missing.remove(code)
-    return fields, sorted(missing)
+    return fields
 
 
 def markets(work, profiles, shape, model, edition):
+    # A fully configured shape (every market has fields, and needs is present) is replayed as-is.
+    configured = [bool(market.get("fields")) for market in shape.get("base_markets") or []]
+    if shape.get("base_markets") and all(configured):
+        if not shape.get("needs"):
+            raise ValueError("Partially configured market rules: base_markets with fields require needs")
+        return shape
+    if any(configured) or "needs" in shape or "pending_fields" in shape or "research_segments" in shape:
+        raise ValueError("Partially configured market rules are not supported; configure every market's fields and needs")
     catalog = read(work / "criteria-catalogue.json")["groups"]
     attrs = read(work / "inventory.json")["products"]
     research = read(work / "research/市场研究.json")
     criterion_review = work / "criteria-reviews" / edition
     source = table(criterion_review / "逐款归属.csv")
-    core_questions = {}
-    for sku in attrs:
-        doc = read(profiles / sku / "五维分析.json")
-        core_questions[sku] = {q["编号"] for q in doc["购买决策因素画像"]["购买问题"]
-                               if q["本款角色"] == "核心选购因素"}
-    active = defaultdict(lambda:defaultdict(set))
-    core = defaultdict(lambda:defaultdict(set))
+    questions = defaultdict(dict)
+    missing = {sku for sku in attrs if not (profiles / sku / "五维分析.json").is_file()}
+    if missing:
+        raise ValueError("Missing SKU profiles: " + ", ".join(sorted(missing)))
+    points = load_points(profiles, attrs, questions)
+    # Index by actual specification and (SKU, question). A question ID is local to its SKU.
+    evidence = defaultdict(lambda: defaultdict(dict))
+    known = {g["code"] for g in catalog}
     for row in source:
-        sku, code = row["SKU"],row["编码"]
-        if code and json.loads(row["本次采用卖点"]):
-            spec = tuple(attrs[sku]["parameters"].get(k) for k in shape["spec_fields"])
-            active[spec][code].add(sku)
-            if row["购买问题编号"] in core_questions[sku]:
-                core[spec][code].add(sku)
+        sku, qid, code = row["SKU"], row["购买问题编号"], row["编码"]
+        if sku not in points or code not in known or qid not in questions[sku]:
+            continue
+        adopted = direct_response(row, points[sku])
+        if not adopted:
+            continue
+        spec = spec_of(attrs[sku], shape)
+        role = questions[sku][qid]
+        named = [dict(p, evidence=points[sku][p["sid"]].get("evidence", [])) for p in adopted]
+        record = dict(sku=sku, qid=qid, question=role["question"], core=role["core"],
+                      standard=row.get("选择标准", ""), source=row.get("厂家引文", ""), adopted=named)
+        evidence[spec][code].setdefault((sku, qid), []).append(record)
     needs={g["code"]:dict(codes=[g["code"]],criterion=r"\S",point=r"\S") for g in catalog}
-    compiled=[]
+    compiled, unresolved, unmapped=[], [], []
     defined=set()
     for n, market in enumerate(shape["base_markets"],1):
         specs = {tuple(s) for s in market["specs"]}
         defined |= specs
-        members=defaultdict(set)
-        core_members=defaultdict(set)
-        for spec in specs:
-            for code, matching in active[spec].items():
-                members[code].update(matching)
-            for code, matching in core[spec].items():
-                core_members[code].update(matching)
-        if not members:
+        by_code = defaultdict(dict)
+        for spec in map(tuple, market["specs"]):
+            for code, records in evidence[spec].items():
+                by_code[code].update(records)
+        if not by_code:
             raise ValueError(f"Market {market['name']} has no criteria with direct SKU evidence")
-        entries = [dict(g, skus=len(members[g["code"]]), core_skus=len(core_members[g["code"]]))
-                   for g in catalog if g["code"] in members]
-        entries.sort(key=lambda row: (-row["core_skus"], -row["skus"], row["code"]))
+        entries, core_keys = [], {}
+        for group in catalog:
+            code = group["code"]
+            if code not in by_code:
+                continue
+            records = by_code[code]
+            keys = {key for key, rows in records.items() if rows[0]["core"]}
+            core_keys[code] = keys
+            representatives, sampled = [], set()
+            for key in sorted(keys or records):
+                if key[0] not in sampled:
+                    representatives.append(records[key][0])
+                    sampled.add(key[0])
+                if len(representatives) == MAX_REPRESENTATIVES:
+                    break
+            entries.append(dict(group, skus=len({sku for sku, _ in records}),
+                                core_skus=len({sku for sku, _ in keys}), evidence=representatives))
+        entries.sort(key=lambda r: (-r["core_skus"], -r["skus"], r["code"]))
         decision=work/f"market-{n}-decision.json"
-        stamp=fingerprint([market,entries,model,[r["id"] for r in research["market_segments"]]])
+        # The cache signature covers the complete research content, not just its ids.
+        stamp=fingerprint([market,entries,model,research["market_segments"],REVISION])
         current=read(decision) if decision.is_file() else {}
         if current.get("signature")==stamp:
             proposed=current["fields"]
         else:
-            proposed, pending = group_market(market,entries,[r["result"] for r in research["market_segments"]][:12],model)
-            write_state(decision,dict(signature=stamp,fields=proposed,pending_criteria=pending))
-        compiled.append(dict(name=market["name"],specs=market["specs"],fields=[dict(f,code=f"M{n}-{i:02}",needs_match="any")
-                        for i,f in enumerate(proposed,1)]))
+            proposed = group_market(market,entries,research["market_segments"][:12],model)
+            write_state(decision,dict(signature=stamp,fields=proposed))
+        # Real evidence for codes the model never proposed stays visible, not silently lost.
+        used = {code for field in proposed for code in field["needs"]}
+        unmapped.extend(dict(market=market["name"], code=code,
+                             skus=sorted({sku for sku, _ in by_code[code]}))
+                        for code in sorted(set(by_code) - used))
+        verified, kept, seen = [], [], set()
+        for field in proposed:
+            codes = field["needs"]
+            if not set(codes) <= by_code.keys():
+                reason = "包含基础市场外编码，须核对来源"
+            elif seen.intersection(codes):
+                reason = "编码已归入本市场的其他战场"
+            else:
+                common = set.intersection(*(core_keys[code] for code in codes))
+                if common:
+                    sku, qid = min(common)
+                    rows = {code: by_code[code][(sku, qid)][0] for code in codes}
+                    witness = dict(sku=sku, qid=qid, question=questions[sku][qid]["question"],
+                                   standards={code:r["standard"] for code,r in rows.items()},
+                                   adopted={code:r["adopted"][0]["name"] for code,r in rows.items()},
+                                   direct_evidence=rows)
+                    verified.append(dict(field, evidence=witness))
+                    seen.update(codes)
+                    continue
+                reason = "同市场无同一核心购买问题同时直接支持全部编码"
+            kept.append(dict(field, reason=reason))
+        if kept:
+            unresolved.append(dict(market=market["name"],limit=market["limit"],fields=kept))
+        compiled.append(dict(name=market["name"],specs=market["specs"],
+                             fields=[dict(f,code=f"M{n}-{i:02}",needs_match="all")
+                                     for i,f in enumerate(verified,1)]))
+    # Pending groups keep their original codes for review; they never enter published needs.
+    for number, pending in enumerate(unresolved, 1):
+        pending["prefix"] = f"P{number}"
+        for position, field in enumerate(pending["fields"], 1):
+            field["code"] = f"P{number}-{position:02}"
     actual={tuple(p["parameters"].get(k) for k in shape["spec_fields"]) for p in attrs.values()}
     if not actual <= defined:
         raise ValueError("Unconfigured Excel sample specifications: "+str(actual-defined))
-    return {**shape,"base_markets":compiled,"needs":needs,"research_segments":[r["id"] for r in research["market_segments"]]}
+    return {**shape,"base_markets":compiled,"needs":needs,"research_segments":[r["id"] for r in research["market_segments"]],
+            "pending_fields":unresolved,"unresolved":unmapped}
+
+
+def check_snapshot(options, key):
+    source = options.get(key + "_source")
+    if source and digest(Path(source)) != options[key + "_sha256"]:
+        raise ValueError(f"{key} source changed since prepare; prepare the pipeline again")
 
 
 def battle(work, profile, options):
+    check_snapshot(options, "market")
     shared=options["graph"]
     edition=shared["edition"]
     market=work/"market-criteria.json"
@@ -156,6 +265,7 @@ def battle(work, profile, options):
 
 
 def competition(work, profile, options):
+    check_snapshot(options, "competition")
     shared=options["graph"]
     edition=shared["edition"]
     scope_path=work/"excel-scope.json"

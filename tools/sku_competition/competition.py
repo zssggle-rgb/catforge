@@ -234,6 +234,17 @@ def run(config, bindings):
         if len(admitted) < minimum and cfg.get("allow_focused_recheck"):
             items = [compare_peer(peer, focused=True) for peer in scoped]
             admitted = [i for i in items if i["row"]["结论"] == "认定"]
+        elif len(admitted) < minimum and cfg.get("review_focused_if_short"):
+            for pos, (candidate, original) in enumerate(zip(scoped, items)):
+                if original["row"]["结论"] != "待核":
+                    continue
+                review = compare_peer(candidate, focused=True)
+                row = review["row"]
+                if row["结论"] == "认定" and "按重点购买问题比较" in row["逐题已证取舍"]:
+                    row["结论"] = "待核"
+                    row["认定或未认定原因"] = "仅重点购买问题有共同依据，核心购买问题仍待核。"
+                    row["计分事实"] = ""
+                    items[pos] = review
         qty = {c: quantities.get((a.sku, c), 0) for c in market["channels"]}
         rank(admitted, qty)
         for item in admitted:
