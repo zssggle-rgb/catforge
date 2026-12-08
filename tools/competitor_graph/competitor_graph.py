@@ -33,6 +33,9 @@ def prepare(category, opt, source):
             "竞品榜与 SKU 事实快照不符")
     scope = {k: summary[k] for k in ("project_id", "category_code", "snapshot", "period", "brand")}
     facts = Facts(fc, fm, nodes)
+    brand_skus = {sku for sku, node in facts.skus.items()
+                 if (node["data"].get("registered_brand") or {}).get("brand_name") == summary["brand"]}
+    require(brand_skus == set(selected), "本品榜未覆盖事实快照的完整品牌名单")
     g = Graph(scope, opt["graph_name"], facts, opt["edition"], relation_name="SKU竞品榜关联")
     anchors, ids, lists = {}, {}, {}
     for row in overview:

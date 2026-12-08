@@ -17,11 +17,21 @@ def apply_reviews(document, products, cfg, snapshot):
         seen.add(sku)
         p = products[sku]
         require((record["brand"], record["model"]) == (p.row["品牌"], p.row["型号"]), "补充证据型号不符")
-        if "area" in record:
-            a = record["area"]
-            low, high = a["min_m2"], a["max_m2"]
-            require(0 < low <= high and isfinite(high) and a["source"], "推荐面积缺范围或来源")
-            p.area = low, high, a["source"]
+        rule = cfg.get("comparison_range", {})
+        interval = record.get("comparison_range")
+        legacy = rule.get("legacy_fields")
+        if legacy and legacy["field"] in record:
+            require(interval is None, "型号有重复的适用范围")
+            raw = record[legacy["field"]]
+            interval = dict(metric=rule["metric"], unit=rule["unit"], min=raw[legacy["min"]],
+                            max=raw[legacy["max"]], source=raw["source"])
+        if interval is not None:
+            require(rule and all(interval[k] == rule[k] for k in ("metric", "unit")), "适用范围的指标或单位不符")
+            low, high = interval["min"], interval["max"]
+            require(all(type(x) in (float, int) and isfinite(x) for x in (low, high)) and low <= high
+                    and ("min_exclusive" not in rule or low > rule["min_exclusive"])
+                    and interval["source"].strip(), "适用范围或来源无效")
+            p.comparison_range = low, high, interval["source"]
         if "replacement" not in record:
             continue
         replacement = record["replacement"]

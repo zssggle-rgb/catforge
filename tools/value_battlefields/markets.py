@@ -21,7 +21,7 @@ def positive(value):
     return number if math.isfinite(number) and number > 0 else None
 
 
-def load_facts(folder, scope, skus, cfg):
+def read_market_facts(folder, scope, skus, cfg):
     manifest = json.loads((folder / "manifest.json").read_bytes())
     require(manifest["category"] == scope["category_code"] and manifest["batch_key"] == scope["snapshot"],
             "事实快照或品类不符")
@@ -29,6 +29,7 @@ def load_facts(folder, scope, skus, cfg):
     digest = hashlib.sha256(blob).hexdigest()
     require(digest == manifest["output_sha256"]["nodes"], "事实文件摘要不符")
     attrs, prices, brands, ids = defaultdict(dict), {}, {}, {}
+    quantities = {}
     for line in blob.splitlines():
         n = json.loads(line)
         data = n["data"]
@@ -49,8 +50,13 @@ def load_facts(folder, scope, skus, cfg):
             amount, qty = positive(data["amount_cny"]), positive(data["quantity_units"])
             if amount and qty:
                 prices[key] = amount / qty
+                quantities[key] = qty
     require(set(brands) == set(skus), "事实型号与画像名单不符")
-    return attrs, prices, brands, ids, digest
+    return attrs, prices, brands, ids, digest, quantities
+
+
+def load_facts(folder, scope, skus, cfg):
+    return read_market_facts(folder, scope, skus, cfg)[:5]
 
 
 def percentile(values, fraction):

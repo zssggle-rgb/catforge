@@ -33,6 +33,9 @@ def inputs(directory: Path):
 
 def select(summary, overview, ranking, top_n) -> dict[str, list[RankedPeer]]:
     require(type(top_n) is int and top_n > 0, "前 N 名须为正整数")
+    minimum = summary.get("minimum_competitors", 3)
+    require(type(minimum) is int and minimum >= 3, "竞品发布每款至少需要 3 个已认定竞品")
+    require(not summary.get("below_minimum") and not summary.get("uncovered"), "上游竞品榜未通过逐款数量核验")
     anchors = {r["本品SKU"]: r for r in overview}
     require(len(anchors) == len(overview) == summary["anchors"] and anchors and "" not in anchors,
             "本品名单重复、缺失或为空")
@@ -55,6 +58,7 @@ def select(summary, overview, ranking, top_n) -> dict[str, list[RankedPeer]]:
     for sku, anchor in anchors.items():
         ordered = sorted(groups[sku])
         require(len(ordered) == int(anchor["认定"]), "本品认定数不符 " + sku)
+        require(len(ordered) >= minimum, f"{sku} 实际仅 {len(ordered)} 个不同认定竞品，发布门槛为 {minimum}")
         ties = Counter(rank for rank, _, _, _ in ordered)
         result[sku] = []
         previous_rank, previous_score = None, None

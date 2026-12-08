@@ -23,16 +23,15 @@ class TestBrandRun(unittest.TestCase):
         self.bind = self.root / "bindings.json"
         self.market = dict(period="W", channels=["甲", "乙"], median_min=2, quartile_min=4,
                            round_steps=[[0, 10]], price_gap=.25, boundary_gap=.05, capacity_gap=.15,
-                           broad_values=["宽"])
+                           broad_values=["宽"], spec_fields=["size"], capacity_field="capacity",
+                           base_markets=[dict(name=k, specs=[[k]]) for k in ("小","中","大")])
         self.config = dict(project_id="unit", category_code="TEST", version="1", brand_groups=[["本", "内"]],
                            size_ladders=[[["小"], ["中"], ["大"]]], market_config="market.json", criteria_config="criteria.json")
         self.write(self.cfg, self.config)
         self.write(self.root / "market.json", self.market)
         self.write(self.root / "criteria.json", dict(category_code="TEST", project_id="unit",
                                                      groups=[{"code": "E", "name": "用电"}, {"code": "F", "name": "速度"}]))
-        self.write(self.bind, {"brand": "本", "roster": "roster.csv", "reasons": "reasons.csv",
-                              "scenes": "scenes.csv", "tasks": "tasks.csv", "audiences": "audiences.csv",
-                              "facts": "facts", "profiles": "profiles", "output": "results"})
+        self.write(self.bind, {"brand": "本", "facts": "facts", "profiles": "profiles", "output": "results"})
         rows, reasons, graph, nodes = [], [], [], []
         for sku, brand, market, price in [("a","本","小",100), ("b","外","小",90), ("c","外","中",100),
                                           ("d","内","小",90), ("h","本","大",None)]:
@@ -59,6 +58,42 @@ class TestBrandRun(unittest.TestCase):
         blob = "\n".join(map(json.dumps,nodes)).encode()
         (folder/"nodes.jsonl").write_bytes(blob)
         self.write(folder/"manifest.json", dict(category="TEST", batch_key="snap", output_sha256={"nodes":hashlib.sha256(blob).hexdigest()}))
+        self.pin_reviews()
+
+    def pin_reviews(self):
+        rows = job.read_csv(self.root/"roster.csv")
+        graph = self.root/"facts"/"nodes.jsonl"
+        nodes = [n for n in map(json.loads, graph.read_bytes().splitlines()) if n["kind"] != "parameter"]
+        for r in rows:
+            for key, field in (("原始规格","size"),("额定能力原值","capacity")):
+                nodes.append(dict(kind="parameter",data=dict(model_code=r["SKU"],field=field,raw=r[key])))
+        graph.write_text("\n".join(map(json.dumps, nodes)))
+        self.write(graph.parent/"manifest.json",dict(category="TEST",batch_key="snap",output_sha256={"nodes":job.digest(graph)}))
+        sources = sorted([r["SKU"],job.digest(self.root/"profiles"/r["SKU"]/"五维分析.json")] for r in rows)
+        scope = dict(category_code="TEST",project_id="unit",snapshot="snap",source_sha256=job.content_hash(sources))
+        revisions = {}
+        def pack(key, files, **extra):
+            paths = self.root/key
+            paths.mkdir(exist_ok=True)
+            for dest, src in files.items():
+                (paths/dest).write_bytes((self.root/src).read_bytes())
+            manifest = paths/"核对.json"
+            self.write(manifest, dict(scope, **extra, files={n:job.digest(paths/n) for n in files}))
+            revisions[key] = job.digest(manifest)
+        pack("audiences", {"直接支撑卖点.csv": "audiences.csv"})
+        pack("scenes", {"购买问题与卖点证据.csv": "scenes.csv"}, approved_audiences_sha256=revisions["audiences"])
+        parents = dict(approved_audiences_sha256=revisions["audiences"], approved_scenes_sha256=revisions["scenes"])
+        pack("tasks", {"逐款任务归属.csv": "tasks.csv"}, **parents)
+        pack("criteria", {}, **parents, approved_tasks_sha256=revisions["tasks"],
+             catalogue_sha256=job.content_hash(json.loads((self.root/"criteria.json").read_bytes())))
+        fields = ["SKU","品牌","型号","基础市场"]
+        job.export_csv(self.root/"member.csv", [{k:r[k] for k in fields} for r in rows], fields)
+        pack("battlefields", {"逐款归属.csv":"member.csv", "逐条购买依据.csv":"reasons.csv"},
+             criteria_sha256=revisions["criteria"], period=self.market["period"], sample=len(rows),
+             rules_sha256=job.digest(self.root/"market.json"), facts_sha256=job.digest(graph))
+        bindings = json.loads(self.bind.read_bytes())
+        bindings["reviews"] = dict({k:k for k in revisions}, approved_battlefields_sha256=revisions["battlefields"])
+        self.write(self.bind,bindings)
 
     def write(self, path, content):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -85,11 +120,60 @@ class TestBrandRun(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"摘要"):
             job.run(self.cfg, self.bind)
 
+    def test_mixed_versions_and_edited_inputs_rejected(self):
+        for file, message in (("scenes/核对.json","摘要"), ("tasks/逐款任务归属.csv","摘要"),
+                              ("criteria.json","目录"), ("profiles/a/五维分析.json","画像"),
+                              ("market.json","配置")):
+            with self.subTest(file=file):
+                path = self.root / file
+                original = path.read_bytes()
+                if file == "criteria.json":
+                    data = json.loads(original)
+                    data["groups"][0]["name"] = "另版定义"
+                    self.write(path,data)
+                else:
+                    path.write_bytes(original + b" ")
+                with self.assertRaisesRegex(ValueError,message):
+                    job.load(self.cfg,self.bind)
+                path.write_bytes(original)
+        bindings = json.loads(self.bind.read_bytes())
+        self.write(self.bind, dict(bindings, reasons="reasons.csv"))
+        with self.assertRaisesRegex(ValueError, "散装"):
+            job.load(self.cfg,self.bind)
+
+    def test_uses_fact_dimensions_without_supplementary_market_roster(self):
+        (self.root/"roster.csv").unlink()
+        products = job.load(self.cfg,self.bind)[4]
+        self.assertEqual(products["a"].row["额定能力原值"], "1")
+        self.assertEqual(products["c"].row["原始规格"], "中")
+
+    def test_category_specific_attribute_and_quote_without_ac_policy(self):
+        from tools.sku_competition.reviewed_evidence import apply_reviews
+        data = job.load(self.cfg,self.bind)
+        cfg, products = data[2], data[4]
+        cfg["criterion_rules"] = {"E":{"candidate_attributes":{"door":["多门"]}, "candidate_quote":"省电"}}
+        a,b = products["a"],products["b"]
+        self.assertEqual(rules.matches(a,b,cfg,False)[0], [])
+        b.attributes["P.door"] = {"raw":"多门"}
+        self.assertTrue(rules.matches(a,b,cfg,False)[0])
+        b.attributes["P.level"] = {"raw": 0}
+        self.assertEqual(b.attr("level"), "0")
+        self.assertEqual(b.attr("missing_field"), "未知")
+        cfg["comparison_range"] = dict(metric="容积", unit="L", min_exclusive=0)
+        bad = dict(sku="a", brand="本", model="a",
+                   comparison_range=dict(metric="容积", unit="㎡", min=10,max=16, source="证据"))
+        with self.assertRaisesRegex(ValueError, "单位"):
+            apply_reviews(dict(category_code="TEST",project_id="unit",snapshot="snap",models=[bad]),products,cfg,"snap")
+        bad["comparison_range"].update(unit="L", min=0)
+        with self.assertRaisesRegex(ValueError, "范围或来源无效"):
+            apply_reviews(dict(category_code="TEST",project_id="unit",snapshot="snap",models=[bad]),products,cfg,"snap")
+
     def test_missing_proof(self):
         path = self.root/"reasons.csv"
         rows = job.read_csv(path)
         rows[1]["原文依据"] = ""
         job.export_csv(path, rows, rows[0])
+        self.pin_reviews()
         self.assertFalse(job.run(self.cfg, self.bind)["statuses"].get("认定"))
 
     def test_optional_evidence_is_not_admission(self):
@@ -150,13 +234,14 @@ class TestBrandRun(unittest.TestCase):
         data = job.load(self.cfg, self.bind)
         cfg, products, sizes = data[2], data[4], data[10]
         a,c = products["a"],products["c"]
+        cfg["comparison_range"] = dict(metric="适用容积", unit="L")
         review = {"project_id":"unit","category_code":"TEST","snapshot":"snap","models":[
-            {"sku":"a","brand":"本","model":"a","area":{"min_m2":10,"max_m2":16,"source":"doc-A"},
+            {"sku":"a","brand":"本","model":"a","comparison_range":{"metric":"适用容积","unit":"L","min":10,"max":16,"source":"doc-A"},
              "replacement":{"previous_core":["节约电费"],"source":"doc-A","proposal":"快速响应",
                             "reasons":[{"question":"R1","name":"快速响应","text":"多久能降温","claim":"快速降温",
                                         "quote":"快速","source":"doc-A","point":"R1P1","criterion":"F",
                                         "standard":"降温时间","tasks":["FAST"]}]}},
-            {"sku":"c","brand":"外","model":"c","area":{"min_m2":14,"max_m2":22,"source":"doc-C"}}]}
+            {"sku":"c","brand":"外","model":"c","comparison_range":{"metric":"适用容积","unit":"L","min":14,"max":22,"source":"doc-C"}}]}
         with self.assertRaisesRegex(ValueError,"快照"):
             apply_reviews(review, products, cfg, "other")
         apply_reviews(review, products, cfg, "snap")
@@ -165,13 +250,14 @@ class TestBrandRun(unittest.TestCase):
             apply_reviews(review, products, cfg, "snap")
         scope, note = rules.comparison_scope(a,c,sizes,self.market,cfg,False)
         self.assertEqual(scope,rules.ADJACENT)
-        self.assertIn("14–16",note)
-        c.area = (17,22,"doc-C")
+        self.assertIn("适用容积交集 14–16 L",note)
+        c.comparison_range = (17,22,"doc-C")
         self.assertIn("待核",rules.comparison_scope(a,c,sizes,self.market,cfg,False)[0])
         a.row.update(原始规格="挂式 · 大", 基础市场="A", 额定能力原值="9000")
         c.row.update(原始规格="柜式 · 大", 基础市场="C", 额定能力原值="8800")
         sizes = {"挂式 · 大":(0,1), "柜式 · 大":(1,1)}
-        cfg["different_form"] = dict(forms=["挂式","柜式"],markets=["A","C"],fixed_installation="必须壁挂",criteria=["F"])
+        cfg["different_form"] = dict(forms=["挂式","柜式"],markets=["A","C"],fixed_installation="必须壁挂",criteria=["F"],
+                                     capacity_label="额定能力", form_label="安装方式", unit="W")
         self.assertEqual(rules.comparison_scope(a,c,sizes,self.market,cfg,True)[0],rules.CROSS_FORM)
         self.assertEqual(rules.comparison_scope(a,c,sizes,self.market,cfg,False)[0],"")
         a.by_code["F"] = [replace(a.by_code["F"][0],text="必须壁挂")]
@@ -183,6 +269,7 @@ class TestBrandRun(unittest.TestCase):
         for row in rows:
             row.update(基础市场="小", 原始规格="小")
         job.export_csv(path, rows, rows[0])
+        self.pin_reviews()
         args = [sys.executable, "-B", "-m", "tools.sku_competition.competition",
                 "--config", str(self.cfg), "--bindings", str(self.bind)]
         result = subprocess.run(args, capture_output=True, text=True, check=False)
@@ -193,7 +280,8 @@ class TestBrandRun(unittest.TestCase):
         self.assertEqual(summary["below_minimum"], {"a":2, "h":2})
         roster_before = (out / "逐款竞品全榜.csv").read_bytes()
         self.write(self.cfg, {**self.config, "minimum_competitors":2})
-        self.assertEqual(job.run(self.cfg,self.bind)["below_minimum"], {})
+        with self.assertRaisesRegex(ValueError,"至少为 3"):
+            job.run(self.cfg,self.bind)
         self.assertEqual((out / "逐款竞品全榜.csv").read_bytes(), roster_before)
 
     def test_broad_market_requires_capacities_and_supported_area_overlap(self):
@@ -201,16 +289,16 @@ class TestBrandRun(unittest.TestCase):
         a,b = products["a"],products["b"]
         for p, capacity, area in [(a,"7200",(30,50,"A")), (b,"5000",(22,33,"B"))]:
             p.row.update(原始规格="柜 · 宽",基础市场="柜",额定能力原值=capacity)
-            p.area = area
+            p.comparison_range = area
         sizes = {"柜 · 宽":(0,0)}
-        cfg = {"area_comparison_max_capacity_ratio":1.5}
+        cfg = {"range_comparison_max_capacity_ratio":1.5, "comparison_range":{"metric":"适用容积","unit":"L"}}
         def scope():
             return rules.comparison_scope(a,b,sizes,self.market,cfg,False)
         self.assertEqual(scope()[0], rules.BROAD_AREA)
         self.assertIn("30–33", scope()[1])
-        b.area = (18,25,"B")
+        b.comparison_range = (18,25,"B")
         self.assertIn("待核",scope()[0])
-        b.area = (22,33,"B")
+        b.comparison_range = (22,33,"B")
         for capacity in ["4600", ""]:
             b.row["额定能力原值"] = capacity
             self.assertIn("待核",scope()[0])
@@ -238,10 +326,10 @@ class TestBrandRun(unittest.TestCase):
         sp = {"air":"AIR","vent":"VENT","sound":"SOUND","vent_attr":"fresh","air_attr":"clean",
               "room_air":"室内空气","air_task":"AIR","sleep_benefits":["LIGHT"],"vent_sound":"新风低噪",
               "vent_condition":"换气","score_secondary_overlap":[]}
-        cfg = {"special":sp}
+        cfg = {"special":sp,"policy":"air_conditioner"}
         initial = job.load(self.cfg,self.bind)[4]["a"]
         base = initial.by_code["E"][0]
-        night = replace(base,criterion="SOUND",night=True,text="夜间换气",claim="新风低噪")
+        night = replace(base,criterion="SOUND",context_match=True,text="夜间换气",claim="新风低噪")
         vent = replace(base,criterion="VENT")
         air = replace(base,criterion="AIR",tasks=frozenset(["AIR"]),claim="处理室内空气")
         by = {"VENT":[vent],"AIR":[air],"SOUND":[night],"LIGHT":[replace(base,criterion="LIGHT")]}
@@ -258,7 +346,7 @@ class TestBrandRun(unittest.TestCase):
         self.assertNotIn("VENT",{m.outcome for m in changed})
         self.assertEqual(rules.classify(a,b,"同基础市场",{"甲":(True,0,"")},changed,conflicts,[],cfg)[0],"待核")
         b.attributes["P.clean"] = {"raw":"否"}
-        b.by_code = {"SOUND":[replace(night,night=False)]}
+        b.by_code = {"SOUND":[replace(night,context_match=False)]}
         changed, conflicts = rules.matches(a,b,cfg,False)
         self.assertFalse(changed)
         self.assertEqual(rules.classify(a,b,"同基础市场",{"甲":(False,2,"超预算")},changed,conflicts,[],cfg)[0],"排除")

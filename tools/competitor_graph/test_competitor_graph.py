@@ -24,7 +24,17 @@ class RankingTests(unittest.TestCase):
         self.assertEqual([(i["detail"]["候选SKU"], i["rank"], i["tied"]) for i in rows],
                          [("B", 1, 1), ("C", 2, 2), ("D", 2, 2)])
         self.assertEqual(len(select(self.summary, self.overview, self.rows, 10)["A"]), 4)
-        self.assertEqual(select(dict(self.summary, statuses={}), [dict(self.overview[0], 认定="0")], [], 10), {"A":[]})
+        with self.assertRaisesRegex(ValueError, "发布门槛"):
+            select(dict(self.summary, statuses={}), [dict(self.overview[0], 认定="0")], [], 10)
+
+    def test_minimum_is_checked_again_on_distinct_accepted_peers_before_cutoff(self):
+        for metadata in ({"minimum_competitors": 2}, {"minimum_competitors": 5},
+                         {"below_minimum": {"A": 2}}, {"uncovered": ["A"]}):
+            with self.subTest(metadata=metadata), self.assertRaises(ValueError):
+                select(dict(self.summary, **metadata), self.overview, self.rows, 10)
+        summary = dict(self.summary, minimum_competitors=3, statuses={"认定":2}, below_minimum={})
+        with self.assertRaisesRegex(ValueError, "实际仅 2"):
+            select(summary, [dict(self.overview[0], 认定="2")], self.rows[:2], 10)
 
     def test_invalid_ranking_rejected(self):
         for bad in (dict(候选SKU="A"), dict(候选SKU="B"), dict(结论="待核"), dict(候选品牌="甲"),
@@ -74,6 +84,9 @@ class RankingTests(unittest.TestCase):
             with patch.object(cg, "load_package", return_value=(fc, fm, nodes, [])):
                 built = cg.execute("build", profile, binding)
                 self.assertEqual(cg.execute("build", profile, binding), built)
+                node("sku", "F", model_code="F", model_name="F型", registered_brand=dict(brand_name="甲"))
+                with self.assertRaisesRegex(ValueError, "完整品牌名单"):
+                    cg.execute("build", profile, binding)
             self.assertEqual(built["counts"]["pairs"], 3)
             category, opt = cg.options(profile, binding, "competitor_graph")
             cfg = cg.projection_config(fc, opt)

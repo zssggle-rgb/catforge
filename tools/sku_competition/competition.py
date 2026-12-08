@@ -9,7 +9,8 @@ from pathlib import Path
 
 from tools.sku_competition.matching import CROSS_FORM, budget, classify, comparison_scope, matches, product, rank, scoring_facts, size_scope, unique
 from tools.sku_competition.reviewed_evidence import apply_reviews
-from tools.value_battlefields.markets import cutpoints, positive, require
+from tools.sku_competition.upstream import ReviewChain, content_hash
+from tools.value_battlefields.markets import cutpoints, require
 
 
 def read_csv(path):
@@ -28,85 +29,65 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def retail(folder, scope, market, roster):
-    manifest = json.loads((folder / "manifest.json").read_bytes())
-    require((manifest["category"], manifest["batch_key"]) == scope, "事实与画像快照不一致")
-    path = folder / "nodes.jsonl"
-    require(digest(path) == manifest["output_sha256"]["nodes"], "事实文件摘要不符")
-    prices, quantities, refs, brands = {}, {}, {}, {}
-    with path.open(encoding="utf8") as f:
-        for line in f:
-            node = json.loads(line)
-            data = node["data"]
-            sku = data.get("model_code")
-            if sku not in roster:
-                continue
-            if node["kind"] == "sku":
-                require(sku not in brands, "重复 SKU")
-                brands[sku] = (data.get("registered_brand") or {}).get("brand_name")
-            if (node["kind"] != "weekly_retail" or data["period_label"] != market["period"]
-                    or data["channel"] not in market["channels"]):
-                continue
-            key = sku, data["channel"]
-            require(key not in refs, "同周同渠道重复价格")
-            refs[key] = node["id"]
-            qty, amount = positive(data.get("quantity_units")), positive(data.get("amount_cny"))
-            if qty and amount:
-                quantities[key] = int(qty)
-                require(quantities[key] == qty, "周销量须为整数")
-                prices[key] = amount / qty
-    require(brands == {sku: r["品牌"] for sku, r in roster.items()}, "事实品牌与市场名单不一致")
-    for sku, row in roster.items():
-        for ch in market["channels"]:
-            known = positive(row[market["period"] + ch + "均价（元）"])
-            price = prices.get((sku, ch))
-            require((known is None and price is None) or
-                    (known and price and abs(price - known) <= .011), f"{sku}/{ch} 周度价或缺失口径不一致")
-    return prices, quantities, refs, manifest["output_sha256"]["nodes"]
-
-
 def load(config_path, bindings_path):
     cfg = json.loads(config_path.read_bytes())
     bindings = json.loads(bindings_path.read_bytes())
-    paths = {k: bindings_path.parent / v for k, v in bindings.items() if k != "brand" and v}
+    require("reviews" in bindings and not ({"roster","reasons","tasks","scenes","audiences"} & bindings.keys()),
+            "请绑定获批战场及上游审阅包 reviews，散装 CSV 无法验证版本")
+    paths = {k: bindings_path.parent / v for k, v in bindings.items() if k not in ("brand", "reviews") and v}
     market_path = config_path.parent / cfg["market_config"]
-    market = json.loads(market_path.read_bytes())
+    market_raw = market_path.read_bytes()
+    market = json.loads(market_raw)
     catalog = config_path.parent / cfg["criteria_config"]
     criteria = json.loads(catalog.read_bytes())
     require(criteria["category_code"] == cfg["category_code"] and criteria["project_id"] == cfg["project_id"],
             "关注点目录与配置范围不一致")
     cfg["labels"] = {g["code"]: g["name"] for g in criteria["groups"]}
-    rows = read_csv(paths["roster"])
-    roster = {r["SKU"]: r for r in rows}
-    require(bool(roster) and len(roster) == len(rows), "名单为空或 SKU 重复")
-    evidence = [group(read_csv(paths[k])) for k in ("reasons", "tasks", "scenes", "audiences")]
+    chain = ReviewChain(bindings_path.parent, bindings["reviews"], cfg, market_raw, criteria)
+    roster, prices, quantities, refs = chain.competition_roster(paths["facts"], market)
+    rows = roster.values()
+    evidence = [group(chain.table(key, name)) for key, name in (
+        ("battlefields", "逐条购买依据.csv"), ("tasks", "逐款任务归属.csv"),
+        ("scenes", "购买问题与卖点证据.csv"), ("audiences", "直接支撑卖点.csv"))]
     require(all(set(e) <= roster.keys() for e in evidence), "购买依据含名单外 SKU")
     hashes = {k: digest(v) for k, v in paths.items() if v.is_file()}
     hashes.update(config=digest(config_path), market_config=digest(market_path), criteria=digest(catalog))
     profiles = {}
-    snapshots = set()
+    snapshot = chain.scope["snapshot"]
+    profile_digests = []
     signature = hashlib.sha256()
     for sku in sorted(roster):
         row = roster[sku]
         blob = (paths["profiles"] / sku / "五维分析.json").read_bytes()
+        profile_digests.append([sku, hashlib.sha256(blob).hexdigest()])
         signature.update(sku.encode() + hashlib.sha256(blob).digest())
         doc = json.loads(blob)
         require((doc["sku"], doc["brand"], doc["model"], doc["category_code"], doc["project_id"]) ==
                 (sku, row["品牌"], row["型号"], cfg["category_code"], cfg["project_id"]), sku + " 画像身份不符")
-        snapshots.add(doc["fact_snapshot"])
+        require(doc["fact_snapshot"] == snapshot, sku + " 画像事实快照不符")
         profiles[sku] = product(row, doc, *(e[sku] for e in evidence), cfg)
-    require(len(snapshots) == 1, "混合画像快照")
+    require(content_hash(profile_digests) == chain.scope["source_sha256"], "画像与上游已审内容摘要不符")
+    hashes.update({k + "_review": v for k, v in chain.hashes.items()})
+    hashes["approved_profiles"] = chain.scope["source_sha256"]
+    hashes["fact_nodes"] = chain.manifests["battlefields"]["facts_sha256"]
     hashes["profiles"] = signature.hexdigest()
-    snapshot = snapshots.pop()
     review_path = paths.get("model_evidence")
     if review_path is None and cfg.get("reviewed_evidence_dir"):
         candidate = config_path.parent / cfg["reviewed_evidence_dir"] / (snapshot + ".json")
         if candidate.is_file():
             review_path = candidate
+    revised = {}
     if review_path is not None:
-        apply_reviews(json.loads(review_path.read_bytes()), profiles, cfg, snapshot)
-        hashes["model_evidence"] = digest(review_path)
-    prices, quantities, refs, hashes["fact_nodes"] = retail(paths["facts"], (cfg["category_code"], snapshot), market, roster)
+        raw = review_path.read_bytes()
+        document = json.loads(raw)
+        apply_reviews(document, profiles, cfg, snapshot)
+        hashes["model_evidence"] = hashlib.sha256(raw).hexdigest()
+        original = dict(profile_digests)
+        for model in document["models"]:
+            if "replacement" in model:
+                sku = model["sku"]
+                revised[sku] = dict(profile_sha256=original[sku], previous_core=model["replacement"]["previous_core"],
+                                   source=profiles[sku].review_source, model_evidence_sha256=hashes["model_evidence"])
     references = defaultdict(list)
     checks = {}
     if "price_checks" in paths:
@@ -130,7 +111,7 @@ def load(config_path, bindings_path):
                 size_map[label] = (ladder, step)
     require(all(r["原始规格"] in size_map for r in rows), "新规格须配置相邻关系")
     return (bindings["brand"], paths["output"], cfg, market, profiles, prices, quantities, refs,
-            references, cuts, size_map, snapshot, hashes, checks)
+            references, cuts, size_map, snapshot, hashes, checks, revised)
 
 
 def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references, checks, scope_note=""):
@@ -160,7 +141,7 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
     row = {"本品SKU": anchor.sku, "本品型号": anchor.row["型号"], "基础市场": anchor.row["基础市场"],
            "候选SKU": peer.sku, "候选品牌": peer.row["品牌"], "候选型号": peer.row["型号"],
            "候选基础市场": peer.row["基础市场"], "结论": status, "名次": "", "综合分": "",
-           "认定或未认定原因": reason, "规格关系": scope, "规格可比条件及依据": scope_note,
+           "认定或未认定原因": reason, "规格关系": cfg.get("scope_labels", {}).get(scope, scope), "规格可比条件及依据": scope_note,
            "本品画像复核来源": anchor.review_source, "候选画像复核来源": peer.review_source,
            "适用渠道": unique(qualified), "本品购买问题": unique(m.left.text for m in match),
            "候选购买问题": unique(m.right.text for m in match), "取舍条件": unique(m.condition for m in match),
@@ -215,11 +196,11 @@ def overview_report(brand, period, overview):
 
 def run(config, bindings):
     (brand, out, cfg, market, products, prices, quantities, refs, references, cuts, size_map,
-     snapshot, hashes, checks) = load(config, bindings)
+     snapshot, hashes, checks, revised) = load(config, bindings)
     anchors = [p for p in products.values() if p.row["品牌"] == brand]
     require(bool(anchors), "本品品牌没有 SKU")
     minimum = cfg.get("minimum_competitors", 3)
-    require(type(minimum) is int and minimum > 0, "每款最低竞品数必须为正整数")
+    require(type(minimum) is int and minimum >= 3, "每款最低竞品数须至少为 3")
     family = {brand}.union(*(group for group in cfg["brand_groups"] if brand in group))
     results, overview = [], []
     peers = [p for p in products.values() if p.row["品牌"] not in family]
@@ -258,6 +239,7 @@ def run(config, bindings):
     (out / "品牌竞品概览.md").write_text(overview_report(brand, market["period"], overview), encoding="utf8")
     summary = dict(project_id=cfg["project_id"], category_code=cfg["category_code"], version=cfg["version"],
                    brand=brand, period=market["period"], snapshot=snapshot, price_bands=cuts, input_hashes=hashes,
+                   revised_profiles=revised,
                    anchors=len(anchors), candidates=len(results), statuses=dict(Counter(r["结论"] for r in results)),
                    uncovered=[r["本品SKU"] for r in overview if not r["认定"]],
                    minimum_competitors=minimum,

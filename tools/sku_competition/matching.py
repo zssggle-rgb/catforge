@@ -6,6 +6,8 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from decimal import Decimal
 
+from tools.sku_competition.policies import category_policy
+
 
 def codes(value):
     return frozenset(filter(None, (item.strip() for item in value.split("|"))))
@@ -31,7 +33,7 @@ class Reason:
     tasks: frozenset
     scenes: frozenset
     audiences: frozenset
-    night: bool
+    context_match: bool
 
     def cite(self):
         return f"{self.question} {self.name} / {self.point} {self.claim}〔{self.source}〕"
@@ -47,15 +49,16 @@ class Product:
     drivers: str
     support: set
     attributes: dict
-    area: tuple = ()
+    comparison_range: tuple = ()
     review_source: str = ""
 
     def attr(self, key):
-        return str(self.attributes.get("P." + key, {}).get("raw") or "未知")
+        raw = self.attributes.get("P." + key, {}).get("raw")
+        return "未知" if raw is None or raw == "" or raw == "-" else str(raw)
 
 
 def product(row, doc, evidence, tasks, scenes, audiences, cfg):
-    special = cfg.get("special", {})
+    policy = category_policy(cfg)
     task_codes, task_points, scene_codes, audience_codes = (defaultdict(set) for _ in range(4))
     for t in tasks:
         if t["本归属直接卖点"]:
@@ -74,18 +77,16 @@ def product(row, doc, evidence, tasks, scenes, audiences, cfg):
         key = r["问题编号"], r["卖点编号"]
         linked = set().union(*(task_points[t, key[1]] for t in codes(r["用户任务"])))
         question_tasks = set().union(*(task_codes[t] for t in codes(r["用户任务"])))
-        night = special.get("sleep_scene") in scene_codes[key] or (
-            bool(question_tasks.intersection(special.get("sleep_tasks", []))) and
-            bool(re.search(special.get("sleep_words", "(?!)"), r["购买问题"] + r["厂家引文"])))
+        context_match = policy.context(cfg, scene_codes[key], question_tasks, r["购买问题"] + r["厂家引文"])
         for c in sorted(codes(r["通用关注点"])):
             by_code[c].append(Reason(key[0], {"核心选购因素": 2, "重点比较因素": 1}.get(r["角色"], 0),
                                      r["因素名称"], r["购买问题"], c, key[1], r["直接卖点"], r["原文依据"],
                                      r["厂家引文"], r.get("选择标准", ""), codes(r["战场编码"]), frozenset(linked),
-                                     frozenset(scene_codes[key]), frozenset(audience_codes[key]), night))
+                                     frozenset(scene_codes[key]), frozenset(audience_codes[key]), context_match))
     groups = doc["产品定义画像"]["产品分组"]
     proposal = unique(g["顾客利益"] for g in groups if g["角色"] == "本款价值主张")
     benefits = unique(g["顾客利益"] for g in groups if g["角色"] != "本款价值主张")
-    support = {k for k, pattern in special.get("secondary", {}).items() if re.search(pattern, benefits)}
+    support = {k for k, pattern in cfg.get("support_patterns", {}).items() if re.search(pattern, benefits)}
     questions = doc["购买决策因素画像"]["购买问题"]
     core = [q["编号"] for q in questions if q["本款角色"] == "核心选购因素"]
     drivers = doc.get("候选价值驱动因素", [])
@@ -105,7 +106,7 @@ class Match:
 
 
 def matches(anchor, peer, cfg, reference, cross_form=False):
-    sp = cfg.get("special", {})
+    policy = category_policy(cfg)
     found = {}
     conflicts = set()
     for criterion, reasons in anchor.by_code.items():
@@ -114,59 +115,17 @@ def matches(anchor, peer, cfg, reference, cross_form=False):
             if a.question not in anchor.core:
                 continue
             for b in other:
-                features, condition, supporting = set(), "", ""
-                sources = defaultdict(set)
-                outcome = criterion
-                if sp and criterion == sp["vent"]:
-                    fresh = peer.attr(sp["vent_attr"])
-                    if fresh == "否":
-                        conflicts.add("厂家换气宣传与新风属性冲突")
-                    if fresh != "是":
-                        continue
-                    condition = "对优先换气的选择成立，净化能力另核"
-                elif sp and criterion == sp["air"]:
-                    if (peer.attr(sp["air_attr"]) == "否" or sp["air_task"] not in b.tasks
-                            or not re.search(sp["room_air"], b.claim + b.quote, re.I) or not b.priority):
-                        continue
-                    condition = "对优先处理室内空气的选择成立，关窗换气能力另核"
-                elif sp and criterion == sp["sound"] and a.night:
-                    if not b.night or (not b.priority and not reference):
-                        continue
-                    related = [r for c in sp["sleep_benefits"] for r in peer.by_code.get(c, [])
-                               if r.question == b.question]
-                    secondary = [r for c in sorted(anchor.support) for r in peer.by_code.get(c, [])
-                                 if r.priority == 2]
-                    if b.priority < 2 and not (related or secondary or reference):
-                        continue
-                    outcome = "卧室整晚安静冷暖"
-                    for r in related:
-                        sources["同题/" + r.criterion].add((r.question, r.point, r.criterion))
-                    supporting = unique(r.cite() for r in (related or secondary)[:1])
-                    for r in secondary:
-                        if r.criterion not in sp["sleep_benefits"] or r.criterion in sp.get("score_secondary_overlap", []):
-                            sources["配套/" + r.criterion].add((r.question, r.point, r.criterion))
-                    if sp["vent"] in anchor.by_code and re.search(sp["vent_condition"], a.text):
-                        if peer.attr(sp["vent_attr"]) == "是" and re.search(sp["vent_sound"], b.claim):
-                            features.add("新风开启时低噪")
-                        else:
-                            condition = "仅卧室安睡优先时成立，未证实新风开启时的声级"
-                else:
-                    if not b.priority:
-                        continue
-                    if not (a.tasks & b.tasks or a.fields & b.fields):
-                        if not (cross_form and b.priority == 2 and a.scenes & b.scenes and a.audiences & b.audiences):
-                            continue
-                        condition = "两款的直接卖点在同一使用场景回应同一客群的核心选择标准"
-                    if a.scenes and b.scenes and not a.scenes & b.scenes and not a.tasks & b.tasks:
-                        continue
-                features.add(outcome)
-                sources[outcome].add((b.question, b.point, b.criterion))
-                if b.priority == 2 and criterion not in {sp.get("vent"), sp.get("air")}:
-                    features.add("对方核心/" + outcome)
-                key = (a.question, outcome)
-                m = Match(a, b, outcome, condition, features, sources, supporting)
+                fit = policy.response(anchor, peer, a, b, cfg, reference, cross_form, conflicts)
+                if fit is None:
+                    continue
+                fit.features.add(fit.outcome)
+                fit.sources[fit.outcome].add((b.question, b.point, b.criterion))
+                if b.priority == 2 and fit.core_bonus:
+                    fit.features.add("对方核心/" + fit.outcome)
+                key = (a.question, fit.outcome)
+                m = Match(a, b, fit.outcome, fit.condition, fit.features, fit.sources, fit.supporting)
                 # Keep one coherent proof per question/outcome, never combine partial evidence across questions.
-                quality = (b.priority, len(features | sources.keys()), bool(a.tasks & b.tasks), bool(a.scenes & b.scenes),
+                quality = (b.priority, len(m.features | m.benefit_sources.keys()), bool(a.tasks & b.tasks), bool(a.scenes & b.scenes),
                            bool(a.audiences & b.audiences))
                 if key not in found or quality > found[key][0]:
                     found[key] = (quality, m)
@@ -189,9 +148,9 @@ def scoring_facts(matched):
     return features
 
 
-ADJACENT = "相邻规格，推荐面积重合"
-BROAD_AREA = "同基础市场，不同额定能力的推荐面积重合"
-CROSS_FORM = "不同安装形式，额定能力相近"
+ADJACENT = "相邻规格，适用范围重合"
+BROAD_AREA = "同基础市场，不同额定能力的适用范围重合"
+CROSS_FORM = "不同形态，规格能力相近"
 ADMISSIBLE_SCOPES = {"同基础市场", ADJACENT, BROAD_AREA, CROSS_FORM}
 
 
@@ -210,17 +169,20 @@ def size_scope(a, b, size_map, market):
 
 def comparison_scope(a, b, sizes, market, cfg, allow_cross_form):
     scope = size_scope(a.row, b.row, sizes, market)
-    area_scope = ADJACENT if scope.startswith("相邻规格") else ""
-    if (scope == "同市场，覆盖能力待核" and cfg.get("area_comparison_max_capacity_ratio")
+    range_scope = ADJACENT if scope.startswith("相邻规格") else ""
+    if (scope == "同市场，覆盖能力待核" and cfg.get("range_comparison_max_capacity_ratio")
             and sizes[a.row["原始规格"]][0] == sizes[b.row["原始规格"]][0]):
         pair = [float(p.row["额定能力原值"] or 0) for p in (a,b)]
-        if min(pair) > 0 and max(pair) <= min(pair) * cfg["area_comparison_max_capacity_ratio"]:
-            area_scope = BROAD_AREA
-    if area_scope and a.area and b.area:
-        lo, hi = max(a.area[0], b.area[0]), min(a.area[1], b.area[1])
+        if min(pair) > 0 and max(pair) <= min(pair) * cfg["range_comparison_max_capacity_ratio"]:
+            range_scope = BROAD_AREA
+    if range_scope and a.comparison_range and b.comparison_range:
+        lo, hi = max(a.comparison_range[0], b.comparison_range[0]), min(a.comparison_range[1], b.comparison_range[1])
         if lo <= hi:
             span = f"{lo:g}" if lo == hi else f"{lo:g}–{hi:g}"
-            return area_scope, f"按推荐面积交集 {span} ㎡ 比较，制热工况须另核。依据 {a.area[2]} 和 {b.area[2]}"
+            rule = cfg["comparison_range"]
+            note = rule.get("condition", "")
+            return range_scope, (f"按{rule['metric']}交集 {span} {rule['unit']} 比较{note}。"
+                                 f"依据 {a.comparison_range[2]} 和 {b.comparison_range[2]}")
     policy = cfg.get("different_form")
     if scope or not policy or not allow_cross_form:
         return scope, ""
@@ -234,8 +196,8 @@ def comparison_scope(a, b, sizes, market, cfg, allow_cross_form):
     core = unique(r.name + r.text for p in (a,b) for rs in p.by_code.values() for r in rs if r.question in p.core)
     if re.search(policy["fixed_installation"], core):
         return "", ""
-    return CROSS_FORM, (f"仅在顾客可接受{forms[0]}与{forms[1]}两种安装方式时比较。"
-                        f"本品额定能力 {capacity[0]:g} W，候选 {capacity[1]:g} W")
+    return CROSS_FORM, (f"仅在顾客可接受{forms[0]}与{forms[1]}两种{policy['form_label']}时比较。"
+                        f"本品{policy['capacity_label']} {capacity[0]:g} {policy['unit']}，候选 {capacity[1]:g} {policy['unit']}")
 
 
 def budget(anchor, peer, cuts, cfg):
@@ -262,13 +224,10 @@ def classify(anchor, peer, scope, budgets, match, conflicts, reference, cfg):
         gaps.extend(c + " " + v[2] for c, v in budgets.items() if v[0] is False)
     if not match:
         gaps.append("未证实候选以本品同一优先问题参与选择")
-    sp = cfg.get("special", {})
-    special_core = sp and any(r.question in anchor.core for c in (sp["air"], sp["vent"])
-                              for r in anchor.by_code.get(c, []))
-    contrary = (peer.attr(sp["vent_attr"]) == peer.attr(sp["air_attr"]) == "否"
-                and not any(peer.by_code.get(c) for c in (sp["vent"], sp["air"]))) if special_core else not match
+    contrary = category_policy(cfg).exclusion(anchor, peer, cfg, match)
     if all(v[0] is False for v in budgets.values()) and contrary and not reference and not conflicts:
-        gaps.append("两渠道均超预算，且换气净化属性均为否" if special_core else "两渠道均超预算，缺少同一优先用途的入围依据")
+        channel_scope = "两渠道" if len(budgets) == 2 else "已有渠道"
+        gaps.append(channel_scope + "均超预算，" + contrary)
         return "排除", unique(gaps), []
     return "待核", unique(gaps), []
 

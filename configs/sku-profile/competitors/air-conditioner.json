@@ -1,14 +1,25 @@
 {
   "project_id": "catforge",
   "category_code": "AC",
-  "version": "1.2.0",
+  "version": "1.3.0",
+  "policy": "air_conditioner",
   "minimum_competitors": 3,
-  "area_comparison_max_capacity_ratio": 1.5,
+  "range_comparison_max_capacity_ratio": 1.5,
+  "comparison_range": {
+    "metric": "推荐面积", "unit": "㎡", "min_exclusive": 0, "condition": "，制热工况须另核",
+    "legacy_fields": {"field": "area", "min": "min_m2", "max": "max_m2"}
+  },
+  "scope_labels": {
+    "相邻规格，适用范围重合": "相邻规格，推荐面积重合",
+    "同基础市场，不同额定能力的适用范围重合": "同基础市场，不同额定能力的推荐面积重合",
+    "不同形态，规格能力相近": "不同安装形式，额定能力相近"
+  },
   "market_config": "../market-battlefields/air-conditioner.json",
   "criteria_config": "../criteria/air-conditioner.json",
   "reviewed_evidence_dir": "evidence",
   "brand_groups": [["海信", "科龙"]],
   "different_form": {
+    "form_label": "安装方式", "capacity_label": "额定能力", "unit": "W",
     "forms": ["挂式", "柜式"], "markets": ["小2匹及以上挂机", "3匹及以上柜机"],
     "criteria": ["POWER", "REACH", "SPEED"], "fixed_installation": "不占地|地面占用|没有落地空间|无法落地|只能壁挂|必须壁挂"
   },
@@ -16,6 +27,7 @@
     [["挂式 · 小1匹", "挂式 · 1匹"], ["挂式 · 小1匹半", "挂式 · 1匹半"], ["挂式 · 小2匹"], ["挂式 · 2匹及以上"]],
     [["柜式 · 小2匹", "柜式 · 2匹"], ["柜式 · 3匹"], ["柜式 · 小4匹", "柜式 · 4匹及以上"]]
   ],
+  "support_patterns": {"ENERGY": "节电|节能|省电|耗电|用电", "FEEL": "直吹|柔风|风感", "STABLE": "控温|温度稳定|稳温"},
   "special": {
     "vent": "VENT", "air": "AIR", "sound": "SOUND", "sleep_scene": "Z",
     "sleep_tasks": ["SLEEP", "QUIET"], "air_task": "AIR",
@@ -24,7 +36,6 @@
     "room_air": "空气中|室内空气|PM2[.]5|过敏原|浮尘|颗粒物|去除甲醛|净化空气|HEPA",
     "vent_condition": "新风|换气",
     "vent_sound": "(?<!创)新风.{0,10}(?:低至|低噪|静音|降噪|分贝)|低噪新风",
-    "sleep_benefits": ["LIGHT", "STABLE", "FEEL", "HUM"], "score_secondary_overlap": ["FEEL"],
-    "secondary": {"ENERGY": "节电|节能|省电|耗电|用电", "FEEL": "直吹|柔风|风感", "STABLE": "控温|温度稳定|稳温"}
+    "sleep_benefits": ["LIGHT", "STABLE", "FEEL", "HUM"], "score_secondary_overlap": ["FEEL"]
   }
 }

@@ -16,7 +16,15 @@
 
 ## 运行
 
-复制 `bindings.example.json`，将输入和输出路径设置为相对配置文件的路径或部署路径。`facts` 指向事实发布目录，`profiles` 指向逐 SKU 画像根目录。可选的 `references` 为含 `anchor,peer,kind,evidence_id` 的 CSV，`price_checks` 为同周监测覆盖表。不提供可选表时可以省略对应键。
+复制 [bindings.example.json](bindings.example.json)，路径相对于绑定文件。`facts` 指向事实包，`profiles` 指向逐 SKU 画像根目录，`reviews` 填写战场、关注点、任务、场景、客群五个审阅目录，以及已确认战场包的 `approved_battlefields_sha256`（其 `核对.json` 原始字节的 SHA-256）。旧部署将原来的独立 CSV 路径换成这五个目录。已有竞品榜可继续用原归档重放。
+
+程序从战场《逐款归属》取得名单，按战场引用的事实快照及市场配置核对各 SKU 的规格、额定能力、品牌和基础市场。分渠道周均价取成交额除以销量，与战场共用一个事实读取器。关注点、任务、场景、客群的版本沿审阅包记录的上游指纹解析。程序核对明细原始字节、关注点目录和逐款画像内容，任一错版即停止。已修订购买问题的型号可在运行摘要的 `revised_profiles` 下查原画像指纹、原核心问题和修订来源。
+
+可选的 `references` 为含 `anchor,peer,kind,evidence_id` 的 CSV，`price_checks` 为同周监测覆盖表。双方没有同周同渠道成交价时跳过预算比较。
+
+新品类使用 `policy: generic`。市场配置填写 `spec_fields`、`capacity_field`、`base_markets`、`channels` 和期间，竞品配置填写自己的 `size_ladders`、`brand_groups` 和关注点目录。可按关注点加上 `criterion_rules`，例如 `{"FRESH":{"candidate_attributes":{"fresh_zone":["有"]},"candidate_quote":"保鲜"}}` 表示这项认定还须有指定属性值和候选卖点中的直接表述。字段、值、用词和代码均以本品类获批材料为准。
+
+相邻规格需要范围证据时，在品类配置的 `comparison_range` 中指定 `metric` 和 `unit`；型号补证用相同键，并提供 `min`、`max` 和 `source`。例如两个型号都以 L 记录同一种容积适用范围时可检查交集；指标、单位不符即报错。空调选择 `policy: air_conditioner`，其新风、净化、夜间噪声判定和历史平方米字段映射由空调配置及策略承接。
 
 ```sh
 python3 -m tools.sku_competition.competition --config configs/sku-profile/competitors/air-conditioner.json --bindings bindings.json

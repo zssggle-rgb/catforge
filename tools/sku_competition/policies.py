@@ -1,0 +1,102 @@
+"""Category evidence rules. Shared ranking consumes only the result of a comparison."""
+
+import re
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Response:
+    outcome: str
+    condition: str = ""
+    supporting: str = ""
+    features: set = field(default_factory=set)
+    sources: dict = field(default_factory=lambda: defaultdict(set))
+    core_bonus: bool = True
+
+
+class CategoryPolicy:
+    def context(self, cfg, scenes, tasks, text):
+        return False
+
+    def response(self, anchor, peer, a, b, cfg, reference, cross_form, conflicts):
+        if not b.priority:
+            return None
+        rule = cfg.get("criterion_rules", {}).get(a.criterion, {})
+        if any(peer.attr(k) not in values for k, values in rule.get("candidate_attributes", {}).items()):
+            return None
+        if rule.get("candidate_quote") and not re.search(rule["candidate_quote"], b.claim + b.quote):
+            return None
+        fit = Response(a.criterion)
+        if not (a.tasks & b.tasks or a.fields & b.fields):
+            if not (cross_form and b.priority == 2 and a.scenes & b.scenes and a.audiences & b.audiences):
+                return None
+            fit.condition = "两款的直接卖点在同一使用场景回应同一客群的核心选择标准"
+        if a.scenes and b.scenes and not a.scenes & b.scenes and not a.tasks & b.tasks:
+            return None
+        return fit
+
+    def exclusion(self, anchor, peer, cfg, matched):
+        return "" if matched else "缺少同一优先用途的入围依据"
+
+
+class AirConditionerPolicy(CategoryPolicy):
+    def context(self, cfg, scenes, tasks, text):
+        sp = cfg["special"]
+        return sp["sleep_scene"] in scenes or bool(tasks.intersection(sp["sleep_tasks"]) and re.search(sp["sleep_words"], text))
+
+    def response(self, anchor, peer, a, b, cfg, reference, cross_form, conflicts):
+        sp = cfg["special"]
+        if a.criterion == sp["vent"]:
+            fresh = peer.attr(sp["vent_attr"])
+            if fresh == "否":
+                conflicts.add("厂家换气宣传与新风属性冲突")
+            if fresh != "是":
+                return None
+            return Response(a.criterion, "对优先换气的选择成立，净化能力另核", core_bonus=False)
+        if a.criterion == sp["air"]:
+            if (not b.priority or peer.attr(sp["air_attr"]) == "否" or sp["air_task"] not in b.tasks
+                    or not re.search(sp["room_air"], b.claim + b.quote, re.I)):
+                return None
+            return Response(a.criterion, "对优先处理室内空气的选择成立，关窗换气能力另核", core_bonus=False)
+        if a.criterion != sp["sound"] or not a.context_match:
+            return super().response(anchor, peer, a, b, cfg, reference, cross_form, conflicts)
+        if not b.context_match or (not b.priority and not reference):
+            return None
+        related = [r for c in sp["sleep_benefits"] for r in peer.by_code.get(c, []) if r.question == b.question]
+        secondary = [r for c in sorted(anchor.support) for r in peer.by_code.get(c, []) if r.priority == 2]
+        if b.priority < 2 and not (related or secondary or reference):
+            return None
+        fit = Response("卧室整晚安静冷暖")
+        if related or secondary:
+            fit.supporting = (related or secondary)[0].cite()
+        for r in related:
+            fit.sources["同题/" + r.criterion].add((r.question, r.point, r.criterion))
+        for r in secondary:
+            if r.criterion not in sp["sleep_benefits"] or r.criterion in sp.get("score_secondary_overlap", []):
+                fit.sources["配套/" + r.criterion].add((r.question, r.point, r.criterion))
+        if sp["vent"] in anchor.by_code and re.search(sp["vent_condition"], a.text):
+            if peer.attr(sp["vent_attr"]) == "是" and re.search(sp["vent_sound"], b.claim):
+                fit.features.add("新风开启时低噪")
+            else:
+                fit.condition = "仅卧室安睡优先时成立，未证实新风开启时的声级"
+        return fit
+
+    def exclusion(self, anchor, peer, cfg, matched):
+        sp = cfg["special"]
+        codes = (sp["air"], sp["vent"])
+        if not any(r.question in anchor.core for c in codes for r in anchor.by_code.get(c, [])):
+            return super().exclusion(anchor, peer, cfg, matched)
+        if peer.attr(sp["vent_attr"]) == peer.attr(sp["air_attr"]) == "否" and not any(peer.by_code.get(c) for c in codes):
+            return "且换气净化属性均为否"
+        return ""
+
+
+POLICIES = {"generic": CategoryPolicy(), "air_conditioner": AirConditionerPolicy()}
+
+
+def category_policy(cfg):
+    name = cfg.get("policy", "generic")
+    if name not in POLICIES or (name == "generic" and cfg.get("special")):
+        raise ValueError("请为品类选择有效的竞品策略")
+    return POLICIES[name]
