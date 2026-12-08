@@ -45,10 +45,16 @@ def options(config, bindings, graph_setting="common_claim_graph"):
     allowed.update(key + "_package" for key in parents)
     if graph_setting == "battlefield_graph":
         allowed.update(("profiles", "research"))
+    scope_names = dict(scope)
+    if graph_setting == "competitor_graph":
+        allowed.update(("brand", "top_n"))
+        brand = local.get("brand")
+        require(isinstance(brand, str) and brand and brand == brand.strip(), "竞品榜需指定本品品牌")
+        scope_names.update(brand=brand, brand_key=hash_of(brand)[:24])
     require(set(local) <= allowed, "未知部署配置项")
     opt = {**base, **local}
-    opt["graph_name"] = base["graph_name"].format_map(scope)
-    opt["graph_code"] = base["graph_code"].format_map(scope).lower()
+    opt["graph_name"] = base["graph_name"].format_map(scope_names)
+    opt["graph_code"] = base["graph_code"].format_map(scope_names).lower()
     require(re.fullmatch("[a-z0-9-]+", opt["graph_code"]), "图编码无效")
     for k in ("facts", "review", "packages", "target", "industry_package", "parsed_package", "audience_package", "scene_package", "task_package", "criterion_package", "profiles", "research"):
         if k in opt:

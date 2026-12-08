@@ -1,0 +1,10 @@
+{
+  "brand": "海信",
+  "edition": "26w47-hisense-ranked-v1",
+  "top_n": 10,
+  "review": "inputs/品牌竞品",
+  "approved_review_sha256": "<三个全榜输入文件摘要的组合指纹>",
+  "facts": "inputs/事实发布包",
+  "packages": "releases/competitors",
+  "target": "deploy/registered-test-brain.json"
+}

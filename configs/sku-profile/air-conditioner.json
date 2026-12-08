@@ -17,6 +17,7 @@
   "task_graph": "task-graph.json",
   "criterion_graph": "criterion-graph.json",
   "battlefield_graph": "battlefield-graph.json",
+  "competitor_graph": "competitor-graph.json",
   "market_battlefields": "market-battlefields/air-conditioner.json",
   "common_claim_knowledge": "common-selling-points/air-conditioner-knowledge.json",
   "claim_grouping": "claim-grouping.json",
