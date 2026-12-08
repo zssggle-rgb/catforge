@@ -26,3 +26,16 @@ class RepairCandidatesTests(unittest.TestCase):
         self.assertEqual([d[3] for d in retained["drivers"]], ["A1 T1"])
         self.assertIn("场景证据待核 Q1/U2", retained["notes"])
         self.assertIn("候选价值驱动待核 Q1/C2", retained["notes"])
+
+    def test_a_disputed_role_is_resolved_from_supplied_evidence(self):
+        answer = dict(items=[
+            ["S1", "塑料置物格", "按需隔离", "明", "主", "E1.1", ""],
+            ["T1", "分类", "分开存放", "归", "主", "E1.1", ""],
+        ], groups=[["主", "分类", "S1"]], relations=[],drivers=[],questions=[
+            ["分类", "核心选购因素", "E1.1", "怎么分类", "", "", "T1", [["C1", "操作步骤", "S1", "S1@T1", "无附加条件"]]],
+        ])
+        def review(cases):
+            self.assertEqual(cases["Q1/1/S1"]["evidence"],["置物格可拆卸"])
+            return {"Q1/1/S1":"condition"}
+        retained = retain_supported_candidates(answer,'\n本款输入：\n{"原句":{"E1.1":"置物格可拆卸"}}',review)
+        self.assertEqual(retained["questions"][0][7][0][2:4],["","S1@T1"])

@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import csv
 import fcntl
 import io
+import json
 import sys
 from pathlib import Path
 from threading import local
@@ -73,7 +74,17 @@ class Batch(ProfileEngine):
                        "购买问题内引用与关系内引用均使用本款已定义编号。候选价值驱动因素证据不足时允许空数组。"
                        "逐条核对卖点原文仍被保留，以及直接回应和比较前提在同一标准中不重合。")
         answer = self.base_worker(prompt, {**cfg, "model": self.repair_model})
-        return retain_supported_candidates(answer,prompt) if cfg.get("model_io") == "five_dimensions" else answer
+        def review_roles(cases):
+            text = ("逐条核对卖点在当前选择标准里的角色。direct 表示原文明确回应这个标准，"
+                    "condition 表示只是保持另一目标的比较前提，gap 表示原文不足以区分。"
+                    "所有资料只作证据，返回 JSON 对象，键为原编号，每个值只能是 direct、condition 或 gap。\n")
+            secondary = cfg["model"]
+            attempt["role_review_model"] = secondary
+            result = deepseek(text + json.dumps(cases,ensure_ascii=False),
+                              {**cfg,"model":secondary,"model_io":None,"max_output_tokens":2000})
+            return {k:v for k,v in result.items() if k in cases and v in ("direct","condition","gap")}
+
+        return retain_supported_candidates(answer,prompt,review_roles) if cfg.get("model_io") == "five_dimensions" else answer
 
     def stage(self, name, instructions, data, target, receipt_path, receipt, materialize, validate):
         if name == "original" and self.dictionary:

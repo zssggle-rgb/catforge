@@ -8,7 +8,40 @@ def _codes(value):
     return value.split() if isinstance(value, str) else []
 
 
-def retain_supported_candidates(answer, prompt):
+def _resolve_conflicts(answer, supplied, notes, reviewer):
+    cases, locations = {}, {}
+    items = {item[0]:item for item in answer["items"] if isinstance(item,list) and len(item)==7 and isinstance(item[0],str)}
+    snippets = supplied.get("原句",{})
+    for qid, row in enumerate(answer["questions"],1):
+        if not isinstance(row,list) or len(row)!=8 or not isinstance(row[7],list):
+            continue
+        for position, standard in enumerate(row[7],1):
+            if not isinstance(standard,list) or len(standard)!=5:
+                continue
+            direct = set(_codes(standard[2]))
+            for pair in _codes(standard[3]):
+                sell, _, job = pair.partition("@")
+                if sell not in direct or sell not in items or job not in items:
+                    continue
+                key = f"Q{qid}/{position}/{sell}"
+                item = items[sell]
+                cases[key] = dict(question=row[3],criterion=standard[1],scope=standard[4],claim=item[2],
+                                  evidence=[snippets[r] for r in _codes(item[5]) if r in snippets],prerequisite_goal=items[job][2])
+                locations[key] = (standard,sell)
+    if not cases or reviewer is None:
+        return
+    outcomes = reviewer(cases)
+    for key, (standard,sell) in locations.items():
+        role = outcomes.get(key, "gap")
+        if role != "direct":
+            standard[2] = " ".join(ref for ref in _codes(standard[2]) if ref != sell)
+        if role != "condition":
+            standard[3] = " ".join(ref for ref in _codes(standard[3]) if ref.partition("@")[0] != sell)
+        if role == "gap":
+            notes[f"回应边界待核 {key}"] = "同一卖点被列作直接回应和比较前提，两种解释缺少足以区分的依据。"
+
+
+def retain_supported_candidates(answer, prompt, reviewer=None):
     marker = "\n本款输入：\n"
     if marker not in prompt or not all(isinstance(answer.get(k),list) for k in ("items","relations","questions","drivers")):
         return answer
@@ -31,8 +64,9 @@ def retain_supported_candidates(answer, prompt):
             if missing:
                 notes[f"行业知识引用待核 {code}"] = "模型引用未命中本次知识条目 " + "、".join(missing)
                 item[6] = " ".join(ref for ref in terms if ref in knowledge)
+    _resolve_conflicts(answer,supplied,notes,reviewer)
     relevant = {(edge[0],edge[1],target) for edge in answer["relations"] if isinstance(edge,list) and len(edge)==4
-                and isinstance(edge[0],str) and isinstance(edge[1],str) for target in _codes(edge[2])}
+                and isinstance(edge[0],str) and isinstance(edge[1],str) and _codes(edge[3]) for target in _codes(edge[2])}
     used = set()
     per_question = {}
     for number, row in enumerate(answer["questions"],1):
@@ -69,6 +103,9 @@ def retain_supported_candidates(answer, prompt):
             if edge[0] in orphaned:
                 continue
             existing = _codes(edge[2])
+            if not existing or not _codes(edge[3]):
+                notes.setdefault(f"关系待核 {edge[0]}","模型返回的关系缺终点或缺原文依据。")
+                continue
             remaining = [code for code in existing if code not in orphaned]
             if existing and not remaining:
                 continue
@@ -87,4 +124,11 @@ def retain_supported_candidates(answer, prompt):
             driver[3] = " ".join(t for t in _codes(driver[3]) if t in dimensions)
         retained_drivers.append(driver)
     answer["drivers"] = retained_drivers
+    if isinstance(answer.get("groups"),list):
+        grouped = {ref for g in answer["groups"] if isinstance(g,list) and len(g)==3 for ref in _codes(g[2])}
+        ungrouped = [item[0] for item in answer["items"] if isinstance(item,list) and len(item)==7
+                     and isinstance(item[0],str) and item[0].startswith("S") and item[0] not in grouped]
+        if ungrouped:
+            answer["groups"].append(["配","原文已核，购买作用待核"," ".join(ungrouped)])
+            notes["卖点分组待核"] = "、".join(ungrouped) + " 的价值主张关系待进一步核对。"
     return answer
