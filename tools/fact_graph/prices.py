@@ -37,6 +37,9 @@ def price_query(cfg, roster):
     fields = cfg["field_groups"]["price"]
     codes = ",".join(sql_text(x) for x in sorted(roster))
     labels = ",".join(sql_text(x) for x in cfg["category"]["price_labels"])
+    sku_filter = f"{sql_name(fields['sku'])} IN ({codes})"
+    if labels:
+        sku_filter += f" OR {sql_name(fields['category'])} IN ({labels})"
     day = sql_name(fields["date"])
     dates = " OR ".join(f"({day} >= {sql_text(w['start'])} AND {day} < {sql_text(w['end_exclusive'])})" for w in windows(cfg))
     queries = ["SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;", "START TRANSACTION READ ONLY;"]
@@ -45,8 +48,8 @@ def price_query(cfg, roster):
         cols = [*fields.values(), *spec["additional_fields"]]
         pairs = ",".join(f"'{c}',{sql_name(c)}" for c in cols)
         queries.append(f"SELECT JSON_OBJECT('input','{kind}','table','{spec['table']}','row',JSON_OBJECT({pairs})) "
-                       f"FROM {sql_name(spec['table'])} WHERE ({dates}) AND ({sql_name(fields['sku'])} IN ({codes}) "
-                       f"OR {sql_name(fields['category'])} IN ({labels})) ORDER BY {sql_name(fields['row_id'])};")
+                       f"FROM {sql_name(spec['table'])} WHERE ({dates}) AND ({sku_filter}) "
+                       f"ORDER BY {sql_name(fields['row_id'])};")
         queries.append(f"SELECT JSON_OBJECT('complete','{kind}','binding','{bind(cfg,roster)}');")
     return "\n".join([*queries, "COMMIT;"])
 

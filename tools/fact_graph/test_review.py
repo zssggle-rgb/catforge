@@ -24,6 +24,22 @@ def sample(cfg):
 
 
 class ReviewTests(unittest.TestCase):
+    def test_approved_rows_preserve_individual_period_and_require_complete_roster(self):
+        cfg, model = load_config(ROOT / "air-conditioner.json")
+        data = sample(cfg)
+        row = data["sku_selling_points"][0]
+        row["data_period"] = "2026-09"
+        cfg["sku_scope"]["manufacturer_rows"] = {"X01": {"row_id": 9, "period": "2026-09"}}
+        self.assertIn("('X01', '9', '2026-09')", review_sql(cfg))
+        graph = ReviewGraph(cfg, model)
+        graph.build(data)
+        self.assertEqual({r["period"] for r in graph.selling_point_rows}, {"2026-09"})
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            ReviewGraph(cfg, model).build({**data, "sku_selling_points": []})
+        row["id"] = 8
+        with self.assertRaisesRegex(ValueError, "selected row"):
+            ReviewGraph(cfg, model).build(data)
+
     def test_same_model_across_categories(self):
         brands, skus = [], []
         for file in ("air-conditioner", "refrigerator"):

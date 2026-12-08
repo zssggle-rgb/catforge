@@ -40,14 +40,31 @@ def literal(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def approved_rows(cfg):
+    selection = cfg["sku_scope"].get("manufacturer_rows")
+    if selection is not None and (not isinstance(selection, dict) or not selection or
+            not all(isinstance(sku, str) and sku.strip() and isinstance(row, dict)
+                    and row.get("row_id") is not None and isinstance(row.get("period"), str)
+                    and row["period"].strip() for sku, row in selection.items())):
+        raise ValueError("Invalid explicit manufacturer row selection")
+    return selection
+
+
 def review_sql(cfg, *, selected=None, roster_codes=None):
     """Select the configured inputs in one source-local read-only transaction."""
     inputs, periods = cfg["inputs"], cfg["periods"]
     sp, dim, week = (inputs[k] for k in ("sku_selling_points", "sku_attributes", "weekly_retail"))
     categories = ", ".join(literal(v) for v in sp["category_filter"]["values"])
-    roster = (f"select * from {ident(sp['table'])} where {ident(sp['category_filter']['field'])} in ({categories}) "
-              f"and {ident(sp['period_filter']['field'])} = {literal(periods['manufacturer'])}")
     sku = ident(sp["sku_field"])
+    period = ident(sp["period_filter"]["field"])
+    selection = approved_rows(cfg)
+    condition = f"{period} = {literal(periods['manufacturer'])}"
+    if selection is not None:
+        keys = ", ".join("(" + ", ".join(map(literal, (code, row["row_id"], row["period"]))) + ")"
+                         for code, row in sorted(selection.items()))
+        condition = f"({sku}, {ident(sp['row_id'])}, {period}) in ({keys})"
+    roster = (f"select * from {ident(sp['table'])} where {ident(sp['category_filter']['field'])} in ({categories}) "
+              f"and {condition}")
     chosen = (f" in (select {sku} from roster)" if roster_codes is None else
               " in (" + ", ".join(literal(code) for code in sorted(roster_codes)) + ")")
     week_terms = [f"{ident(col)}::integer = {int(periods['weekly'][key])}" for key, col in week["period_fields"].items()]
@@ -131,10 +148,18 @@ class ReviewGraph:
         cfg = self.cfg["inputs"]
         sp, dim = cfg["sku_selling_points"], cfg["sku_attributes"]
         rows = defaultdict(list)
+        selection = approved_rows(self.cfg)
         for r in inputs["sku_selling_points"]:
-            if r[sp["category_filter"]["field"]] not in sp["category_filter"]["values"] or r[sp["period_filter"]["field"]] != self.cfg["periods"]["manufacturer"]:
+            sku = r[sp["sku_field"]]
+            period = r[sp["period_filter"]["field"]]
+            if selection is not None:
+                if selection.get(sku) != {"row_id": r[sp["row_id"]], "period": period} or sku in rows:
+                    raise ValueError("Selling-point record differs from the selected row")
+            if r[sp["category_filter"]["field"]] not in sp["category_filter"]["values"] or (selection is None and period != self.cfg["periods"]["manufacturer"]):
                 raise ValueError("Selling-point record outside configured category/period")
-            rows[r[sp["sku_field"]]].append(r)
+            rows[sku].append(r)
+        if selection is not None and rows.keys() != selection.keys():
+            raise ValueError("Incomplete selected manufacturer SKU roster")
         if not rows:
             raise ValueError("Empty selling-point cohort")
         attrs = {}

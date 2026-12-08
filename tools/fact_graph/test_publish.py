@@ -60,6 +60,13 @@ class FactReleaseTests(unittest.TestCase):
         self.assertEqual(node["data"]["page_price_cny"], 0)
         self.assertEqual(node["evidence"]["source_table"], self.cfg["inputs"][kind]["table"])
 
+    def test_price_query_with_only_a_named_sku_pool(self):
+        self.cfg["category"]["price_labels"] = []
+        sql = prices.price_query(self.cfg, {"X01"})
+        self.assertNotIn("IN ()", sql)
+        self.assertNotIn("OR `category` IN", sql)
+        self.assertIn("`model_code` IN", sql)
+
     def test_reject_partial_wrong_conflicting_or_duplicate_snapshot(self):
         obs = self.observation(self.kinds[0], 3)
         for rows in ([obs], [*self.end, obs], [{**self.end[0], "binding": "wrong"}, self.end[1]],
