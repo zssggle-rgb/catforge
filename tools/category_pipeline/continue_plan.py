@@ -56,7 +56,7 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
         parent = dim
     market_rules = TOOLS.parent / "value_battlefields" / "demand_review.py"
     add("battle","project_market.py",["battle",work,profile_path,battle_options],[profile_path,battle_options,market_rules],
-        ["battle-verify.json","market-criteria.json",f"battle-reviews/{graph['edition']}/核对.json"],
+        ["battle-verify.json","market-criteria.json","battle-review.json"],
         ["criteria","common-claims","industry-graph"],{"battle-verify.json":verification})
     score_rules = [TOOLS.parent / "sku_competition" / f"{name}.py" for name in ("competition", "matching", "policies")]
     add("competitors","project_market.py",["competition",work,profile_path,competitor_options],

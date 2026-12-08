@@ -128,21 +128,27 @@ def battle(work, profile, options):
     write_state(scoped,{**read(profile),"market_battlefields":str(market)})
     review_root=work/"battle-reviews"
     criteria=work/"criteria-reviews"/edition
+    criteria_digest = digest(criteria/"核对.json")
+    revision = fingerprint([digest(market), criteria_digest,
+                            digest(CODE/"tools/value_battlefields/demand_review.py")])
+    review_edition = f"{edition}-{revision[:12]}"
     binding=work/"battle-review-bind.json"
     write_state(binding,dict(profiles=str(work/read(profile)["output"]),facts=shared["facts"],criteria=str(criteria),
-              approved_criteria_sha256=digest(criteria/"核对.json"),research=str(work/"research/市场研究.json"),
-              edition=edition,output=str(review_root)))
+              approved_criteria_sha256=criteria_digest,research=str(work/"research/市场研究.json"),
+              edition=review_edition,output=str(review_root)))
     run_json("tools/value_battlefields/battlefields.py","--profile",scoped,"--bindings",binding)
     binding=work/"battle-publish-bind.json"
-    review=review_root/edition
+    review=review_root/review_edition
     deps={name+"_package":read(work/f"{key}-verify.json")["package"] for name,key in (
         ("industry","industry"),("parsed","parsed"),("audience","audiences"),("scene","scenes"),
         ("task","tasks"),("criterion","criteria"))}
     review_digest = digest(review/"核对.json")
-    write_state(binding,dict(shared,edition=f"{edition}-{review_digest[:12]}",
+    write_state(binding,dict(shared,edition=review_edition,
                  profiles=str(work/read(profile)["output"]),research=str(work/"research/市场研究.json"),
                  review=str(review),approved_review_sha256=review_digest,**deps))
-    return publish(Path("tools/battlefield_graph/battlefield_graph.py"),scoped,binding,work/"battle-verify.json")
+    result = publish(Path("tools/battlefield_graph/battlefield_graph.py"),scoped,binding,work/"battle-verify.json")
+    write_state(work/"battle-review.json", dict(path=str(review), sha256=review_digest))
+    return result
 
 
 def competition(work, profile, options):
@@ -158,8 +164,8 @@ def competition(work, profile, options):
     cfg=work/"competition-config.json"
     write_state(cfg,dict(options["competition"],category_code=cat["category_code"],project_id=cat["project_id"],
                            market_config=str(market),criteria_config=str(criteria),brand_groups=[brands]))
-    review=work/"battle-reviews"/edition
-    reviews=dict(battlefields=str(review),approved_battlefields_sha256=digest(review/"核对.json"),
+    review=read(work/"battle-review.json")
+    reviews=dict(battlefields=review["path"],approved_battlefields_sha256=review["sha256"],
                  **{key:str(work/f"{key}-reviews"/edition) for key in ("audiences","scenes","tasks","criteria")})
     result={}
     for pos,brand in enumerate(brands,1):
@@ -178,8 +184,9 @@ def competition(work, profile, options):
             continue
         proof={name:digest(folder/name) for name in ("运行摘要.json","本品汇总.csv","逐款竞品全榜.csv")}
         publish_binding=work/f"competitor-{key}-bind.json"
-        write_state(publish_binding,dict(shared,edition=edition+"-"+key,brand=brand,top_n=10,
-                                         excel_scope=str(scope_path),review=str(folder),approved_review_sha256=fingerprint(proof)))
+        release = fingerprint(proof)
+        write_state(publish_binding,dict(shared,edition=f"{edition}-{key}-{release[:12]}",brand=brand,top_n=10,
+                                         excel_scope=str(scope_path),review=str(folder),approved_review_sha256=release))
         receipt=publish(Path("tools/competitor_graph/competitor_graph.py"),profile,publish_binding,work/f"competitor-{key}-verify.json")
         result[brand].update(status=receipt["status"],written=receipt["directions"]["out"],receipt=receipt)
     if sum(r["anchors"] for r in result.values()) != len(scope["anchors"]):
