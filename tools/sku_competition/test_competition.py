@@ -65,6 +65,7 @@ class TestBrandRun(unittest.TestCase):
 
     def test_end_to_end(self):
         first = job.run(self.cfg, self.bind)
+        self.assertEqual(first["uncovered"], ["h"])
         self.assertEqual((first["anchors"], first["candidates"], first["statuses"]), (2, 3, {"认定": 1, "待核": 2}))
         path = self.root/"results"/"逐对候选核验.csv"
         sig = job.digest(path)
@@ -118,8 +119,60 @@ class TestBrandRun(unittest.TestCase):
         rules.rank(results, {"甲":3})
         self.assertEqual([r["rank"] for r in results],[1,1,3])
         self.assertEqual([r["score"] for r in results],[50,50,0])
-        with self.assertRaisesRegex(ValueError,"销量"):
-            rules.rank(results, {"甲":0})
+        rules.rank(results, {"甲":0})
+        self.assertEqual([r["score"] for r in results], [50,50,0])
+        self.assertTrue(all(not r["scores"] for r in results))
+
+    def test_partial_channel_coverage(self):
+        products = job.load(self.cfg, self.bind)[4]
+        a,b = products["a"], products["b"]
+        matched,_ = rules.matches(a,b,self.config,False)
+        def decision(p, q):
+            budgets = {"甲": (p,None,"甲"), "乙": (q,None,"乙")}
+            return rules.classify(a,b,"同基础市场",budgets,matched,[],[],self.config)
+        self.assertEqual(decision(None,None)[0], "认定")
+        self.assertEqual(decision(True,None)[2], ["甲"])
+        self.assertEqual(decision(False,None)[0], "待核")
+        self.assertEqual(decision(False,True)[2], ["乙"])
+        peers = [dict(features=set("AB"), budgets={"甲":(None,None,"")}),
+                 dict(features=set("AB"), budgets={"甲":(True,2,"")}),
+                 dict(features=set("A"), budgets={"甲":(True,0,"")})]
+        rules.rank(peers, {"甲":10})
+        self.assertEqual([r["score"] for r in peers], [50,0,0])
+        self.assertEqual(peers[0]["scores"], {})
+        self.assertEqual(peers[1]["scores"]["甲"], 0)
+
+    def test_review_and_conditional_scope(self):
+        from tools.sku_competition.reviewed_evidence import apply_reviews
+        data = job.load(self.cfg, self.bind)
+        cfg, products, sizes = data[2], data[4], data[10]
+        a,c = products["a"],products["c"]
+        review = {"project_id":"unit","category_code":"TEST","snapshot":"snap","models":[
+            {"sku":"a","brand":"本","model":"a","area":{"min_m2":10,"max_m2":16,"source":"doc-A"},
+             "replacement":{"previous_core":["节约电费"],"source":"doc-A","proposal":"快速响应",
+                            "reasons":[{"question":"R1","name":"快速响应","text":"多久能降温","claim":"快速降温",
+                                        "quote":"快速","source":"doc-A","point":"R1P1","criterion":"F",
+                                        "standard":"降温时间","tasks":["FAST"]}]}},
+            {"sku":"c","brand":"外","model":"c","area":{"min_m2":14,"max_m2":22,"source":"doc-C"}}]}
+        with self.assertRaisesRegex(ValueError,"快照"):
+            apply_reviews(review, products, cfg, "other")
+        apply_reviews(review, products, cfg, "snap")
+        self.assertEqual(set(a.by_code), {"F"})
+        with self.assertRaisesRegex(ValueError,"原画像"):
+            apply_reviews(review, products, cfg, "snap")
+        scope, note = rules.comparison_scope(a,c,sizes,self.market,cfg,False)
+        self.assertEqual(scope,rules.ADJACENT)
+        self.assertIn("14–16",note)
+        c.area = (17,22,"doc-C")
+        self.assertIn("待核",rules.comparison_scope(a,c,sizes,self.market,cfg,False)[0])
+        a.row.update(原始规格="挂式 · 大", 基础市场="A", 额定能力原值="9000")
+        c.row.update(原始规格="柜式 · 大", 基础市场="C", 额定能力原值="8800")
+        sizes = {"挂式 · 大":(0,1), "柜式 · 大":(1,1)}
+        cfg["different_form"] = dict(forms=["挂式","柜式"],markets=["A","C"],fixed_installation="必须壁挂",criteria=["F"])
+        self.assertEqual(rules.comparison_scope(a,c,sizes,self.market,cfg,True)[0],rules.CROSS_FORM)
+        self.assertEqual(rules.comparison_scope(a,c,sizes,self.market,cfg,False)[0],"")
+        a.by_code["F"] = [replace(a.by_code["F"][0],text="必须壁挂")]
+        self.assertEqual(rules.comparison_scope(a,c,sizes,self.market,cfg,True)[0],"")
 
     def test_one_benefit_in_three_roles(self):
         key = ("Q1","S7","FEEL")

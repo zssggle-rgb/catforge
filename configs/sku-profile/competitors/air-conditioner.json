@@ -1,10 +1,15 @@
 {
   "project_id": "catforge",
   "category_code": "AC",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "market_config": "../market-battlefields/air-conditioner.json",
   "criteria_config": "../criteria/air-conditioner.json",
+  "reviewed_evidence_dir": "evidence",
   "brand_groups": [["海信", "科龙"]],
+  "different_form": {
+    "forms": ["挂式", "柜式"], "markets": ["小2匹及以上挂机", "3匹及以上柜机"],
+    "criteria": ["POWER", "REACH", "SPEED"], "fixed_installation": "不占地|地面占用|没有落地空间|无法落地|只能壁挂|必须壁挂"
+  },
   "size_ladders": [
     [["挂式 · 小1匹", "挂式 · 1匹"], ["挂式 · 小1匹半", "挂式 · 1匹半"], ["挂式 · 小2匹"], ["挂式 · 2匹及以上"]],
     [["柜式 · 小2匹", "柜式 · 2匹"], ["柜式 · 3匹"], ["柜式 · 小4匹", "柜式 · 4匹及以上"]]

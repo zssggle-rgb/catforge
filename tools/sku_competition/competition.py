@@ -7,7 +7,8 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from tools.sku_competition.matching import budget, classify, matches, product, rank, scoring_facts, size_scope, unique
+from tools.sku_competition.matching import CROSS_FORM, budget, classify, comparison_scope, matches, product, rank, scoring_facts, size_scope, unique
+from tools.sku_competition.reviewed_evidence import apply_reviews
 from tools.value_battlefields.markets import cutpoints, positive, require
 
 
@@ -97,6 +98,14 @@ def load(config_path, bindings_path):
     require(len(snapshots) == 1, "混合画像快照")
     hashes["profiles"] = signature.hexdigest()
     snapshot = snapshots.pop()
+    review_path = paths.get("model_evidence")
+    if review_path is None and cfg.get("reviewed_evidence_dir"):
+        candidate = config_path.parent / cfg["reviewed_evidence_dir"] / (snapshot + ".json")
+        if candidate.is_file():
+            review_path = candidate
+    if review_path is not None:
+        apply_reviews(json.loads(review_path.read_bytes()), profiles, cfg, snapshot)
+        hashes["model_evidence"] = digest(review_path)
     prices, quantities, refs, hashes["fact_nodes"] = retail(paths["facts"], (cfg["category_code"], snapshot), market, roster)
     references = defaultdict(list)
     checks = {}
@@ -124,13 +133,15 @@ def load(config_path, bindings_path):
             references, cuts, size_map, snapshot, hashes, checks)
 
 
-def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references, checks):
+def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references, checks, scope_note=""):
     ids = anchor.sku, peer.sku
     external = references.get(ids, [])
     business = any(kind == "业务对照" for kind, _ in external)
     chs = market["channels"]
     budgets = {c: budget(prices.get((ids[0], c)), prices.get((ids[1], c)), cuts, market) for c in chs}
     match, conflicts = matches(anchor, peer, cfg, business)
+    if scope == CROSS_FORM:
+        match = [m for m in match if m.left.criterion in cfg["different_form"]["criteria"]]
     status, reason, qualified = classify(anchor, peer, scope, budgets, match, conflicts, external, cfg)
     # Report the scope of every admitted substitution. Several narrow responses need not
     # add up to a single competitor promise meeting the whole compound question.
@@ -149,7 +160,8 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
     row = {"本品SKU": anchor.sku, "本品型号": anchor.row["型号"], "基础市场": anchor.row["基础市场"],
            "候选SKU": peer.sku, "候选品牌": peer.row["品牌"], "候选型号": peer.row["型号"],
            "候选基础市场": peer.row["基础市场"], "结论": status, "名次": "", "综合分": "",
-           "认定或未认定原因": reason, "规格关系": scope,
+           "认定或未认定原因": reason, "规格关系": scope, "规格可比条件及依据": scope_note,
+           "本品画像复核来源": anchor.review_source, "候选画像复核来源": peer.review_source,
            "适用渠道": unique(qualified), "本品购买问题": unique(m.left.text for m in match),
            "候选购买问题": unique(m.right.text for m in match), "取舍条件": unique(m.condition for m in match),
            "逐题已证取舍": unique(scope_notes),
@@ -167,8 +179,7 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
            "共同客群": unique(sorted(set().union(*(m.left.audiences & m.right.audiences for m in match)))),
            "历史对照或原声共现": unique(k + " " + s for k, s in external),
            "本品当周有监测报价": checks.get(anchor.sku, "未提供"), "候选当周有监测报价": checks.get(peer.sku, "未提供"),
-           "仅缺同周同渠道成交价": "是" if (scope == "同基础市场" and match and not conflicts
-                                     and all(v[0] is None for v in budgets.values())) else "否"}
+           "价格比较": "已比较同周同渠道成交价" if any(v[0] is not None for v in budgets.values()) else "跳过，缺同周同渠道成交价"}
     features = scoring_facts(match)
     row["计分事实"] = unique(sorted(features))
     for ch in chs:
@@ -190,13 +201,13 @@ def export_csv(path, rows, header):
 def overview_report(brand, period, overview):
     ordered = sorted(overview, key=lambda r: (r["基础市场"], -r["认定"], r["本品SKU"]))
     lines = [f"# {brand}竞品核对 · {period}", "",
-             "范围、预算和同一购买问题均有依据的型号进入全榜。同一型号可以与多个本品争单，数量按本品分别计算。",
+             "按同一购买问题、适用范围和双方直接证据认定。只在有同周同渠道成交价时核对预算。",
              "逐题已证取舍列标明客户优先考虑哪个利益时两款可比。完整购买意图、双方原文编号、渠道价格及计分事实见逐款竞品全榜。",
-             "综合分是按本品销量加权的榜内优势比例。同分并列，只有一款时没有可超过的对手，得分为零。", "",
-             "| 基础市场 | 本品型号 | 候选 | 认定 | 待核 | 排除 | 仅缺可比成交价 | 最高分候选（含并列） |",
+             "综合分按榜内两两比较的已证优势计分。三款都有同渠道价时加入价格，其余比较只用购买利益。同分并列。", "",
+             "| 基础市场 | 本品型号 | 候选 | 认定 | 待核 | 排除 | 其中跳过价格的认定项 | 最高分候选（含并列） |",
              "|---|---|---:|---:|---:|---:|---:|---|"]
     for r in ordered:
-        cells = [r[k] for k in ("基础市场", "本品型号", "候选", "认定", "待核", "排除", "仅缺同周同渠道成交价")]
+        cells = [r[k] for k in ("基础市场", "本品型号", "候选", "认定", "待核", "排除", "认定且跳过价格")]
         cells.append(r["最高分竞品（含并列）"] or "—")
         lines.append("| " + " | ".join(str(x).replace("|", "／") for x in cells) + " |")
     return "\n".join(lines) + "\n"
@@ -209,14 +220,14 @@ def run(config, bindings):
     require(bool(anchors), "本品品牌没有 SKU")
     family = {brand}.union(*(group for group in cfg["brand_groups"] if brand in group))
     results, overview = [], []
+    peers = [p for p in products.values() if p.row["品牌"] not in family]
     for a in anchors:
         items = []
-        for b in products.values():
-            if b.row["品牌"] in family:
-                continue
-            scope = size_scope(a.row, b.row, size_map, market)
+        allow_cross_form = not any(size_scope(a.row, b.row, size_map, market) == "同基础市场" for b in peers)
+        for b in peers:
+            scope, note = comparison_scope(a, b, size_map, market, cfg, allow_cross_form)
             if scope:
-                items.append(compare(a, b, scope, cfg, market, cuts[a.row["基础市场"]], prices, refs, references, checks))
+                items.append(compare(a, b, scope, cfg, market, cuts[a.row["基础市场"]], prices, refs, references, checks, note))
         admitted = [i for i in items if i["row"]["结论"] == "认定"]
         qty = {c: quantities.get((a.sku, c), 0) for c in market["channels"]}
         rank(admitted, qty)
@@ -234,7 +245,7 @@ def run(config, bindings):
                          "待核": counts["待核"], "排除": counts["排除"],
                          "有同期价格": "是" if any(qty.values()) else "否",
                          "当周有监测报价": checks.get(a.sku, "未提供"),
-                         "仅缺同周同渠道成交价": sum(r["仅缺同周同渠道成交价"] == "是" for r in rows),
+                         "认定且跳过价格": sum(r["价格比较"].startswith("跳过") for r in rows if r["结论"] == "认定"),
                          "最高分竞品（含并列）": unique(r["候选品牌"] + " " + r["候选型号"] for r in rows if r["名次"] == 1),
                          **{c+"本品销量": n for c, n in qty.items()}})
     out.mkdir(parents=True, exist_ok=True)
@@ -246,6 +257,7 @@ def run(config, bindings):
     summary = dict(project_id=cfg["project_id"], category_code=cfg["category_code"], version=cfg["version"],
                    brand=brand, period=market["period"], snapshot=snapshot, price_bands=cuts, input_hashes=hashes,
                    anchors=len(anchors), candidates=len(results), statuses=dict(Counter(r["结论"] for r in results)),
+                   uncovered=[r["本品SKU"] for r in overview if not r["认定"]],
                    review_status="算法认定，待业务审阅", excluded_brand_group=sorted(family))
     (out / "运行摘要.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
     return summary
@@ -258,3 +270,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     s = run(args.config, args.bindings)
     print(s["anchors"], s["candidates"], s["statuses"])
+    if s["uncovered"]:
+        parser.exit(2, "竞品覆盖异常，须回查候选范围与事实依据：" + "、".join(s["uncovered"]) + "\n")

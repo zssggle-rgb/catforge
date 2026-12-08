@@ -2,7 +2,7 @@
 
 import re
 from bisect import bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -47,6 +47,8 @@ class Product:
     drivers: str
     support: set
     attributes: dict
+    area: tuple = ()
+    review_source: str = ""
 
     def attr(self, key):
         return str(self.attributes.get("P." + key, {}).get("raw") or "未知")
@@ -183,6 +185,11 @@ def scoring_facts(matched):
     return features
 
 
+ADJACENT = "相邻规格，推荐面积重合"
+CROSS_FORM = "不同安装形式，额定能力相近"
+ADMISSIBLE_SCOPES = {"同基础市场", ADJACENT, CROSS_FORM}
+
+
 def size_scope(a, b, size_map, market):
     left, right = a["原始规格"], b["原始规格"]
     if a["基础市场"] == b["基础市场"]:
@@ -194,6 +201,30 @@ def size_scope(a, b, size_map, market):
     la, ia = size_map[left]
     lb, ib = size_map[right]
     return "相邻规格，适用范围待核" if la == lb and abs(ia - ib) == 1 else ""
+
+
+def comparison_scope(a, b, sizes, market, cfg, allow_cross_form):
+    scope = size_scope(a.row, b.row, sizes, market)
+    if scope.startswith("相邻规格") and a.area and b.area:
+        lo, hi = max(a.area[0], b.area[0]), min(a.area[1], b.area[1])
+        if lo <= hi:
+            span = f"{lo:g}" if lo == hi else f"{lo:g}–{hi:g}"
+            return ADJACENT, f"按推荐面积交集 {span} ㎡ 比较，制热工况须另核。依据 {a.area[2]} 和 {b.area[2]}"
+    policy = cfg.get("different_form")
+    if scope or not policy or not allow_cross_form:
+        return scope, ""
+    forms = [p.row["原始规格"].split(" · ")[0] for p in (a,b)]
+    if set(forms) != set(policy["forms"]) or {a.row["基础市场"], b.row["基础市场"]} != set(policy["markets"]):
+        return "", ""
+    capacity = [float(p.row["额定能力原值"] or 0) for p in (a,b)]
+    # Only compare the high-capacity segments for which the category allows a change of installation.
+    if min(capacity) <= 0 or max(capacity) > min(capacity) * (1 + market["capacity_gap"]):
+        return "", ""
+    core = unique(r.name + r.text for p in (a,b) for rs in p.by_code.values() for r in rs if r.question in p.core)
+    if re.search(policy["fixed_installation"], core):
+        return "", ""
+    return CROSS_FORM, (f"仅在顾客可接受{forms[0]}与{forms[1]}两种安装方式时比较。"
+                        f"本品额定能力 {capacity[0]:g} W，候选 {capacity[1]:g} W")
 
 
 def budget(anchor, peer, cuts, cfg):
@@ -210,13 +241,14 @@ def budget(anchor, peer, cuts, cfg):
 
 def classify(anchor, peer, scope, budgets, match, conflicts, reference, cfg):
     channels = [ch for ch, (ok, _, _) in budgets.items() if ok]
-    if scope == "同基础市场" and channels and match and not conflicts:
+    priced = [v for v in budgets.values() if v[0] is not None]
+    if scope in ADMISSIBLE_SCOPES and (not priced or channels) and match and not conflicts:
         return "认定", unique(m.left.name + " ↔ " + m.right.name for m in match), channels
     gaps = list(conflicts)
-    if scope != "同基础市场":
+    if scope not in ADMISSIBLE_SCOPES:
         gaps.append(scope)
-    if not channels:
-        gaps.extend(c + " " + v[2] for c, v in budgets.items())
+    if priced and not channels:
+        gaps.extend(c + " " + v[2] for c, v in budgets.items() if v[0] is False)
     if not match:
         gaps.append("未证实候选以本品同一优先问题参与选择")
     sp = cfg.get("special", {})
@@ -231,25 +263,30 @@ def classify(anchor, peer, scope, budgets, match, conflicts, reference, cfg):
 
 
 def rank(accepted, quantities):
-    total = sum(quantities.values())
-    if accepted and total <= 0:
-        raise ValueError("认定项缺少对应渠道的本品销量")
+    divisor = max(1, len(accepted) - 1)
     for item in accepted:
-        wins = {}
-        for ch in quantities:
-            wins[ch] = 0
-            if ch not in item["channels"]:
+        wins, comparisons = Counter(), Counter()
+        total_wins = Decimal(0)
+        for other in accepted:
+            if other is item:
                 continue
-            d = item["budgets"][ch][1]
-            for other in accepted:
-                if other is item:
-                    continue
-                distance = other["budgets"][ch][1] or 0
-                if (item["features"] >= other["features"] and d <= distance
-                        and (item["features"] != other["features"] or d < distance)):
+            stronger = item["features"] > other["features"]
+            shared = [ch for ch in quantities if item["budgets"][ch][0] is not None
+                      and other["budgets"][ch][0] is not None and quantities[ch] > 0]
+            if not shared:
+                total_wins += int(stronger)
+                continue
+            weighted_wins = 0
+            for ch in shared:
+                comparisons[ch] += 1
+                feasible, distance, _ = item["budgets"][ch]
+                their_distance = other["budgets"][ch][1]
+                if feasible and item["features"] >= other["features"] and distance <= their_distance and (
+                        stronger or distance < their_distance):
                     wins[ch] += 1
-        divisor = max(1, len(accepted) - 1)
-        item["scores"] = {c: Decimal(100 * n) / divisor for c, n in wins.items()}
-        item["score"] = sum(item["scores"][c] * quantities[c] for c in wins) / total
+                    weighted_wins += quantities[ch]
+            total_wins += Decimal(weighted_wins) / sum(quantities[ch] for ch in shared)
+        item["scores"] = {c: Decimal(100 * wins[c]) / n for c,n in comparisons.items()}
+        item["score"] = 100 * total_wins / divisor
     for item in accepted:
         item["rank"] = 1 + sum(o["score"] > item["score"] for o in accepted)
