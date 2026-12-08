@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import competitor_graph as cg
@@ -93,7 +94,7 @@ class RankingTests(unittest.TestCase):
                 self.assertEqual(cg.execute("verify",profile,binding,package)["directions"], {"out":3,"in":3})
                 self.assertEqual(cg.read_peers(None,graph,audit,["C"],"in")[0]["detail"]["本品SKU"],"A")
                 self.assertEqual(cg.read_peers(None,graph,audit,["C"],"out"),[])
-                target = Mock(expected_brain_id="test-id", name=cfg["publish"]["expected_target_name"], source=graph.source)
+                target = SimpleNamespace(expected_brain_id="test-id", name=cfg["publish"]["expected_target_name"], source=graph.source)
                 with patch.object(cg.Target, "load", return_value=target), patch.object(cg, "Brain") as brain, \
                      patch.object(cg, "connect_team"):
                     brain.return_value.preflight.return_value = {"action": "reuse"}
