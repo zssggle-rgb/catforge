@@ -114,13 +114,13 @@ def load(config_path, bindings_path):
             references, cuts, size_map, snapshot, hashes, checks, revised)
 
 
-def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references, checks, scope_note=""):
+def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references, checks, scope_note="", focused=False):
     ids = anchor.sku, peer.sku
     external = references.get(ids, [])
     business = any(kind == "业务对照" for kind, _ in external)
     chs = market["channels"]
     budgets = {c: budget(prices.get((ids[0], c)), prices.get((ids[1], c)), cuts, market) for c in chs}
-    match, conflicts = matches(anchor, peer, cfg, business, cross_form=scope == CROSS_FORM)
+    match, conflicts = matches(anchor, peer, cfg, business, cross_form=scope == CROSS_FORM, focused=focused)
     if scope == CROSS_FORM:
         match = [m for m in match if m.left.criterion in cfg["different_form"]["criteria"]]
     status, reason, qualified = classify(anchor, peer, scope, budgets, match, conflicts, external, cfg)
@@ -134,7 +134,8 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
     for (qa, qb), pairs in by_pair.items():
         covered = {m.left.criterion for m in pairs}
         remaining = {k for k, rows in anchor.by_code.items() if k not in covered and any(r.question == qa for r in rows)}
-        notes = f"{qa}↔{qb} " + "、".join(labels.get(k, k) for k in sorted(covered))
+        prefix = "按重点购买问题比较 " if qa not in anchor.core else ""
+        notes = f"{prefix}{qa}↔{qb} " + "、".join(labels.get(k, k) for k in sorted(covered))
         if remaining:
             notes += "优先时可比，本题另有" + "、".join(labels.get(k, k) for k in sorted(remaining)) + "待核"
         scope_notes.append(notes)
@@ -162,6 +163,8 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
            "本品当周有监测报价": checks.get(anchor.sku, "未提供"), "候选当周有监测报价": checks.get(peer.sku, "未提供"),
            "价格比较": "已比较同周同渠道成交价" if any(v[0] is not None for v in budgets.values()) else "跳过，缺同周同渠道成交价"}
     features = scoring_facts(match)
+    if focused and any(m.left.question in anchor.core for m in match):
+        features.add("回应本品核心购买问题")
     row["计分事实"] = unique(sorted(features))
     for ch in chs:
         for i, label in zip(ids, ("本品", "候选")):
@@ -216,13 +219,21 @@ def run(config, bindings):
         peers = [p for p in peers if p.sku in pool]
         require(anchors and peers, "Excel 本品名单或品牌组过滤后的候选为空")
     for a in anchors:
-        items = []
         allow_cross_form = not any(size_scope(a.row, b.row, size_map, market) == "同基础市场" for b in peers)
+        scoped = []
         for b in peers:
             scope, note = comparison_scope(a, b, size_map, market, cfg, allow_cross_form)
             if scope:
-                items.append(compare(a, b, scope, cfg, market, cuts[a.row["基础市场"]], prices, refs, references, checks, note))
+                scoped.append((b, scope, note))
+        def compare_peer(peer, focused=False):
+            b, scope, note = peer
+            return compare(a, b, scope, cfg, market, cuts[a.row["基础市场"]], prices, refs, references, checks, note, focused)
+
+        items = [compare_peer(peer) for peer in scoped]
         admitted = [i for i in items if i["row"]["结论"] == "认定"]
+        if len(admitted) < minimum and cfg.get("allow_focused_recheck"):
+            items = [compare_peer(peer, focused=True) for peer in scoped]
+            admitted = [i for i in items if i["row"]["结论"] == "认定"]
         qty = {c: quantities.get((a.sku, c), 0) for c in market["channels"]}
         rank(admitted, qty)
         for item in admitted:

@@ -105,14 +105,14 @@ class Match:
     supporting: str = ""
 
 
-def matches(anchor, peer, cfg, reference, cross_form=False):
+def matches(anchor, peer, cfg, reference, cross_form=False, focused=False):
     policy = category_policy(cfg)
     found = {}
     conflicts = set()
     for criterion, reasons in anchor.by_code.items():
         other = peer.by_code.get(criterion, [])
         for a in reasons:
-            if a.question not in anchor.core:
+            if a.question not in anchor.core and not (focused and a.priority == 1):
                 continue
             for b in other:
                 fit = policy.response(anchor, peer, a, b, cfg, reference, cross_form, conflicts)
@@ -205,6 +205,8 @@ def budget(anchor, peer, cuts, cfg):
         return None, None, "缺本品当周同渠道价" if anchor is None else "缺候选当周同渠道价"
     delta = abs(bisect_right(cuts, peer) - bisect_right(cuts, anchor))
     if peer <= anchor:
+        if peer < anchor * cfg.get("minimum_peer_price_ratio", 0):
+            return False, delta, "低于本品可比价位"
         return True, delta, "不高于本品预算"
     gap = peer / anchor - 1
     if (delta == 0 and gap <= cfg["price_gap"] + 1e-10) or (delta == 1 and gap <= cfg["boundary_gap"] + 1e-10):
@@ -227,7 +229,7 @@ def classify(anchor, peer, scope, budgets, match, conflicts, reference, cfg):
     contrary = category_policy(cfg).exclusion(anchor, peer, cfg, match)
     if all(v[0] is False for v in budgets.values()) and contrary and not reference and not conflicts:
         channel_scope = "两渠道" if len(budgets) == 2 else "已有渠道"
-        gaps.append(channel_scope + "均超预算，" + contrary)
+        gaps.append(channel_scope + "均超出可比价位，" + contrary)
         return "排除", unique(gaps), []
     return "待核", unique(gaps), []
 

@@ -14,6 +14,7 @@
     "capacity_gap": 0.22,
     "price_gap": 0.32,
     "boundary_gap": 0.22,
+    "minimum_peer_price_ratio": 0.65,
     "median_min": 8,
     "quartile_min": 20,
     "round_steps": [[0, 100], [2000, 200], [5000, 500]],
@@ -29,6 +30,7 @@
     "version": "1.0.0-fridge-test",
     "policy": "generic",
     "minimum_competitors": 3,
+    "allow_focused_recheck": true,
     "size_ladders": [
       [["单门"], ["两门"], ["三门"]],
       [["对开门"], ["多门"]]

@@ -199,6 +199,31 @@ class TestBrandRun(unittest.TestCase):
         self.assertIn("待核",rules.size_scope(r, {**r,"额定能力原值":"1200"}, {}, cfg))
         self.assertEqual(rules.size_scope(r, {**r,"额定能力原值":"1100"}, {}, cfg),"同基础市场")
 
+    def test_configured_price_floor_only_applies_when_pair_is_priced(self):
+        cfg = dict(self.market, minimum_peer_price_ratio=.65)
+        self.assertEqual(rules.budget(100, 64, [], cfg), (False, 0, "低于本品可比价位"))
+        self.assertTrue(rules.budget(100, 65, [], cfg)[0])
+        self.assertIsNone(rules.budget(None, 64, [], cfg)[0])
+
+    def test_focused_recheck_preserves_evidence_and_labels_scope(self):
+        from dataclasses import replace
+
+        loaded = job.load(self.cfg, self.bind)
+        cfg, market, products = loaded[2:5]
+        anchor, peer = products["a"], products["b"]
+        anchor.core = []
+        anchor.by_code = {code: [replace(r, priority=1) for r in reasons]
+                          for code, reasons in anchor.by_code.items()}
+        self.assertFalse(rules.matches(anchor, peer, cfg, False)[0])
+        self.assertTrue(rules.matches(anchor, peer, cfg, False, focused=True)[0])
+        result = job.compare(anchor, peer, "同基础市场", cfg, market, [], {}, {}, {}, {}, focused=True)
+        self.assertEqual(result["row"]["结论"], "认定")
+        self.assertIn("按重点购买问题比较", result["row"]["逐题已证取舍"])
+        self.assertNotIn("回应本品核心购买问题", result["features"])
+        peer.by_code = {}
+        self.assertEqual(job.compare(anchor, peer, "同基础市场", cfg, market, [], {}, {}, {}, {},
+                                     focused=True)["row"]["结论"], "待核")
+
     def test_tied_ranking(self):
         def candidate(features, price):
             return dict(channels=["甲"], budgets={"甲":(True,price,"")}, features=set(features))

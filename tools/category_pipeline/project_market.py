@@ -138,8 +138,10 @@ def battle(work, profile, options):
     deps={name+"_package":read(work/f"{key}-verify.json")["package"] for name,key in (
         ("industry","industry"),("parsed","parsed"),("audience","audiences"),("scene","scenes"),
         ("task","tasks"),("criterion","criteria"))}
-    write_state(binding,dict(shared,profiles=str(work/read(profile)["output"]),research=str(work/"research/市场研究.json"),
-                 review=str(review),approved_review_sha256=digest(review/"核对.json"),**deps))
+    review_digest = digest(review/"核对.json")
+    write_state(binding,dict(shared,edition=f"{edition}-{review_digest[:12]}",
+                 profiles=str(work/read(profile)["output"]),research=str(work/"research/市场研究.json"),
+                 review=str(review),approved_review_sha256=review_digest,**deps))
     return publish(Path("tools/battlefield_graph/battlefield_graph.py"),scoped,binding,work/"battle-verify.json")
 
 
