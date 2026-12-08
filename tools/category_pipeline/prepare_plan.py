@@ -82,7 +82,10 @@ def prepare(path):
     add("fact-graph",TOOLS/"stages.py",["publish",work/"fact-config.json",work/"facts",work/"facts-verify.json"],
         [brain],["facts-verify.json"],["fact-package"],{"facts-verify.json":checks})
     options = absolute("category_options")
-    add("research",TOOLS/"research_stage.py",[research_input,work/"facts",work,options],[research_input,options],
+    research_options = work / "research-options.json"
+    category = read(options)
+    write_state(research_options, {key: category[key] for key in ("attribute_table", "sources", "model")})
+    add("research",TOOLS/"research_stage.py",[research_input,work/"facts",work,research_options],[research_input,research_options],
         ["inventory.json","industry-interpretation.json","field-dictionary.json","research/市场研究.json","research/逐款原文索引.jsonl"],
         ["fact-graph"])
     add("industry-graph",TOOLS/"graph_stage.py",["tools/industry_graph/industry.py",research_input,industry_bind,work/"industry-verify.json"],

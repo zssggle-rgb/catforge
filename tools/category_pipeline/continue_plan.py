@@ -19,12 +19,18 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     work = (plan_path.parent / plan["workspace"]).resolve()
     target = read(deployment)
     graph = {k:read(parsed_bindings)[k] for k in ("facts","packages","edition","target","expected_target_name")}
-    options = read(category_options)
+    category = read(category_options)
     cfg = read(profile_path)
-    options.update(graph=graph, workers=cfg["scheduling"]["max_workers"])
-    options["coarse"] = target["coarse"]
-    bundle = work / "downstream-options.json"
-    write_state(bundle,options)
+    model = category["model"]
+    semantic_options = work / "semantic-options.json"
+    write_state(semantic_options, {"model": model})
+    claim_options = work / "common-claim-options.json"
+    write_state(claim_options, dict(model=model, graph=graph, workers=cfg["scheduling"]["max_workers"],
+                                    coarse=target["coarse"]))
+    battle_options = work / "battle-options.json"
+    write_state(battle_options, dict(model=model, graph=graph, market=category["market"]))
+    competitor_options = work / "competitor-options.json"
+    write_state(competitor_options, dict(graph=graph, competition=category["competition"]))
     audience_options = work / "dimension-graph-options.json"
     write_state(audience_options,graph)
     stages = {s["name"]:s for s in plan["stages"]}
@@ -37,9 +43,9 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
                             inputs=[str(script),*map(str,files)],outputs=outputs,depends_on=parents,checks=checks or {})
 
     checks = {"semantic-verify.json":{"skus":cfg["expected_count"]}} if "expected_count" in cfg else None
-    add("semantic","semantic.py",[work,profile_path,category_options,seed],[profile_path,category_options,seed],
+    add("semantic","semantic.py",[work,profile_path,semantic_options,seed],[profile_path,semantic_options,seed],
         ["semantic-verify.json","semantic-catalogues.json"],["parsed-graph"],checks)
-    add("common-claims","project_claims.py",[work,profile_path,bundle,seed],[profile_path,bundle,seed],
+    add("common-claims","project_claims.py",[work,profile_path,claim_options,seed],[profile_path,claim_options,seed],
         ["claims-verify.json","claims-review/核对.json"],["parsed-graph"],{"claims-verify.json":verification})
     parent = "semantic"
     for dim in ("audiences","scenes","tasks","criteria"):
@@ -48,10 +54,13 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
             [verify,f"{dim}-reviews/{graph['edition']}/核对.json",f"{dim}-catalogue.json"],
             [parent],{verify:verification})
         parent = dim
-    add("battle","project_market.py",["battle",work,profile_path,bundle],[profile_path,bundle],
+    market_rules = TOOLS.parent / "value_battlefields" / "demand_review.py"
+    add("battle","project_market.py",["battle",work,profile_path,battle_options],[profile_path,battle_options,market_rules],
         ["battle-verify.json","market-criteria.json",f"battle-reviews/{graph['edition']}/核对.json"],
         ["criteria","common-claims","industry-graph"],{"battle-verify.json":verification})
-    add("competitors","project_market.py",["competition",work,profile_path,bundle],[profile_path,bundle,"excel-scope.json"],
+    score_rules = [TOOLS.parent / "sku_competition" / f"{name}.py" for name in ("competition", "matching", "policies")]
+    add("competitors","project_market.py",["competition",work,profile_path,competitor_options],
+        [profile_path,competitor_options,"excel-scope.json",*score_rules],
         ["competitors-verify.json"],["battle"],{"competitors-verify.json":{"status":"verified"}})
     plan["stages"] = list(stages.values())
     write_state(plan_path,plan)

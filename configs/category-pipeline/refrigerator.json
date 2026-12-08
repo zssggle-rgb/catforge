@@ -19,10 +19,10 @@
     "round_steps": [[0, 100], [2000, 200], [5000, 500]],
     "battlefield_limit": 20,
     "base_markets": [
-      {"name": "单门与两门冰箱", "specs": [["单门"], ["两门"]], "limit": 5},
-      {"name": "三门冰箱", "specs": [["三门"]], "limit": 5},
-      {"name": "对开门冰箱", "specs": [["对开门"]], "limit": 5},
-      {"name": "多门冰箱", "specs": [["多门"]], "limit": 5}
+      {"name": "单门与两门冰箱", "specs": [["单门"], ["两门"]], "limit": 4},
+      {"name": "三门冰箱", "specs": [["三门"]], "limit": 4},
+      {"name": "对开门冰箱", "specs": [["对开门"]], "limit": 4},
+      {"name": "多门冰箱", "specs": [["多门"]], "limit": 8}
     ]
   },
   "competition": {
