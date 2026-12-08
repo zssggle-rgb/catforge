@@ -14,6 +14,7 @@ from audit import audit_batch
 from model_api import deepseek
 from profile_engine import (DETAIL, PROFILE_FILE, ROOT, ProfileEngine, ProviderUnavailable,
                             codex, load, now, release_version, save, write)
+from repair_candidates import retain_supported_candidates
 from response_cache import ValidatedResponses
 from scheduler import Schedule, run_queue
 
@@ -66,7 +67,13 @@ class Batch(ProfileEngine):
     def repair_response(self, prompt, cfg):
         attempt = self.active.receipt["attempts"][-1]
         attempt["effective_model"] = self.repair_model
-        return self.base_worker(prompt, {**cfg, "model": self.repair_model})
+        if cfg.get("model_io") == "five_dimensions":
+            prompt += ("\n返回前核对各购买问题的闭合关系。每个场景 U 至少有一条关系指向同题的目标 T 或标准 C，"
+                       "该关系要有本款原文证据。没有这个关系的处境留在原文备注，不将它作为独立场景。"
+                       "购买问题内引用与关系内引用均使用本款已定义编号。候选价值驱动因素证据不足时允许空数组。"
+                       "逐条核对卖点原文仍被保留，以及直接回应和比较前提在同一标准中不重合。")
+        answer = self.base_worker(prompt, {**cfg, "model": self.repair_model})
+        return retain_supported_candidates(answer,prompt) if cfg.get("model_io") == "five_dimensions" else answer
 
     def stage(self, name, instructions, data, target, receipt_path, receipt, materialize, validate):
         if name == "original" and self.dictionary:

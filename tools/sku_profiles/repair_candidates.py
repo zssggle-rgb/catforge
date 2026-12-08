@@ -1,0 +1,90 @@
+"""Keep optional model candidates only when their evidence can be reconciled."""
+
+import json
+from collections import Counter
+
+
+def _codes(value):
+    return value.split() if isinstance(value, str) else []
+
+
+def retain_supported_candidates(answer, prompt):
+    marker = "\n本款输入：\n"
+    if marker not in prompt or not all(isinstance(answer.get(k),list) for k in ("items","relations","questions","drivers")):
+        return answer
+    sections = prompt.rsplit(marker,1)[1]
+    supplied, _ = json.JSONDecoder().raw_decode(sections)
+    notes = answer.setdefault("notes",{})
+    if not isinstance(notes,dict):
+        return answer
+    knowledge = supplied.get("行业知识",{})
+    scenes = {}
+    for item in answer["items"]:
+        if not isinstance(item,list) or len(item)!=7 or not isinstance(item[0],str):
+            continue
+        code = item[0]
+        if code.startswith("U"):
+            scenes[code] = item[1]
+        if isinstance(item[6],str):
+            terms = _codes(item[6])
+            missing = [ref for ref in terms if ref not in knowledge]
+            if missing:
+                notes[f"行业知识引用待核 {code}"] = "模型引用未命中本次知识条目 " + "、".join(missing)
+                item[6] = " ".join(ref for ref in terms if ref in knowledge)
+    relevant = {(edge[0],edge[1],target) for edge in answer["relations"] if isinstance(edge,list) and len(edge)==4
+                and isinstance(edge[0],str) and isinstance(edge[1],str) for target in _codes(edge[2])}
+    used = set()
+    per_question = {}
+    for number, row in enumerate(answer["questions"],1):
+        if not isinstance(row,list) or len(row)!=8 or not isinstance(row[5],str) or not isinstance(row[7],list):
+            continue
+        qid = f"Q{number}"
+        jobs = set(_codes(row[6]))
+        standards = [s for s in row[7] if isinstance(s,list) and len(s)==5]
+        choices = {s[0] for s in standards if isinstance(s[0],str)}
+        occurrences = Counter(s[0] for s in standards if isinstance(s[0],str))
+        supported = {s[0] for s in standards if isinstance(s[0],str) and occurrences[s[0]]==1 and _codes(s[2])}
+        retained = []
+        for ref in _codes(row[5]):
+            if ref not in scenes:
+                # Invalid references still belong to the primary validator.
+                retained.append(ref)
+            elif (any((ref,"对应任务",t) in relevant for t in jobs)
+                  or any((ref,"对应关注点",c) in relevant for c in choices)):
+                retained.append(ref)
+                used.add(ref)
+            else:
+                notes[f"场景证据待核 {qid}/{ref}"] = f"{scenes[ref]}缺少本题中受影响的目标或选择标准关联。"
+        row[5] = " ".join(retained)
+        per_question[qid] = (set(_codes(row[4])), set(retained), jobs, supported)
+
+    orphaned = scenes.keys()-used
+    for code in orphaned:
+        notes.setdefault(f"场景证据待核 {code}",f"{scenes[code]}缺少完整的本款购买问题路径。")
+    answer["items"] = [item for item in answer["items"] if not item or not isinstance(item,list)
+                       or not isinstance(item[0],str) or item[0] not in orphaned]
+    kept_relations = []
+    for edge in answer["relations"]:
+        if isinstance(edge,list) and len(edge)==4 and isinstance(edge[0],str) and isinstance(edge[2],str):
+            if edge[0] in orphaned:
+                continue
+            existing = _codes(edge[2])
+            remaining = [code for code in existing if code not in orphaned]
+            if existing and not remaining:
+                continue
+            edge[2] = " ".join(remaining)
+        kept_relations.append(edge)
+    answer["relations"] = kept_relations
+    retained_drivers = []
+    for driver in answer["drivers"]:
+        if isinstance(driver,list) and len(driver)==9 and isinstance(driver[0],str) and driver[0] in per_question:
+            people, contexts, jobs, criteria = per_question[driver[0]]
+            dimensions = set(_codes(driver[3]))-orphaned
+            if not (dimensions & people and dimensions & jobs and dimensions <= people | contexts | jobs
+                    and isinstance(driver[1],str) and driver[1] in criteria):
+                notes[f"候选价值驱动待核 {driver[0]}/{driver[1]}"] = "缺少同题适用客群、目标或可追溯的选择标准。"
+                continue
+            driver[3] = " ".join(t for t in _codes(driver[3]) if t in dimensions)
+        retained_drivers.append(driver)
+    answer["drivers"] = retained_drivers
+    return answer
