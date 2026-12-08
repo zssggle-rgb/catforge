@@ -14,7 +14,7 @@ from typing import TypedDict
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/industry_graph"))
 from graph import Facts, Graph, require
-from industry import activate, freeze_graph, projection_config, read, read_archive
+from industry import activate, freeze, freeze_graph, projection_config, read, read_archive
 from publish import Brain, Target, canonical, connect_team, deliver, hash_of, load_config, load_package
 
 COMMON = "common_selling_point"
@@ -85,6 +85,26 @@ def load_review(directory, approved_hash, tables=(TABLE, LINKS, SLOTS), other=("
             with path.open(encoding="utf-8-sig", newline="") as stream:
                 rows[name] = list(csv.DictReader(stream))
     return m, rows
+
+
+def pin_review(directory, approved_hash, root):
+    require(isinstance(approved_hash, str) and re.fullmatch("[0-9a-f]{64}", approved_hash), "审定摘要格式无效")
+    target = Path(root) / approved_hash
+    if target.exists():
+        load_review(target, approved_hash)
+        return target
+    receipt = (Path(directory) / "核对.json").read_bytes()
+    require(hashlib.sha256(receipt).hexdigest() == approved_hash, "审定的核对清单摘要不符")
+    declared = json.loads(receipt)["files"]
+    names = {TABLE, LINKS, SLOTS, "粗组去向.csv"}
+    require(set(declared) == names, "审阅包文件不完整")
+    files = {}
+    for name in sorted(names):
+        files[name] = (Path(directory) / name).read_bytes()
+        require(hashlib.sha256(files[name]).hexdigest() == declared[name], "文件摘要不符 " + name)
+    files["核对.json"] = receipt
+    freeze(target, files)
+    return target
 
 
 def original_slots(facts, rows):
@@ -205,7 +225,8 @@ def attach_knowledge(g, ids, category, opt, fact_cfg, fact_hash):
 
 
 def prepare(category, opt):
-    review, rows = load_review(opt["review"], opt["approved_review_sha256"])
+    pinned = pin_review(opt["review"], opt["approved_review_sha256"], opt["packages"] / opt["graph_code"] / "review-inputs")
+    review, rows = load_review(pinned, opt["approved_review_sha256"])
     fc, fm, nodes, _ = load_package(ROOT / category["fact_config"], opt["facts"])
     scope = {k: review[k] for k in ("project_id", "category_code", "snapshot")}
     require(all(scope[k] == category["scope"][k] for k in ("project_id", "category_code"))

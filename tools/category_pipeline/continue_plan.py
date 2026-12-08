@@ -62,7 +62,7 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     checks = {"semantic-verify.json":{"skus":cfg["expected_count"]}} if "expected_count" in cfg else None
     add("semantic","semantic.py",[work,profile_path,semantic_options,seed],[profile_path,semantic_options,seed],
         ["semantic-verify.json","semantic-catalogues.json"],["parsed-graph"],checks)
-    add("common-claims","project_claims.py",[work,profile_path,claim_options,seed],[profile_path,claim_options,seed],
+    add("common-claims","project_claims.py",[work,profile_path,claim_options,seed],[profile_path,claim_options,seed,TOOLS.parent / "common_claim_graph" / "common.py"],
         ["claims-verify.json","claims-review/核对.json"],["parsed-graph"],{"claims-verify.json":verification})
     parent = "semantic"
     for dim in ("audiences","scenes","tasks","criteria"):

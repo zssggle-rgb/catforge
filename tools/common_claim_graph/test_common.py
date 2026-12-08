@@ -135,6 +135,25 @@ class CommonGraphTest(unittest.TestCase):
         changes=self.build()["changes"]
         self.assertEqual(changes, dict(added_codes=[],removed_codes=[],added_original_links=0,removed_original_links=1))
 
+    def test_review_pin_archive(self):
+        root = self.root/"packages"/"review-inputs"
+        digest = self.local["approved_review_sha256"]
+        target = c.pin_review(self.root, digest, root)
+        self.build()
+        self.assertEqual(target, root/digest)
+        self.assertEqual({p.name for p in target.iterdir()},
+                         {c.TABLE,c.LINKS,c.SLOTS,"粗组去向.csv","核对.json"})
+        self.assertEqual(c.load_review(target,digest)[0]["version"],self.receipt["version"])
+        self.table[0]["定义"] += "修订"
+        self.save()
+        self.assertEqual(c.pin_review(self.root, digest, root), target)
+        self.assertEqual(c.load_review(target,digest)[0]["version"],"review-v1")
+        with self.assertRaisesRegex(ValueError,"Version already exists"):
+            self.build()
+        (target/c.LINKS).write_text("changed")
+        with self.assertRaisesRegex(ValueError,"文件摘要"):
+            c.pin_review(self.root, digest, root)
+
     def test_real_page_reader_and_evidence_guard(self):
         _,_,_,p,_=c.prepare(*c.options(self.config,self.binding))
         node=c.read(Path(self.build()["package"])/"review.json")["codes"]["K"]
