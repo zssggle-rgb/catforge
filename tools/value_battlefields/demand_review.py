@@ -72,6 +72,7 @@ def validate_markets(cfg):
                 and field["outcome"].strip(),
                 "战场购买理由或定义无效",
             )
+            require(field.get("needs_match", "all") in ("all", "any"), "未知的战场购买理由匹配方式")
             if "context" in field:
                 require(not re.compile(field["context"]).search(""), "战场情境匹配空文本")
             if field.get("prefer_over"):
@@ -99,6 +100,7 @@ def semantic_key(market, field, cfg):
                 f["code"],
                 f["outcome"],
                 f.get("context"),
+                *([f["needs_match"]] if "needs_match" in f else []),
                 f.get("prefer_over", []),
                 {k: cfg["needs"][k] for k in f["needs"]},
             ]
@@ -200,14 +202,18 @@ def finish_question(rows, hits, fields, question, qid, checked):
                 for pos, cond in hits[need]
                 if decisions.get((pos, code)) != "不归属"
             ]
-        if not all(eligible.values()):
+        if field.get("needs_match") == "any":
+            eligible = {need: rows for need, rows in eligible.items() if rows}
+        if not eligible or not all(eligible.values()):
             continue
         context = " ".join(
             [question] + [rows[pos]["选择标准"] for group in eligible.values() for pos, _ in group]
         )
         if not re.search(field.get("context", ""), context, re.I):
             continue
-        unconditional = all(any(not cond for _, cond in group) for group in eligible.values())
+        unconditional = field.get("needs_match") == "any" or all(
+            any(not cond for _, cond in group) for group in eligible.values()
+        )
         for group in eligible.values():
             for pos, cond in group:
                 if (pos, code) not in decisions:

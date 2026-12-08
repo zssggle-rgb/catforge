@@ -99,6 +99,17 @@ class MarketReviewTest(unittest.TestCase):
         self.assertEqual(tabs["逐题去向"][1]["去向"], "缺选择标准")
         self.assertEqual([r["成员SKU数"] for r in tabs["品类价值战场"]], [0, 0])
 
+    def test_alternative_needs_admit_only_the_individually_evidenced_paths(self):
+        field = self.cfg["base_markets"][0]["fields"][0]
+        self.cfg["needs"]["second"] = dict(codes=["FRESH"], criterion="口感", point="保湿")
+        field["needs"].append("second")
+        self.assertEqual(inspect({"one": self.doc}, self.cfg)["战场成员"], [])
+        original_key = semantic_key(self.cfg["base_markets"][0], field, self.cfg)
+        field["needs_match"] = "any"
+        tabs = inspect({"one": self.doc}, self.cfg)
+        self.assertEqual(tabs["战场成员"][0]["直接依据"], "Q1/C1/S1")
+        self.assertNotEqual(original_key, semantic_key(self.cfg["base_markets"][0], field, self.cfg))
+
     def test_config_limits_and_market_ambiguity(self):
         market = self.cfg["base_markets"][0]
         market["fields"] = [dict(market["fields"][0], code=str(i), name=f"名称{i}") for i in range(21)]
