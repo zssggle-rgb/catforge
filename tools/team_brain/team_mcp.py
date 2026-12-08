@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import time
 import uuid
 from pathlib import Path
 from urllib import error, parse, request
@@ -18,8 +19,22 @@ class NoRedirect(request.HTTPRedirectHandler):
 
 def post(url, payload, headers):
     client = request.build_opener(request.ProxyHandler({}), NoRedirect())
+    req = request.Request(url, data=payload, headers=headers)
     try:
-        with client.open(request.Request(url, data=payload, headers=headers), timeout=45) as response:
+        for attempt in range(5):
+            try:
+                stream = client.open(req, timeout=45)
+                break
+            except error.HTTPError as exc:
+                if exc.code != 429 or attempt == 4:
+                    raise
+                # GBrain returns Retry-After in seconds when it rejects a request before dispatch.
+                delay = exc.headers.get("Retry-After", "60")
+                if not delay.isdecimal() or int(delay) > 120:
+                    raise
+                exc.close()
+                time.sleep(max(1, int(delay)))
+        with stream as response:
             data = response.read().decode()
             if response.headers.get_content_type() == "text/event-stream":
                 data = next(line[6:] for line in data.splitlines() if line.startswith("data: "))

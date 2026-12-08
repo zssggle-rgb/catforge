@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 
 from brain import Brain, BrainError, Target, free_port, run, save_json
 from team_mcp import TeamClient, check_page, post, verify_page
@@ -175,6 +176,30 @@ class BrainTests(unittest.TestCase):
         with patch("team_mcp.post", return_value={"error": {"code": -1}}):
             with self.assertRaises(BrainError):
                 client.call("whoami")
+
+    @patch("team_mcp.time.sleep")
+    @patch("team_mcp.request.build_opener")
+    def test_explicit_rate_limit_retries_same_payload(self, factory, sleep):
+        endpoint = "http://localhost/mcp"
+        busy = HTTPError(endpoint, 429, "busy", {"Retry-After": "3"}, None)
+        stream = MagicMock()
+        stream.__enter__.return_value.read.return_value = b'{"ok":true}'
+        send = factory.return_value.open
+        send.side_effect = [busy, stream]
+        self.assertEqual(post(endpoint, b"{}", {}), {"ok": True})
+        sleep.assert_called_once_with(3)
+        self.assertEqual(send.call_args_list[0], send.call_args_list[1])
+
+    @patch("team_mcp.time.sleep")
+    @patch("team_mcp.request.build_opener")
+    def test_other_error_or_long_delay_does_not_replay(self, factory, sleep):
+        endpoint = "http://localhost/mcp"
+        for code, delay in [(429, "3600"), (403, "1"), (503, "2")]:
+            with self.subTest(code=code):
+                factory.return_value.open.side_effect = HTTPError(endpoint, code, "error", {"Retry-After": delay}, None)
+                with self.assertRaisesRegex(BrainError, f"status {code}"):
+                    post(endpoint, b"{}", {})
+        sleep.assert_not_called()
 
     def test_readback_fresh_client_and_complete_body(self):
         save_json(self.cfg, {"client_id": "team"})
