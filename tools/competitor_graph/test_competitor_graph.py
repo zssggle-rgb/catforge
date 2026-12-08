@@ -87,6 +87,19 @@ class RankingTests(unittest.TestCase):
                 node("sku", "F", model_code="F", model_name="F型", registered_brand=dict(brand_name="甲"))
                 with self.assertRaisesRegex(ValueError, "完整品牌名单"):
                     cg.execute("build", profile, binding)
+                excel_scope = folder / "scope.json"
+                excel_scope.write_text(json.dumps({"anchors": ["A"], "candidates": list("BCDEF")}))
+                scoped = dict(summary, input_hashes={**summary["input_hashes"],
+                                                    "excel_scope": cg.hashlib.sha256(excel_scope.read_bytes()).hexdigest()})
+                (source_dir / FILES[0]).write_text(json.dumps(scoped))
+                binding.write_text(cg.canonical(dict(local, edition="excel", excel_scope="scope.json",
+                    approved_review_sha256=cg.hash_of(inputs(source_dir)[3]))))
+                self.assertEqual(cg.execute("build", profile, binding)["counts"]["anchors"], 1)
+                excel_scope.write_text('{}')
+                with self.assertRaisesRegex(ValueError, "Excel 名单版本不符"):
+                    cg.execute("build", profile, binding)
+                (source_dir / FILES[0]).write_text(json.dumps(summary))
+                binding.write_text(cg.canonical(local))
             self.assertEqual(built["counts"]["pairs"], 3)
             category, opt = cg.options(profile, binding, "competitor_graph")
             cfg = cg.projection_config(fc, opt)

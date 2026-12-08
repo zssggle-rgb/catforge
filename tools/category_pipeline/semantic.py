@@ -87,7 +87,9 @@ def material(doc):
         dim = item["dimension"]
         audience = [r["excerpt"] for r in item["evidence"] if slots[r["ref"]]["kind"] == "audience_text"]
         if dim == "客群" and audience:
-            sections["audiences"][key] = row(item, audience, {})
+            direct = {f"{q['编号']}/{c['关注点']}/{sid}": [points[sid][0], c["选择标准"]]
+                      for q in questions if key in q["目标客群"] for c in q["选择标准"] for sid in c["直接回应"]}
+            sections["audiences"][key] = row(item, audience, direct)
         elif dim == "任务":
             direct = {sid: points[sid][0] for a, rel, sid in edges if a == key and rel == "由卖点回应" and sid in points}
             sections["tasks"][key] = row(item, [q["购买问题"] for q in questions if key in q["用户任务"]], direct)

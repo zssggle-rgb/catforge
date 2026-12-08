@@ -2,6 +2,15 @@
 
 `run.py --config <批次配置>` 读取部署方维护的 JSON。各阶段按依赖顺序运行命令，保存日志和可校验的输出摘要。失败后用相同命令续跑。状态可用 `--status` 读取。受控试跑可以使用 `--until <阶段>`。
 
+从冰箱示例生成一份可由 OpenClaw 直接运行的完整计划。
+
+```sh
+python3 tools/category_pipeline/prepare_plan.py prepare /private/refrigerator-deployment.json
+python3 tools/category_pipeline/run.py --config /private/fridge-worksheet-trial-v1/pipeline.json
+```
+
+部署 JSON 参照 `configs/category-pipeline/refrigerator-deployment.example.json`。把配置中的路径指向该环境的实际文件。GBrain 目标使用建脑程序已回读的实例 ID。数据源使用事实配置已有的连接环境变量。价控程序使用 `pymysql`，Excel 只读解析使用 `openpyxl`，原文向量阶段使用现有分组程序所需的 Python 运行环境与模型。
+
 配置包含 `run_id`、`workspace` 和 `stages`。每个阶段配置 `name`、参数数组 `argv`、`depends_on`、用于计算摘要的 `inputs`、`outputs` 及可选的 JSON `checks`。相对文件路径以工作目录为准。阶段间通过文件和回执交接。输入版本与输出摘要相同才复用已通过阶段。
 
 Excel 适配器 `scope.py` 从「本品机型」和「机型池」读取品类、品牌、型号和机型编码，核对属性表与有实质内容的厂家卖点，保留所选记录的原行和资料期。数据集保留合格本品和外牌候选。竞品计算与发布绑定同一份 Excel 范围的摘要。每品牌均保留完整的认定、待核和排除清单。前十名含并列，现有最低竞品数按既有发布规则执行。
@@ -10,4 +19,4 @@ Excel 适配器 `scope.py` 从「本品机型」和「机型池」读取品类�
 
 OpenClaw 的命令任务启动同一个 CatForge 入口。配置中的工作目录、数据目录、GBrain 绑定和模型凭据由服务器提供。给命令任务设置覆盖全批的执行时间，按阶段日志和 GBrain 回执核对实际状态。图谱回执固定目标脑 ID 和数据源。相同配置也可从命令行直接续跑。
 
-同一批次的画像结果通过现有清单安全续跑。新的事实快照按新批次生成目录，逐款证据复用仍需验证输入和原结果的对应。品类规则变更后使用独立版本目录，保留上一版可回放产物。
+同一批次的画像结果通过现有清单安全续跑。配置 `result_cache` 后，只有通过校验的模型响应才进入共享缓存。下一批使用同一份实际输入、模型和规则时复用响应，并在新批次重做原文与关系校验。新的事实快照仍使用新批次目录。批次目录和缓存须位于获准保存 SKU 数据的路径。

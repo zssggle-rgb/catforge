@@ -36,9 +36,9 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
         stages[name] = dict(name=name,argv=[sys.executable,str(script),*map(str,arguments)],
                             inputs=[str(script),*map(str,files)],outputs=outputs,depends_on=parents,checks=checks or {})
 
+    checks = {"semantic-verify.json":{"skus":cfg["expected_count"]}} if "expected_count" in cfg else None
     add("semantic","semantic.py",[work,profile_path,category_options,seed],[profile_path,category_options,seed],
-        ["semantic-verify.json","semantic-catalogues.json"],["parsed-graph"],
-        {"semantic-verify.json":{"skus":cfg["expected_count"]}})
+        ["semantic-verify.json","semantic-catalogues.json"],["parsed-graph"],checks)
     add("common-claims","project_claims.py",[work,profile_path,bundle,seed],[profile_path,bundle,seed],
         ["claims-verify.json","claims-review/核对.json"],["parsed-graph"],{"claims-verify.json":verification})
     parent = "semantic"

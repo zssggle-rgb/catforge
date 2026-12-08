@@ -1,0 +1,48 @@
+{
+  "run_id": "fridge-worksheet-trial-v1",
+  "workspace": "./private/fridge-worksheet-trial-v1",
+  "workbook": "./private/model-pool.xlsx",
+  "home_sheet": "本品机型",
+  "pool_sheet": "机型池",
+  "target": "./private/test-brain.json",
+  "fact_config": "../fact-graph/refrigerator.json",
+  "category_options": "./refrigerator.json",
+  "claim_seed": "./refrigerator-claims.json",
+  "required_parameters": ["prod_class", "b15"],
+  "coarse": {
+    "python": "./private/onnx/bin/python",
+    "model_dir": "./private/bge-small-zh"
+  },
+  "research_scope": {
+    "project_id": "catforge",
+    "category_code": "REFRIGERATOR",
+    "category_name": "冰箱",
+    "cutoff": "2026-12-08",
+    "region": "中国大陆",
+    "channel": "线上机型池及公开资料",
+    "period": "26W47 零售，厂家资料与公开来源各自保留期次"
+  },
+  "inventory": {"breakdowns": ["prod_class", "door_class", "energy_level"]},
+  "profile": {
+    "model_provider": "deepseek",
+    "model": "deepseek-flash",
+    "skill": "skills/catforge-sku-profile",
+    "skill_version": "1.0.0",
+    "skill_sha256": "3805c3232dcf535e8e23289357d6c3c30059e770092c5135778a110c3b9c0526",
+    "parameter_source": "bx_dim",
+    "statement_source": "model_point_comparison",
+    "model_io": "five_dimensions",
+    "profile_views": true,
+    "attempts": 3,
+    "timeout_seconds": 150,
+    "max_output_tokens": 12000,
+    "result_cache": "../verified-profile-responses",
+    "scheduling": {
+      "initial_workers": 4,
+      "max_workers": 8,
+      "sku_retries": 2,
+      "rate_limit_retries": 6,
+      "rate_limit_wait_seconds": 60
+    }
+  }
+}

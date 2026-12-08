@@ -25,7 +25,7 @@ def table(path):
         return list(csv.DictReader(stream))
 
 
-def markets(work, shape, model, profiles, edition):
+def markets(work, shape, model, edition):
     catalog = read(work / "criteria-catalogue.json")["groups"]
     attrs = read(work / "inventory.json")["products"]
     research = read(work / "research/市场研究.json")
@@ -56,7 +56,7 @@ def markets(work, shape, model, profiles, edition):
         if current.get("signature")==stamp:
             proposed=current["fields"]
         else:
-            message=("按当前冰箱基础市场的实际购买标准归纳价值战场，一群顾客为解决同一优先问题，"
+            message=("按当前品类基础市场的实际购买标准归纳价值战场，一群顾客为解决同一优先问题，"
                      "会在可比型号中选择。归纳 2 到 5 项，合并同一选购目的，避免只列参数。"
                      "每个输入编码必须归到一个最合理的主题，近义合并且不遗漏。主题名不要重复基础市场名。"
                      "输出 JSON {fields:[{name,outcome,needs:[编码]}]}。\n"
@@ -86,7 +86,7 @@ def battle(work, profile, options):
     shared=options["graph"]
     edition=shared["edition"]
     market=work/"market-criteria.json"
-    write_state(market,markets(work,options["market"],options["model"],profile,edition))
+    write_state(market,markets(work,options["market"],options["model"],edition))
     scoped=work/"market-profile-config.json"
     write_state(scoped,{**read(profile),"market_battlefields":str(market)})
     review_root=work/"battle-reviews"

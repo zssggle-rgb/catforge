@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import re
 from pathlib import Path
 
 from graph_stage import run as publish
@@ -63,9 +62,14 @@ def run(dimension, work, profile_path, shared):
             if dimension == "criteria":
                 q, c, n = json.loads(key)
                 identity = f"{q or '~'}/{c}/{n}"
-            value = translate(dimension,*choices[identity])
+            selected, reason = choices[identity]
+            value = translate(dimension,selected,reason)
             members[key] = value
             active.update(value if dimension == "audiences" else value["groups"])
+            if dimension == "audiences":
+                for code, paths in selected.items():
+                    for path in paths:
+                        template["path_reviews"][f"{sku}/{key}/{code}/{path}"] = {"include": True, "reason": reason}
 
     base = read(work / "semantic-catalogues.json")["catalogues"][dimension]
     groups = [dict(g) for g in base if g["code"] in active]
@@ -73,8 +77,8 @@ def run(dimension, work, profile_path, shared):
         raise ValueError(f"No evidenced category in {dimension}")
     if dimension == "audiences":
         for group in groups:
-            # Candidate group definition remains a positioning relation unless a direct path fits.
-            group.update(criterion=re.escape(group["name"]),point=re.escape(group["name"]))
+            # Only the reviewed paths above support a positioning relationship.
+            group.update(criterion=r"(?!)",point=r"(?!)")
     catalog = {k:profile[k] for k in ("category_code","project_id")}
     catalog.update(version=edition, groups=groups)
     catalog_path = work / f"{dimension}-catalogue.json"

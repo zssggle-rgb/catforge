@@ -13,6 +13,7 @@ from audit import audit_batch
 from model_api import deepseek
 from profile_engine import (DETAIL, PROFILE_FILE, ROOT, ProfileEngine, ProviderUnavailable,
                             codex, load, now, release_version, save, write)
+from response_cache import ValidatedResponses
 from scheduler import Schedule, run_queue
 
 sys.path.insert(0, str(ROOT / "tools/category_research"))
@@ -39,6 +40,11 @@ class Batch(ProfileEngine):
                 "max_output_tokens": cfg.get("max_output_tokens", 8192),
                 "implementation_sha256": digest(Path(__file__).with_name("model_api.py").read_bytes()),
             }
+        self.responses = None
+        if "result_cache" in cfg:
+            version = {k: self.manifest.get(k) for k in ("pipeline_sha256", "wire_sha256", "model_provider")}
+            self.responses = ValidatedResponses(data_root / cfg["result_cache"], self.worker, version)
+            self.worker = self.responses.call
         self.dictionary = None
         if "category_research_config" in cfg:
             config_path = ROOT / cfg["category_research_config"]
@@ -55,7 +61,12 @@ class Batch(ProfileEngine):
             definitions = self.dictionary.for_parameters(data["参数"])
             data = dict(data, 属性字段释义=definitions, 缺值口径=self.dictionary.missing_policy)
             instructions += "\n属性字段释义依次为业务名、含义、使用边界和确认状态。按本款原文与实际参数判断关联，通用释义本身不能证明本款采用某项技术。"
-        return super().stage(name, instructions, data, target, receipt_path, receipt, materialize, validate)
+        def validate_and_cache(path):
+            validate(path)
+            if self.responses:
+                self.responses.validated()
+
+        return super().stage(name, instructions, data, target, receipt_path, receipt, materialize, validate_and_cache)
 
     @contextmanager
     def _locked(self, *, create):
