@@ -234,23 +234,31 @@ def verify_live(work, report, verify=run_json):
 def checkpoints(plan):
     state=plan.status()["stages"]
     issues=[]
+    blocked=set()
     for stage in plan.stages:
         name=stage["name"]
         if name=="acceptance":
             continue
         row=state.get(name,{})
+        parents=stage.get("depends_on",())
+        waiting=sorted(set(parents)&blocked)
+        if waiting:
+            issues.append(dict(stage=name,status="blocked_upstream",waiting_for=waiting))
+            blocked.add(name)
+            continue
         if row.get("status")!="verified":
             issues.append(dict(stage=name,status=row.get("status","not_run"),log=row.get("log")))
+            blocked.add(name)
         else:
             try:
                 require(row["outputs"]==plan.outputs(stage),name+" 已封存输出的摘要变化")
-                parents=stage.get("depends_on",())
                 sig=fingerprint(dict(stage=stage,inputs=plan.files(stage.get("inputs",[])),
                                 upstream={k:state[k]["signature"] for k in parents},
                                 upstream_outputs={k:state[k]["outputs"] for k in parents}))
                 require(sig==row["signature"],name+" 与本次代码、配置或上游版本不符")
             except (KeyError,OSError,ValueError) as exc:
                 issues.append(dict(stage=name,status="invalid",reason=str(exc)))
+                blocked.add(name)
     return issues
 
 
@@ -293,7 +301,8 @@ def run(plan_path,options_path=None,diagnostic=False):
             report["scope"]=check_scope(work)
             report["checks"]["excel_to_facts"]="passed"
         if report["checkpoints"] or diagnostic:
-            report["upstream_detail"]=failure_details(work,state)
+            active={row["stage"] for row in report["checkpoints"] if row["status"] in ("failed","running")}
+            report["upstream_detail"]=failure_details(work,{name:state[name] for name in active})
             report["issues"].append("上游未完整通过或本次仅诊断；不得签发通过结果")
             return report
         opts=read(options_path)
