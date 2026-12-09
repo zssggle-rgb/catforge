@@ -278,10 +278,12 @@ def failure_details(work, state):
     return details
 
 
-def run(plan_path,options_path,diagnostic=False):
+def run(plan_path,options_path=None,diagnostic=False):
     plan=Pipeline(plan_path)
     work=plan.workspace
-    report=dict(run_id=plan.config["run_id"],status="incomplete",checks={},issues=[],policy_sha256=digest(options_path))
+    options_path=options_path or work/"acceptance-options.json"
+    report=dict(run_id=plan.config["run_id"],status="incomplete",checks={},issues=[],
+                policy_sha256=digest(options_path) if options_path.is_file() else None)
     report_path=work/"acceptance-report.json"
     write_state(report_path,report)
     try:
@@ -327,7 +329,7 @@ def run(plan_path,options_path,diagnostic=False):
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan",type=Path,required=True)
-    parser.add_argument("--options",type=Path,required=True)
+    parser.add_argument("--options",type=Path)
     parser.add_argument("--diagnostic",action="store_true")
     args=parser.parse_args()
     result=run(args.plan,args.options,args.diagnostic)
