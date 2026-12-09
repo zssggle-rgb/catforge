@@ -37,6 +37,22 @@ def evidenced_terms(items, members):
     return definitions
 
 
+def adjudicate(batch, entry, answer):
+    """Review distinct supporting quotations against one candidate, preserving undecided quotes as gaps."""
+    numbered = {str(i):quote for i,quote in enumerate(batch,1)}
+    request = dict(name=entry["name"],definition=entry["definition"],boundary=entry["boundary"],quotes=numbered)
+    prompt = ("逐句独立判断消费者能否用这一句证明指定通用卖点。必须核实作用对象、所要结果和名称中的限定。"
+              "例：包修不证明可换新；有益健康不证明某种具体工艺。把所有仅同主题、错对象、仅有比较前提、"
+              "需要补充想象、或证据不足的编号放到pending。只输出 {direct:[编号字符串],pending:[编号字符串]}，每个编号恰好出现一次。")
+    verdict = answer(prompt,request)
+    direct = [str(x) for x in verdict.get("direct",[])]
+    pending = [str(x) for x in verdict.get("pending",[])]
+    if len(direct)+len(pending)!=len(numbered) or set(direct+pending)!=numbered.keys():
+        # A malformed assignment cannot validate a quotation. The original stays visible for review.
+        return set()
+    return {numbered[key] for key in direct}
+
+
 def propose(work, profile, options):
     opts = read(options)
     profile_data = read(profile)
@@ -187,6 +203,22 @@ def propose(work, profile, options):
                 quality_notes[entry["code"]] = item["note"]
     if len({d["name"] for d in kept})!=len(kept):
         raise ValueError("逐项审校生成同名利益，请检查两组原文")
+    worklist = []
+    for d in kept:
+        distinct = sorted(quotes[d["code"]])
+        worklist.extend((d,distinct[i:i+36]) for i in range(0,len(distinct),36))
+    confirmed = defaultdict(set)
+    with ThreadPoolExecutor(max_workers=opts.get("workers",4)) as pool:
+        verdicts = pool.map(lambda task:adjudicate(task[1],task[0],answer),worklist)
+        for (d,_),verified in zip(worklist,verdicts):
+            confirmed[d["code"]].update(verified)
+    rejected = len(edits)
+    edits = [e for e in edits if e["quote"] in confirmed[e["code"]]]
+    rejected -= len(edits)
+    members = defaultdict(set)
+    for edit in edits:
+        members[edit["code"]].add(edit["row"])
+    kept = [d for d in kept if members[d["code"]]]
     for d in kept:
         alternatives = [o for o in kept if members[o["code"]] - members[d["code"]]]
         if not alternatives:
@@ -203,7 +235,8 @@ def propose(work, profile, options):
         raise ValueError("没有可回查的通用卖点")
     candidate = dict(catalogue,review_status="candidate",edition=opts["edition"],snapshot=info["snapshot"],
                      review_sha256=digest(out/"核对.json"),research_sources=sorted(background),
-                     research_gaps=sorted(set(research)-background.keys()),quality_notes=quality_notes)
+                     research_gaps=sorted(set(research)-background.keys()),quality_notes=quality_notes,
+                     unsupported_links_withheld=rejected)
     write_state(work/"claim-catalogue-candidate.json",candidate)
     return receipt
 

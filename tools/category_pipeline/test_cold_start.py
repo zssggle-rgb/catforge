@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from claim_catalogue import REVIEW_FILES, accepted, approve, evidenced_terms
+from claim_catalogue import REVIEW_FILES, accepted, adjudicate, approve, evidenced_terms
 from claim_source import freeze
 from approved_links import reviewed_assignments
 from prepare_plan import coarse_runtime, prepare
@@ -13,6 +13,13 @@ from run import digest, fingerprint, Pipeline, write_state
 
 
 class ColdStartTests(unittest.TestCase):
+    def test_quote_adjudication_requires_disjoint_and_complete_decisions(self):
+        group = dict(name="售后换新",definition="约定条件下换新",boundary="包修单列")
+        quotes = ["支持以换代修","电机包修十年"]
+        self.assertEqual(adjudicate(quotes,group,lambda *_:{"direct":["1"],"pending":["2"]}),{quotes[0]})
+        for incomplete in ({"direct":["1","1"]},{"direct":["1"],"pending":["1"]},{}):
+            self.assertEqual(adjudicate(quotes,group,lambda *_:incomplete),set())
+
     def test_publish_reuses_reviewed_subset_and_rejects_changed_original(self):
         with TemporaryDirectory() as folder:
             work = Path(folder)
