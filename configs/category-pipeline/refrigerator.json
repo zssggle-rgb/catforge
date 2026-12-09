@@ -27,7 +27,7 @@
     ]
   },
   "competition": {
-    "version": "1.0.0-fridge-test",
+    "version": "1.1.0-fridge-test",
     "policy": "generic",
     "minimum_competitors": 3,
     "allow_focused_recheck": false,
@@ -35,6 +35,26 @@
     "decision_portfolio": {
       "weights": {"core": 3, "focus": 2, "support": 1},
       "support_cap": 2,
+      "criterion_contexts": {
+        "CR06": {
+          "冷藏果蔬保鲜": "果蔬|蔬果|蔬菜|水果|绿叶菜|果菜",
+          "冷冻食材保鲜": "冷冻|冻藏|久冻|解冻|深冻|速冻|冻肉"
+        }
+      },
+      "purchase_fit": {
+        "price_step": 0.05,
+        "spec_step": 0.05,
+        "specs": {
+          "冷冻室容积": {
+            "when": "冷冻.{0,6}(?:空间|容积|容量|囤货|储量|可装量)",
+            "unit": "L",
+            "source_patterns": [
+              "(?:冷冻室|冷冻区|冷冻空间|冷冻容积|冷冻容量)(?:总?容积|容量|空间)?(?:为|达|达到|高达|约为)?\\s*(?P<value>\\d{2,3}(?:\\.\\d+)?)\\s*(?:L|升)",
+              "(?<![\\d.])(?P<value>\\d{2,3}(?:\\.\\d+)?)\\s*(?:L|升)\\s*(?:独立|冷库级)?(?:超大|大)?冷冻(?:室|区|仓|空间|容积|容量)"
+            ]
+          }
+        }
+      },
       "original_claim_criteria": {
         "quiet_operation": "CR01",
         "energy_efficiency": "CR02",

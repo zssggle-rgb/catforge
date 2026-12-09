@@ -40,6 +40,7 @@ class Reason:
     benefit_quote: str = ""
     benefit_conflict: str = ""
     from_claim_review: bool = False
+    comparison_context: str = ""
 
     def cite(self):
         return f"{self.question} {self.name} / {self.point} {self.claim}〔{self.source}〕"
@@ -59,6 +60,7 @@ class Product:
     review_source: str = ""
 
     question_names: dict = field(default_factory=dict)
+    measured_specs: dict = field(default_factory=dict)
 
     def attr(self, key):
         raw = self.attributes.get("P." + key, {}).get("raw")
@@ -155,6 +157,23 @@ def criterion_evidence(reason, cfg):
         similarity = SequenceMatcher(None, reason.claim, clause).ratio()
         return (-other_topics, similarity)
 
+    contexts = cfg["decision_portfolio"].get("criterion_contexts", {}).get(reason.criterion)
+    if contexts:
+        # A broad criterion needs a single compatible object/use in the cited clause.
+        # The parsed point may narrow a clause, but cannot supply the only source evidence.
+        def labels(text):
+            return {name for name, pattern in contexts.items() if re.search(pattern, text, re.I)}
+        intended = labels(reason.name)
+        scoped = []
+        for clause in candidates:
+            found = labels(clause)
+            if len(found) != 1 or (intended and not found <= intended):
+                continue
+            scoped.append((clause, next(iter(found))))
+        if not scoped or len({context for _, context in scoped}) != 1:
+            return None
+        clause, context = max(scoped, key=lambda item: specificity(item[0]))
+        return replace(reason, benefit_quote=clause, comparison_context=context)
     return replace(reason, benefit_quote=max(candidates, key=specificity))
 
 
@@ -177,6 +196,8 @@ def matches(anchor, peer, cfg, reference, cross_form=False, focused=False, all_f
             for reason_b in others:
                 b = criterion_evidence(reason_b, cfg) if all_factors else reason_b
                 if b is None:
+                    continue
+                if a.comparison_context != b.comparison_context:
                     continue
                 if (a.benefit_id or b.benefit_id) and a.benefit_id != b.benefit_id:
                     continue

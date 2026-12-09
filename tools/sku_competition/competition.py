@@ -10,6 +10,7 @@ from pathlib import Path
 from tools.sku_competition.matching import CROSS_FORM, budget, classify, comparison_scope, matches, product, rank, scoring_facts, size_scope, unique
 from tools.sku_competition.offers import additional_offers, reviewed_claims
 from tools.sku_competition.portfolio import evaluate, independent, validate
+from tools.sku_competition.purchase_fit import measurements, purchase_fit, rank_by_fit
 from tools.sku_competition.policies import explicit_same_benefit
 from tools.sku_competition.reviewed_evidence import apply_reviews
 from tools.sku_competition.upstream import ReviewChain, content_hash
@@ -69,6 +70,7 @@ def load(config_path, bindings_path):
                 "原文名单或关注点映射与本批不一致")
     profile_digests = []
     signature = hashlib.sha256()
+    specs = cfg.get("decision_portfolio", {}).get("purchase_fit", {}).get("specs", {})
     for sku in sorted(roster):
         row = roster[sku]
         blob = (paths["profiles"] / sku / "五维分析.json").read_bytes()
@@ -79,6 +81,8 @@ def load(config_path, bindings_path):
                 (sku, row["品牌"], row["型号"], cfg["category_code"], cfg["project_id"]), sku + " 画像身份不符")
         require(doc["fact_snapshot"] == snapshot, sku + " 画像事实快照不符")
         profiles[sku] = product(row, doc, *(e[sku] for e in evidence), cfg)
+        if specs:
+            profiles[sku].measured_specs = measurements(doc, specs)
         if claim_mapping:
             for offer in additional_offers(doc, claims[sku], evidence[0][sku], claim_mapping):
                 profiles[sku].by_code[offer.criterion].append(offer)
@@ -284,6 +288,19 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
         row[ch + "预算"] = budgets[ch][2]
         row[ch + "分"] = ""
     if evaluation is not None:
+        if "purchase_fit" in settings:
+            fit = purchase_fit(anchor, peer, match, evaluation, prices, chs, settings)
+            row["排名核心理由"] = unique(m.left.question + " " + m.left.name for m in match if m.left.question in anchor.core)
+            row["排名重点理由"] = unique(m.left.question + " " + m.left.name for m in match
+                                    if m.left.question not in anchor.core and m.left.priority == 1)
+            row["需求规格依据"] = unique(fit["basis"])
+            row["整机规格差距档"] = "" if fit["size"] is None else fit["size"]
+            row["需求规格差距档"] = unique(f"{k} {v}" for k, v in fit["specs"].items())
+            row["同渠道价差档"] = unique(f"{ch} {v}" for ch, v in fit["price"].items())
+            row["双方重要理由数"], row["辅助利益封顶分"] = fit["secondary"]
+            row["利益对象依据"] = unique(f"{m.left.question} {m.left.comparison_context} ↔ {m.right.question} {m.right.comparison_context}"
+                                     for m in match if m.left.comparison_context)
+            return dict(row=row, channels=qualified, budgets=budgets, features=features, purchase_fit=fit)
         return dict(row=row, channels=qualified, budgets=budgets, features=features, purchase_points=evaluation["points"])
     return dict(row=row, channels=qualified, budgets=budgets, features=features,
                 core_signature=frozenset((m.left.question, m.outcome) for m in core),
@@ -297,7 +314,7 @@ def export_csv(path, rows, header):
         writer.writerows(rows)
 
 
-def overview_report(brand, period, overview, portfolio=False):
+def overview_report(brand, period, overview, portfolio=False, use_fit=False):
     ordered = sorted(overview, key=lambda r: (r["基础市场"], -r["认定"], r["本品SKU"]))
     lines = [f"# {brand}竞品核对 · {period}", "",
              "按同一购买问题、适用范围和双方直接证据认定。只在有同周同渠道成交价时核对预算。",
@@ -310,6 +327,8 @@ def overview_report(brand, period, overview, portfolio=False):
             "逐款核对核心、重点和辅助购买理由。双方具有直接依据的两项独立利益可支持整机替代，至少一项须为双方重要购买理由。",
             "逐对明细保留每个已证购买问题、双方卖点和引文。原核心未命中时单列未回应的问题及其他入围理由。",
             "综合分为榜内两两比较的胜率。以整机利益分比较，沿用同期同渠道预算和价带距离，有效证据相同可并列。"]
+    if use_fit:
+        lines[4] = "在可行渠道内先比较各自能回应的核心、重点理由，再比与需求有关的规格及同渠道实际价差。只有各项都无明显劣势且有一项更接近时获胜，最后才比较配套证据。同胜率保留并列。"
     for r in ordered:
         cells = [r[k] for k in ("基础市场", "本品型号", "候选", "认定", "待核", "排除", "认定且跳过价格")]
         cells.append(r["最高分竞品（含并列）"] or "—")
@@ -371,7 +390,11 @@ def run(config, bindings, anchor_skus=None):
                     row["计分事实"] = ""
                     items[pos] = review
         qty = {c: quantities.get((a.sku, c), 0) for c in market["channels"]}
-        rank(admitted, qty)
+        use_fit = "purchase_fit" in cfg.get("decision_portfolio", {})
+        if use_fit:
+            rank_by_fit(admitted, qty)
+        else:
+            rank(admitted, qty)
         for item in admitted:
             r = item["row"]
             r.update(名次=item["rank"], 综合分=f"{item['score']:.2f}")
@@ -398,7 +421,7 @@ def run(config, bindings, anchor_skus=None):
     export_csv(out / "逐款竞品全榜.csv", [r for r in results if r["结论"] == "认定"], header)
     export_csv(out / "逐对候选核验.csv", results, header)
     export_csv(out / "本品汇总.csv", overview, list(overview[0]))
-    (out / "品牌竞品概览.md").write_text(overview_report(brand, market["period"], overview, bool(cfg.get("decision_portfolio"))), encoding="utf8")
+    (out / "品牌竞品概览.md").write_text(overview_report(brand, market["period"], overview, bool(cfg.get("decision_portfolio")), use_fit), encoding="utf8")
     summary = dict(project_id=cfg["project_id"], category_code=cfg["category_code"], version=cfg["version"],
                    brand=brand, period=market["period"], snapshot=snapshot, price_bands=cuts, input_hashes=hashes,
                    revised_profiles=revised, selected_anchor_skus=sorted(anchor_skus) if anchor_skus else None,

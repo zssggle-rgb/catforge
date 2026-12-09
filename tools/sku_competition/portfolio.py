@@ -17,6 +17,29 @@ def validate(settings):
         if not isinstance(pattern, str) or not pattern.strip():
             raise ValueError("原文核验规则不能为空")
         re.compile(pattern)
+    contexts = settings.get("criterion_contexts", {})
+    if not isinstance(contexts, dict) or not set(contexts) <= patterns.keys():
+        raise ValueError("对象语境须绑定有原文核验规则的关注点")
+    for variants in contexts.values():
+        if not isinstance(variants, dict) or len(variants) < 2 or not all(
+                isinstance(p, str) and p.strip() for p in variants.values()):
+            raise ValueError("对象语境须定义至少两个有依据的范围")
+        for pattern in variants.values():
+            re.compile(pattern)
+    if "purchase_fit" in settings:
+        fit = settings["purchase_fit"]
+        if not isinstance(fit, dict) or not all(type(fit.get(k)) in (int, float) and 0 < fit[k] <= 1
+                                                for k in ("spec_step", "price_step")):
+            raise ValueError("规格和价格差距档宽必须在 (0,1] 内")
+        specs = fit.get("specs", {})
+        if not isinstance(specs, dict):
+            raise ValueError("需求规格须按名称配置")
+        for rule in specs.values():
+            if not isinstance(rule, dict) or not rule.get("when") or not rule.get("unit") or not (rule.get("field") or rule.get("source_patterns")):
+                raise ValueError("按需求比较的规格缺少适用条件、单位或来源")
+            re.compile(rule["when"])
+            if any("value" not in re.compile(p).groupindex for p in rule.get("source_patterns", [])):
+                raise ValueError("数量原文须明确捕获同单位的 value")
     weights = settings["weights"]
     cap = settings.get("support_cap")
     if (set(weights) != {"core", "focus", "support"}
@@ -78,6 +101,9 @@ def independent(matches, anchor, settings):
         result = evaluate(chosen, anchor, settings)
         strength = (result["admitted"], result["points"], result["core_count"], result["focus_count"],
                     sum(m.right.priority > 0 for m in chosen), len(chosen))
+        if "purchase_fit" in settings:
+            strength = (result["admitted"], result["core_count"], result["focus_count"],
+                        result["points"], sum(m.right.priority > 0 for m in chosen), len(chosen))
         if best_rank is None or strength > best_rank:
             best, best_rank = chosen, strength
     return sorted(best, key=lambda m: (m.left.question, m.outcome))
