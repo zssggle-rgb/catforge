@@ -1,10 +1,11 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from acceptance import checkpoints, ranking_packets, run, same_ids, verify_live
+from acceptance import candidate_coverage, checkpoints, ranking_packets, run, same_ids, verify_live
 from acceptance_business import assess
 from run import Pipeline, write_state
 
@@ -83,6 +84,24 @@ class AcceptanceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,"实际目标"):
                     verify_live(work,{},verify)
 
+    def test_every_in_range_pair_has_an_explicit_outcome(self):
+        products={k:SimpleNamespace(sku=k,row={"SKU":k}) for k in ("A","B","C","D")}
+        native=("",None,{}, {},products,None,None,None,None,None,{})
+        data=[{"本品SKU":"A","候选SKU":k,"结论":reason,"认定或未认定原因":"原句依据"}
+              for k,reason in (("B","认定"),("C","待核"))]
+        with tempfile.TemporaryDirectory() as folder:
+            work=Path(folder); binding=work/"competitor-brand-1-bind.json"
+            write_state(binding,dict(review=str(work)))
+            with patch("tools.sku_competition.competition.load",return_value=native), \
+                    patch("tools.sku_competition.matching.size_scope",return_value="同基础市场"), \
+                    patch("tools.sku_competition.matching.comparison_scope",side_effect=lambda a,b,*_:("同市场" if b.sku!="D" else "","")), \
+                    patch("acceptance.table",return_value=data):
+                args=(work,binding,{"candidates":["B","C","D"]},[{"本品SKU":"A"}],[data[0]])
+                self.assertEqual(candidate_coverage(*args)["range_excluded"],1)
+                data.pop()
+                with self.assertRaisesRegex(ValueError,"缺少.*C"):
+                    candidate_coverage(*args)
+
     def test_top_ten_boundary_tie_and_external_scope(self):
         with tempfile.TemporaryDirectory() as folder:
             work=Path(folder); seal=dict(directions={"out":11,"in":11})
@@ -96,7 +115,8 @@ class AcceptanceTests(unittest.TestCase):
                 "competitor-brand-1-bind":dict(top_n=10,brand="H",review=str(work)),
                 "competitor-brand-1-verify":seal}.items():
                 write_state(work/(file+".json"),data)
-            with patch("acceptance.table",side_effect=lambda p:[{"本品SKU":"A","认定":"11"}] if p.name=="本品汇总.csv" else peers):
+            with patch("acceptance.candidate_coverage",return_value={}), \
+                    patch("acceptance.table",side_effect=lambda p:[{"本品SKU":"A","认定":"11"}] if p.name=="本品汇总.csv" else peers):
                 report={}; packets=ranking_packets(work,report)
                 self.assertEqual(report["ranking"]["published_by_sku"],{"A":11})
                 self.assertEqual(sum(len(p["checks"]) for p in packets),11)

@@ -4,6 +4,7 @@ import csv
 import json
 import os
 import subprocess
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from acceptance_business import review_packets
 from run import Pipeline, digest, fingerprint, write_state
 from scope import normalized, read_rosters, resolve, source_rows
 from semantic import material, validate
-from stages import run_json
+from stages import CODE, run_json
 from review import load_config
 from audit import read_verified_sku
 from business_names import validate_names
@@ -126,6 +127,7 @@ def ranking_packets(work, report):
     delivery=read(work/"competitors-verify.json")
     require(delivery["status"]=="verified","竞品尚未完整发布")
     packets, anchors, total, sizes=[], [], 0, {}
+    candidate_audits={}
     for binding in sorted(work.glob("competitor-brand-*-bind.json")):
         spec=read(binding)
         require(spec["brand"] in delivery["brands"] and spec["top_n"]==10,"未知品牌或前十范围不符")
@@ -133,6 +135,7 @@ def ranking_packets(work, report):
         require(seal==read(work/binding.name.replace("-bind.json","-verify.json")),"竞品回执版本不一致")
         overview=table(Path(spec["review"])/"本品汇总.csv")
         ranking=table(Path(spec["review"])/"逐款竞品全榜.csv")
+        candidate_audits[spec["brand"]]=candidate_coverage(work, binding, scope, overview, ranking)
         by_sku=defaultdict(list)
         for r in ranking:
             by_sku[r["本品SKU"]].append(r)
@@ -165,8 +168,36 @@ def ranking_packets(work, report):
         require(seal["directions"]==dict(out=count,**{"in":count}),"前十含并列的双向回读数量不符")
         total+=count
     same_ids(scope["anchors"], anchors, "竞品发布本品")
-    report["ranking"]=dict(anchors=len(anchors),pairs=total,published_by_sku=sizes)
+    report["ranking"]=dict(anchors=len(anchors),pairs=total,published_by_sku=sizes,candidates=candidate_audits)
     return packets
+
+
+def candidate_coverage(work,binding,scope,overview,ranking):
+    """Enumerate the eligible pool with the released range rule and account for every ordered pair."""
+    if str(CODE) not in sys.path:
+        sys.path.insert(0,str(CODE))
+    from tools.sku_competition.competition import load as load_competition
+    from tools.sku_competition.matching import comparison_scope, size_scope
+    tag=binding.name.removeprefix("competitor-").removesuffix("-bind.json")
+    (_,_,cfg,market,products,_prices,_quantities,_refs,_references,_cuts,sizes,
+     *_audit)=load_competition(work/"competition-config.json",work/f"rank-{tag}-bind.json")
+    rows=table(Path(read(binding)["review"])/"逐对候选核验.csv")
+    seen=defaultdict(list)
+    for r in rows:
+        require(r["结论"] in ("认定","排除","待核") and r["认定或未认定原因"].strip(),"候选核验缺去向或原因")
+        seen[r["本品SKU"]].append(r["候选SKU"])
+    same_ids([r["本品SKU"] for r in overview],seen,"逐对核验的本品")
+    expected_accepted={(r["本品SKU"],r["候选SKU"]) for r in rows if r["结论"]=="认定"}
+    same_ids(expected_accepted,[(r["本品SKU"],r["候选SKU"]) for r in ranking],"已认定进入全榜的型号对")
+    for sku in seen:
+        home=products[sku]
+        pool=[products[k] for k in scope["candidates"]]
+        allow_cross=not any(size_scope(home.row,p.row,sizes,market)=="同基础市场" for p in pool)
+        expected=[p.sku for p in pool if comparison_scope(home,p,sizes,market,cfg,allow_cross)[0]]
+        same_ids(expected,seen[sku],sku+" 规格范围内逐对核验")
+    all_pairs=len(overview)*len(scope["candidates"])
+    return dict(all_pairs=all_pairs,range_excluded=all_pairs-len(rows),reviewed=len(rows),
+                outcomes=Counter(r["结论"] for r in rows))
 
 
 def verify_live(work, report, verify=run_json):
