@@ -8,6 +8,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from tools.sku_competition.matching import CROSS_FORM, budget, classify, comparison_scope, matches, product, rank, scoring_facts, size_scope, unique
+from tools.sku_competition.offers import additional_offers, reviewed_claims
+from tools.sku_competition.portfolio import evaluate, independent, validate
 from tools.sku_competition.policies import explicit_same_benefit
 from tools.sku_competition.reviewed_evidence import apply_reviews
 from tools.sku_competition.upstream import ReviewChain, content_hash
@@ -32,6 +34,8 @@ def digest(path):
 
 def load(config_path, bindings_path):
     cfg = json.loads(config_path.read_bytes())
+    if "decision_portfolio" in cfg:
+        validate(cfg["decision_portfolio"])
     bindings = json.loads(bindings_path.read_bytes())
     require("reviews" in bindings and not ({"roster","reasons","tasks","scenes","audiences"} & bindings.keys()),
             "请绑定获批战场及上游审阅包 reviews，散装 CSV 无法验证版本")
@@ -57,6 +61,12 @@ def load(config_path, bindings_path):
     hashes.update(config=digest(config_path), market_config=digest(market_path), criteria=digest(catalog))
     profiles = {}
     snapshot = chain.scope["snapshot"]
+    claim_mapping = cfg.get("decision_portfolio", {}).get("original_claim_criteria", {})
+    if claim_mapping:
+        require("common_claim_binding" in paths, "启用补充卖点需绑定已审原文")
+        claims, hashes["approved_common_claims"] = reviewed_claims(paths["common_claim_binding"], chain.scope)
+        require(set(claims) <= roster.keys() and set(claim_mapping.values()) <= cfg["labels"].keys(),
+                "原文名单或关注点映射与本批不一致")
     profile_digests = []
     signature = hashlib.sha256()
     for sku in sorted(roster):
@@ -69,6 +79,9 @@ def load(config_path, bindings_path):
                 (sku, row["品牌"], row["型号"], cfg["category_code"], cfg["project_id"]), sku + " 画像身份不符")
         require(doc["fact_snapshot"] == snapshot, sku + " 画像事实快照不符")
         profiles[sku] = product(row, doc, *(e[sku] for e in evidence), cfg)
+        if claim_mapping:
+            for offer in additional_offers(doc, claims[sku], evidence[0][sku], claim_mapping):
+                profiles[sku].by_code[offer.criterion].append(offer)
     require(content_hash(profile_digests) == chain.scope["source_sha256"], "画像与上游已审内容摘要不符")
     hashes.update({k + "_review": v for k, v in chain.hashes.items()})
     hashes["approved_profiles"] = chain.scope["source_sha256"]
@@ -174,10 +187,19 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
     business = any(kind == "业务对照" for kind, _ in external)
     chs = market["channels"]
     budgets = {c: budget(prices.get((ids[0], c)), prices.get((ids[1], c)), cuts, market) for c in chs}
-    match, conflicts = matches(anchor, peer, cfg, business, cross_form=scope == CROSS_FORM, focused=focused)
+    settings = cfg.get("decision_portfolio")
+    match, conflicts = matches(anchor, peer, cfg, business, cross_form=scope == CROSS_FORM, focused=focused,
+                               all_factors=bool(settings))
     if scope == CROSS_FORM:
         match = [m for m in match if m.left.criterion in cfg["different_form"]["criteria"]]
-    status, reason, qualified = classify(anchor, peer, scope, budgets, match, conflicts, external, cfg)
+    evaluation = None
+    if settings:
+        match = independent(match, anchor, settings)
+        evaluation = evaluate(match, anchor, settings)
+    eligible = match if evaluation is None or evaluation["admitted"] else []
+    status, reason, qualified = classify(anchor, peer, scope, budgets, eligible, conflicts, external, cfg)
+    if evaluation is not None and not evaluation["admitted"]:
+        reason = unique([reason, "整机替代依据不足，需有两项独立利益且至少一项为双方重要购买理由"])
     # Report the scope of every admitted substitution. Several narrow responses need not
     # add up to a single competitor promise meeting the whole compound question.
     by_pair = defaultdict(list)
@@ -189,6 +211,8 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
         covered = {m.left.criterion for m in pairs}
         remaining = {k for k, rows in anchor.by_code.items() if k not in covered and any(r.question == qa for r in rows)}
         prefix = "按重点购买问题比较 " if qa not in anchor.core else ""
+        if settings and pairs[0].left.priority == 0:
+            prefix = "按辅助购买问题比较 "
         notes = f"{prefix}{qa}↔{qb} " + unique(cfg.get("benefit_labels", {}).get(m.outcome, labels.get(m.left.criterion, m.outcome)) for m in pairs)
         if remaining:
             notes += "优先时可比，本题另有" + "、".join(labels.get(k, k) for k in sorted(remaining)) + "待核"
@@ -218,7 +242,9 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
            "价格比较": "已比较同周同渠道成交价" if any(v[0] is not None for v in budgets.values()) else "跳过，缺同周同渠道成交价"}
     core = [m for m in match if m.left.question in anchor.core]
     secondary = []
-    if core and status == "认定":
+    if settings:
+        secondary = [m for m in match if m.left.question not in anchor.core and m.left.priority == 1]
+    elif core and status == "认定":
         extra, _ = matches(anchor, peer, cfg, business, cross_form=scope == CROSS_FORM, focused=True)
         if scope == CROSS_FORM:
             extra = [m for m in extra if m.left.criterion in cfg["different_form"]["criteria"]]
@@ -236,6 +262,20 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
     features = scoring_facts(match)
     if focused and any(m.left.question in anchor.core for m in match):
         features.add("回应本品核心购买问题")
+    if evaluation is not None:
+        roles = {0: "辅助", 1: "重点", 2: "核心"}
+        row.update({
+            "比较路径": evaluation["route"], "已证利益分": evaluation["points"],
+            "本品规格量值": anchor.row.get("额定能力原值", ""), "候选规格量值": peer.row.get("额定能力原值", ""),
+            "回应核心数": evaluation["core_count"], "回应重点数": evaluation["focus_count"],
+            "回应辅助数": evaluation["support_count"],
+            "核心利益分": evaluation["core_count"] * settings["weights"]["core"],
+            "重点利益分": evaluation["focus_count"] * settings["weights"]["focus"],
+            "辅助利益分": min(evaluation["support_count"] * settings["weights"]["support"], settings["support_cap"]),
+            "整机逐项依据": unique(f"{'补充卖点' if m.left.from_claim_review else roles[m.left.priority]} {trace_reason(m.left)} ↔ "
+                                f"{'补充卖点' if m.right.from_claim_review else roles[m.right.priority]} {trace_reason(m.right)}" for m in match),
+        })
+        features = {m.outcome for m in match}
     row["计分事实"] = unique(sorted(features)) if status == "认定" else ""
     for ch in chs:
         for i, label in zip(ids, ("本品", "候选")):
@@ -243,6 +283,8 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
             row[ch + label + "价格依据"] = ref_ids.get((i, ch), "")
         row[ch + "预算"] = budgets[ch][2]
         row[ch + "分"] = ""
+    if evaluation is not None:
+        return dict(row=row, channels=qualified, budgets=budgets, features=features, purchase_points=evaluation["points"])
     return dict(row=row, channels=qualified, budgets=budgets, features=features,
                 core_signature=frozenset((m.left.question, m.outcome) for m in core),
                 secondary_features={m.outcome for m in secondary})
@@ -255,7 +297,7 @@ def export_csv(path, rows, header):
         writer.writerows(rows)
 
 
-def overview_report(brand, period, overview):
+def overview_report(brand, period, overview, portfolio=False):
     ordered = sorted(overview, key=lambda r: (r["基础市场"], -r["认定"], r["本品SKU"]))
     lines = [f"# {brand}竞品核对 · {period}", "",
              "按同一购买问题、适用范围和双方直接证据认定。只在有同周同渠道成交价时核对预算。",
@@ -263,6 +305,11 @@ def overview_report(brand, period, overview):
              "综合分按榜内两两比较的已证优势计分。三款都有同渠道价时加入价格，其余比较只用购买利益。原主分相同且整档回应了本品相同核心问题时，按独立重点因素严格多于同档对手的次数排序，同胜场并列。", "",
              "| 基础市场 | 本品型号 | 候选 | 认定 | 待核 | 排除 | 其中跳过价格的认定项 | 最高分候选（含并列） |",
              "|---|---|---:|---:|---:|---:|---:|---|"]
+    if portfolio:
+        lines[2:5] = [
+            "逐款核对核心、重点和辅助购买理由。双方具有直接依据的两项独立利益可支持整机替代，至少一项须为双方重要购买理由。",
+            "逐对明细保留每个已证购买问题、双方卖点和引文。原核心未命中时单列未回应的问题及其他入围理由。",
+            "综合分为榜内两两比较的胜率。以整机利益分比较，沿用同期同渠道预算和价带距离，有效证据相同可并列。"]
     for r in ordered:
         cells = [r[k] for k in ("基础市场", "本品型号", "候选", "认定", "待核", "排除", "认定且跳过价格")]
         cells.append(r["最高分竞品（含并列）"] or "—")
@@ -309,10 +356,10 @@ def run(config, bindings, anchor_skus=None):
 
         items = [compare_peer(peer) for peer in scoped]
         admitted = [i for i in items if i["row"]["结论"] == "认定"]
-        if len(admitted) < minimum and cfg.get("allow_focused_recheck"):
+        if not cfg.get("decision_portfolio") and len(admitted) < minimum and cfg.get("allow_focused_recheck"):
             items = [compare_peer(peer, focused=True) for peer in scoped]
             admitted = [i for i in items if i["row"]["结论"] == "认定"]
-        elif len(admitted) < minimum and cfg.get("review_focused_if_short"):
+        elif not cfg.get("decision_portfolio") and len(admitted) < minimum and cfg.get("review_focused_if_short"):
             for pos, (candidate, original) in enumerate(zip(scoped, items)):
                 if original["row"]["结论"] != "待核":
                     continue
@@ -351,7 +398,7 @@ def run(config, bindings, anchor_skus=None):
     export_csv(out / "逐款竞品全榜.csv", [r for r in results if r["结论"] == "认定"], header)
     export_csv(out / "逐对候选核验.csv", results, header)
     export_csv(out / "本品汇总.csv", overview, list(overview[0]))
-    (out / "品牌竞品概览.md").write_text(overview_report(brand, market["period"], overview), encoding="utf8")
+    (out / "品牌竞品概览.md").write_text(overview_report(brand, market["period"], overview, bool(cfg.get("decision_portfolio"))), encoding="utf8")
     summary = dict(project_id=cfg["project_id"], category_code=cfg["category_code"], version=cfg["version"],
                    brand=brand, period=market["period"], snapshot=snapshot, price_bands=cuts, input_hashes=hashes,
                    revised_profiles=revised, selected_anchor_skus=sorted(anchor_skus) if anchor_skus else None,

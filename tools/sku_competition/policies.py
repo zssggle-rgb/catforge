@@ -64,8 +64,8 @@ class CategoryPolicy:
     def context(self, cfg, scenes, tasks, text):
         return False
 
-    def response(self, anchor, peer, a, b, cfg, reference, cross_form, conflicts):
-        if not b.priority:
+    def response(self, anchor, peer, a, b, cfg, reference, cross_form, conflicts, all_factors=False):
+        if not b.priority and not all_factors:
             return None
         if not self.check_scoped_benefits(anchor, peer, a, b, cfg):
             return None
@@ -80,7 +80,9 @@ class CategoryPolicy:
         literal = (not (a.benefit_id or b.benefit_id) and (not a.criterion or a.criterion != b.criterion)
                    and explicit_same_benefit(a, b))
         fit = Response(a.benefit_id if common else a.criterion or "原文利益/" + a.claim)
-        if not (common or literal or a.tasks & b.tasks or a.fields & b.fields):
+        original = ((a.from_claim_review or b.from_claim_review) and a.criterion == b.criterion
+                    and a.benefit_quote and b.benefit_quote)
+        if not (common or literal or original or a.tasks & b.tasks or a.fields & b.fields):
             if not (cross_form and b.priority == 2 and a.scenes & b.scenes and a.audiences & b.audiences):
                 return None
             fit.condition = "两款的直接卖点在同一使用场景回应同一客群的核心选择标准"
@@ -97,7 +99,7 @@ class AirConditionerPolicy(CategoryPolicy):
         sp = cfg["special"]
         return sp["sleep_scene"] in scenes or bool(tasks.intersection(sp["sleep_tasks"]) and re.search(sp["sleep_words"], text))
 
-    def response(self, anchor, peer, a, b, cfg, reference, cross_form, conflicts):
+    def response(self, anchor, peer, a, b, cfg, reference, cross_form, conflicts, all_factors=False):
         sp = cfg["special"]
         if a.criterion == sp["vent"]:
             fresh = peer.attr(sp["vent_attr"])
@@ -112,7 +114,7 @@ class AirConditionerPolicy(CategoryPolicy):
                 return None
             return Response(a.criterion, "对优先处理室内空气的选择成立，关窗换气能力另核", core_bonus=False)
         if a.criterion != sp["sound"] or not a.context_match:
-            return super().response(anchor, peer, a, b, cfg, reference, cross_form, conflicts)
+            return super().response(anchor, peer, a, b, cfg, reference, cross_form, conflicts, all_factors)
         if not b.context_match or (not b.priority and not reference):
             return None
         related = [r for c in sp["sleep_benefits"] for r in peer.by_code.get(c, []) if r.question == b.question]

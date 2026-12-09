@@ -79,8 +79,11 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     add("battle","project_market.py",["battle",work,profile_path,battle_options],battle_inputs,
         ["battle-verify.json","market-criteria.json","battle-review.json"],
         ["criteria","common-claims","industry-graph"],{"battle-verify.json":verification})
-    score_rules = [TOOLS.parent / "sku_competition" / f"{name}.py" for name in ("competition", "matching", "policies", "reviewed_evidence")]
-    rule_source = read(competitor_options).get("competition_source")
+    score_rules = [TOOLS.parent / "sku_competition" / f"{name}.py" for name in ("competition", "matching", "policies", "reviewed_evidence", "portfolio", "offers")]
+    resolved_competition = read(competitor_options)
+    if resolved_competition["competition"].get("decision_portfolio", {}).get("original_claim_criteria"):
+        score_rules.append(work / "claims-publish-bind.json")
+    rule_source = resolved_competition.get("competition_source")
     if rule_source:
         score_rules.append(rule_source)
     add("competitors","project_market.py",["competition",work,profile_path,competitor_options],

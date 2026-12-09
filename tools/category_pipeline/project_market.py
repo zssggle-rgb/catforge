@@ -286,7 +286,10 @@ def competition(work, profile, options):
         key=f"brand-{pos}"
         folder=work/f"rank-{key}"
         bindings=work/f"rank-{key}-bind.json"
-        write_state(bindings,dict(brand=brand,output=str(folder),excel_scope=str(scope_path),facts=shared["facts"],
+        extra = {}
+        if options["competition"].get("decision_portfolio", {}).get("original_claim_criteria"):
+            extra["common_claim_binding"] = str(work / "claims-publish-bind.json")
+        write_state(bindings,dict(brand=brand,output=str(folder),excel_scope=str(scope_path),facts=shared["facts"], **extra,
                                  profiles=str(work/cat["output"]),reviews=reviews))
         proc=subprocess.run([sys.executable,"-m","tools.sku_competition.competition","--config",str(cfg),"--bindings",str(bindings)],cwd=CODE)
         if proc.returncode not in (0,2):

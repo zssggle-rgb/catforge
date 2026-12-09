@@ -5,6 +5,7 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
+from difflib import SequenceMatcher
 
 from tools.sku_competition.policies import category_policy, explicit_same_benefit
 
@@ -38,6 +39,7 @@ class Reason:
     benefit_id: str = ""
     benefit_quote: str = ""
     benefit_conflict: str = ""
+    from_claim_review: bool = False
 
     def cite(self):
         return f"{self.question} {self.name} / {self.point} {self.claim}〔{self.source}〕"
@@ -134,27 +136,55 @@ class Match:
     supporting: str = ""
 
 
-def matches(anchor, peer, cfg, reference, cross_form=False, focused=False):
+def criterion_evidence(reason, cfg):
+    """Trace the comparable part of a compound need to one manufacturer quotation."""
+    if reason.benefit_id:
+        return reason
+    pattern = cfg["decision_portfolio"].get("criterion_quote_patterns", {}).get(reason.criterion)
+    if not pattern:
+        return reason
+    patterns = cfg["decision_portfolio"]["criterion_quote_patterns"]
+    excluded = cfg["decision_portfolio"].get("criterion_quote_exclusions", {}).get(reason.criterion)
+    candidates = [v.strip() for v in re.split(r"[｜|；;。]", reason.quote) if re.search(pattern, v, re.I)
+                  and not (excluded and re.search(excluded, reason.claim + " " + v, re.I))]
+    if not candidates:
+        return None
+
+    def specificity(clause):
+        other_topics = sum(bool(re.search(pat, clause, re.I)) for code, pat in patterns.items() if code != reason.criterion)
+        similarity = SequenceMatcher(None, reason.claim, clause).ratio()
+        return (-other_topics, similarity)
+
+    return replace(reason, benefit_quote=max(candidates, key=specificity))
+
+
+def matches(anchor, peer, cfg, reference, cross_form=False, focused=False, all_factors=False):
     policy = category_policy(cfg)
     found = {}
     conflicts = set()
     for criterion, reasons in anchor.by_code.items():
 
-        for a in reasons:
-            if a.question not in anchor.core and not (focused and a.priority == 1):
+        for reason in reasons:
+            a = criterion_evidence(reason, cfg) if all_factors else reason
+            if a is None:
+                continue
+            if not all_factors and a.question not in anchor.core and not (focused and a.priority == 1):
                 continue
             others = list(peer.by_code.get(criterion, ()))
             others.extend(b for k, rs in peer.by_code.items() if k != criterion for b in rs
                           if (a.benefit_id and b.benefit_id == a.benefit_id)
                           or (not (a.benefit_id or b.benefit_id) and explicit_same_benefit(a, b)))
-            for b in others:
+            for reason_b in others:
+                b = criterion_evidence(reason_b, cfg) if all_factors else reason_b
+                if b is None:
+                    continue
                 if (a.benefit_id or b.benefit_id) and a.benefit_id != b.benefit_id:
                     continue
                 if a.benefit_conflict or b.benefit_conflict:
                     continue
                 if not (criterion or a.benefit_id or explicit_same_benefit(a, b)):
                     continue
-                fit = policy.response(anchor, peer, a, b, cfg, reference, cross_form, conflicts)
+                fit = policy.response(anchor, peer, a, b, cfg, reference, cross_form, conflicts, all_factors)
                 if fit is None:
                     continue
                 fit.features.add(fit.outcome)
@@ -162,6 +192,8 @@ def matches(anchor, peer, cfg, reference, cross_form=False, focused=False):
                 if b.priority == 2 and fit.core_bonus:
                     fit.features.add("对方核心/" + fit.outcome)
                 key = (a.question, fit.outcome)
+                if all_factors:
+                    key += (a.point, b.question, b.point, a.claim, b.claim)
                 m = Match(a, b, fit.outcome, fit.condition, fit.features, fit.sources, fit.supporting)
                 # Keep one coherent proof per question/outcome, never combine partial evidence across questions.
                 quality = (b.priority, len(m.features | m.benefit_sources.keys()), bool(a.tasks & b.tasks), bool(a.scenes & b.scenes),
@@ -293,7 +325,9 @@ def rank(accepted, quantities):
         for other in accepted:
             if other is item:
                 continue
-            stronger = item["features"] > other["features"]
+            left = item.get("purchase_points", item["features"])
+            right = other.get("purchase_points", other["features"])
+            stronger = left > right
             shared = [ch for ch in quantities if item["budgets"][ch][0] is not None
                       and other["budgets"][ch][0] is not None and quantities[ch] > 0]
             if not shared:
@@ -304,7 +338,7 @@ def rank(accepted, quantities):
                 comparisons[ch] += 1
                 feasible, distance, _ = item["budgets"][ch]
                 their_distance = other["budgets"][ch][1]
-                if feasible and item["features"] >= other["features"] and distance <= their_distance and (
+                if feasible and left >= right and distance <= their_distance and (
                         stronger or distance < their_distance):
                     wins[ch] += 1
                     weighted_wins += quantities[ch]

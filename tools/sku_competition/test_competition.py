@@ -123,6 +123,29 @@ class TestBrandRun(unittest.TestCase):
         self.assertEqual({i["score"] for i in ranked}, {0})
         self.assertEqual([i["rank"] for i in run([same, same, frozenset(), same])], [1] * 4)
 
+    def test_whole_product_uses_secondary_reason_even_with_an_unanswered_core(self):
+        loaded = job.load(self.cfg, self.bind)
+        cfg, market, products = loaded[2:5]
+        policy = {"weights":{"core":3,"focus":2,"support":1},"support_cap":2}
+        cfg = {**cfg, "decision_portfolio":policy}
+        anchor, peer = products["a"], products["b"]
+        def set_reasons(p, priority):
+            r = p.by_code["E"][0]
+            p.by_code = {"E":[replace(r,question="Q2",priority=priority)],
+                         "F":[replace(r,question="Q3",priority=0,point="S2",
+                                      criterion="F",claim="快速降温",quote="十分钟快速降温")]}
+        set_reasons(anchor,1)
+        set_reasons(peer,2)
+        item = job.compare(anchor,peer,"同基础市场",cfg,market,[],{}, {}, {}, {})
+        row = item["row"]
+        self.assertEqual((row["结论"],row["比较路径"],row["已证利益分"]), ("认定","其他购买理由可比",3))
+        self.assertIn("Q1", row["未回应本品核心问题"])
+        self.assertIn("快速降温", row["整机逐项依据"])
+        peer.by_code.pop("F")
+        single = job.compare(anchor,peer,"同基础市场",cfg,market,[],{}, {}, {}, {})["row"]
+        self.assertEqual(single["结论"], "待核")
+        self.assertFalse(single["计分事实"])
+
     def test_end_to_end(self):
         first = job.run(self.cfg, self.bind)
         self.assertEqual(first["uncovered"], ["h"])
