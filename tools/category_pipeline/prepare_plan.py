@@ -37,11 +37,16 @@ def review_stages(path, deployment, work):
     profile = work/"claim-group-profile.json"
     opts = work/"claim-catalogue-options.json"
     write_state(source,dict(workbook=str(absolute("workbook")),fact_config=str(absolute("fact_config")),
-                            home_sheet=deployment["home_sheet"],pool_sheet=deployment["pool_sheet"]))
+                            home_sheet=deployment["home_sheet"],pool_sheet=deployment["pool_sheet"],
+                            required_parameters=deployment.get("required_parameters",[])))
     write_state(profile,dict(project_id=scope["project_id"],category_code=scope["category_code"],
                              claim_grouping=str(CODE/"configs/sku-profile/claim-grouping.json")))
     workers = deployment.get("profile",{}).get("scheduling",{}).get("max_workers",4)
+    policy = dict(category.get("catalogue_policy",{}))
+    if "reference" in policy:
+        policy["reference"] = read(absolute("category_options").parent/policy["reference"])
     write_state(opts,dict(category_name=scope["category_name"],edition=deployment["run_id"],sources=category["sources"],workers=workers,
+                          catalogue_policy=policy,original_snapshot=str(work/"claim-source.json"),
                           model=category["model"],coarse=coarse_runtime(path,deployment["coarse"])))
     prog = TOOLS/"claim_catalogue.py"
     claim_source = TOOLS/"claim_source.py"
@@ -49,17 +54,24 @@ def review_stages(path, deployment, work):
     skill = CODE/"skills/catforge-common-selling-points"
     fact_path = absolute("fact_config")
     parent_config = fact_path.parent / read(fact_path)["extends"]
+    detail = work/"claim-details"
+    review_files = ["claim-catalogue-review/"+name for name in
+                    ("核对.json","卖点候选表.csv","原文关联.csv","逐栏核对.csv","粗组去向.csv")]
+    levels = TOOLS/"claim_levels.py"
     return [
         dict(name="claim-source",argv=list(map(str,[sys.executable,claim_source,source,work/"claim-source.json"])),
              inputs=list(map(str,[claim_source,TOOLS/"scope.py",source,absolute("workbook"),fact_path,parent_config,
                                   CODE/"tools/fact_graph/review.py"])),
              outputs=["claim-source.json"]),
-        dict(name="claim-catalogue",argv=list(map(str,[sys.executable,prog,"propose",work,profile,opts])),
+        dict(name="claim-details",argv=list(map(str,[sys.executable,prog,"propose",detail,profile,opts])),
              inputs=list(map(str,[prog,profile,opts,skill/"SKILL.md",skill/"scripts/review.py",CODE/"tools/claim_groups/group.py",
                                   CODE/"tools/claim_groups/encoder.py",CODE/"configs/sku-profile/claim-grouping.json",
                                   TOOLS/"project_claims.py",TOOLS/"research_stage.py",CODE/"tools/sku_profiles/model_api.py"])),
-             depends_on=["claim-source"],outputs=[candidate.name,*["claim-catalogue-review/"+name for name in
-                 ("核对.json","卖点候选表.csv","原文关联.csv","逐栏核对.csv","粗组去向.csv")]]),
+             depends_on=["claim-source"],outputs=["claim-details/"+f for f in
+                 [candidate.name,"cold-review-bind.json",*review_files]]),
+        dict(name="claim-catalogue",argv=list(map(str,[sys.executable,levels,work,detail/candidate.name,work/"claim-source.json",opts])),
+             inputs=list(map(str,[levels,prog,opts,skill/"SKILL.md",skill/"scripts/review.py"])),
+             depends_on=["claim-details","claim-source"],outputs=[candidate.name,"claim-hierarchy.json",*review_files]),
         dict(name="claim-approval",argv=list(map(str,[sys.executable,prog,"accepted",candidate,receipt,seed])),
              inputs=list(map(str,[prog,candidate,receipt])),outputs=[seed.name],depends_on=["claim-catalogue"],
              approval_receipt=receipt.name)]

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from run import digest, fingerprint, write_state
-from scope import latest_statement, load_config, normalized, read_rosters, source_rows
+from scope import latest_statement, load_config, normalized, read_rosters, resolve, source_rows
 
 
 def freeze(options, destination):
@@ -20,9 +20,17 @@ def freeze(options, destination):
     candidates = {k:v for k,v in pool.items() if normalized(v["brand"]) not in brands and k not in home}
     records = {**home, **candidates}
     statements = source_rows(cfg, "sku_selling_points", records)
+    eligibility_gaps = {}
+    if "required_parameters" in options:
+        attributes = source_rows(cfg, "sku_attributes", records)
+        cohorts = {k:dict(v,home=k in home) for k,v in records.items()}
+        _, eligibility_gaps = resolve(cohorts,cfg,attributes,statements,options["required_parameters"],brands)
     sp = cfg["inputs"]["sku_selling_points"]
     products, gaps = {}, {}
     for sku, record in sorted(records.items()):
+        if sku in eligibility_gaps:
+            gaps[sku] = dict(record,cohort="本品" if sku in home else "外牌",reason="；".join(eligibility_gaps[sku]))
+            continue
         row = latest_statement(record, statements[sku], sp)
         if row is None:
             gaps[sku] = dict(record, cohort="本品" if sku in home else "外牌", reason="缺少身份一致且有正文的厂家卖点")

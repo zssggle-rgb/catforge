@@ -54,10 +54,11 @@ def adjudicate(batch, entry, answer):
 
 
 def propose(work, profile, options):
+    work.mkdir(parents=True,exist_ok=True)
     opts = read(options)
     profile_data = read(profile)
     bind = work / "cold-coarse.json"
-    write_state(bind,dict(source_kind="original",original_snapshot=str(work/"claim-source.json"),
+    write_state(bind,dict(source_kind="original",original_snapshot=opts.get("original_snapshot",str(work/"claim-source.json")),
                           cache=str(work/"claim-vectors.sqlite3"),model_dir=opts["coarse"]["model_dir"],
                           output=str(work/"original-coarse")))
     group = CODE / "tools/claim_groups/group.py"
@@ -166,11 +167,6 @@ def propose(work, profile, options):
                             members[code].add(uid)
                             edits.append(dict(row=uid,code=code,field=field,quote=quote,reason=why,action="add"))
     kept = [d for d in definitions if members[d["code"]]]
-    if len(kept) > 50:
-        kept = sorted(kept,key=lambda d:(-len({k.split("/")[0] for k in members[d["code"]]}),
-                                          -len(members[d["code"]]),d["code"]))[:50]
-        eligible = {d["code"] for d in kept}
-        edits = [edit for edit in edits if edit["code"] in eligible]
     quotes = defaultdict(set)
     for edit in edits:
         quotes[edit["code"]].add(edit["quote"])
@@ -230,10 +226,11 @@ def propose(work, profile, options):
     edit_file = work/"cold-decisions.json"
     write_state(edit_file,dict(source=digest(coarse/"卖点归属.csv"),decisions=edits))
     write_state(review_binding,dict(read(review_binding),decisions=str(edit_file)))
+    write_state(review_binding,dict(read(review_binding),detail_inventory=True))
     receipt = review.apply(review_binding)
     if not kept or not receipt["links"]:
         raise ValueError("没有可回查的通用卖点")
-    candidate = dict(catalogue,review_status="candidate",edition=opts["edition"],snapshot=info["snapshot"],
+    candidate = dict(catalogue,level="detail",review_status="candidate",edition=opts["edition"],snapshot=info["snapshot"],
                      review_sha256=digest(out/"核对.json"),research_sources=sorted(background),
                      research_gaps=sorted(set(research)-background.keys()),quality_notes=quality_notes,
                      unsupported_links_withheld=rejected)
@@ -255,6 +252,8 @@ def verified_candidate(candidate_path):
             or set(review["files"]) != REVIEW_FILES - {"核对.json"}
             or any(digest(review_dir / name) != sha for name, sha in review["files"].items())):
         raise ValueError("逐栏依据或审阅范围与候选目录不符")
+    if "hierarchy_sha256" in candidate and digest(candidate_path.parent/"claim-hierarchy.json") != candidate["hierarchy_sha256"]:
+        raise ValueError("一级目录细项去向或原文证据已变更")
     return candidate
 
 
@@ -262,6 +261,8 @@ def approve(candidate_path, expected_sha, receipt_path):
     candidate = verified_candidate(candidate_path)
     if digest(candidate_path) != expected_sha:
         raise ValueError("确认对象与本次候选目录的摘要不一致")
+    if candidate.get("level") != "primary" or not candidate.get("hierarchy_sha256"):
+        raise ValueError("须先按合格 SKU 完成一级卖点归并，再确认目录")
     write_state(receipt_path,dict(project_id=candidate["project_id"],category_code=candidate["category_code"],
                                   candidate_sha256=expected_sha,decision="approved"))
 

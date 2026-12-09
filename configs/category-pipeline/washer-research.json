@@ -1,5 +1,6 @@
 {
   "attribute_table": "public.xy_dim",
+  "catalogue_policy": {"max_primary": 25, "reference": "washer-claim-reference.json"},
   "model": {
     "model": "deepseek-flash",
     "timeout_seconds": 150,

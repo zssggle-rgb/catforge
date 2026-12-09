@@ -56,12 +56,18 @@ class ColdStartTests(unittest.TestCase):
             scope = dict(project_id="catforge",category_code="WASHER",snapshot="original")
             write_state(review/"核对.json",dict(scope,files=files))
             candidate, receipt, seed = (work/name for name in ("candidate","decision","seed"))
-            write_state(candidate,dict(scope,review_status="candidate",review_sha256=digest(review/"核对.json")))
+            hierarchy = work/"claim-hierarchy.json"
+            write_state(hierarchy,dict(scope))
+            write_state(candidate,dict(scope,level="primary",hierarchy_sha256=digest(hierarchy),review_status="candidate",review_sha256=digest(review/"核对.json")))
             with self.assertRaises(ValueError):
                 approve(candidate,"previous-version",receipt)
             approve(candidate,digest(candidate),receipt)
             accepted(candidate,receipt,seed)
             self.assertEqual(json.loads(seed.read_bytes())["review_status"],"approved")
+            fine = work/"fine.json"
+            write_state(fine,dict(scope,level="detail",review_status="candidate",review_sha256=digest(review/"核对.json")))
+            with self.assertRaisesRegex(ValueError,"一级"):
+                approve(fine,digest(fine),work/"unapproved")
             (review/"原文关联.csv").write_text("changed after approval")
             with self.assertRaisesRegex(ValueError,"依据"):
                 accepted(candidate,receipt,seed)
@@ -78,7 +84,7 @@ class ColdStartTests(unittest.TestCase):
             write_state(deployment,settings)
             path = prepare(deployment,review_only=True)
             plan = json.loads(path.read_bytes())
-            self.assertEqual([s["name"] for s in plan["stages"]],["claim-source","claim-catalogue","claim-approval"])
+            self.assertEqual([s["name"] for s in plan["stages"]],["claim-source","claim-details","claim-catalogue","claim-approval"])
             self.assertEqual(plan["stages"][-1]["approval_receipt"],"claim-approval.json")
             plan["stages"] = [dict(name="gate",argv=["false"],approval_receipt="consent",outputs=["seed"])]
             write_state(path,plan)

@@ -4,6 +4,7 @@
   "workbook": "./private/model-pool.xlsx",
   "home_sheet": "本品机型",
   "pool_sheet": "机型池",
+  "required_parameters": ["prod_class", "conpacity"],
   "fact_config": "../fact-graph/washer.json",
   "category_options": "./washer-research.json",
   "coarse": {

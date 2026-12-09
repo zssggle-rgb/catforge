@@ -92,12 +92,12 @@ def prepare(config):
     return {"coarse_groups": len(groups), "examples": len(examples), "source": stamp}
 
 
-def catalog(path, m, limit):
+def catalog(path, m, limit, *, detail_inventory=False):
     pack = read_json(path)
     require(pack["category_code"] == m["category_code"] and pack["project_id"] == m["project_id"],
             "品类定义与输入范围不符")
     cats = {d["code"]: d for d in pack["categories"]}
-    require(0 < len(cats) == len(pack["categories"]) <= limit <= 50 and
+    require(0 < len(cats) == len(pack["categories"]) and (detail_inventory or len(cats) <= limit <= 50) and
             len({d["name"] for d in cats.values()}) == len(cats), "候选数量或重复定义不符")
     for code, d in cats.items():
         require(d["definition"] and d["contrast"] in cats and d["contrast"] != code, "定义或反例维度无效")
@@ -136,8 +136,13 @@ def evidence(row, definition):
 
 def apply(config):
     c, m, rows, _, _, work, stamp = inputs(config)
+    if "eligible_skus" in c:
+        scope = set(c["eligible_skus"])
+        require(scope and len(scope)==len(c["eligible_skus"]) and scope <= {r["SKU"] for r in rows},
+                "合格 SKU 名单为空、重复或超出原文范围")
+        rows = [r for r in rows if r["SKU"] in scope]
     version = config.parent / c["definitions"]
-    cats = catalog(version, m, c.get("max_categories", 50))
+    cats = catalog(version, m, c.get("max_categories", 50),detail_inventory=c.get("detail_inventory",False))
     index = {key(r): r for r in rows}
     edits = {}
     dispositions = {}
@@ -214,7 +219,7 @@ def apply(config):
     receipt = dict(status="candidate", project_id=m["project_id"], category_code=m["category_code"],
                    version=c["version"], snapshot=m["snapshot"], source_sha256=stamp,
                    definitions_sha256=digest(version), decisions_sha256=digest(config.parent/c["decisions"]) if c.get("decisions") else None,
-                   groups=m["groups"], slots=len(slots), skus=m["sku_count"], categories=len(table),
+                   groups=len({r["粗组"] for r in rows}), slots=len(slots), skus=len({r["SKU"] for r in rows}), categories=len(table),
                    links=len(linked), unlinked=counts[0], statuses=dict(Counter(r["状态"] for r in slots)),
                    distribution=dict(sorted(counts.items())))
     receipt["program_sha256"] = digest(Path(__file__))

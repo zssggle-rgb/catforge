@@ -35,6 +35,10 @@ OpenClaw 的命令任务启动同一个 CatForge 入口。配置中的工作目�
 
 ### 新品类的第一个通用卖点目录
 
+首次建目录的顺序为 `claim-source → claim-details → claim-catalogue → claim-approval`。来源阶段沿用事实名单的属性与规格条件。细项层保存技术实现、适用对象与原句。一级层归并购买利益，按合格名单为每一细项登记去向，按 SKU、原文栏、一级项去重。确认时同时绑定 `claim-hierarchy.json`，里面保留逐条引文、SKU 特征、待核、零覆盖项和缺少一级归属的 SKU。
+
+品类选项 `catalogue_policy.max_primary` 设置一级项上限，首次归纳默认 25，可按品类配置至 50。无历史目录时模型按当前原文生成并复核归并方案。可在 `catalogue_policy.reference` 引用品类的参考划分。参考项按名称、定义及边界的组合摘要识别；新增或业务含义改变的细项需要重新对照引文。已有获批目录继续走原有入口。洗衣机参考文件登记的是候选审阅方案，业务发布仍须单独确认。
+
 洗衣机首轮配置见 `configs/category-pipeline/washer-review-deployment.example.json`。省略 `claim_seed` 时，程序按 Excel 两张表确定本品与外牌范围，在本品类厂家资料中按品牌、型号核对，选择有有效卖点的最新原表行。每个栏目保留期次和原行定位。只需部署现有向量模型与 Python 环境、配置行业资料和模型服务，即可启动审阅。
 
 ```sh
