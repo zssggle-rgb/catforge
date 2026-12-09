@@ -8,6 +8,23 @@ def _codes(value):
     return value.split() if isinstance(value, str) else []
 
 
+def _review_parameter_targets(edge, targets, supplied, items, notes):
+    source, kind, _, references = edge
+    params = set(supplied.get("参数", {}))
+    if source not in items or not params.intersection(targets):
+        return targets
+    if (source.startswith("S") and kind == "S→P.字段" and set(targets) <= params
+            and set(targets) <= set(_codes(references))):
+        edge[1] = "关联本款参数"
+    if source.startswith("S") or kind != "关联本款参数":
+        return targets
+    for target in targets:
+        if target in params:
+            notes[f"参数引用待核 {source}/{target}"] = (
+                f"模型从{source}引用本款参数{target}，依据为{references}。原关系主体不是解析卖点，保留待核。")
+    return [target for target in targets if target not in params]
+
+
 def _resolve_conflicts(answer, supplied, notes, reviewer):
     cases, locations = {}, {}
     items = {item[0]:item for item in answer["items"] if isinstance(item,list) and len(item)==7 and isinstance(item[0],str)}
@@ -98,6 +115,7 @@ def retain_supported_candidates(answer, prompt, reviewer=None):
     answer["items"] = [item for item in answer["items"] if not item or not isinstance(item,list)
                        or not isinstance(item[0],str) or item[0] not in orphaned]
     kept_relations = []
+    item_ids = {item[0] for item in answer["items"] if isinstance(item,list) and item and isinstance(item[0],str)}
     for edge in answer["relations"]:
         if isinstance(edge,list) and len(edge)==4 and isinstance(edge[0],str) and isinstance(edge[2],str):
             if edge[0] in orphaned:
@@ -107,6 +125,7 @@ def retain_supported_candidates(answer, prompt, reviewer=None):
                 notes.setdefault(f"关系待核 {edge[0]}","模型返回的关系缺终点或缺原文依据。")
                 continue
             remaining = [code for code in existing if code not in orphaned]
+            remaining = _review_parameter_targets(edge,remaining,supplied,item_ids,notes)
             if existing and not remaining:
                 continue
             edge[2] = " ".join(remaining)
