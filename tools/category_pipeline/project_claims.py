@@ -8,7 +8,7 @@ import sys
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from approved_links import reviewed_assignments
+from approved_links import reviewed_assignments, workbook_brand_pairs
 
 from graph_stage import run as publish
 from run import digest, fingerprint, write_state
@@ -120,7 +120,8 @@ def run(work, profile, options, seed_path):
     coarse = Path(json.loads(subprocess.check_output(command))["output"])
     originals = rows(coarse / "卖点归属.csv")
     if seed.get("review_status") == "approved" and "review_sha256" in seed:
-        selected, edits = reviewed_assignments(seed,seed_path,originals)
+        pairs = workbook_brand_pairs(read(work/"excel-scope.json"),read(work/"inventory.json")["products"])
+        selected, edits = reviewed_assignments(seed,seed_path,originals,pairs)
     else:
         selected, edits = classify_originals(work,originals,options,seed_rows)
     definitions = []

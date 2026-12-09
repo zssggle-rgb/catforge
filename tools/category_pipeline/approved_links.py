@@ -7,7 +7,21 @@ from pathlib import Path
 from run import digest
 
 
-def reviewed_assignments(seed, seed_path, originals):
+def workbook_brand_pairs(scope, products):
+    pairs = {}
+    eligible = set(scope["anchors"]) | set(scope["candidates"])
+    for rows in scope["source_rows"].values():
+        for sku, entry in rows.items():
+            if sku not in eligible:
+                continue
+            product = products[sku]
+            if (entry["model"] == product["model"] and entry["brand"] == product.get("sub_brand")
+                    and entry["brand"] != product["brand"]):
+                pairs[sku] = (entry["brand"], product["brand"])
+    return pairs
+
+
+def reviewed_assignments(seed, seed_path, originals, brand_pairs=None):
     folder = seed_path.parent / "claim-catalogue-review"
     receipt = folder / "核对.json"
     if digest(receipt) != seed["review_sha256"]:
@@ -24,13 +38,16 @@ def reviewed_assignments(seed, seed_path, originals):
             return list(csv.DictReader(stream))
 
     key = lambda row:(row["SKU"],row["原表证据"])
-    fields = ("条目","品牌","型号","原文标题","原文说明")
+    fields = ("条目","型号","原文标题","原文说明")
     slots = {key(r):r for r in read_review("逐栏核对.csv")}
     eligible = {key(r) for r in originals}
     for row in originals:
         approved = slots.get(key(row))
         if approved is None or any(approved[f] != row[f] for f in fields):
             raise ValueError("入图卖点原文发生变化，请重新核对 " + row["SKU"] + "/" + row["条目"])
+        if (approved["品牌"] != row["品牌"] and
+                (brand_pairs or {}).get(row["SKU"]) != (approved["品牌"],row["品牌"])):
+            raise ValueError("入图卖点品牌与本款原文不符 " + row["SKU"])
     selected, edits = defaultdict(set), []
     for row in read_review("原文关联.csv"):
         if key(row) not in eligible:

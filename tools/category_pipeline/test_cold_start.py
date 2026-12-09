@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from claim_catalogue import REVIEW_FILES, accepted, adjudicate, approve, evidenced_terms
 from claim_source import freeze
-from approved_links import reviewed_assignments
+from approved_links import reviewed_assignments, workbook_brand_pairs
 from prepare_plan import coarse_runtime, prepare
 from run import digest, fingerprint, Pipeline, write_state
 
@@ -43,6 +43,16 @@ class ColdStartTests(unittest.TestCase):
             self.assertEqual([e["quote"] for e in edits],["快速洗"])
             with self.assertRaisesRegex(ValueError,"原文发生变化"):
                 reviewed_assignments(seed,work/"seed",[dict(slot,原文标题="改变")])
+            products = {"a":dict(model="model",sub_brand="A",brand="Group")}
+            scope_rows = dict(anchors=["a"],candidates=[],source_rows={"home":{"a":dict(model="model",brand="A")}})
+            pairs = workbook_brand_pairs(scope_rows, products)
+            self.assertEqual(pairs,{"a":("A","Group")})
+            self.assertEqual(reviewed_assignments(seed,work/"seed",[dict(slot,品牌="Group")],pairs),(members,edits))
+            with self.assertRaisesRegex(ValueError,"品牌"):
+                reviewed_assignments(seed,work/"seed",[dict(slot,品牌="another")],pairs)
+            with self.assertRaisesRegex(ValueError,"原文发生变化"):
+                reviewed_assignments(seed,work/"seed",[dict(slot,品牌="Group",原文标题="新版措辞")],pairs)
+            self.assertEqual(workbook_brand_pairs(scope_rows,{"a": dict(products["a"],sub_brand="another")}),{})
 
     def test_confirmation_binds_every_reviewed_file_and_source(self):
         with TemporaryDirectory() as folder:
