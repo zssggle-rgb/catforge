@@ -5,12 +5,35 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from acceptance import candidate_coverage, checkpoints, ranking_packets, run, same_ids, verify_live
+from acceptance import candidate_coverage, checkpoints, competitor_shortfalls, ranking_packets, run, same_ids, verify_live
 from acceptance_business import assess
 from run import Pipeline, write_state
 
 
 class AcceptanceTests(unittest.TestCase):
+    def test_shortfall_diagnostics_include_all_routes_and_empty_candidate_sets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work=Path(folder)
+            deficits={"A":1,"B":0}
+            brands={"Home":dict(below_minimum=deficits,anchors=2)}
+            write_state(work/"rank-brand-1-bind.json",dict(brand="Home",output=folder))
+            write_state(work/"运行摘要.json",dict(below_minimum=deficits))
+            (work/"本品汇总.csv").write_text("本品SKU,本品型号,基础市场,候选,认定,待核,排除\nA,Alpha,M,2,1,1,0\nB,Beta,M,0,0,0,0\n")
+            audit=work/"逐对候选核验.csv"
+            data="本品SKU,候选SKU,比较路径,结论,认定或未认定原因\nA,X,整机,认定,洗护\nA,Y,核心,待核,预算\n"
+            audit.write_text(data)
+            report=competitor_shortfalls(work,brands)["Home"]
+            self.assertEqual(report["recognized_by_sku"],deficits)
+            self.assertEqual(report["by_sku"]["A"]["routes"],{"整机":1,"核心":1})
+            self.assertIn(dict(route="核心",status="待核",reason="预算",count=1),report["by_sku"]["A"]["reasons"])
+            self.assertEqual(report["by_sku"]["B"]["reasons"],[])
+            audit.write_text(data.replace("A,Y,","A,X,"))
+            with self.assertRaisesRegex(ValueError,"对齐"):
+                competitor_shortfalls(work,brands)
+            write_state(work/"运行摘要.json",dict(below_minimum={}))
+            with self.assertRaisesRegex(ValueError,"覆盖回执"):
+                competitor_shortfalls(work,brands)
+
     def test_roster_identity_not_only_counts(self):
         for ids in (["a","a"], ["a","c"], ["a"]):
             with self.assertRaisesRegex(ValueError,"缺少"):

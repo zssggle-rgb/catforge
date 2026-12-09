@@ -4,7 +4,7 @@
 
 业务检查使用独立的模型请求逐 SKU 审查主张、维度、战场，逐对审查入榜竞品的购买问题、双方原句、规格和可用的同渠道价格。通过结论须有对应引用，回复缺项、待判断或模型不可用均不能签发通过。可在品类配置的 `acceptance.model` 与 `acceptance.workers` 设置质检模型及并发，默认沿用该品类的模型和并发配置。模型审查是对现有证据的判断。
 
-独立执行入口为 `python3 tools/category_pipeline/acceptance.py --plan <批次目录>/pipeline.json --options <批次目录>/acceptance-options.json`。沿用生成程序的数据库、只读核验及模型运行环境，无需 Codex。结果写入 `acceptance-report.json`，完整逐项业务判断在 `acceptance-business.json`。只有 `passed` 返回 0。`failed`、`needs_review` 与 `incomplete` 返回 2。上游中断时调度器自动生成诊断报告，可按其中的阶段、SKU 和证据定位。
+独立执行入口为 `python3 tools/category_pipeline/acceptance.py --plan <批次目录>/pipeline.json --options <批次目录>/acceptance-options.json`。沿用生成程序的数据库、只读核验及模型运行环境，无需 Codex。结果写入 `acceptance-report.json`，完整逐项业务判断在 `acceptance-business.json`。只有 `passed` 返回 0。`failed`、`needs_review` 与 `incomplete` 返回 2。上游中断时调度器自动生成诊断报告，可按其中的阶段、SKU 和证据定位。竞品数不足时报告附各本品认定数，并按比较路径、裁定和原始理由汇总短缺型号的全部候选。程序核对逐对清单、去重候选数和竞品阶段回执，保留清单摘要供回查。
 
 `run.py --config <批次配置>` 读取部署方维护的 JSON。各阶段按依赖顺序运行命令，保存日志和可校验的输出摘要。失败后用相同命令续跑。状态可用 `--status` 读取。受控试跑可以使用 `--until <阶段>`。
 

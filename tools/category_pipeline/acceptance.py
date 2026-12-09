@@ -262,6 +262,47 @@ def checkpoints(plan):
     return issues
 
 
+def competitor_shortfalls(work, brands):
+    result = {}
+    for binding in sorted(work.glob("rank-brand-*-bind.json")):
+        config = read(binding)
+        brand = config["brand"]
+        if brand not in brands or not brands[brand]["below_minimum"]:
+            continue
+        require(brand not in result, "同一品牌存在多份竞品诊断输入")
+        folder = Path(config["output"])
+        summary = read(folder/"运行摘要.json")
+        deficits = brands[brand]["below_minimum"]
+        require(summary["below_minimum"] == deficits, "竞品诊断与本轮覆盖回执不同")
+        overview = table(folder/"本品汇总.csv")
+        counts = {r["本品SKU"]: int(r["认定"]) for r in overview}
+        require(len(counts) == len(overview) == brands[brand]["anchors"], "本品诊断清单不完整")
+        pairs = defaultdict(list)
+        audit = folder/"逐对候选核验.csv"
+        for row in table(audit):
+            if row["本品SKU"] in deficits:
+                pairs[row["本品SKU"]].append(row)
+        missing = {}
+        for row in overview:
+            sku = row["本品SKU"]
+            if sku not in deficits:
+                continue
+            examined = pairs[sku]
+            statuses = Counter(r["结论"] for r in examined)
+            require(len(examined) == len({r["候选SKU"] for r in examined}) == int(row["候选"])
+                    and statuses == Counter({k: int(row[k]) for k in ("认定","待核","排除")})
+                    and statuses["认定"] == deficits[sku], "竞品短缺诊断无法对齐逐对清单 "+sku)
+            groups = Counter((r["比较路径"],r["结论"],r["认定或未认定原因"]) for r in examined)
+            missing[sku] = dict(model=row["本品型号"], market=row["基础市场"], candidates=len(examined),
+                statuses=statuses, routes=Counter(r["比较路径"] for r in examined),
+                reasons=[dict(route=route, status=status, reason=reason, count=count)
+                         for (route,status,reason),count in groups.most_common()])
+        same_ids(deficits, missing, "竞品短缺逐款诊断")
+        result[brand] = dict(by_sku=missing, recognized_by_sku=counts, audit_sha256=digest(audit))
+    same_ids([k for k,v in brands.items() if v["below_minimum"]], result, "竞品短缺品牌")
+    return result
+
+
 def failure_details(work, state):
     details={}
     if state.get("profiles",{}).get("status") in ("failed","running"):
@@ -283,6 +324,8 @@ def failure_details(work, state):
             data=read(path)
             details["competitors"]={brand:dict(status=row["status"],below_minimum=row["below_minimum"],written=row["written"])
                                     for brand,row in data["brands"].items()}
+            if any(row["below_minimum"] for row in data["brands"].values()):
+                details["competitor_shortfalls"] = competitor_shortfalls(work, data["brands"])
     return details
 
 
