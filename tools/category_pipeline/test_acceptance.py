@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from acceptance import checkpoints, run, same_ids
+from acceptance import checkpoints, ranking_packets, run, same_ids, verify_live
 from acceptance_business import assess
 from run import Pipeline, write_state
 
@@ -63,3 +63,59 @@ class AcceptanceTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,"first"):
                 Pipeline(path).run()
             self.assertTrue((root/"diagnosed").is_file())
+
+    def test_readback_must_use_verify_and_pinned_instance(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work=Path(folder)
+            write_state(work/"graph-target.json",dict(expected_brain_id="frozen"))
+            proof=dict(brain_id="frozen",status="verified",manifest_sha256="sha",package="pack",
+                       pages_missing_before=0,links_missing_before=0)
+            for key in ("facts","industry","parsed","claims","audiences","scenes","tasks","criteria","battle","competitor-brand-1"):
+                write_state(work/(key+"-verify.json"),proof)
+            (work/"competitor-brand-1-bind.json").touch()
+            verify=Mock(return_value=proof); report={}
+            with patch("acceptance.load_config",return_value=({"publish":{"target_config_env":"CATFORGE_QA_TEST"}},None)),patch.dict("os.environ"):
+                verify_live(work,report,verify)
+                self.assertEqual(verify.call_count,10)
+                self.assertTrue(all(c.args[1]=="verify" for c in verify.call_args_list))
+                verify.return_value=dict(proof,brain_id="other")
+                with self.assertRaisesRegex(ValueError,"实际目标"):
+                    verify_live(work,{},verify)
+
+    def test_top_ten_boundary_tie_and_external_scope(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work=Path(folder); seal=dict(directions={"out":11,"in":11})
+            peers=[dict(本品SKU="A",候选SKU=str(i),候选厂家引文="可分筒",本品厂家引文="独立洗",
+                        本品直接依据="S2",候选直接依据="S3",名次=str(min(i,10))) for i in range(1,12)]
+            for file,data in {
+                "competition-config":dict(minimum_competitors=3,category_code="any"),
+                "market-criteria":dict(channels=[]),"excel-scope":dict(anchors=["A"],candidates=[r["候选SKU"] for r in peers]),
+                "inventory":dict(products={"A":{"model":"home"}}),
+                "competitors-verify":dict(status="verified",brands={"H":{"receipt":seal}}),
+                "competitor-brand-1-bind":dict(top_n=10,brand="H",review=str(work)),
+                "competitor-brand-1-verify":seal}.items():
+                write_state(work/(file+".json"),data)
+            with patch("acceptance.table",side_effect=lambda p:[{"本品SKU":"A","认定":"11"}] if p.name=="本品汇总.csv" else peers):
+                report={}; packets=ranking_packets(work,report)
+                self.assertEqual(report["ranking"]["published_by_sku"],{"A":11})
+                self.assertEqual(sum(len(p["checks"]) for p in packets),11)
+                peers[-1]["候选SKU"]="pool-outside"
+                with self.assertRaisesRegex(ValueError,"池外"):
+                    ranking_packets(work,{})
+
+    def test_full_report_preserves_unknown_and_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); plan=root/"plan.json"; opts=root/"opts.json"
+            write_state(opts,dict(model=dict(model="mock"),workers=1))
+            write_state(plan,dict(workspace=".",run_id="r",stages=[dict(name="x",argv=["true"],outputs=["x"])]))
+            def profiles(work,report):
+                report["dimension_gaps"]=dict(unresolved=[])
+                return [dict(id="sku/A")]
+            with patch("acceptance.checkpoints",return_value=[]),patch("acceptance.check_scope",return_value={}), \
+                    patch("acceptance.sku_packets",profiles),patch("acceptance.ranking_packets",return_value=[]), \
+                    patch("acceptance.verify_live"),patch("acceptance.review_packets") as judge:
+                for verdict,outcome in (("pass","passed"),("unknown","needs_review"),("fail","failed")):
+                    judge.return_value={"sku/A":{"画像":{"status":verdict,"reason":"分区","refs":["E1"]}}}
+                    result=run(plan,opts)
+                    self.assertEqual(result["status"],outcome)
+                    self.assertEqual(json.loads((root/"acceptance-business.json").read_bytes()),judge.return_value)
