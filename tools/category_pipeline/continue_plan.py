@@ -77,8 +77,11 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
             [parent],{verify:verification})
         parent = dim
     market_rules = TOOLS.parent / "value_battlefields" / "demand_review.py"
-    battle_inputs = [profile_path,battle_options,market_rules,TOOLS/"market_coverage.py"]
-    reference = read(battle_options).get("market_source")
+    resolved_market = read(battle_options)
+    battle_inputs = [profile_path,battle_options,market_rules]
+    if resolved_market["market"].get("review_coverage"):
+        battle_inputs.append(TOOLS/"market_coverage.py")
+    reference = resolved_market.get("market_source")
     if reference:
         battle_inputs.append(reference)
     add("battle","project_market.py",["battle",work,profile_path,battle_options],battle_inputs,
