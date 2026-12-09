@@ -1,5 +1,11 @@
 # CatForge 品类图谱分段执行
 
+完整批次最后由 `acceptance.py` 自动验收。程序重新读 Excel 和源库范围，核对每款事实、画像、语义归属和战场，调用各图的只读 `verify`，再逐品牌核对本品榜、外牌候选、前十并列及双向关系。厂家资料不足、机型池内自有品牌和语义分类失败各有单独记录。
+
+业务检查使用独立的模型请求逐 SKU 审查主张、维度、战场，逐对审查入榜竞品的购买问题、双方原句、规格和可用的同渠道价格。通过结论须有对应引用，回复缺项、待判断或模型不可用均不能签发通过。可在品类配置的 `acceptance.model` 与 `acceptance.workers` 设置质检模型及并发，默认沿用该品类的模型和并发配置。模型审查是对现有证据的判断。
+
+独立执行入口为 `python3 tools/category_pipeline/acceptance.py --plan <批次目录>/pipeline.json --options <批次目录>/acceptance-options.json`。沿用生成程序的数据库、只读核验及模型运行环境，无需 Codex。结果写入 `acceptance-report.json`，完整逐项业务判断在 `acceptance-business.json`。只有 `passed` 返回 0。`failed`、`needs_review` 与 `incomplete` 返回 2。上游中断时调度器自动生成诊断报告，可按其中的阶段、SKU 和证据定位。
+
 `run.py --config <批次配置>` 读取部署方维护的 JSON。各阶段按依赖顺序运行命令，保存日志和可校验的输出摘要。失败后用相同命令续跑。状态可用 `--status` 读取。受控试跑可以使用 `--until <阶段>`。
 
 新品类从部署配置启动。OpenClaw 调用单一程序建立或复用配置指定的独立脑，回读技术验收页，将实例 ID 绑定到本批，再启动业务流程。命令任务可用 `--request` 指定 OpenClaw 工作区中的任务单，核对批次、品类、目标名和获批目录摘要。

@@ -1,0 +1,277 @@
+"""Read-only end-to-end acceptance for one configured category build."""
+import argparse
+import csv
+import json
+import os
+import subprocess
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from acceptance_business import review_packets
+from run import Pipeline, digest, fingerprint, write_state
+from scope import normalized, read_rosters, resolve, source_rows
+from semantic import material, validate
+from stages import run_json
+from review import load_config
+from audit import read_verified_sku
+from business_names import validate_names
+from parameter_edges import check_parameter_edges
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def table(path):
+    with path.open(encoding="utf-8-sig",newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def same_ids(expected, observed, label):
+    counts = Counter(observed)
+    missing, extra = set(expected)-counts.keys(), counts.keys()-set(expected)
+    repeated = [k for k,n in counts.items() if n != 1]
+    require(not (missing or extra or repeated), f"{label} 缺少 {sorted(missing)}，多出 {sorted(extra)}，重复 {sorted(repeated)}")
+
+
+def check_scope(work):
+    settings, scope = read(work/"scope-config.json"), read(work/"excel-scope.json")
+    book = Path(settings["workbook"])
+    require(digest(book)==scope["workbook_sha256"],"Excel 源文件已变化")
+    sheets = read_rosters(book,scope["category"],settings["home_sheet"],settings["pool_sheet"])
+    require(sheets==scope["source_rows"],"原工作簿行号、品牌、型号与范围快照不符")
+    home, pool = (sheets[settings[k]] for k in ("home_sheet","pool_sheet"))
+    own = {normalized(row["brand"]) for row in home.values()}
+    exclusions = scope["gaps"]
+    require(set(exclusions) <= home.keys()|pool.keys() and all(exclusions.values()),"存在无法解释的数据排除记录")
+    own_pool = {s for s,r in pool.items() if s not in home and normalized(r["brand"]) in own}
+    same_ids(home.keys()-exclusions.keys(), scope["anchors"], "本品名单")
+    same_ids(pool.keys()-home.keys()-own_pool-exclusions.keys(), scope["candidates"], "外牌机型池")
+    allowed = set(scope["anchors"]+scope["candidates"])
+    cfg,_=load_config(Path(settings["fact_config"]))
+    entries={**pool,**{sku:dict(r,home=True) for sku,r in home.items()}}
+    accepted, current_gaps=resolve(entries,cfg,source_rows(cfg,"sku_attributes",entries),
+            source_rows(cfg,"sku_selling_points",entries),settings.get("required_parameters",[]),own)
+    same_ids(allowed,accepted,"源库当前可用范围（差异需复核来源更新）")
+    require(exclusions==current_gaps,"源库当前缺口与本批逐款排除依据发生变化")
+    same_ids(allowed, read(work/"inventory.json")["products"], "事实输入")
+    with (work/"facts/nodes.jsonl").open() as stream:
+        same_ids(allowed, (n["data"]["model_code"] for n in map(json.loads,stream) if n["kind"]=="sku"),"SKU事实节点")
+    return dict(anchors=len(scope["anchors"]), candidates=len(scope["candidates"]), eligible=len(allowed),
+                sheet_rows={k:len(v) for k,v in sheets.items()}, gaps=exclusions,
+                pool_only_own_brand=sorted(own_pool-exclusions.keys()), overlap=sorted(home.keys()&pool.keys()))
+
+
+def sku_packets(work, report):
+    cfg, inv = read(work/"profile-config.json"),read(work/"inventory.json")
+    root=work/cfg["output"]
+    manifest=read(root/"运行清单.json")
+    seal=read(work/"semantic-verify.json")["decisions"]
+    catalog=read(work/"semantic-catalogues.json")["catalogues"]
+    group_names={d:{x["code"]:x["name"] for x in catalog[d]} for d in ("audiences","scenes","tasks","criteria")}
+    products = inv["products"]
+    same_ids(products, [f.parent.name for f in root.glob("*/五维分析.json")],"画像")
+    same_ids(products,seal,"语义归属清单")
+    review=Path(read(work/"battle-review.json")["path"])
+    members=defaultdict(list)
+    for row in table(review/"战场成员.csv"):
+        members[row["SKU"]].append({k:row[k] for k in ("价值战场","购买问题","最强角色","直接依据")})
+    roster=table(review/"逐款归属.csv")
+    same_ids(products, [r["SKU"] for r in roster], "战场逐款明细")
+    same_ids(products, members, "有据战场成员")
+    gaps, unassigned, dispositions, packets = [], Counter(), [], []
+    for sku, product in sorted(products.items()):
+        doc, _, _ = read_verified_sku(root/sku,sku,product,cfg,manifest)
+        check_parameter_edges(doc)
+        validate_names(doc,cfg.get("label_boundaries",[]))
+        path = work/"semantic"/(sku+".json")
+        require(digest(path)==seal[sku],sku+" 归属文件与已封存摘要不同")
+        sem=read(path)
+        require(sem["source"]==digest(root/sku/"五维分析.json"),sku+" 归属引用旧画像")
+        sections,_=material(doc)
+        validate(sem["result"],sections,catalog)
+        assignments={}
+        for dim, decisions in sem["result"].items():
+            assignments[dim]={}
+            for key,(chosen,why) in decisions.items():
+                assignments[dim][key]=[group_names[dim][c] for c in chosen]
+                if not chosen:
+                    unassigned[dim]+=1
+                    dispositions.append(dict(sku=sku,dimension=dim,item=key,reason=why))
+                if why.startswith("待核。四次"):
+                    gaps.append(dict(sku=sku,dimension=dim,item=key,reason=why))
+        sources={k:" ".join(filter(None,(v["title"],v["description"]))) for k,v in doc["source_slots"].items()}
+        items={i["id"]:[i["name"],[e["ref"] for e in i["evidence"]]] for i in doc["items"]}
+        questions=[dict(id=q["编号"],name=q["因素名称"],need=q["购买问题"],role=q["本款角色"],
+                        standards=[[s["关注点"],s["选择标准"],s["直接回应"],s["比较前提"]] for s in q["选择标准"]])
+                   for q in doc["购买决策因素画像"]["购买问题"]]
+        packets.append(dict(id="sku/"+sku,category=cfg["category_code"],model=doc["model"],sources=sources,
+              checks={k:dict(source_groups=[list(sources)]) for k in ("产品主张","维度与直接证据","战场归属")},
+              evidence=dict(claim=doc["positioning"]["statement"],items=items,questions=questions,
+                            dimensions=assignments,battlefields=members[sku])))
+    report["dimension_gaps"]=dict(unassigned=unassigned, dispositions=dispositions, unresolved=gaps)
+    return packets
+
+
+def ranking_packets(work, report):
+    cfg=read(work/"competition-config.json")
+    market=read(work/"market-criteria.json")
+    scope=read(work/"excel-scope.json")
+    inventory=read(work/"inventory.json")["products"]
+    delivery=read(work/"competitors-verify.json")
+    require(delivery["status"]=="verified","竞品尚未完整发布")
+    packets, anchors, total, sizes=[], [], 0, {}
+    for binding in sorted(work.glob("competitor-brand-*-bind.json")):
+        spec=read(binding)
+        require(spec["brand"] in delivery["brands"] and spec["top_n"]==10,"未知品牌或前十范围不符")
+        seal=delivery["brands"][spec["brand"]]["receipt"]
+        require(seal==read(work/binding.name.replace("-bind.json","-verify.json")),"竞品回执版本不一致")
+        overview=table(Path(spec["review"])/"本品汇总.csv")
+        ranking=table(Path(spec["review"])/"逐款竞品全榜.csv")
+        by_sku=defaultdict(list)
+        for r in ranking:
+            by_sku[r["本品SKU"]].append(r)
+        same_ids(by_sku,[r["本品SKU"] for r in overview],"已认定本品榜")
+        count=0
+        for row in overview:
+            sku=row["本品SKU"]
+            anchors.append(sku)
+            peers=by_sku[sku]
+            require(all(r["候选SKU"] in scope["candidates"] for r in peers),sku+" 含池外竞品")
+            require(len(peers)==int(row["认定"]) and len({r["候选SKU"] for r in peers})==len(peers)
+                    and len(peers)>=cfg["minimum_competitors"],sku+" 竞品数或去重不符")
+            required=[r for r in peers if int(r["名次"])<=spec["top_n"]]
+            sizes[sku]=len(required)
+            count+=len(required)
+            for start in range(0,len(required),5):
+                checks, sources, evidence={}, {}, {}
+                for r in required[start:start+5]:
+                    peer=r["候选SKU"]
+                    left,right="本/"+peer,"候/"+peer
+                    sources[left]=r["本品厂家引文"]
+                    sources[right]=r["候选厂家引文"]
+                    require(sources[left] and sources[right] and r["本品直接依据"] and r["候选直接依据"],sku+"/"+peer+" 缺双端证据")
+                    checks[peer]=dict(source_groups=[[left],[right]])
+                    evidence[peer]={k:r[k] for k in ("候选型号","名次","本品购买问题","候选购买问题","逐题已证取舍",
+                        "基础市场","候选基础市场","规格关系","本品规格量值","候选规格量值","价格比较","比较路径") if k in r}
+                    evidence[peer]["价格"]={c:[r[c+"本品价"],r[c+"候选价"],r[c+"预算"]] for c in market["channels"]}
+                packets.append(dict(id=f"rank/{sku}/{start}",category=cfg["category_code"],model=inventory[sku]["model"],
+                                    sources=sources,checks=checks,evidence=evidence))
+        require(seal["directions"]==dict(out=count,**{"in":count}),"前十含并列的双向回读数量不符")
+        total+=count
+    same_ids(scope["anchors"], anchors, "竞品发布本品")
+    report["ranking"]=dict(anchors=len(anchors),pairs=total,published_by_sku=sizes)
+    return packets
+
+
+def verify_live(work, report, verify=run_json):
+    target=read(work/"graph-target.json")
+    fact_cfg,_=load_config(work/"fact-config.json")
+    os.environ[fact_cfg["publish"]["target_config_env"]]=str(work/"graph-target.json")
+    checks = [
+        ("facts","tools/fact_graph/publish.py","fact-config.json",None),
+        ("industry","tools/industry_graph/industry.py","research-config.json","industry-bind.json"),
+        ("parsed","tools/parsed_graph/parsed.py","profile-config.json","parsed-bind.json"),
+        ("claims","tools/common_claim_graph/common.py","profile-config.json","claims-publish-bind.json")]
+    for plural,single in (("audiences","audience"),("scenes","scene"),("tasks","task"),("criteria","criterion")):
+        checks.append((plural,f"tools/{single}_graph/{single}_graph.py",plural+"-profile-config.json",plural+"-graph-bind.json"))
+    checks.append(("battle","tools/battlefield_graph/battlefield_graph.py","market-profile-config.json","battle-publish-bind.json"))
+    for bound in sorted(work.glob("competitor-brand-*-bind.json")):
+        checks.append((bound.name.removesuffix("-bind.json"),"tools/competitor_graph/competitor_graph.py","profile-config.json",bound.name))
+    report["live_graphs"]={}
+    for key,entry,config,binding in checks:
+        original=read(work/(key+"-verify.json"))
+        args=["--config",work/config]
+        if binding:
+            args.extend(["--bindings",work/binding])
+        args.extend(["--package",original["package"] if binding else work/"facts"])
+        live=verify(entry,"verify",*args)
+        require(live["status"]=="verified" and live["brain_id"]==target["expected_brain_id"]
+                and live.get("is_current",True) and not live.get("differences")
+                and not live["pages_missing_before"] and not live["links_missing_before"],
+                key+" 实际目标、当前版本、节点内容或关系回读不符")
+        require(original["manifest_sha256"]==live["manifest_sha256"],key+" 与生成批次摘要不符")
+        report["live_graphs"][key]={k:live[k] for k in ("status","brain_id","pages_verified","links_verified",
+            "manifest_sha256","directions","verified_anchors","verified_peers") if k in live}
+
+
+def checkpoints(plan):
+    state=plan.status()["stages"]
+    issues=[]
+    for stage in plan.stages:
+        name=stage["name"]
+        if name=="acceptance":
+            continue
+        row=state.get(name,{})
+        if row.get("status")!="verified":
+            issues.append(dict(stage=name,status=row.get("status","not_run"),log=row.get("log")))
+        else:
+            try:
+                require(row["outputs"]==plan.outputs(stage),name+" 已封存输出的摘要变化")
+                parents=stage.get("depends_on",())
+                sig=fingerprint(dict(stage=stage,inputs=plan.files(stage.get("inputs",[])),
+                                upstream={k:state[k]["signature"] for k in parents},
+                                upstream_outputs={k:state[k]["outputs"] for k in parents}))
+                require(sig==row["signature"],name+" 与本次代码、配置或上游版本不符")
+            except (KeyError,OSError,ValueError) as exc:
+                issues.append(dict(stage=name,status="invalid",reason=str(exc)))
+    return issues
+
+
+def run(plan_path,options_path,diagnostic=False):
+    plan=Pipeline(plan_path)
+    work=plan.workspace
+    report=dict(run_id=plan.config["run_id"],status="incomplete",checks={},issues=[],policy_sha256=digest(options_path))
+    report_path=work/"acceptance-report.json"
+    write_state(report_path,report)
+    try:
+        report["checkpoints"]=checkpoints(plan)
+        report["scope"]=check_scope(work)
+        report["checks"]["excel_to_facts"]="passed"
+        if report["checkpoints"] or diagnostic:
+            report["issues"].append("上游未完整通过或本次仅诊断；不得签发通过结果")
+            return report
+        opts=read(options_path)
+        require(opts.get("model",{}).get("model") and type(opts.get("workers")) is int
+                and opts["workers"]>0,"独立质检模型或并行配置缺失")
+        packets=sku_packets(work,report)
+        report["checks"]["profiles_and_dimensions"]="passed"
+        packets.extend(ranking_packets(work,report))
+        report["checks"]["rank_scope_and_ties"]="passed"
+        verify_live(work,report)
+        report["checks"]["readback"]="passed"
+        result=review_packets(packets,opts["model"],opts["workers"],work/"acceptance-business-cache")
+        same_ids([p["id"] for p in packets],result,"业务质检对象")
+        review_path=work/"acceptance-business.json"
+        write_state(review_path,result)
+        report["business"]=dict(packets=len(packets),results=str(review_path),sha256=digest(review_path),
+            counts=Counter(row["status"] for group in result.values() for row in group.values()),
+            flagged=[dict(object=key,check=check,**row) for key,group in result.items()
+                     for check,row in group.items() if row["status"]!="pass"])
+        if report["dimension_gaps"]["unresolved"]:
+            report["issues"].append("存在超过原程序重试次数仍无有效分类结论的条目")
+        counts=report["business"]["counts"]
+        report["status"]="failed" if counts["fail"] else "needs_review" if counts["unknown"] or report["issues"] else "passed"
+        report["checks"]["business"]=report["status"]
+    except (OSError,ValueError,TypeError,KeyError,IndexError,RuntimeError,subprocess.SubprocessError) as exc:
+        report["status"]="failed"
+        report["issues"].append(str(exc))
+    finally:
+        write_state(report_path,report)
+    return report
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plan",type=Path,required=True)
+    parser.add_argument("--options",type=Path,required=True)
+    parser.add_argument("--diagnostic",action="store_true")
+    args=parser.parse_args()
+    result=run(args.plan,args.options,args.diagnostic)
+    print(json.dumps({k:result[k] for k in ("run_id","status","checks","issues")},ensure_ascii=False))
+    raise SystemExit(0 if result["status"]=="passed" else 2)

@@ -84,7 +84,14 @@ class Pipeline:
                     checkpoints[stage["name"]] = {"status":"awaiting_confirmation","receipt":required}
                     write_state(self.state_path,state)
                     break
-                self.run_stage(state, checkpoints, stage, logs)
+                try:
+                    self.run_stage(state, checkpoints, stage, logs)
+                except RuntimeError:
+                    command=self.config.get("failure_report")
+                    if command and stage["name"]!="acceptance":
+                        with (logs/"acceptance-diagnostic.log").open("ab") as log:
+                            subprocess.run(command,cwd=self.workspace,stdout=log,stderr=subprocess.STDOUT,check=False)
+                    raise
                 if stage["name"] == until:
                     break
         return state
@@ -101,7 +108,7 @@ class Pipeline:
                                      "upstream": {key: checkpoints[key]["signature"] for key in stage.get("depends_on", ())},
                                      "upstream_outputs": {key: checkpoints[key]["outputs"] for key in stage.get("depends_on", ())}})
             current["signature"] = signature
-            if old.get("status") == "verified" and old["signature"] == signature:
+            if not stage.get("always_run") and old.get("status") == "verified" and old["signature"] == signature:
                 try:
                     if old["outputs"] == self.outputs(stage):
                         return

@@ -100,6 +100,16 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     add("competitors","project_market.py",["competition",work,profile_path,competitor_options],
         [profile_path,competitor_options,"excel-scope.json",*score_rules],
         ["competitors-verify.json"],["battle"],{"competitors-verify.json":{"status":"verified"}})
+    acceptance_options=work/"acceptance-options.json"
+    policy=category.get("acceptance",{})
+    write_state(acceptance_options,dict(model=policy.get("model",model),
+                                      workers=policy.get("workers",cfg["scheduling"]["max_workers"])))
+    arguments=["--plan",plan_path.resolve(),"--options",acceptance_options]
+    add("acceptance","acceptance.py",arguments,[acceptance_options,TOOLS/"acceptance_business.py"],
+        ["acceptance-report.json","acceptance-business.json"],["competitors"],
+        {"acceptance-report.json":{"status":"passed"}})
+    stages["acceptance"]["always_run"]=True
+    plan["failure_report"]=[*stages["acceptance"]["argv"],"--diagnostic"]
     plan["stages"] = list(stages.values())
     write_state(plan_path,plan)
 
