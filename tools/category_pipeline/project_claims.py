@@ -8,6 +8,7 @@ import sys
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from approved_links import reviewed_assignments
 
 from graph_stage import run as publish
 from run import digest, fingerprint, write_state
@@ -82,15 +83,7 @@ def decisions(batch, seed, cache, model, skill):
     return accepted
 
 
-def run(work, profile, options, seed_path):
-    seed = read(seed_path)
-    settings = options["coarse"]
-    coarse_bind = work / "coarse-bind.json"
-    write_state(coarse_bind, dict(parsed_bindings=str(work/"parsed-bind.json"), source_kind="original",
-               model_dir=settings["model_dir"], cache=str(work/"claim-vectors.sqlite3"), output=str(work/"coarse")))
-    command = [settings["python"],str(CODE/"tools/claim_groups/group.py"),"--config",str(profile),"--bindings",str(coarse_bind)]
-    coarse = Path(json.loads(subprocess.check_output(command))["output"])
-    originals = rows(coarse / "卖点归属.csv")
+def classify_originals(work, originals, options, seed_rows):
     unique, identities = {}, defaultdict(list)
     for row in sorted(originals,key=lambda r:r["粗组"]):
         fields = {k:row[k] for k in ("原文标题","原文说明")}
@@ -100,7 +93,6 @@ def run(work, profile, options, seed_path):
     items = list(unique.items())
     cache = work/"original-claim-decisions"
     cache.mkdir(exist_ok=True)
-    seed_rows = seed["categories"]
     skill = (CODE/"skills/catforge-common-selling-points/SKILL.md").read_text()
     packs = (dict(items[i:i+18]) for i in range(0,len(items),18))
     classified = {}
@@ -114,6 +106,23 @@ def run(work, profile, options, seed_path):
             for identity in identities[key]:
                 selected[code].add(identity)
                 edits.append(dict(row=identity,code=code,field=field,quote=quote,reason=why,action="add"))
+    return selected, edits
+
+
+def run(work, profile, options, seed_path):
+    seed = read(seed_path)
+    seed_rows = seed["categories"]
+    settings = options["coarse"]
+    coarse_bind = work / "coarse-bind.json"
+    write_state(coarse_bind, dict(parsed_bindings=str(work/"parsed-bind.json"), source_kind="original",
+               model_dir=settings["model_dir"], cache=str(work/"claim-vectors.sqlite3"), output=str(work/"coarse")))
+    command = [settings["python"],str(CODE/"tools/claim_groups/group.py"),"--config",str(profile),"--bindings",str(coarse_bind)]
+    coarse = Path(json.loads(subprocess.check_output(command))["output"])
+    originals = rows(coarse / "卖点归属.csv")
+    if seed.get("review_status") == "approved" and "review_sha256" in seed:
+        selected, edits = reviewed_assignments(seed,seed_path,originals)
+    else:
+        selected, edits = classify_originals(work,originals,options,seed_rows)
     definitions = []
     for row in seed_rows:
         code = row["code"]

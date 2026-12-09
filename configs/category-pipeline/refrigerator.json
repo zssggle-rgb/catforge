@@ -28,6 +28,7 @@
   },
   "competition": {
     "version": "1.1.0-fridge-test",
+    "criterion_binding": {"project_id":"catforge","category_code":"REFRIGERATOR","semantics_sha256":"2fb5fd08c1115ffabc7f77ba64c81d7c1f9784ee30ca5b2c15cb3dadc7ef1f00"},
     "policy": "generic",
     "minimum_competitors": 3,
     "allow_focused_recheck": false,

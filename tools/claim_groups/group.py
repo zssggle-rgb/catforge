@@ -145,11 +145,25 @@ def write_csv(path, rows):
 def run(config, bindings, probe=None):
     started = perf_counter()
     local = read(bindings)
-    profile, _, _, opt = options(config, bindings.parent / local["parsed_bindings"])
+    source_kind = local.get("source_kind", "parsed")
+    if "original_snapshot" in local:
+        require(source_kind == "original" and "parsed_bindings" not in local, "原文冷启动输入不符")
+        profile = read(config)
+        manifest = read(bindings.parent / local["original_snapshot"])
+        raw = {k:v for k,v in manifest.items() if k != "snapshot"}
+        stamp = hashlib.sha256(json.dumps(raw, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        require(stamp == manifest["snapshot"] and all(manifest[k] == profile[k] for k in ("category_code","project_id")),
+                "厂家原文快照或品类身份不符")
+        items = []
+        for sku, source in sorted(manifest["products"].items()):
+            require(sku == source["sku"], "原文 SKU 身份不符")
+            items.extend(dict(item, sku=sku, brand=source["brand"], model=source["model"], result_sha256=stamp)
+                         for item in original_selling_points(source))
+    else:
+        profile, _, _, opt = options(config, bindings.parent / local["parsed_bindings"])
+        manifest, items = load_items(opt["profiles"], profile, opt.get("skus"), source_kind)
     settings = read(config.parent / profile["claim_grouping"])
     enc = settings["encoder"]
-    source_kind = local.get("source_kind", "parsed")
-    manifest, items = load_items(opt["profiles"], profile, opt.get("skus"), source_kind)
     if probe is not None:
         require(probe > 0, "测速条数须为正")
         items = items[:probe]

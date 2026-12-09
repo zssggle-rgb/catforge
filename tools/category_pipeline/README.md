@@ -33,4 +33,25 @@ OpenClaw 的命令任务启动同一个 CatForge 入口。配置中的工作目�
 
 同一批次的画像结果通过现有清单安全续跑。配置 `result_cache` 后，只有通过校验的模型响应才进入共享缓存。下一批使用同一份实际输入、模型和规则时复用响应，并在新批次重做原文与关系校验。新的事实快照仍使用新批次目录。批次目录和缓存须位于获准保存 SKU 数据的路径。
 
+### 新品类的第一个通用卖点目录
+
+洗衣机首轮配置见 `configs/category-pipeline/washer-review-deployment.example.json`。省略 `claim_seed` 时，程序按 Excel 两张表确定本品与外牌范围，在本品类厂家资料中按品牌、型号核对，选择有有效卖点的最新原表行。每个栏目保留期次和原行定位。只需部署现有向量模型与 Python 环境、配置行业资料和模型服务，即可启动审阅。
+
+```sh
+python3 tools/category_pipeline/prepare_plan.py prepare-review "$deployment"
+python3 tools/category_pipeline/run.py --config "$work/review-plan.json"
+```
+
+程序核对每个原文粗组，结合研究资料提出候选，回查第一次未覆盖的原文，复核每条归属的连续引文。目录保留最多 50 项。审阅包含候选表、原文关联、逐栏结果和粗组去向。单条原文可支持多个不同利益，也可留待审阅。此时状态为 `awaiting_confirmation`。经业务负责人确认该版本后登记候选文件的 SHA-256。
+
+```sh
+python3 tools/category_pipeline/claim_catalogue.py approve "$work/claim-catalogue-candidate.json" "$confirmed_sha" "$work/claim-approval.json"
+```
+
+完整部署沿用相同的批次、工作目录和来源，另配测试脑、可比规格、基础市场与竞品规则，使用 `prepare` 和 `run.py` 续跑。属性与厂家卖点均合格的 SKU 才进入事实图谱。写卖点图时复用获批原文关系，每款逐栏比对原表定位、品牌、型号和正文；来源变化需要重新核对。要更新源库数据时创建新的批次重新取快照。
+
+### 竞品关注点版本及断点
+
+品类竞品规则引用关注点编码时，用 `python3 tools/sku_competition/criterion_binding.py 已审关注点目录.json` 取得 `criterion_binding`，核对业务含义后将其登记在该品类的竞品配置。该值绑定项目、品类及全部编码、名称、定义和边界。名称或含义变更会中止复用旧规则。纯通用策略可以用当前品类实际生成的关注点计算。重建计划后，竞品代码模块、实际目录或评分配置的变化都会使竞品阶段重算，仍可复用输入未变的上游阶段。
+
 可在部署配置中指定 `profile_repair_model`。完成首轮逐款尝试后，修复模型只处理尚无有效结果的 SKU，常规校验照常执行。逐次执行回执注明实际使用的修复模型。

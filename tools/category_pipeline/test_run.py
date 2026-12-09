@@ -66,6 +66,8 @@ class PipelineTests(unittest.TestCase):
                 return {s["name"]: {p: Path(p).read_bytes() for p in s["inputs"] if Path(p).is_file()} for s in stages}
 
             initial = inputs()
+            self.assertIn("purchase_fit.py", {Path(p).name for p in initial["competitors"]})
+            self.assertFalse(any(Path(p).name == "purchase_fit.py" for p in initial["battle"]))
             save(options.name, {"model": {}, "market": {"limit": 8}, "competition": {}})
             revised = inputs()
             self.assertEqual([name for name in initial if initial[name] != revised[name]], ["battle"])

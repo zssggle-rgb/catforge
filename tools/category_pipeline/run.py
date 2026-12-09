@@ -79,6 +79,11 @@ class Pipeline:
             logs.mkdir(exist_ok=True)
             checkpoints = state["stages"]
             for stage in self.stages:
+                required = stage.get("approval_receipt")
+                if required and not (self.workspace / required).is_file():
+                    checkpoints[stage["name"]] = {"status":"awaiting_confirmation","receipt":required}
+                    write_state(self.state_path,state)
+                    break
                 self.run_stage(state, checkpoints, stage, logs)
                 if stage["name"] == until:
                     break

@@ -11,6 +11,7 @@ from tools.sku_competition.matching import CROSS_FORM, budget, classify, compari
 from tools.sku_competition.offers import additional_offers, reviewed_claims
 from tools.sku_competition.portfolio import evaluate, independent, validate
 from tools.sku_competition.purchase_fit import measurements, purchase_fit, rank_by_fit
+from tools.sku_competition.criterion_binding import check_binding
 from tools.sku_competition.policies import explicit_same_benefit
 from tools.sku_competition.reviewed_evidence import apply_reviews
 from tools.sku_competition.upstream import ReviewChain, content_hash
@@ -48,6 +49,7 @@ def load(config_path, bindings_path):
     criteria = json.loads(catalog.read_bytes())
     require(criteria["category_code"] == cfg["category_code"] and criteria["project_id"] == cfg["project_id"],
             "关注点目录与配置范围不一致")
+    check_binding(cfg,criteria)
     cfg["benefit_labels"] = {r["benefit_id"]: r.get("benefit_name", r["name"])
                              for r in cfg.get("benefit_scopes", []) if r.get("benefit_id")}
     cfg["labels"] = {g["code"]: g["name"] for g in criteria["groups"]}

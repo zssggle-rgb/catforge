@@ -65,10 +65,20 @@ def source_rows(cfg, kind, skus):
     return grouped
 
 
-def resolve(cohorts, cfg, attributes, statements, required_parameters, home_brands):
-    sp, dim = (cfg["inputs"][k] for k in ("sku_selling_points", "sku_attributes"))
+def latest_statement(record, statements, sp):
     slots = [i for spec in sp["slot_groups"] if spec["output_kind"] == "selling_point" for i in spec["slots"]]
     claim_columns = [sp["slot_columns"][k].format(slot=i) for i in slots for k in ("title", "description")]
+    period = sp["period_filter"]["field"]
+    ignored = {"", "-", "—", "无", "暂无", "nan", "null", "未提供"}
+    claims = [r for r in statements if normalized(r[sp["model_field"]]) == normalized(record["model"])
+              and normalized(r[sp["brand_field"]]) == normalized(record["brand"])
+              and re.fullmatch(r"\d{4}-\d{2}", r[period] or "")
+              and any(normalized(r[col]) not in ignored for col in claim_columns)]
+    return max(claims, key=lambda r: (r[period], r[sp["row_id"]]), default=None)
+
+
+def resolve(cohorts, cfg, attributes, statements, required_parameters, home_brands):
+    sp, dim = (cfg["inputs"][k] for k in ("sku_selling_points", "sku_attributes"))
     period = sp["period_filter"]["field"]
     ignored = {"", "-", "—", "无", "暂无", "nan", "null", "未提供"}
     accepted, gaps = {}, {}
@@ -76,20 +86,17 @@ def resolve(cohorts, cfg, attributes, statements, required_parameters, home_bran
         brand, model = normalized(record["brand"]), normalized(record["model"])
         attrs = [r for r in attributes[code] if normalized(r[dim["model_field"]]) == model
                  and brand in {normalized(r[col]) for col in dim["brand_columns"].values()}]
-        claims = [r for r in statements[code] if normalized(r[sp["model_field"]]) == model
-                  and normalized(r[sp["brand_field"]]) == brand and re.fullmatch(r"\d{4}-\d{2}", r[period] or "")
-                  and any(normalized(r[col]) not in ignored for col in claim_columns)]
+        row = latest_statement(record, statements[code], sp)
         problems = []
         if len(attrs) != 1 or len(attributes[code]) != 1:
             problems.append("属性缺失、型号品牌不符或属性源有重复行")
         elif any(normalized(attrs[0].get(name)) in ignored for name in required_parameters):
             problems.append("缺少可比规格")
-        if not claims:
+        if row is None:
             problems.append("缺少有正文且身份一致的厂家卖点")
         if problems:
             gaps[code] = problems
         elif record.get("home") or brand not in home_brands:
-            row = max(claims, key=lambda r: (r[period], r[sp["row_id"]]))
             accepted[code] = {"row_id": row[sp["row_id"]], "period": row[period]}
     return accepted, gaps
 

@@ -62,7 +62,7 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     checks = {"semantic-verify.json":{"skus":cfg["expected_count"]}} if "expected_count" in cfg else None
     add("semantic","semantic.py",[work,profile_path,semantic_options,seed],[profile_path,semantic_options,seed],
         ["semantic-verify.json","semantic-catalogues.json"],["parsed-graph"],checks)
-    add("common-claims","project_claims.py",[work,profile_path,claim_options,seed],[profile_path,claim_options,seed,TOOLS.parent / "common_claim_graph" / "common.py"],
+    add("common-claims","project_claims.py",[work,profile_path,claim_options,seed],[profile_path,claim_options,seed,TOOLS/"approved_links.py",TOOLS.parent / "common_claim_graph" / "common.py"],
         ["claims-verify.json","claims-review/核对.json"],["parsed-graph"],{"claims-verify.json":verification})
     parent = "semantic"
     for dim in ("audiences","scenes","tasks","criteria"):
@@ -79,7 +79,9 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     add("battle","project_market.py",["battle",work,profile_path,battle_options],battle_inputs,
         ["battle-verify.json","market-criteria.json","battle-review.json"],
         ["criteria","common-claims","industry-graph"],{"battle-verify.json":verification})
-    score_rules = [TOOLS.parent / "sku_competition" / f"{name}.py" for name in ("competition", "matching", "policies", "reviewed_evidence", "portfolio", "offers")]
+    score_rules = sorted(path for path in (TOOLS.parent/"sku_competition").glob("*.py")
+                         if not path.name.startswith("test_"))
+    score_rules.append(work/"criteria-catalogue.json")
     resolved_competition = read(competitor_options)
     if resolved_competition["competition"].get("decision_portfolio", {}).get("original_claim_criteria"):
         score_rules.append(work / "claims-publish-bind.json")

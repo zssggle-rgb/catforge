@@ -2,6 +2,7 @@
   "project_id": "catforge",
   "category_code": "AC",
   "version": "1.3.0",
+  "criterion_binding": {"project_id":"catforge","category_code":"AC","semantics_sha256":"392c620cc172fdb0483f76543fa118594f99b7281130ad4ee8e524ad55f74354"},
   "policy": "air_conditioner",
   "minimum_competitors": 3,
   "range_comparison_max_capacity_ratio": 1.5,

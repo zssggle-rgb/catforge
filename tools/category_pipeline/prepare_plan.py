@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -16,6 +17,11 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
+def coarse_runtime(path, settings):
+    # The interpreter symlink inside a venv selects its installed model packages.
+    return {name:os.path.abspath(path.parent / value) for name,value in settings.items()}
+
+
 def bind_profile(template, scope, output):
     profile = read(template)
     record = read(scope)
@@ -23,7 +29,43 @@ def bind_profile(template, scope, output):
     write_state(output,profile)
 
 
-def prepare(path):
+def review_stages(path, deployment, work):
+    absolute = lambda key: (path.parent / deployment[key]).resolve()
+    category = read(absolute("category_options"))
+    scope = deployment["research_scope"]
+    source = work/"claim-source-config.json"
+    profile = work/"claim-group-profile.json"
+    opts = work/"claim-catalogue-options.json"
+    write_state(source,dict(workbook=str(absolute("workbook")),fact_config=str(absolute("fact_config")),
+                            home_sheet=deployment["home_sheet"],pool_sheet=deployment["pool_sheet"]))
+    write_state(profile,dict(project_id=scope["project_id"],category_code=scope["category_code"],
+                             claim_grouping=str(CODE/"configs/sku-profile/claim-grouping.json")))
+    workers = deployment.get("profile",{}).get("scheduling",{}).get("max_workers",4)
+    write_state(opts,dict(category_name=scope["category_name"],edition=deployment["run_id"],sources=category["sources"],workers=workers,
+                          model=category["model"],coarse=coarse_runtime(path,deployment["coarse"])))
+    prog = TOOLS/"claim_catalogue.py"
+    claim_source = TOOLS/"claim_source.py"
+    candidate, receipt, seed = (work/name for name in ("claim-catalogue-candidate.json","claim-approval.json","claim-seed.json"))
+    skill = CODE/"skills/catforge-common-selling-points"
+    fact_path = absolute("fact_config")
+    parent_config = fact_path.parent / read(fact_path)["extends"]
+    return [
+        dict(name="claim-source",argv=list(map(str,[sys.executable,claim_source,source,work/"claim-source.json"])),
+             inputs=list(map(str,[claim_source,TOOLS/"scope.py",source,absolute("workbook"),fact_path,parent_config,
+                                  CODE/"tools/fact_graph/review.py"])),
+             outputs=["claim-source.json"]),
+        dict(name="claim-catalogue",argv=list(map(str,[sys.executable,prog,"propose",work,profile,opts])),
+             inputs=list(map(str,[prog,profile,opts,skill/"SKILL.md",skill/"scripts/review.py",CODE/"tools/claim_groups/group.py",
+                                  CODE/"tools/claim_groups/encoder.py",CODE/"configs/sku-profile/claim-grouping.json",
+                                  TOOLS/"project_claims.py",TOOLS/"research_stage.py",CODE/"tools/sku_profiles/model_api.py"])),
+             depends_on=["claim-source"],outputs=[candidate.name,*["claim-catalogue-review/"+name for name in
+                 ("核对.json","卖点候选表.csv","原文关联.csv","逐栏核对.csv","粗组去向.csv")]]),
+        dict(name="claim-approval",argv=list(map(str,[sys.executable,prog,"accepted",candidate,receipt,seed])),
+             inputs=list(map(str,[prog,candidate,receipt])),outputs=[seed.name],depends_on=["claim-catalogue"],
+             approval_receipt=receipt.name)]
+
+
+def prepare(path, review_only=False):
     deployment = read(path)
 
     def absolute(name):
@@ -31,6 +73,14 @@ def prepare(path):
 
     work = absolute("workspace")
     work.mkdir(mode=0o700,parents=True,exist_ok=True)
+    cold = "claim_seed" not in deployment
+    initial = review_stages(path,deployment,work) if cold else []
+    if review_only:
+        if not cold:
+            raise ValueError("已有源目录的部署不需要冷启动")
+        dest = work/"review-plan.json"
+        write_state(dest,dict(run_id=deployment["run_id"],workspace=str(work),stages=initial))
+        return dest
     brain = absolute("target")
     identity = read(brain)
     edition = deployment["run_id"]
@@ -66,14 +116,14 @@ def prepare(path):
                                 research=str(work/"research/市场研究.json")))
 
     checks = dict(status="verified",brain_id=identity["expected_brain_id"],pages_missing_before=0,links_missing_before=0)
-    stages = []
+    stages = initial
 
     def add(stage, script, args, files, outputs, parents=(), validate=None):
         stages.append(dict(name=stage,argv=[sys.executable,str(script),*map(str,args)],inputs=[str(script),*map(str,files)],
                            outputs=outputs,depends_on=list(parents),checks=validate or {}))
 
     add("scope",TOOLS/"scope.py",[scope_input],[scope_input,absolute("workbook"),inputs],
-        ["fact-config.json","excel-scope.json"])
+        ["fact-config.json","excel-scope.json"],["claim-approval"] if cold else [])
     add("core",TOOLS/"stages.py",["core",work/"fact-config.json",work/"core.jsonl"],[],["core.jsonl"],["scope"])
     add("prices",TOOLS/"stages.py",["prices",work/"fact-config.json",work/"core.jsonl",work/"prices.jsonl"],
         [],["prices.jsonl"],["core"])
@@ -103,11 +153,11 @@ def prepare(path):
     write_state(plan,dict(run_id=edition,workspace=str(work),stages=stages))
     deployment_binding = work/"runtime-deployment.json"
     write_state(deployment_binding, dict(
-        coarse={k:str((path.parent/val).resolve()) for k,val in deployment["coarse"].items()},
+        coarse=coarse_runtime(path,deployment["coarse"]),
         previous_battlefield=deployment.get("previous_battlefield"),
         previous_competitors=deployment.get("previous_competitors", {}),
     ))
-    complete_plan(plan,profile_template,options,absolute("claim_seed"),deployment_binding,parsed_bind)
+    complete_plan(plan,profile_template,options,work/"claim-seed.json" if cold else absolute("claim_seed"),deployment_binding,parsed_bind)
     # Downstream commands refer to the materialized configuration. Planner metadata can use the template.
     config = read(plan)
     for stage in config["stages"]:
@@ -123,11 +173,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action",required=True)
     commands.add_parser("prepare").add_argument("deployment",type=Path)
+    commands.add_parser("prepare-review").add_argument("deployment",type=Path)
     bind = commands.add_parser("bind-profile")
     for argument in ("template","scope","output"):
         bind.add_argument(argument,type=Path)
     args = parser.parse_args()
-    if args.action == "prepare":
-        print(prepare(args.deployment))
+    if args.action in ("prepare","prepare-review"):
+        print(prepare(args.deployment,review_only=args.action=="prepare-review"))
     else:
         bind_profile(args.template,args.scope,args.output)

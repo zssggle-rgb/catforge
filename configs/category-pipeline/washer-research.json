@@ -1,0 +1,31 @@
+{
+  "attribute_table": "public.xy_dim",
+  "model": {
+    "model": "deepseek-flash",
+    "timeout_seconds": 150,
+    "max_output_tokens": 12000
+  },
+  "sources": [
+    {
+      "id": "CHEARI",
+      "title": "中国家电市场分析及洗衣机细分结构",
+      "publisher": "中国家用电器研究院",
+      "period": "2025年",
+      "url": "https://cheari.ac.cn/index.php/Show/cid/14/aid/4136"
+    },
+    {
+      "id": "HAIER",
+      "title": "海尔三筒洗衣机之后的“海尔三筒们”",
+      "publisher": "海尔集团",
+      "period": "2025年12月",
+      "url": "https://www.haier.com/press-events/news/20251203_283611.shtml"
+    },
+    {
+      "id": "HISENSE",
+      "title": "棉花糖Ultra全家筒热泵洗烘一体机",
+      "publisher": "海信",
+      "period": "产品资料",
+      "url": "https://www.hisense.com/product/1403.html"
+    }
+  ]
+}
