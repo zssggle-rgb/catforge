@@ -60,13 +60,27 @@ def dimension_catalogue(work, key, samples, context, rules, model):
 
 def catalogues(work, profile, files, model, seed):
     dest = work / "semantic-catalogues.json"
-    stamp = fingerprint([seed, model, [[f.parent.name, digest(f)] for f in files],
+    stamp = fingerprint(["catalogue-with-core-questions-v1", seed, model, [[f.parent.name, digest(f)] for f in files],
                          digest(work / profile["research"])])
     if dest.exists() and (stored := read(dest))["inputs"] == stamp:
         return stored["catalogues"]
     observations = {n: {} for n in DIMENSIONS}
+    core_standards = {}
     for file in files:
         doc = read(file)
+        items = {i["id"]: i for i in doc["items"]}
+        for question in doc["购买决策因素画像"]["购买问题"]:
+            if question["本款角色"] != "核心选购因素":
+                continue
+            for standard in question["选择标准"]:
+                supported = [items[s] for s in standard["直接回应"] if s in items]
+                if not supported:
+                    continue
+                label = items[standard["关注点"]]["name"]
+                skus, example = core_standards.setdefault(label, (set(), dict(
+                    question=question["购买问题"], standard=standard["选择标准"], claim=supported[0]["name"],
+                    source=supported[0]["evidence"][0]["excerpt"])))
+                skus.add(doc["sku"])
         for key, label in DIMENSIONS.items():
             by_name = observations[key]
             for item in doc["items"]:
@@ -78,11 +92,17 @@ def catalogues(work, profile, files, model, seed):
                for key, values in observations.items()}
     research = read(work / profile["research"])
     context = {key:[r["result"] for r in research[key]][:18] for key in ("market_segments", "knowledge", "decisions")}
+    # Core use cases and approved claim boundaries keep rank-by-frequency synonyms from crowding out real markets.
+    core_context = dict(context, approved_benefits=[{k:r[k] for k in ("name","definition","boundary") if k in r}
+                        for r in seed.get("categories",[])],
+                        core_standards=[dict(name=name, skus=len(skus), example=example)
+                            for name,(skus,example) in sorted(core_standards.items(),
+                                key=lambda v:(-len(v[1][0]), v[0]))[:50]])
     rules = {key: (ROOT / "skills" / f"catforge-common-{key}" / "SKILL.md").read_text()
              for key in DIMENSIONS}
     result = {"claims": seed}
     def propose(key):
-        return dimension_catalogue(work,key,samples[key],context,rules[key],model)
+        return dimension_catalogue(work,key,samples[key],core_context if key in ("criteria","tasks") else context,rules[key],model)
     with ThreadPoolExecutor(max_workers=min(len(DIMENSIONS),profile["scheduling"]["max_workers"])) as pool:
         result.update(zip(DIMENSIONS,pool.map(propose,DIMENSIONS)))
     write_state(dest, {"inputs": stamp, "catalogues": result})
