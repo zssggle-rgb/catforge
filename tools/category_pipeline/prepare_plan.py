@@ -128,12 +128,17 @@ def prepare(path, review_only=False, pinned_target=None):
                 ("common_claim_graph","audience_graph","scene_graph","task_graph","criterion_graph","battlefield_graph","competitor_graph","claim_grouping")}
     mappings["parsed_graph"]="parsed-selling-points.json"
     profile.update({name:str(CODE/"configs/sku-profile"/file) for name,file in mappings.items()})
+    category = read(absolute("category_options"))
+    if category.get("profile_label_boundaries"):
+        profile["label_boundaries"] = category["profile_label_boundaries"]
     profile_template = work/"profile-template.json"
     profile_path = work/"profile-config.json"
     write_state(profile_template,profile)
     parsed_bind = work/"parsed-bind.json"
-    write_state(parsed_bind,dict(shared,publication="category",edition=edition,profiles=str(work/"profiles"),
-                                research=str(work/"research/市场研究.json")))
+    predecessors = deployment.get("previous_graphs", {})
+    parsed_options = {"previous": predecessors["parsed"]} if "parsed" in predecessors else {}
+    write_state(parsed_bind,dict(shared,publication="category",edition=deployment.get("analysis_edition", edition),
+                                profiles=str(work/"profiles"),research=str(work/"research/市场研究.json"), **parsed_options))
 
     checks = dict(status="verified",brain_id=identity["expected_brain_id"],pages_missing_before=0,links_missing_before=0)
     stages = []
@@ -165,7 +170,7 @@ def prepare(path, review_only=False, pinned_target=None):
     repair = ["--repair-model",deployment["profile_repair_model"]] if deployment.get("profile_repair_model") else []
     add("profiles",TOOLS/"profile_stage.py",[profile_path,work,*repair],
         [CODE/"tools/sku_profiles/model_api.py",CODE/"tools/sku_profiles/five_dimensions.py",
-         CODE/"tools/sku_profiles/batch.py",CODE/"tools/sku_profiles/parameter_edges.py",
+         CODE/"tools/sku_profiles/batch.py",CODE/"tools/sku_profiles/parameter_edges.py",CODE/"tools/sku_profiles/business_names.py",
          CODE/"tools/sku_profiles/repair_candidates.py"],
         ["profiles/运行清单.json","profiles/全量核验汇总.json"],
         ["industry-graph","profile-config"])
@@ -177,6 +182,7 @@ def prepare(path, review_only=False, pinned_target=None):
     deployment_binding = work/"runtime-deployment.json"
     write_state(deployment_binding, dict(
         coarse=coarse_runtime(path,deployment["coarse"]),
+        previous_graphs=predecessors,
         previous_battlefield=deployment.get("previous_battlefield"),
         previous_competitors=deployment.get("previous_competitors", {}),
     ))

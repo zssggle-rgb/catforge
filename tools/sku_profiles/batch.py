@@ -12,6 +12,7 @@ from threading import local
 
 from analysis import digest, require
 from audit import audit_batch
+from business_names import validate_names
 from model_api import deepseek
 from parameter_edges import check_parameter_edges
 from profile_engine import (DETAIL, PROFILE_FILE, ROOT, ProfileEngine, ProviderUnavailable,
@@ -70,7 +71,9 @@ class Batch(ProfileEngine):
         if not super().cached_result(sku):
             return False
         try:
-            check_parameter_edges(load(self.out / sku / "五维分析.json"))
+            record = load(self.out / sku / "五维分析.json")
+            check_parameter_edges(record)
+            validate_names(record, self.cfg.get("label_boundaries", []))
         except (OSError, ValueError, KeyError, TypeError):
             return False
         return True
@@ -97,6 +100,9 @@ class Batch(ProfileEngine):
         return retain_supported_candidates(answer,prompt,review_roles) if cfg.get("model_io") == "five_dimensions" else answer
 
     def stage(self, name, instructions, data, target, receipt_path, receipt, materialize, validate):
+        if name == "original" and self.five_dimensions:
+            instructions += ("\n因素名称填写顾客能理解的实际利益或选择标准，Q1等行号由程序生成。"
+                             "按本款引文确认作用对象和用途。说明中的品类例子只帮助理解格式。")
         if name == "original" and self.dictionary:
             definitions = self.dictionary.for_parameters(data["参数"])
             data = dict(data, 属性字段释义=definitions, 缺值口径=self.dictionary.missing_policy)
@@ -104,7 +110,9 @@ class Batch(ProfileEngine):
         def validate_and_cache(path):
             validate(path)
             if name == "original" and self.five_dimensions:
-                check_parameter_edges(load(path))
+                record = load(path)
+                check_parameter_edges(record)
+                validate_names(record, self.cfg.get("label_boundaries", []))
             if self.responses:
                 self.responses.validated()
 

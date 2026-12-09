@@ -1,6 +1,9 @@
 {
   "attribute_table": "public.xy_dim",
   "required_parameters": ["prod_class", "conpacity"],
+  "profile_label_boundaries": [
+    {"names": ["给室内换气", "换气量"], "source_pattern": "室内.{0,6}(换气|通风)|换气量|房间.{0,5}(空气|换气)"}
+  ],
   "catalogue_policy": {"max_primary": 25, "reference": "washer-claim-reference.json"},
   "market": {
     "period": "26W47",

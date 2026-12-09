@@ -40,7 +40,9 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     semantic_options = work / "semantic-options.json"
     write_state(semantic_options, {"model": model})
     claim_options = work / "common-claim-options.json"
-    write_state(claim_options, dict(model=model, graph=graph, workers=cfg["scheduling"]["max_workers"],
+    predecessors = target.get("previous_graphs", {})
+    claim_graph = dict(graph, previous=predecessors["claims"]) if "claims" in predecessors else graph
+    write_state(claim_options, dict(model=model, graph=claim_graph, workers=cfg["scheduling"]["max_workers"],
                                     coarse=target["coarse"]))
     battle_options = work / "battle-options.json"
     write_state(battle_options, dict(model=model, graph=graph, **rule_options("market", category["market"], category_options),
@@ -49,7 +51,7 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     write_state(competitor_options, dict(graph=graph, **rule_options("competition", category["competition"], category_options),
                                          previous_competitors=target.get("previous_competitors", {})))
     audience_options = work / "dimension-graph-options.json"
-    write_state(audience_options,graph)
+    write_state(audience_options, dict(graph, predecessors=predecessors) if predecessors else graph)
     stages = {s["name"]:s for s in plan["stages"]}
     identity = read(Path(graph["target"]))["expected_brain_id"]
     verification = dict(status="verified",brain_id=identity,pages_missing_before=0,links_missing_before=0)

@@ -27,6 +27,8 @@ def translate(dimension, selected, reason):
 
 
 def run(dimension, work, profile_path, shared):
+    shared = shared.copy()
+    predecessors = shared.pop("predecessors", {})
     profile = read(profile_path)
     edition = shared["edition"]
     earlier = list(DIMENSIONS)[:list(DIMENSIONS).index(dimension)]
@@ -95,6 +97,8 @@ def run(dimension, work, profile_path, shared):
     review = review_root / edition
     bindings = dict(shared, review=str(review), approved_review_sha256=digest(review / "核对.json"),
                     parsed_package=read(work/"parsed-verify.json")["package"])
+    if dimension in predecessors:
+        bindings["previous"] = predecessors[dimension]
     for parent in earlier:
         bindings[f"{DIMENSIONS[parent]}_package"] = read(work / f"{parent}-verify.json")["package"]
     write_state(publish_binding, bindings)
