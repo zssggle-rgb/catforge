@@ -223,6 +223,30 @@ def checkpoints(plan):
     return issues
 
 
+def failure_details(work, state):
+    details={}
+    if state.get("profiles",{}).get("status") in ("failed","running"):
+        settings=read(work/"profile-config.json")
+        items={}
+        products=read(work/"inventory.json")["products"]
+        for sku,product in products.items():
+            path=work/settings["output"]/sku/"执行记录.json"
+            rec=read(path) if path.is_file() else {}
+            if rec.get("state")!="已校验":
+                last=(rec.get("attempts") or [{}])[-1]
+                items[sku]=dict(model=product["model"],status=rec.get("state","未执行"),reason=last.get("error",""))
+        details["profiles"]=items
+    if state.get("competitors",{}).get("status")=="failed":
+        from datetime import datetime
+        path=work/"competitors-verify.json"
+        start=datetime.fromisoformat(state["competitors"]["started_at"]).timestamp()
+        if path.is_file() and path.stat().st_mtime >= start:
+            data=read(path)
+            details["competitors"]={brand:dict(status=row["status"],below_minimum=row["below_minimum"],written=row["written"])
+                                    for brand,row in data["brands"].items()}
+    return details
+
+
 def run(plan_path,options_path,diagnostic=False):
     plan=Pipeline(plan_path)
     work=plan.workspace
@@ -231,9 +255,12 @@ def run(plan_path,options_path,diagnostic=False):
     write_state(report_path,report)
     try:
         report["checkpoints"]=checkpoints(plan)
-        report["scope"]=check_scope(work)
-        report["checks"]["excel_to_facts"]="passed"
+        state=plan.status()["stages"]
+        if not report["checkpoints"] or all(state.get(k,{}).get("status")=="verified" for k in ("scope","fact-package","research")):
+            report["scope"]=check_scope(work)
+            report["checks"]["excel_to_facts"]="passed"
         if report["checkpoints"] or diagnostic:
+            report["upstream_detail"]=failure_details(work,state)
             report["issues"].append("上游未完整通过或本次仅诊断；不得签发通过结果")
             return report
         opts=read(options_path)
