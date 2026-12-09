@@ -1,12 +1,31 @@
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from semantic import analyze, canonical_evidence, dimension_catalogue
+from semantic import analyze, canonical_evidence, catalogues, dimension_catalogue
 
 
 class SemanticTests(unittest.TestCase):
+    def test_core_standard_sample_keeps_cited_claim_and_counts_distinct_skus(self):
+        standard = {"关注点":"C1","选择标准":"分开洗","直接回应":["S1"]}
+        q = {"本款角色":"核心选购因素","购买问题":"内衣如何单独洗","选择标准":[standard,standard]}
+        point = dict(id="S1",name="独立筒",dimension="卖点",statement="分开洗",evidence=[dict(excerpt="独立小筒洗")])
+        data = {"sku":"A","购买决策因素画像":{"购买问题":[q]},"items":[point,
+                dict(id="C1",name="分类能力",dimension="关注点",statement="独立洗涤")]}
+        with TemporaryDirectory() as folder, patch("semantic.dimension_catalogue",return_value=[]) as propose:
+            root = Path(folder)
+            raw = root/"sample.json"
+            raw.write_text(json.dumps(data))
+            (root/"research.json").write_text(json.dumps(dict(market_segments=[],knowledge=[],decisions=[])))
+            catalogues(root,dict(research="research.json",scheduling={"max_workers":1}),[raw],{},
+                       dict(categories=[dict(name="分区洗",definition="衣物分开清洗",boundary="独立筒")]))
+            context = next(c.args[3] for c in propose.call_args_list if c.args[1]=="criteria")
+            self.assertEqual(context["core_standards"][0]["skus"], 1)
+            self.assertEqual(context["core_standards"][0]["example"]["source"], "独立小筒洗")
+            self.assertEqual(context["approved_benefits"][0]["name"], "分区洗")
+
     def test_each_dimension_retries_truncation_and_keeps_its_own_checkpoint(self):
         group = dict(name="洁净度",definition="洗净污渍",boundary="分开判断护理")
         response = dict(groups=[group,dict(group,name="护理效果")])
