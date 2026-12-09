@@ -41,6 +41,15 @@ def validate(settings):
             if any("value" not in re.compile(p).groupindex for p in rule.get("source_patterns", [])):
                 raise ValueError("数量原文须明确捕获同单位的 value")
     weights = settings["weights"]
+    scoped = settings.get("reviewed_claim_scopes", {})
+    if not isinstance(scoped, dict):
+        raise ValueError("已审卖点须逐项配置可比较利益")
+    for name, variants in scoped.items():
+        if not name or not isinstance(variants, dict) or not variants:
+            raise ValueError("已审卖点缺少明确的可比较利益")
+        for label, pattern in variants.items():
+            if not label or not isinstance(pattern, str) or re.compile(pattern).search(""):
+                raise ValueError("可比较利益缺少有效的原文识别条件")
     cap = settings.get("support_cap")
     if (set(weights) != {"core", "focus", "support"}
             or not all(type(v) is int and v > 0 for v in weights.values())

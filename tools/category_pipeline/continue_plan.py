@@ -77,7 +77,7 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
             [parent],{verify:verification})
         parent = dim
     market_rules = TOOLS.parent / "value_battlefields" / "demand_review.py"
-    battle_inputs = [profile_path,battle_options,market_rules]
+    battle_inputs = [profile_path,battle_options,market_rules,TOOLS/"market_coverage.py"]
     reference = read(battle_options).get("market_source")
     if reference:
         battle_inputs.append(reference)
@@ -88,7 +88,8 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
                          if not path.name.startswith("test_"))
     score_rules.append(work/"criteria-catalogue.json")
     resolved_competition = read(competitor_options)
-    if resolved_competition["competition"].get("decision_portfolio", {}).get("original_claim_criteria"):
+    portfolio = resolved_competition["competition"].get("decision_portfolio", {})
+    if portfolio.get("original_claim_criteria") or portfolio.get("reviewed_claim_scopes"):
         score_rules.append(work / "claims-publish-bind.json")
     rule_source = resolved_competition.get("competition_source")
     if rule_source:

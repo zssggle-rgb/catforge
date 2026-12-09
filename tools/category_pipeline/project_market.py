@@ -9,6 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from graph_stage import run as publish
+from market_coverage import choose_fields, review_uncovered
 from run import digest, fingerprint, write_state
 from stages import CODE, run_json
 
@@ -206,6 +207,12 @@ def markets(work, profiles, shape, model, edition):
             kept.append(dict(field, reason=reason))
         if kept:
             unresolved.append(dict(market=market["name"],limit=market["limit"],fields=kept))
+        if shape.get("review_coverage"):
+            verified = choose_fields(verified, catalog, by_code, market["limit"])
+            selected_codes = {c for field in verified for c in field["needs"]}
+            unmapped = [r for r in unmapped if r["market"] != market["name"]]
+            unmapped.extend(dict(market=market["name"], code=code, skus=sorted({s for s,_ in by_code[code]}))
+                            for code in sorted(set(by_code) - selected_codes))
         compiled.append(dict(name=market["name"],specs=market["specs"],
                              fields=[dict(f,code=f"M{n}-{i:02}",needs_match="all")
                                      for i,f in enumerate(verified,1)]))
@@ -243,12 +250,37 @@ def battle(work, profile, options):
                             digest(CODE/"tools/value_battlefields/demand_review.py")])
     review_edition = f"{edition}-{revision[:12]}"
     binding=work/"battle-review-bind.json"
-    write_state(binding,dict(profiles=str(work/read(profile)["output"]),facts=shared["facts"],criteria=str(criteria),
+    review_binding=dict(profiles=str(work/read(profile)["output"]),facts=shared["facts"],criteria=str(criteria),
               approved_criteria_sha256=criteria_digest,research=str(work/"research/市场研究.json"),
-              edition=review_edition,output=str(review_root)))
+              edition=review_edition,output=str(review_root))
+    if options["market"].get("review_coverage"):
+        draft = review_edition + "-precheck"
+        write_state(binding, dict(review_binding,edition=draft))
+        run_json("tools/value_battlefields/battlefields.py","--profile",scoped,"--bindings",binding)
+        first = review_root/draft
+        missing = {r["SKU"]:r["基础市场"] for r in table(first/"逐款归属.csv") if r["战场数"]=="0"}
+        if missing:
+            fields = {m["name"]:m["fields"] for m in read(market)["base_markets"]}
+            grouped = defaultdict(list)
+            for row in table(first/"逐条购买依据.csv"):
+                if row["SKU"] in missing:
+                    grouped[row["SKU"]].append(row)
+            decisions = read(first/"语义审阅工作单.json")
+            for sku, base in sorted(missing.items()):
+                doc = read(Path(review_binding["profiles"])/sku/"五维分析.json")
+                decisions["paths"].extend(review_uncovered(grouped[sku], fields[base],doc,options["model"],
+                                                           deepseek,work/"market-coverage-decisions"))
+            routes = work/"market-reviewed-paths.json"
+            write_state(routes,decisions)
+            review_binding.update(reviewed_paths=str(routes),reviewed_paths_sha256=digest(routes))
+            review_edition += "-" + digest(routes)[:12]
+            review_binding["edition"] = review_edition
+    write_state(binding,review_binding)
     run_json("tools/value_battlefields/battlefields.py","--profile",scoped,"--bindings",binding)
     binding=work/"battle-publish-bind.json"
     review=review_root/review_edition
+    if options["market"].get("review_coverage") and read(review/"核对.json")["uncovered"]:
+        raise ValueError(f"战场仍有未覆盖型号，核对逐款归属与直接证据：{review}")
     deps={name+"_package":read(work/f"{key}-verify.json")["package"] for name,key in (
         ("industry","industry"),("parsed","parsed"),("audience","audiences"),("scene","scenes"),
         ("task","tasks"),("criterion","criteria"))}
@@ -287,7 +319,8 @@ def competition(work, profile, options):
         folder=work/f"rank-{key}"
         bindings=work/f"rank-{key}-bind.json"
         extra = {}
-        if options["competition"].get("decision_portfolio", {}).get("original_claim_criteria"):
+        portfolio = options["competition"].get("decision_portfolio", {})
+        if portfolio.get("original_claim_criteria") or portfolio.get("reviewed_claim_scopes"):
             extra["common_claim_binding"] = str(work / "claims-publish-bind.json")
         write_state(bindings,dict(brand=brand,output=str(folder),excel_scope=str(scope_path),facts=shared["facts"], **extra,
                                  profiles=str(work/cat["output"]),reviews=reviews))

@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from tools.sku_competition.matching import CROSS_FORM, budget, classify, comparison_scope, matches, product, rank, scoring_facts, size_scope, unique
-from tools.sku_competition.offers import additional_offers, reviewed_claims
+from tools.sku_competition.offers import additional_offers, attach_reviewed_benefits, reviewed_claims
 from tools.sku_competition.portfolio import evaluate, independent, validate
 from tools.sku_competition.purchase_fit import measurements, purchase_fit, rank_by_fit
 from tools.sku_competition.criterion_binding import check_binding
@@ -65,11 +65,14 @@ def load(config_path, bindings_path):
     profiles = {}
     snapshot = chain.scope["snapshot"]
     claim_mapping = cfg.get("decision_portfolio", {}).get("original_claim_criteria", {})
-    if claim_mapping:
+    scoped_claims = cfg.get("decision_portfolio", {}).get("reviewed_claim_scopes", {})
+    if claim_mapping or scoped_claims:
         require("common_claim_binding" in paths, "启用补充卖点需绑定已审原文")
         claims, hashes["approved_common_claims"] = reviewed_claims(paths["common_claim_binding"], chain.scope)
         require(set(claims) <= roster.keys() and set(claim_mapping.values()) <= cfg["labels"].keys(),
                 "原文名单或关注点映射与本批不一致")
+        observed = {r["通用卖点"] for rows in claims.values() for r in rows}
+        require(set(scoped_claims) <= observed, "竞品配置引用了本次已审卖点目录中不存在的名称")
     profile_digests = []
     signature = hashlib.sha256()
     specs = cfg.get("decision_portfolio", {}).get("purchase_fit", {}).get("specs", {})
@@ -88,6 +91,8 @@ def load(config_path, bindings_path):
         if claim_mapping:
             for offer in additional_offers(doc, claims[sku], evidence[0][sku], claim_mapping):
                 profiles[sku].by_code[offer.criterion].append(offer)
+        if scoped_claims:
+            attach_reviewed_benefits(profiles[sku], doc, claims[sku], scoped_claims, cfg["benefit_labels"])
     require(content_hash(profile_digests) == chain.scope["source_sha256"], "画像与上游已审内容摘要不符")
     hashes.update({k + "_review": v for k, v in chain.hashes.items()})
     hashes["approved_profiles"] = chain.scope["source_sha256"]
