@@ -155,12 +155,44 @@ def propose(work, profile, options):
                                           -len(members[d["code"]]),d["code"]))[:50]
         eligible = {d["code"] for d in kept}
         edits = [edit for edit in edits if edit["code"] in eligible]
+    quotes = defaultdict(set)
+    for edit in edits:
+        quotes[edit["code"]].add(edit["quote"])
+    quality_notes = {}
+    old_names = {d["name"]:d["code"] for d in kept}
+    for i in range(0,len(kept),12):
+        batch = kept[i:i+12]
+        request = []
+        for entry in batch:
+            samples = sorted(quotes[entry["code"]])
+            sample_count = min(len(samples),12)
+            sample = [samples[j*len(samples)//sample_count] for j in range(sample_count)]
+            request.append(dict(code=entry["code"],name=entry["name"],definition=entry["definition"],
+                                boundary=entry["boundary"],direct_quotes=sample))
+        check = answer("这是逐栏归属后的目录命名审校。对每一编码，依据直接引文，用它们共同支持的顾客利益命名。"
+                       "名称和定义中如有仅部分型号才有的技术、等级、数字、绝对承诺，一律移除；"
+                       "相关技术可留到该型号的参数和卖点里查。对定义与引文真正不一致的地方，在note写清核验边界。"
+                       "保留各编码的购买问题，不能为了涵盖所有样本改成空泛的上位词。"
+                       "仅返回 {items:[{code,name,definition,boundary,note}]}；name均为简短中文。",request)
+        checked = {item["code"]:item for item in check["items"]}
+        if set(checked) != {d["code"] for d in batch} or len(check["items"])!=len(batch):
+            raise ValueError("目录命名审校未逐项覆盖")
+        for entry in batch:
+            item = checked[entry["code"]]
+            for key in ("name","definition","boundary"):
+                if not isinstance(item[key],str) or not item[key].strip():
+                    raise ValueError("目录命名审校缺少名称或边界")
+                entry[key] = item[key].strip()
+            if item.get("note"):
+                quality_notes[entry["code"]] = item["note"]
+    if len({d["name"] for d in kept})!=len(kept):
+        raise ValueError("逐项审校生成同名利益，请检查两组原文")
     for d in kept:
         alternatives = [o for o in kept if members[o["code"]] - members[d["code"]]]
         if not alternatives:
             raise ValueError("未找到有来源的易混反例 "+d["name"])
         near = d.pop("near")
-        d["contrast"] = max(alternatives,key=lambda o:(o["name"]==near,len(members[o["code"]]&members[d["code"]])) )["code"]
+        d["contrast"] = max(alternatives,key=lambda o:(o["code"]==old_names.get(near),len(members[o["code"]]&members[d["code"]])) )["code"]
     catalogue = dict(project_id=profile_data["project_id"],category_code=profile_data["category_code"],categories=kept)
     write_state(work/"cold-definitions.json",catalogue)
     edit_file = work/"cold-decisions.json"
@@ -171,7 +203,7 @@ def propose(work, profile, options):
         raise ValueError("没有可回查的通用卖点")
     candidate = dict(catalogue,review_status="candidate",edition=opts["edition"],snapshot=info["snapshot"],
                      review_sha256=digest(out/"核对.json"),research_sources=sorted(background),
-                     research_gaps=sorted(set(research)-background.keys()))
+                     research_gaps=sorted(set(research)-background.keys()),quality_notes=quality_notes)
     write_state(work/"claim-catalogue-candidate.json",candidate)
     return receipt
 
