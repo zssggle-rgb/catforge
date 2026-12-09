@@ -7,12 +7,13 @@ import fcntl
 import io
 import json
 import sys
+import time
 from pathlib import Path
 from threading import local
 
 from analysis import digest, require
-from audit import audit_batch
-from business_names import validate_names
+from audit import audit_batch, verify_source_identity
+from business_names import name_errors, repair_names, validate_names
 from model_api import deepseek
 from parameter_edges import check_parameter_edges
 from profile_engine import (DETAIL, PROFILE_FILE, ROOT, ProfileEngine, ProviderUnavailable,
@@ -100,6 +101,32 @@ class Batch(ProfileEngine):
         return retain_supported_candidates(answer,prompt,review_roles) if cfg.get("model_io") == "five_dimensions" else answer
 
     def stage(self, name, instructions, data, target, receipt_path, receipt, materialize, validate):
+        boundaries=self.cfg.get("label_boundaries",[])
+        names_only=name=="original" and self.five_dimensions and self.cfg.get("model_provider")=="deepseek"
+        def correction(record):
+            cfg={**self.cfg,"model":self.repair_model or self.cfg["model"],"model_io":None,"max_output_tokens":3000}
+            return repair_names(record,boundaries,lambda prompt:deepseek(prompt,cfg))
+        if names_only and target.is_file() and receipt.get("original_sha256")==digest(target.read_bytes()):
+            stored=load(target)
+            sku=receipt["sku"]
+            if name_errors(stored,boundaries) and any(a.get("result")=="ok" for a in receipt["attempts"]):
+                started,clock=now(),time.monotonic()
+                try:
+                    verify_source_identity(stored,receipt,sku,self.products[sku],self.cfg,self.manifest)
+                    check_parameter_edges(stored)
+                    changes=correction(stored)
+                except (ValueError,KeyError,TypeError):
+                    pass
+                else:
+                    # Only an evidence-backed name edit can take this route; the same batch audit follows.
+                    save(target,stored)
+                    previous=receipt["original_sha256"]
+                    receipt["original_sha256"]=digest(target.read_bytes())
+                    receipt["attempts"].append(dict(stage="business_names",started=started,result="ok",
+                        elapsed_seconds=round(time.monotonic()-clock,3),
+                        effective_model=self.repair_model or self.cfg["model"],previous_sha256=previous,changes=changes))
+                    save(receipt_path,receipt)
+                    return
         if name == "original" and self.five_dimensions:
             instructions += ("\n因素名称填写顾客能理解的实际利益或选择标准，Q1等行号由程序生成。"
                              "按本款引文确认作用对象和用途。说明中的品类例子只帮助理解格式。")
@@ -112,6 +139,10 @@ class Batch(ProfileEngine):
             if name == "original" and self.five_dimensions:
                 record = load(path)
                 check_parameter_edges(record)
+                if names_only and name_errors(record,boundaries):
+                    changes=correction(record)
+                    save(path,record)
+                    receipt["attempts"][-1]["business_name_repairs"]=changes
                 validate_names(record, self.cfg.get("label_boundaries", []))
             if self.responses:
                 self.responses.validated()

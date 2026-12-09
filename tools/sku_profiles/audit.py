@@ -29,6 +29,11 @@ def read_profile_sources(folder, sku, product, cfg, manifest):
     result = json.loads(raw)
     require(record["state"] == "已校验" and record["original_sha256"] == digest(raw), "执行状态或结果摘要不符")
     require(record["attempts"][-1].get("result") == "ok", "缺成功调用记录")
+    verify_source_identity(result,record,sku,product,cfg,manifest)
+    return result, record
+
+
+def verify_source_identity(result,record,sku,product,cfg,manifest):
     require(result["sku"] == record["sku"] == sku and result["model"] == product["model"]
             and result["brand"] == product["brand"], "产品身份不符")
     require(result["skill_version"] == record["skill_version"] == manifest["skill_version"]
@@ -43,7 +48,6 @@ def read_profile_sources(folder, sku, product, cfg, manifest):
             "厂家栏目或本款参数不符")
     for ref, original in source["source_slots"].items():
         require(all(slots[ref].get(k) == v for k, v in original.items()), f"厂家原文有差异 {ref}")
-    return result, record
 
 
 def verify_item_quotes(items, snippets):
