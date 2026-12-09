@@ -13,6 +13,7 @@ from threading import local
 from analysis import digest, require
 from audit import audit_batch
 from model_api import deepseek
+from parameter_edges import check_parameter_edges
 from profile_engine import (DETAIL, PROFILE_FILE, ROOT, ProfileEngine, ProviderUnavailable,
                             codex, load, now, release_version, save, write)
 from repair_candidates import retain_supported_candidates
@@ -65,6 +66,15 @@ class Batch(ProfileEngine):
                     "画像的参数源表与属性字段字典不一致")
             self.manifest["field_dictionary"] = self.dictionary.stamp
 
+    def cached_result(self, sku):
+        if not super().cached_result(sku):
+            return False
+        try:
+            check_parameter_edges(load(self.out / sku / "五维分析.json"))
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        return True
+
     def repair_response(self, prompt, cfg):
         attempt = self.active.receipt["attempts"][-1]
         attempt["effective_model"] = self.repair_model
@@ -93,6 +103,8 @@ class Batch(ProfileEngine):
             instructions += "\n属性字段释义依次为业务名、含义、使用边界和确认状态。按本款原文与实际参数判断关联，通用释义本身不能证明本款采用某项技术。"
         def validate_and_cache(path):
             validate(path)
+            if name == "original" and self.five_dimensions:
+                check_parameter_edges(load(path))
             if self.responses:
                 self.responses.validated()
 

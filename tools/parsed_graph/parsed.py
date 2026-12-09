@@ -19,6 +19,7 @@ from field_dictionary import load_dictionary
 from graph import Facts, Graph, require
 from industry import activate, freeze_graph, projection_config, read, read_archive
 from inventory import product_inputs
+from parameter_edges import check_parameter_edges
 from publish import canonical, deliver, hash_of, load_package
 from review import load_config
 
@@ -69,6 +70,7 @@ def select_skus(opt, run, facts):
 
 
 def emit_sku(g, product, result, receipt, dictionary):
+    check_parameter_edges(result)
     sku, facts = result["sku"], g.facts
     sku_id = facts.sku(sku, product["model"])
     digest = receipt["original_sha256"]
@@ -105,11 +107,8 @@ def emit_sku(g, product, result, receipt, dictionary):
     linked = set()
     for e in result["relations"]:
         if e["relation"] != PARAM:
-            require(e["to"] not in parameters, f"{e['from']} → {e['to']} 参数关系类型错误")
             continue
         ref, key = e["to"], e["from"]
-        require(key in items and ref in parameters and ref in e["evidence"]
-                and set(e["evidence"]) <= endpoints.keys(), f"{key} → {ref} 参数关系或依据不符")
         n = parameters[ref]
         field = n["data"]["field"]
         ev = dict(field=field, raw=n["data"]["raw"], source_table=n["evidence"]["table"],
