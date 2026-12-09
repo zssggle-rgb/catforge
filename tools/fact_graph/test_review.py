@@ -24,6 +24,25 @@ def sample(cfg):
 
 
 class ReviewTests(unittest.TestCase):
+    def test_weekly_snapshot_content_preserves_all_source_occurrences(self):
+        cfg, model = load_config(ROOT / "washer.json")
+        data = sample(cfg)
+        row = data["weekly_retail"][0]
+        del row["id"]
+        data["weekly_retail"] = [row, dict(row, sale_num=4), dict(row)]
+        def weekly():
+            g = ReviewGraph(cfg, model)
+            g.build(data)
+            return next(n for n in g.nodes.values() if n["kind"] == "weekly_retail")
+        node = weekly()
+        self.assertEqual(node["data"]["quantity_units"], "8")
+        self.assertEqual(sorted(node["evidence"]["content_sha256_counts"].values()), [1, 2])
+        data["weekly_retail"].reverse()
+        self.assertEqual(weekly(), node)
+        cfg["inputs"]["weekly_retail"]["row_identity"] = "bad"
+        with self.assertRaisesRegex(ValueError, "Unknown weekly"):
+            weekly()
+
     def test_approved_rows_preserve_individual_period_and_require_complete_roster(self):
         cfg, model = load_config(ROOT / "air-conditioner.json")
         data = sample(cfg)

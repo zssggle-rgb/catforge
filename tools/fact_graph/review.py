@@ -225,16 +225,28 @@ class ReviewGraph:
     def retail(self, rows, products):
         spec, fields = self.cfg["inputs"]["weekly_retail"], self.cfg["field_groups"]["retail"]
         period = self.cfg["periods"]["weekly"]
+        identity = spec.get("row_identity", "source_id")
+        if identity not in ("source_id", "snapshot_content"):
+            raise ValueError("Unknown weekly retail row identity")
         grouped, seen = defaultdict(list), set()
         for r in rows:
-            sku, rid, channel = (r[fields[k]] for k in ("sku", "row_id", "channel"))
-            if (rid in seen or sku not in products or not self.known(rid) or not self.known(channel)
+            sku, channel = (r[fields[k]] for k in ("sku", "channel"))
+            if (sku not in products or not self.known(channel)
                     or any(int(r[col]) != period[k] for k,col in spec["period_fields"].items())):
-                raise ValueError("Unexpected or duplicate weekly retail row")
-            seen.add(rid)
+                raise ValueError("Unexpected weekly retail row")
+            if identity == "source_id":
+                rid = r[fields["row_id"]]
+                if not self.known(rid) or rid in seen:
+                    raise ValueError("Missing or duplicate weekly retail row identity")
+                seen.add(rid)
             grouped[sku, channel].append(r)
         for (sku, channel), group in grouped.items():
-            ref = {"table": spec["table"], "row_ids": sorted(r[fields["row_id"]] for r in group)}
+            ref = {"table": spec["table"]}
+            if identity == "snapshot_content":
+                # Repeated identical source observations remain countable in the frozen extract.
+                ref["content_sha256_counts"] = dict(sorted(Counter(hash_of(r) for r in group).items()))
+            else:
+                ref["row_ids"] = sorted(r[fields["row_id"]] for r in group)
             data = {"model_code": sku, "period_label": period["label"], "channel": channel}
             for key in ("quantity_units", "amount_cny"):
                 values = [r[fields[key]] for r in group]
