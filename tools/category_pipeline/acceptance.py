@@ -33,7 +33,7 @@ def require(ok, message):
 
 
 def same_ids(expected, observed, label):
-    counts = Counter(observed)
+    counts = Counter(iter(observed))
     missing, extra = set(expected)-counts.keys(), counts.keys()-set(expected)
     repeated = [k for k,n in counts.items() if n != 1]
     require(not (missing or extra or repeated), f"{label} 缺少 {sorted(missing)}，多出 {sorted(extra)}，重复 {sorted(repeated)}")

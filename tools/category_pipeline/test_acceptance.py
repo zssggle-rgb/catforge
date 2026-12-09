@@ -15,6 +15,7 @@ class AcceptanceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"缺少"):
                 same_ids(["a","b"],ids,"scope")
         same_ids(["a","b"],["b","a"],"scope")
+        same_ids(["a"],{"a":{"model":"A"}},"scope")
 
     def test_model_must_account_for_each_pair_and_both_sources(self):
         packet=dict(id="rank/A",checks={"B":dict(source_groups=[["A1"],["B1"]])},
