@@ -29,16 +29,21 @@ def bind_profile(template, scope, output):
     write_state(output,profile)
 
 
-def review_stages(path, deployment, work):
+def review_stages(path, deployment, work, *, from_facts=False):
     absolute = lambda key: (path.parent / deployment[key]).resolve()
     category = read(absolute("category_options"))
     scope = deployment["research_scope"]
     source = work/"claim-source-config.json"
     profile = work/"claim-group-profile.json"
     opts = work/"claim-catalogue-options.json"
-    write_state(source,dict(workbook=str(absolute("workbook")),fact_config=str(absolute("fact_config")),
-                            home_sheet=deployment["home_sheet"],pool_sheet=deployment["pool_sheet"],
-                            required_parameters=deployment.get("required_parameters",category.get("required_parameters",[]))))
+    if from_facts:
+        source_inputs = [work/"inventory.json",work/"excel-scope.json",work/"fact-config.json"]
+        write_state(source,dict(inventory=str(source_inputs[0]),scope=str(source_inputs[1]),fact_config=str(source_inputs[2])))
+    else:
+        source_inputs = [absolute("workbook"),absolute("fact_config")]
+        write_state(source,dict(workbook=str(absolute("workbook")),fact_config=str(absolute("fact_config")),
+                                home_sheet=deployment["home_sheet"],pool_sheet=deployment["pool_sheet"],
+                                required_parameters=deployment.get("required_parameters",category.get("required_parameters",[]))))
     write_state(profile,dict(project_id=scope["project_id"],category_code=scope["category_code"],
                              claim_grouping=str(CODE/"configs/sku-profile/claim-grouping.json")))
     workers = deployment.get("profile",{}).get("scheduling",{}).get("max_workers",4)
@@ -46,6 +51,7 @@ def review_stages(path, deployment, work):
     if "reference" in policy:
         policy["reference"] = read(absolute("category_options").parent/policy["reference"])
     write_state(opts,dict(category_name=scope["category_name"],edition=deployment["run_id"],sources=category["sources"],workers=workers,
+                          **({"research_corpus":str(work/"external-sources.json")} if from_facts else {}),
                           catalogue_policy=policy,original_snapshot=str(work/"claim-source.json"),
                           model=category["model"],coarse=coarse_runtime(path,deployment["coarse"])))
     prog = TOOLS/"claim_catalogue.py"
@@ -60,8 +66,9 @@ def review_stages(path, deployment, work):
     levels = TOOLS/"claim_levels.py"
     return [
         dict(name="claim-source",argv=list(map(str,[sys.executable,claim_source,source,work/"claim-source.json"])),
-             inputs=list(map(str,[claim_source,TOOLS/"scope.py",source,absolute("workbook"),fact_path,parent_config,
+             inputs=list(map(str,[claim_source,TOOLS/"scope.py",source,*source_inputs,parent_config,
                                   CODE/"tools/fact_graph/review.py"])),
+             depends_on=["parsed-graph"] if from_facts else [],
              outputs=["claim-source.json"]),
         dict(name="claim-details",argv=list(map(str,[sys.executable,prog,"propose",detail,profile,opts])),
              inputs=list(map(str,[prog,profile,opts,skill/"SKILL.md",skill/"scripts/review.py",CODE/"tools/claim_groups/group.py",
@@ -77,7 +84,7 @@ def review_stages(path, deployment, work):
              approval_receipt=receipt.name)]
 
 
-def prepare(path, review_only=False):
+def prepare(path, review_only=False, pinned_target=None):
     deployment = read(path)
 
     def absolute(name):
@@ -86,14 +93,14 @@ def prepare(path, review_only=False):
     work = absolute("workspace")
     work.mkdir(mode=0o700,parents=True,exist_ok=True)
     cold = "claim_seed" not in deployment
-    initial = review_stages(path,deployment,work) if cold else []
+    initial = review_stages(path,deployment,work,from_facts=not review_only) if cold else []
     if review_only:
         if not cold:
             raise ValueError("已有源目录的部署不需要冷启动")
         dest = work/"review-plan.json"
         write_state(dest,dict(run_id=deployment["run_id"],workspace=str(work),stages=initial))
         return dest
-    brain = absolute("target")
+    brain = pinned_target or absolute("target")
     identity = read(brain)
     edition = deployment["run_id"]
     inputs = absolute("fact_config")
@@ -129,14 +136,14 @@ def prepare(path, review_only=False):
                                 research=str(work/"research/市场研究.json")))
 
     checks = dict(status="verified",brain_id=identity["expected_brain_id"],pages_missing_before=0,links_missing_before=0)
-    stages = initial
+    stages = []
 
     def add(stage, script, args, files, outputs, parents=(), validate=None):
         stages.append(dict(name=stage,argv=[sys.executable,str(script),*map(str,args)],inputs=[str(script),*map(str,files)],
                            outputs=outputs,depends_on=list(parents),checks=validate or {}))
 
     add("scope",TOOLS/"scope.py",[scope_input],[scope_input,absolute("workbook"),inputs],
-        ["fact-config.json","excel-scope.json"],["claim-approval"] if cold else [])
+        ["fact-config.json","excel-scope.json"])
     add("core",TOOLS/"stages.py",["core",work/"fact-config.json",work/"core.jsonl"],[],["core.jsonl"],["scope"])
     add("prices",TOOLS/"stages.py",["prices",work/"fact-config.json",work/"core.jsonl",work/"prices.jsonl"],
         [],["prices.jsonl"],["core"])
@@ -149,7 +156,7 @@ def prepare(path, review_only=False):
     category = read(options)
     write_state(research_options, {key: category[key] for key in ("attribute_table", "sources", "model")})
     add("research",TOOLS/"research_stage.py",[research_input,work/"facts",work,research_options],[research_input,research_options],
-        ["inventory.json","industry-interpretation.json","field-dictionary.json","research/市场研究.json","research/逐款原文索引.jsonl"],
+        ["inventory.json","external-sources.json","industry-interpretation.json","field-dictionary.json","research/市场研究.json","research/逐款原文索引.jsonl"],
         ["fact-graph"])
     add("industry-graph",TOOLS/"graph_stage.py",["tools/industry_graph/industry.py",research_input,industry_bind,work/"industry-verify.json"],
         [industry_bind],["industry-verify.json"],["research"],{"industry-verify.json":checks})
@@ -162,6 +169,7 @@ def prepare(path, review_only=False):
         ["industry-graph","profile-config"])
     add("parsed-graph",TOOLS/"graph_stage.py",["tools/parsed_graph/parsed.py",profile_path,parsed_bind,work/"parsed-verify.json"],
         [parsed_bind],["parsed-verify.json"],["profiles"],{"parsed-verify.json":checks})
+    stages.extend(initial)
     plan = work/"pipeline.json"
     write_state(plan,dict(run_id=edition,workspace=str(work),stages=stages))
     deployment_binding = work/"runtime-deployment.json"

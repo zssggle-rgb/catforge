@@ -98,6 +98,44 @@ class ColdStartTests(unittest.TestCase):
             (root/"venv").symlink_to("/usr/bin/python3")
             self.assertEqual(coarse_runtime(root/"deploy",{"python":"venv"})["python"],str(root/"venv"))
 
+    def test_new_category_builds_facts_and_profiles_before_catalogue_confirmation(self):
+        repo = Path(__file__).resolve().parents[2]
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root/"brain.json"
+            write_state(target,dict(name="test",expected_brain_id="test-id"))
+            settings = json.loads((repo/"configs/category-pipeline/refrigerator-deployment.example.json").read_bytes())
+            settings.pop("claim_seed")
+            settings.update(workspace=str(root),target=str(target),category_options=str(repo/"configs/category-pipeline/washer-research.json"),
+                            fact_config=str(repo/"configs/fact-graph/washer.json"))
+            deployment = root/"settings.json"
+            write_state(deployment,settings)
+            plan = Pipeline(prepare(deployment))
+            names = [s["name"] for s in plan.stages]
+            steps = ["scope","fact-graph","research","industry-graph","profiles","parsed-graph","claim-source",
+                     "claim-approval","common-claims","semantic","audiences","scenes","tasks","criteria","battle","competitors"]
+            self.assertEqual([s for s in names if s in steps], steps)
+            self.assertNotIn("claim-approval",plan.stages[0].get("depends_on",[]))
+            self.assertIn("claim-approval",next(s for s in plan.stages if s["name"]=="common-claims")["depends_on"])
+            self.assertEqual(json.loads((root/"claim-source-config.json").read_bytes())["inventory"],str(root/"inventory.json"))
+
+    def test_from_facts_preserves_original_evidence_and_rejects_mismatched_scope(self):
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            scope=dict(anchors=["A"],candidates=[],category="洗衣机",gaps={},workbook_sha256="book")
+            write_state(root/"scope",scope)
+            statement=dict(kind="selling_point",slot=4,role="主推",row_id=9,title="快洗",description=None)
+            write_state(root/"inventory",dict(snapshot="f",products={"A":dict(brand="B",model="M",statements=[statement])}))
+            opts=dict(scope=str(root/"scope"),inventory=str(root/"inventory"),fact_config="unused")
+            facts=dict(project_id="p",category=dict(code="W",name="洗衣机"),inputs=dict(sku_selling_points=dict(table="public.raw")))
+            with patch("claim_source.load_config",return_value=(facts,{})), patch("claim_source.source_rows",side_effect=AssertionError):
+                freeze(opts,root/"out")
+                slot=json.loads((root/"out").read_bytes())["products"]["A"]["source_slots"]["E4"]
+                self.assertEqual((slot["evidence_id"],slot["title"],slot["description"]),("raw:9:4","快洗",""))
+                write_state(root/"scope",dict(scope,candidates=["B"]))
+                with self.assertRaisesRegex(ValueError,"名单"):
+                    freeze(opts,root/"out")
+
     def test_proposed_phrases_must_occur_literally_in_source(self):
         item = dict(name="快速洗净", definition="少量衣物快速洗净",boundary="区别于高速脱水",phrases=["快洗","虚构利益"])
         found = evidenced_terms([item],{"10分钟快洗"})

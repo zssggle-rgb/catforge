@@ -77,7 +77,8 @@ def propose(work, profile, options):
     for row in examples:
         groups[row["粗组"]].append([row["原文标题"],row["原文说明"][:160]])
     source_key = fingerprint(opts["sources"])[:20]
-    research = collect(opts,work/f"claim-research-{source_key}.json",date.today().isoformat())
+    research = (read(Path(opts["research_corpus"])) if "research_corpus" in opts
+                else collect(opts,work/f"claim-research-{source_key}.json",date.today().isoformat()))
     background = {}
     for key,source in research.items():
         body = source.get("text","")

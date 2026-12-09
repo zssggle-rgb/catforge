@@ -1,0 +1,67 @@
+"""Provision a category's configured GBrain and run the standard resumable pipeline."""
+import argparse
+import os
+from pathlib import Path
+
+from prepare_plan import prepare, read
+from run import Pipeline, digest, write_state
+from stages import run_json
+from review import load_config
+
+
+def start(deployment, until=None, request=None):
+    settings = read(deployment)
+    work = (deployment.parent / settings["workspace"]).resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    template = (deployment.parent / settings["target"]).resolve()
+    config = read(template)
+    if request is not None:
+        expected_order = dict(action="build_category_graph", run_id=settings["run_id"],
+                              target=config["name"], category_code=settings["research_scope"]["category_code"])
+        if "claim_seed" in settings:
+            seed = (deployment.parent / settings["claim_seed"]).resolve()
+            from claim_catalogue import verified_candidate
+            candidate_path = seed.parent / "claim-catalogue-candidate.json"
+            candidate = verified_candidate(candidate_path)
+            approval = read(seed.parent / "claim-approval.json")
+            expected_order["claim_review_sha256"] = digest(candidate_path)
+            if (read(seed) != dict(candidate, review_status="approved")
+                    or approval.get("candidate_sha256") != expected_order["claim_review_sha256"]
+                    or approval.get("decision") != "approved" or candidate.get("level") != "primary"
+                    or candidate.get("category_code") != expected_order["category_code"]
+                    or candidate.get("project_id") != settings["research_scope"]["project_id"]):
+                raise ValueError("复用目录与业务确认的版本、品类或项目不符")
+        if read(request) != expected_order:
+            raise ValueError("OpenClaw 任务与批次、实例或确认版本不符")
+    pinned = work / "graph-target.json"
+    if pinned.exists():
+        previous = read(pinned)
+        if (any(previous.get(k) != v for k, v in config.items())
+                or set(previous) - set(config) != ({"expected_brain_id"} - set(config))):
+            raise ValueError("该批次的测试脑配置已变化")
+    entry = "tools/team_brain/brain.py"
+    created = run_json(entry, "ensure", "--config", pinned if pinned.exists() else template)
+    expected = config.get("expected_brain_id", created["brain_id"])
+    if expected != created["brain_id"]:
+        raise ValueError("建脑实例和配置不一致")
+    write_state(pinned, dict(config, expected_brain_id=expected))
+    reused = run_json(entry, "ensure", "--config", pinned)
+    if reused["action"] != "reuse" or reused["brain_id"] != expected:
+        raise ValueError("第二次建脑没有复用同一个实例")
+    verified = run_json(entry, "verify", "--config", pinned)
+    if verified["brain_id"] != expected or verified["source"] != config["source"]:
+        raise ValueError("测试脑回读实例或来源不符")
+    write_state(work / "brain-verify.json", dict(name=config["name"], ensure=created["action"],
+                                                 repeat=reused["action"], proof=verified))
+    facts, _ = load_config((deployment.parent / settings["fact_config"]).resolve())
+    os.environ[facts["publish"]["target_config_env"]] = str(pinned)
+    return Pipeline(prepare(deployment, pinned_target=pinned)).run(until)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("deployment", type=Path)
+    parser.add_argument("--until")
+    parser.add_argument("--request", type=Path)
+    args = parser.parse_args()
+    start(args.deployment.resolve(), args.until, args.request)

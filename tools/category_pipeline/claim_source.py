@@ -9,6 +9,29 @@ from scope import latest_statement, load_config, normalized, read_rosters, resol
 
 def freeze(options, destination):
     cfg, _ = load_config(Path(options["fact_config"]))
+    if "inventory" in options:
+        inventory = json.loads(Path(options["inventory"]).read_bytes())
+        scope = json.loads(Path(options["scope"]).read_bytes())
+        accepted = set(scope["anchors"]) | set(scope["candidates"])
+        if not accepted or accepted != inventory["products"].keys() or scope["category"] != cfg["category"]["name"]:
+            raise ValueError("事实图和 Excel 合格名单不一致")
+        table = cfg["inputs"]["sku_selling_points"]["table"].split(".")[-1]
+        products = {}
+        for sku, product in inventory["products"].items():
+            slots = {}
+            for row in product["statements"]:
+                if row["kind"] != "selling_point":
+                    continue
+                key = f"E{row['slot']}"
+                if key in slots:
+                    raise ValueError(f"{sku}/{key} 重复原文栏目")
+                slots[key] = dict(row,title=(row["title"] or "").strip(),description=(row["description"] or "").strip(),
+                                  evidence_id=f"{table}:{row['row_id']}:{row['slot']}")
+            products[sku] = dict(sku=sku,brand=product["brand"],model=product["model"],source_slots=slots)
+        payload = dict(project_id=cfg["project_id"],category_code=cfg["category"]["code"],products=products,
+                       workbook_sha256=scope["workbook_sha256"],fact_snapshot=inventory["snapshot"],gaps=scope["gaps"])
+        write_state(destination,dict(payload,snapshot=fingerprint(payload)))
+        return
     book = Path(options["workbook"])
     home_sheet, pool_sheet = options["home_sheet"], options["pool_sheet"]
     sheets = read_rosters(book, cfg["category"]["name"], home_sheet, pool_sheet)
