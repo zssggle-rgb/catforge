@@ -25,6 +25,39 @@ def encode(data):
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
+def dimension_catalogue(work, key, samples, context, rules, model):
+    prompt = (f"按本品类调研和既有解析候选，只归纳{DIMENSIONS[key]}，每项必须有样本支持。"
+              "目标 5 到 16 类，最多 20 类，名称简洁。定义和易混边界各用一句话。"
+              "请输出 JSON 对象 {groups:[{name,definition,boundary,keywords}]}，只输出目录。"
+              + ("每项 keywords 给出可区分该选择标准的 3 至 8 个词组。" if key == "criteria" else ""))
+    payload = encode(dict(rules=rules,market=context,observed=samples))
+    stamp = fingerprint([prompt,payload,model])
+    path = work / f"semantic-catalogue-{key}.json"
+    if path.exists() and (stored := read(path))["inputs"] == stamp:
+        return stored["groups"]
+    feedback = ""
+    for _ in range(3):
+        try:
+            answer = deepseek(prompt + feedback + "\n" + payload,model)
+            groups = []
+            for position,row in enumerate(answer["groups"],1):
+                group = {field:row[field].strip() for field in ("name","definition","boundary")}
+                if not all(group.values()):
+                    raise ValueError("目录项缺少名称、定义或边界")
+                group["code"] = f"{key[:2].upper()}{position:02d}"
+                if key == "criteria":
+                    words = [s.strip() for s in row.get("keywords",[]) if isinstance(s,str) and s.strip()]
+                    group["keywords"] = list(dict.fromkeys(words)) or [group["name"]]
+                groups.append(group)
+            if not 2 <= len(groups) <= 20 or len({g["name"] for g in groups}) != len(groups):
+                raise ValueError("目录须有 2 到 20 个不同项")
+            write_state(path,dict(inputs=stamp,groups=groups))
+            return groups
+        except (ValueError,KeyError,TypeError,AttributeError) as exc:
+            feedback = f" 上次返回未通过校验：{str(exc)[:100]}。请精简并返回完整 JSON。"
+    raise ValueError(f"{DIMENSIONS[key]}目录未通过校验。{feedback}")
+
+
 def catalogues(work, profile, files, model, seed):
     dest = work / "semantic-catalogues.json"
     stamp = fingerprint([seed, model, [[f.parent.name, digest(f)] for f in files],
@@ -47,26 +80,11 @@ def catalogues(work, profile, files, model, seed):
     context = {key:[r["result"] for r in research[key]][:18] for key in ("market_segments", "knowledge", "decisions")}
     rules = {key: (ROOT / "skills" / f"catforge-common-{key}" / "SKILL.md").read_text()
              for key in DIMENSIONS}
-    answer = deepseek("按提供的品类调研和既有解析候选归纳。每个维度分别给 5 到 16 类，名称简洁、定义明确、"
-                      "必须在样本中有支持。任务用用户要达到的结果，关注点用可以比较的标准。场景写实际处境。"
-                      "每个关注点加 keywords，给最能区分本关注点的 3 至 8 个字面词组，供后续匹配已归属的直接证据。"
-                      "输出 JSON 对象，四个英文维度键各是 [{name,definition,boundary,keywords}]。\n"
-                      + encode(dict(rules=rules, market=context, observed=samples)), model)
     result = {"claims": seed}
-    for key in DIMENSIONS:
-        groups = answer[key]
-        if not 2 <= len(groups) <= 20 or len({g["name"] for g in groups}) != len(groups):
-            raise ValueError(f"Invalid or duplicate common categories for {key}")
-        result[key] = []
-        for position, row in enumerate(groups, 1):
-            parts = {f:row[f].strip() for f in ("name", "definition", "boundary")}
-            if not all(parts.values()):
-                raise ValueError(f"Missing category definition or boundary for {key}")
-            parts["code"] = f"{key[:2].upper()}{position:02d}"
-            if key == "criteria":
-                words = [s.strip() for s in row.get("keywords", []) if isinstance(s, str) and s.strip()]
-                parts["keywords"] = list(dict.fromkeys(words)) or [parts["name"]]
-            result[key].append(parts)
+    def propose(key):
+        return dimension_catalogue(work,key,samples[key],context,rules[key],model)
+    with ThreadPoolExecutor(max_workers=min(len(DIMENSIONS),profile["scheduling"]["max_workers"])) as pool:
+        result.update(zip(DIMENSIONS,pool.map(propose,DIMENSIONS)))
     write_state(dest, {"inputs": stamp, "catalogues": result})
     return result
 

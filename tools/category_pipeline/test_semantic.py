@@ -1,10 +1,26 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from semantic import analyze, canonical_evidence
+from semantic import analyze, canonical_evidence, dimension_catalogue
 
 
 class SemanticTests(unittest.TestCase):
+    def test_each_dimension_retries_truncation_and_keeps_its_own_checkpoint(self):
+        group = dict(name="洁净度",definition="洗净污渍",boundary="分开判断护理")
+        response = dict(groups=[group,dict(group,name="护理效果")])
+        with TemporaryDirectory() as folder, patch("semantic.deepseek",side_effect=[ValueError("truncated"),response,response]) as model:
+            root = Path(folder)
+            args = (root,"criteria",[["污渍",[2,"去污"]]],{},"规则",{})
+            result = dimension_catalogue(*args)
+            self.assertEqual(result[0]["code"],"CR01")
+            self.assertEqual(dimension_catalogue(*args),result)
+            self.assertEqual(model.call_count,2)
+            other = dimension_catalogue(root,"tasks",args[2],{},"规则",{})
+            self.assertEqual(other[0]["code"],"TA01")
+            self.assertEqual(model.call_count,3)
+
     def test_only_a_unique_direct_evidence_identifier_can_be_normalized(self):
         self.assertEqual(canonical_evidence("Q1/C2/S8",{"S8":None}),"S8")
         self.assertEqual(canonical_evidence("S4",{"Q1/C1/S4":None}),"Q1/C1/S4")
