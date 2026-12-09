@@ -57,8 +57,8 @@ class ColdStartTests(unittest.TestCase):
             write_state(review/"核对.json",dict(scope,files=files))
             candidate, receipt, seed = (work/name for name in ("candidate","decision","seed"))
             hierarchy = work/"claim-hierarchy.json"
-            write_state(hierarchy,dict(scope))
-            write_state(candidate,dict(scope,level="primary",hierarchy_sha256=digest(hierarchy),review_status="candidate",review_sha256=digest(review/"核对.json")))
+            write_state(hierarchy,dict(scope,scope_snapshot="s",primary=["benefit"]))
+            write_state(candidate,dict(scope,scope_snapshot="s",categories=["benefit"],level="primary",hierarchy_sha256=digest(hierarchy),review_status="candidate",review_sha256=digest(review/"核对.json")))
             with self.assertRaises(ValueError):
                 approve(candidate,"previous-version",receipt)
             approve(candidate,digest(candidate),receipt)
@@ -84,6 +84,7 @@ class ColdStartTests(unittest.TestCase):
             write_state(deployment,settings)
             path = prepare(deployment,review_only=True)
             plan = json.loads(path.read_bytes())
+            self.assertEqual(json.loads((root/"claim-source-config.json").read_bytes())["required_parameters"],["prod_class","conpacity"])
             self.assertEqual([s["name"] for s in plan["stages"]],["claim-source","claim-details","claim-catalogue","claim-approval"])
             self.assertEqual(plan["stages"][-1]["approval_receipt"],"claim-approval.json")
             plan["stages"] = [dict(name="gate",argv=["false"],approval_receipt="consent",outputs=["seed"])]

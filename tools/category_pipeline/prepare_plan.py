@@ -38,7 +38,7 @@ def review_stages(path, deployment, work):
     opts = work/"claim-catalogue-options.json"
     write_state(source,dict(workbook=str(absolute("workbook")),fact_config=str(absolute("fact_config")),
                             home_sheet=deployment["home_sheet"],pool_sheet=deployment["pool_sheet"],
-                            required_parameters=deployment.get("required_parameters",[])))
+                            required_parameters=deployment.get("required_parameters",category.get("required_parameters",[]))))
     write_state(profile,dict(project_id=scope["project_id"],category_code=scope["category_code"],
                              claim_grouping=str(CODE/"configs/sku-profile/claim-grouping.json")))
     workers = deployment.get("profile",{}).get("scheduling",{}).get("max_workers",4)
@@ -101,7 +101,8 @@ def prepare(path, review_only=False):
     write_state(scope_input,dict(fact_config=str(inputs),workbook=str(absolute("workbook")),
         home_sheet=deployment["home_sheet"],pool_sheet=deployment["pool_sheet"],batch_version=edition,
         target_name=identity["name"],output_fact_config=str(work/"fact-config.json"),
-        output_scope=str(work/"excel-scope.json"),required_parameters=deployment.get("required_parameters",[])))
+        output_scope=str(work/"excel-scope.json"),required_parameters=deployment.get("required_parameters",
+            read(absolute("category_options")).get("required_parameters",[]))))
     scope = {**deployment["research_scope"],"version":edition}
     research = dict(skill="skills/catforge-category-research",research_protocol=2,
         fact_config=str(work/"fact-config.json"),field_dictionary="field-dictionary.json",

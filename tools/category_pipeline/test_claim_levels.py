@@ -57,6 +57,15 @@ class ClaimLevelTests(unittest.TestCase):
             select_plan(details,quotes,{"reference":plan},model)
 
     def test_zero_source_and_unassigned_detail_not_promoted(self):
-        model=Mock(side_effect=[self.plan,self.plan])
+        model=Mock(side_effect=[self.plan,self.plan,self.plan])
         with self.assertRaisesRegex(ValueError,"唯一去向"):
             select_plan(self.details,{k:v for k,v in self.quotes.items() if k!="a"},{},model)
+
+    def test_over_limit_requires_explicit_disposition_and_recounts(self):
+        move=dict(name="中途添衣",target="sku",reason="本次只在特定型号场景下采用")
+        model=Mock(side_effect=[self.plan,self.plan,{"moves":[move]}])
+        result=select_plan(self.details,self.quotes,{"max_primary":2},model)
+        self.assertEqual(len(result["primary"]),2)
+        self.assertEqual({r["child"] for r in result["features"]},{"d","x"})
+        with self.assertRaisesRegex(ValueError,"上限"):
+            select_plan(self.details,self.quotes,{"max_primary":2},Mock(side_effect=[self.plan,self.plan,{"moves":[]}]))

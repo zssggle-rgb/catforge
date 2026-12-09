@@ -252,8 +252,14 @@ def verified_candidate(candidate_path):
             or set(review["files"]) != REVIEW_FILES - {"核对.json"}
             or any(digest(review_dir / name) != sha for name, sha in review["files"].items())):
         raise ValueError("逐栏依据或审阅范围与候选目录不符")
-    if "hierarchy_sha256" in candidate and digest(candidate_path.parent/"claim-hierarchy.json") != candidate["hierarchy_sha256"]:
-        raise ValueError("一级目录细项去向或原文证据已变更")
+    if "hierarchy_sha256" in candidate:
+        path = candidate_path.parent/"claim-hierarchy.json"
+        if digest(path) != candidate["hierarchy_sha256"]:
+            raise ValueError("一级目录细项去向或原文证据已变更")
+        hierarchy = read(path)
+        if (candidate["categories"] != hierarchy["primary"] or candidate["scope_snapshot"] != hierarchy["scope_snapshot"]
+                or any(candidate[k]!=hierarchy[k] for k in ("category_code","project_id"))):
+            raise ValueError("待确认的一级目录与逐项归属不符")
     return candidate
 
 

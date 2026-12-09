@@ -17,7 +17,7 @@ def meaning(detail):
 def validate_plan(plan, observed, limit):
     primary = plan["primary"]
     if not 0 < len(primary) <= limit <= 50:
-        raise ValueError("一级目录为空或超过本品类上限")
+        raise ValueError(f"一级目录含 {len(primary)} 项，上限 {limit}，须有至少一项")
     names, questions, assigned = set(), set(), []
     for item in primary:
         required = ("name", "question", "definition", "boundary")
@@ -91,6 +91,29 @@ def select_plan(details, quotes, policy, ask):
         initial = ask(prompt,payload)
         plan = ask(prompt+"独立复核上轮的类别。检验同益异技、同技异益、名称的限定与原句相符，修正后返回完整目录。",
                    dict(payload,proposal=initial))
+        try:
+            validate_plan(plan,active,limit)
+        except (KeyError, TypeError, ValueError) as err:
+            if limit < len(plan.get("primary",[])) <= 50:
+                # Change only the explicitly justified groups; never discard the least frequent rows.
+                adjustment = ask("请审查超限的一层目录。仅选择有业务理由的调整，返回 {moves:[{name:待调整的原一级名称,"
+                                 "target:具有同一购买问题的保留项名称或sku,reason:为何同一购买问题或为何仅是局部机型特征}]}。"
+                                 "选择不同的名称，目标不能也是被移动项。没有适当依据时返回空列表。",
+                                 dict(payload,proposal=plan,validation=str(err),minimum_reduction=len(plan["primary"])-limit))
+                moves = {m["name"]:m for m in adjustment["moves"]}
+                groups = {g["name"]:dict(g,children=list(g["children"])) for g in plan["primary"]}
+                extras = list(plan["features"])
+                for name,move in moves.items():
+                    target = move["target"]
+                    if name not in groups or target not in (set(groups)-set(moves))|{"sku"} or not move["reason"]:
+                        raise ValueError("超限目录须有可解释的归并去向")
+                    if target=="sku":
+                        extras.extend(dict(child=c,kind="sku",reason=move["reason"]) for c in groups[name]["children"])
+                    else:
+                        groups[target]["children"].extend(groups[name]["children"])
+                plan=dict(primary=[g for name,g in groups.items() if name not in moves],features=extras)
+            else:
+                plan = ask(prompt+"修复验收不通过的条目，返回完整方案。",dict(payload,proposal=plan,validation=str(err)))
     validate_plan(plan,active,limit)
     return plan
 
