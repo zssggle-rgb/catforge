@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from subprocess import CompletedProcess
 import sys
 import tempfile
 import unittest
@@ -9,9 +10,18 @@ from claim_catalogue import bound_draft
 from repair_stage import replay as repair
 from run import Pipeline, digest, write_state
 from stage_review import review_competition, run as review_stage
+from stages import run_json
 
 
 class StageRecoveryTests(unittest.TestCase):
+    def test_graph_readback_retries_the_same_package_after_rate_limit(self):
+        busy = CompletedProcess([], 1, b"", b"Team endpoint request failed (HTTPError, status 429); retry after 45s")
+        success = CompletedProcess([], 0, b'{"status":"verified"}', b"")
+        with patch("stages.subprocess.run", side_effect=[busy, success]) as run, patch("stages.time.sleep") as wait:
+            self.assertEqual(run_json("verify.py", "verify", "--package", "existing"), {"status": "verified"})
+        self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+        wait.assert_called_once_with(45)
+
     def test_claim_feedback_binds_repair_to_the_rejected_draft(self):
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder)

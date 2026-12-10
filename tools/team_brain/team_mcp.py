@@ -1,6 +1,8 @@
 """Use the same OAuth handoff and MCP surface as the publishing client."""
 
 import hashlib
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import json
 import time
 import uuid
@@ -17,6 +19,19 @@ class NoRedirect(request.HTTPRedirectHandler):
         raise BrainError("Unexpected redirect from the configured loopback endpoint")
 
 
+def retry_delay(headers):
+    value = headers.get("Retry-After", "60").strip()
+    if value.isdecimal():
+        return max(1, int(value))
+    try:
+        date = parsedate_to_datetime(value)
+        if date.tzinfo is not None:
+            return max(1, int((date - datetime.now(timezone.utc)).total_seconds()) + 1)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return 60
+
+
 def post(url, payload, headers):
     client = request.build_opener(request.ProxyHandler({}), NoRedirect())
     req = request.Request(url, data=payload, headers=headers)
@@ -26,14 +41,13 @@ def post(url, payload, headers):
                 stream = client.open(req, timeout=45)
                 break
             except error.HTTPError as exc:
-                if exc.code != 429 or attempt == 4:
+                if exc.code != 429:
                     raise
-                # GBrain returns Retry-After in seconds when it rejects a request before dispatch.
-                delay = exc.headers.get("Retry-After", "60")
-                if not delay.isdecimal() or int(delay) > 120:
-                    raise
+                delay = retry_delay(exc.headers)
                 exc.close()
-                time.sleep(max(1, int(delay)))
+                if attempt == 4 or delay > 120:
+                    raise BrainError(f"Team endpoint request failed (HTTPError, status 429); retry after {delay}s") from None
+                time.sleep(delay)
         with stream as response:
             data = response.read().decode()
             if response.headers.get_content_type() == "text/event-stream":
