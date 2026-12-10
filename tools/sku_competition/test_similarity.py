@@ -2,6 +2,7 @@ import json
 import unittest
 from dataclasses import replace
 from decimal import Decimal
+from pathlib import Path
 
 from tools.sku_competition import competition, similarity
 from tools.sku_competition.matching import Product, Reason
@@ -82,3 +83,23 @@ class EvidenceSimilarityTests(unittest.TestCase):
             similarity.rules(dict(self.config, weights={"reasons": 60, "specification": 20, "price": 25}))
         with self.assertRaisesRegex(ValueError, "minimum_reason_coverage"):
             similarity.rules(dict(self.config, minimum_reason_coverage=1.1))
+
+    def test_washer_config_distinguishes_programs_and_optional_bundles_from_the_sold_configuration(self):
+        config = Path(__file__).resolve().parents[2] / "configs/category-pipeline/washer-research.json"
+        self.rules = similarity.rules(json.loads(config.read_bytes())["competition"]["decision_similarity"])
+        product = Product("p", {}, {}, [], "", "", set(), {})
+        disputed = [
+            ("母婴专洗多筒分区不混洗", "支持宝宝衣物单独洗、多筒洗烘搭配不混洗"),
+            ("国际羊毛绿标认证专衣专洗", "以及新衣洗、清新防皱等专衣专洗模式"),
+        ]
+        for name, original in disputed:
+            doc = dict(items=[dict(id="S1", dimension="卖点", name=name,
+                                  evidence=[dict(ref="E1", excerpt=name)])],
+                       source_slots={"E1": dict(title=name, description=original, evidence_id="E1")})
+            self.assertNotIn("independent_laundry", similarity.profile_evidence(product, doc, self.rules))
+
+        doc = dict(items=[dict(id="S1", dimension="卖点", name="标准尺寸嵌入",
+                              evidence=[dict(ref="E1", excerpt="轻松嵌入主流卫浴柜")])],
+                   source_slots={"E1": dict(title="标准尺寸嵌入", description="轻松嵌入主流卫浴柜", evidence_id="E1")})
+        proof = similarity.profile_evidence(product, doc, self.rules)["cabinet_replacement"]
+        self.assertEqual(proof[0].grade, Decimal(1))
