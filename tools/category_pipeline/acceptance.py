@@ -332,7 +332,7 @@ def repair_competitor_ranking(work, folder, config, rank_binding, retries, initi
     return folder, result
 
 
-def verify_live(work, report, verify=run_graph_json, selected=None):
+def verify_live(work, report, verify=run_graph_json, selected=None, overrides=None):
     target=read(work/"graph-target.json")
     fact_cfg,_=load_config(work/"fact-config.json")
     os.environ[fact_cfg["publish"]["target_config_env"]]=str(work/"graph-target.json")
@@ -350,7 +350,8 @@ def verify_live(work, report, verify=run_graph_json, selected=None):
     for key,entry,config,binding in checks:
         if selected is not None and key not in selected:
             continue
-        original=read(work/(key+"-verify.json"))
+        receipt, binding = (overrides or {}).get(key, (key+"-verify.json", binding))
+        original=read(work/receipt)
         args=["--config",work/config]
         if binding:
             args.extend(["--bindings",work/binding])
@@ -465,7 +466,7 @@ def failure_details(work, state):
     return details
 
 
-def run(plan_path,options_path=None,diagnostic=False,*,scope_check=None,final_check=None):
+def run(plan_path,options_path=None,diagnostic=False,*,scope_check=None,final_check=None,live_check=None):
     plan=Pipeline(plan_path)
     work=plan.workspace
     options_path=options_path or work/"acceptance-options.json"
@@ -494,7 +495,7 @@ def run(plan_path,options_path=None,diagnostic=False,*,scope_check=None,final_ch
         report["checks"]["profiles_and_dimensions"]="passed"
         packets.extend(ranking_packets(work,report))
         report["checks"]["rank_scope_and_ties"]="passed"
-        verify_live(work,report)
+        (live_check or verify_live)(work,report)
         report["checks"]["readback"]="passed"
         if final_check is not None:
             final_check(work,report)

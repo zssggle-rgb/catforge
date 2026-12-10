@@ -77,10 +77,12 @@ def check_retained_scope(work):
                 pending=sorted(excluded))
 
 
-def verify_exclusions(work, report):
+def verify_exclusions(work, report, claims_receipt=None):
     excluded = set(report["scope"]["pending"])
     graphs = ["industry","parsed","claims","audiences","scenes","tasks","criteria","battle"]
     receipts = [work/f"{k}-verify.json" for k in graphs] + sorted(work.glob("competitor-brand-*-verify.json"))
+    if claims_receipt is not None:
+        receipts[graphs.index("claims")] = work / claims_receipt
     packages = [work/"facts"] + [Path(read(f)["package"]) for f in receipts]
     for package in packages:
         for file in ("nodes.jsonl","edges.jsonl","fact-references.jsonl"):

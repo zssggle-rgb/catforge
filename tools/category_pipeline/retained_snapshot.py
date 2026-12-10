@@ -243,12 +243,22 @@ def claims_review(archive, work, previous, keep, snapshot, edition):
         grouped[row["编码"]].append(row)
     definitions = tables["卖点候选表.csv"][1]
     definitions[:] = [r for r in definitions if r["编码"] in grouped]
+    by_name = {r["通用卖点"]:r["编码"] for r in definitions}
+    prior_skus = {r["SKU"] for r in csv_read(source / "逐栏核对.csv")[1]}
+    dropped = prior_skus - keep
     for row in definitions:
         assigned = grouped[row["编码"]]
         row.update(关联原文数=len(assigned), SKU数=len({r["SKU"] for r in assigned}),
                    来源粗组数=len({r["粗组"] for r in assigned}))
         sample = min(assigned, key=lambda r:(r["SKU"],r["原文编号"]))
         row["代表例子"] = sample["型号"] + "：" + sample["证据原句"]
+        if any(sku in row["易混反例"] for sku in dropped):
+            alternatives = grouped.get(by_name.get(row["反例所属"]), ())
+            if alternatives:
+                counterexample = min(alternatives, key=lambda r:(r["SKU"],r["原文编号"]))
+                row["易混反例"] = counterexample["型号"] + "：" + counterexample["证据原句"]
+            else:
+                row["易混反例"] = "对照类别：" + row["反例所属"]
     by_group = defaultdict(list)
     for row in slots:
         by_group[row["粗组"]].append(row)
