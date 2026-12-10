@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from project_market import direct_response, markets, published_predecessor
+from project_market import direct_response, markets, published_predecessor, retained_policy
 from run import fingerprint, write_state
 
 SPEC = ["door"]
@@ -24,6 +24,25 @@ COLUMNS = ["SKU", "购买问题编号", "基础市场", "问题编号", "角色"
 
 
 class CompetitorResumeTests(unittest.TestCase):
+    def test_retained_cohort_inherits_only_a_verified_policy_binding(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            previous = work / "previous"
+            previous.mkdir()
+            policy = {"policy": "air_conditioner"}
+            self.assertIs(retained_policy(work, policy), policy)
+            write_state(work / "retained-verify.json", {"status": "verified"})
+            write_state(work / "retained.json", {"previous": str(previous)})
+            write_state(previous / "competitors-verify.json", {"status": "failed"})
+            with self.assertRaisesRegex(ValueError, "竞品回读"):
+                retained_policy(work, policy)
+            write_state(previous / "competitors-verify.json", {"status": "verified"})
+            binding = {"project_id": "catforge", "category_code": "AC", "semantics_sha256": "original"}
+            write_state(previous / "competition-config.json", {"criterion_binding": binding})
+            self.assertEqual(retained_policy(work, policy)["criterion_binding"], binding)
+            explicit = dict(policy, criterion_binding={"semantics_sha256": "explicit"})
+            self.assertIs(retained_policy(work, explicit), explicit)
+
     def test_previous_brand_release_is_pinned_for_changed_content(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

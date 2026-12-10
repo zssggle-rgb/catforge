@@ -336,6 +336,17 @@ def published_predecessor(receipt_path, target, packages, series, brand, proof, 
     return prior["batch_key"]
 
 
+def retained_policy(work, policy):
+    """Reuse the prior verified scoring binding for a retained cohort."""
+    if "criterion_binding" in policy or not (work / "retained-verify.json").is_file():
+        return policy
+    previous = Path(read(work / "retained.json")["previous"])
+    if read(previous / "competitors-verify.json")["status"] != "verified":
+        raise ValueError("上一批竞品回读未通过，不能继承关注点绑定")
+    binding = read(previous / "competition-config.json").get("criterion_binding")
+    return dict(policy, criterion_binding=binding) if binding else policy
+
+
 def competition(work, profile, options):
     check_snapshot(options, "competition")
     shared=options["graph"]
@@ -349,7 +360,8 @@ def competition(work, profile, options):
     cat=read(profile)
     market=work/"market-criteria.json"
     cfg=work/"competition-config.json"
-    write_state(cfg,dict(options["competition"],category_code=cat["category_code"],project_id=cat["project_id"],
+    policy = retained_policy(work, options["competition"])
+    write_state(cfg,dict(policy,category_code=cat["category_code"],project_id=cat["project_id"],
                            market_config=str(market),criteria_config=str(criteria),brand_groups=[brands]))
     review=read(work/"battle-review.json")
     reviews=dict(battlefields=review["path"],approved_battlefields_sha256=review["sha256"],
