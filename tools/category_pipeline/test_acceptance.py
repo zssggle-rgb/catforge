@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from acceptance import candidate_coverage, checkpoints, competitor_shortfalls, ranking_packet, ranking_packets, repair_competitor_ranking, run, same_ids, verify_live
-from acceptance_business import assess
+from acceptance_business import assess, recheck_competitor_evidence
 from run import Pipeline, write_state
 
 
@@ -68,6 +68,21 @@ class AcceptanceTests(unittest.TestCase):
             self.assertEqual(checkpoints(plan)[0]["status"],"invalid")
             (root/"result").write_text("other")
             self.assertIn("摘要",checkpoints(plan)[0]["reason"])
+
+    def test_competitor_recheck_only_sends_undecided_pairs(self):
+        packet = dict(id="rank/A/0", stage="competitors", sources={"A1":"证据甲","B1":"证据乙","C1":"证据丙"},
+                      checks={"B":dict(source_groups=[["A1"],["B1"]]),"C":dict(source_groups=[["A1"],["C1"]])},
+                      evidence={"B":{},"C":{}})
+        passed = {"status":"pass","reason":"共同理由成立","refs":["A1","B1"]}
+        unclear = {"status":"unknown","reason":"缺价格","refs":[]}
+        resolved = {"status":"pass","reason":"跳过缺价，理由成立","refs":["A1","C1"]}
+        with tempfile.TemporaryDirectory() as folder:
+            provider = Mock(return_value={"checks":{"C":resolved}})
+            result = recheck_competitor_evidence(packet, {"B":passed,"C":unclear}, {}, Path(folder), provider)
+            self.assertEqual(result, {"B":passed,"C":resolved})
+            request = provider.call_args.args[0]
+            self.assertIn("只跳过价格比较", request)
+            self.assertNotIn("证据乙", request)
 
     def test_incomplete_run_writes_report_and_never_calls_reviewer(self):
         with tempfile.TemporaryDirectory() as folder:

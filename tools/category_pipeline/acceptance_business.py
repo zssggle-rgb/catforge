@@ -31,8 +31,8 @@ COMPETITOR_PROMPT = """独立复核已经计算的竞品购买理由。逐对看
 refs 使用对应 sources 中本品和候选的键。能定位到理由时才输出理由序号，无具体理由或通过填空数组。"""
 
 
-def assess(packet, model, cache, ask=deepseek):
-    prompt = COMPETITOR_PROMPT if packet.get("stage") == "competitors" else PROMPT
+def assess(packet, model, cache, ask=deepseek, *, clarification=""):
+    prompt = (COMPETITOR_PROMPT if packet.get("stage") == "competitors" else PROMPT) + clarification
     path = cache/(fingerprint([prompt,model,packet])+".json")
     def validate(result):
         checks = result["checks"]
@@ -70,9 +70,28 @@ def assess(packet, model, cache, ask=deepseek):
     return {key:dict(status="unknown",reason="独立质检未取得有效的逐项证据结论",refs=[]) for key in packet["checks"]}
 
 
+def recheck_competitor_evidence(packet, reviewed, model, cache, ask=deepseek):
+    unknown = {key: result["reason"] for key, result in reviewed.items() if result["status"] == "unknown"}
+    if not unknown:
+        return reviewed
+    checks = {key: packet["checks"][key] for key in unknown}
+    sources = {source for check in checks.values() for group in check["source_groups"] for source in group}
+    subset = dict(packet, checks=checks, sources={key: packet["sources"][key] for key in sorted(sources)},
+                  evidence={key: packet["evidence"][key] for key in checks}, previous_findings=unknown)
+    clarification = ("\n复验这些未决候选。若所有渠道均缺少同周成对价格，只跳过价格比较。"
+                     "已核准的规格、共同购买理由成立时可以通过，缺价本身不能导致未知。"
+                     "技术不同或参数未披露的情况下，仍可核对双方原文直接支持的共同购买利益。"
+                     "如果共同理由声称具体能力而某端原文只泛称、未支撑该能力，判 fail 并填写对应理由序号。"
+                     "只在确实无法判断且不能定位到可修正理由时保留 unknown。")
+    return {**reviewed, **assess(subset, model, cache, ask, clarification=clarification)}
+
+
 def review_packets(packets, model, workers, cache):
     cache.mkdir(parents=True,exist_ok=True)
     def review(packet):
-        return packet["id"], assess(packet,model,cache)
+        result = assess(packet, model, cache)
+        if packet.get("stage") == "competitors":
+            result = recheck_competitor_evidence(packet, result, model, cache)
+        return packet["id"], result
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return dict(pool.map(review,packets))
