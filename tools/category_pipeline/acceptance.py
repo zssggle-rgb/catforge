@@ -85,11 +85,19 @@ def sku_packets(work, report):
                          for m in market_rules["base_markets"] for field in m["fields"]}
     field_counts = Counter()
     field_codes = defaultdict(list)
+    field_examples = defaultdict(dict)
     members=defaultdict(list)
     for row in table(review/"战场成员.csv"):
         members[row["SKU"]].append({k:row[k] for k in ("价值战场","购买问题","最强角色","直接依据")})
         field_counts[row["战场编码"]] += 1
         field_codes[row["SKU"]].append(row["战场编码"])
+    for row in table(review / "逐条购买依据.csv"):
+        for code in filter(None, row["战场编码"].split(" | ")):
+            examples = field_examples[code]
+            if len(examples) < 3 and row["厂家引文"]:
+                examples.setdefault(row["SKU"], {
+                    key: row[key] for key in ("角色", "购买问题", "选择标准", "厂家引文")
+                })
     roster=table(review/"逐款归属.csv")
     same_ids(products, [r["SKU"] for r in roster], "战场逐款明细")
     same_ids(products, members, "有据战场成员")
@@ -123,7 +131,8 @@ def sku_packets(work, report):
                        dimensions=sections,
                        unclassified={d:{key:why for key,(groups,why) in rows.items() if not groups}
                                      for d,rows in sem["result"].items()},
-                       battlefield_definitions={code:dict(definition=field_definitions[code], skus=field_counts[code])
+                       battlefield_definitions={code:dict(definition=field_definitions[code], skus=field_counts[code],
+                              market_examples=[v for model_id,v in field_examples[code].items() if model_id != sku][:2])
                                                 for code in field_codes[sku]})
         packets.append(dict(id="sku/"+sku,category=cfg["category_code"],model=doc["model"],sources=sources,
               checks={k:dict(source_groups=[list(sources)]) for k in ("产品主张","维度与直接证据","战场归属")},

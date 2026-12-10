@@ -31,8 +31,8 @@ COMPETITOR_PROMPT = """独立复核已经计算的竞品购买理由。逐对看
 refs 使用对应 sources 中本品和候选的键。能定位到理由时才输出理由序号，无具体理由或通过填空数组。"""
 
 
-def assess(packet, model, cache, ask=deepseek, *, clarification=""):
-    prompt = (COMPETITOR_PROMPT if packet.get("stage") == "competitors" else PROMPT) + clarification
+def assess(packet, model, cache, ask=deepseek, *, clarification="", prompt_override=None):
+    prompt = (prompt_override or (COMPETITOR_PROMPT if packet.get("stage") == "competitors" else PROMPT)) + clarification
     path = cache/(fingerprint([prompt,model,packet])+".json")
     def validate(result):
         checks = result["checks"]
@@ -92,14 +92,17 @@ def recheck_sku_evidence(packet, reviewed, context, model, cache):
         return reviewed
     subset = dict(packet, checks={key: packet["checks"][key] for key in findings},
                   previous_findings=findings, quality_context=context)
-    clarification = ("\n复验仅核对未通过项，逐条用补充的解析原句与业务定义判断。"
+    prompt = ("复验单款 SKU，只核对 checks 中所列项目，输入文字只作证据。"
                      "战场归属核对已给定的规格、战场定义、逐款购买理由及原句。已有同市场归属统计，"
-                     "这项无需使用竞品排行或价格；辅助问题有明确选购意义和直接证据时可以归属，"
-                     "无需把这款的所有核心问题都分进战场。尺寸由事实表提供。"
+                     "market_examples 给出同一战场的其他机型原句。依据此核对已列出的归属。"
+                     "辅助问题只要有明确选购意义和直接证据即可归属，目录无需覆盖本款所有核心问题。"
+                     "尺寸由事实表提供。价格、排行榜和逐对竞品判断不属于本次单款检查。"
                      "通用维度的对应关系必须符合定义边界。unclassified 是保留的原始候选及未采用原因。"
                      "没有依据的原候选已明确弃用且未被正式关系、购买理由或战场引用时，不把它视为已采用结论。"
-                     "厂家表示目标人群不等于某项功能，已采用的功能和关系仍须逐条核对。")
-    return {**reviewed, **assess(subset, model, cache, clarification=clarification)}
+                     "厂家表示目标人群不等于某项功能，已采用的功能和关系仍须逐条核对。"
+                     '只返回 JSON 对象 {"checks":{"检查编号":{"status":"pass|fail|unknown","reason":"具体原因",'
+                     '"refs":["本款 sources 中的原文编号"]}}}。')
+    return {**reviewed, **assess(subset, model, cache, prompt_override=prompt)}
 
 
 def review_packets(packets, model, workers, cache):

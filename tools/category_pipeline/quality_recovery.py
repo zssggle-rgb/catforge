@@ -55,7 +55,10 @@ def prepare_quality(deployment, work, pinned):
         return effective if checkpoint.is_file() else None
     old = read(checkpoint) if checkpoint.is_file() else {}
     signature = fingerprint([targets(data), peers])
-    if signature == old.get("signature") or old.get("attempt", 0) >= 2:
+    strategy = fingerprint([digest(Path(__file__).with_name(name)) for name in
+                            ("quality_recovery.py", "semantic_repair.py", "acceptance_business.py")])
+    attempts = old.get("attempt", 0) if strategy == old.get("strategy") else 0
+    if (attempts and signature == old.get("signature")) or attempts >= 2:
         return effective if checkpoint.is_file() else None
     config = read(deployment)
     target = read(pinned)
@@ -80,5 +83,5 @@ def prepare_quality(deployment, work, pinned):
                                 previous_battlefield=verified_batch(work / "battle-verify.json", target),
                                 previous_competitors=competitors))
     write_state(checkpoint, dict(feedback=str(archive), ranking_rejections=str(rejection_file),
-                                 signature=signature, attempt=old.get("attempt", 0)+1))
+                                 signature=signature, strategy=strategy, attempt=attempts+1))
     return effective

@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from run import digest, write_state
+from run import digest, fingerprint, write_state
 
 TOOLS = Path(__file__).resolve().parent
 
@@ -49,7 +49,9 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
                                     coarse=target["coarse"]))
     battle_options = work / "battle-options.json"
     if quality:
-        graph = dict(graph, edition=graph["edition"] + "-quality-" + digest(Path(quality))[:10])
+        feedback_sha = digest(Path(quality))
+        release = fingerprint([feedback_sha, recovery["strategy"]]) if recovery.get("strategy") else feedback_sha
+        graph = dict(graph, edition=graph["edition"] + "-quality-" + release[:10])
     write_state(battle_options, dict(model=model, graph=graph, **rule_options("market", category["market"], category_options),
                                      previous_battlefield=target.get("previous_battlefield")))
     competitor_options = work / "competitor-options.json"

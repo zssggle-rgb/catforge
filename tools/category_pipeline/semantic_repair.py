@@ -25,11 +25,15 @@ PROMPT = (
 def targets(feedback):
     repairs = defaultdict(list)
     for row in feedback.get("business", {}).get("flagged", []):
-        if row["object"].startswith("sku/") and row["check"] == "维度与直接证据":
+        if row["object"].startswith("sku/") and tunes_dimensions(row):
             repairs[row["object"].split("/", 1)[1]].append(row["reason"])
     for row in feedback.get("dimension_gaps", {}).get("unresolved", []):
         repairs[row["sku"]].append(f"{row['dimension']}/{row['item']} 原分类未形成有效结论")
     return dict(repairs)
+
+
+def tunes_dimensions(row):
+    return row["check"] == "维度与直接证据" or (row["check"] == "战场归属" and row.get("status") == "fail")
 
 
 def revise(sections, catalog, previous, notes, model, ask=deepseek):
@@ -100,7 +104,7 @@ def repair(work, profile, feedback, model, ask=deepseek):
         raise ValueError("质检反馈与当前品类批次不同")
     selected = targets(feedback)
     flagged = {row["object"].split("/", 1)[1] for row in feedback.get("business", {}).get("flagged", [])
-               if row["object"].startswith("sku/") and row["check"] == "维度与直接证据"}
+               if row["object"].startswith("sku/") and tunes_dimensions(row)}
     unresolved = defaultdict(set)
     for row in feedback.get("dimension_gaps", {}).get("unresolved", []):
         unresolved[row["sku"]].add((row["dimension"], row["item"]))
