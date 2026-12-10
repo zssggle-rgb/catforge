@@ -1,8 +1,8 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from semantic_repair import revise, targets
-from profile_quality import profile_targets
+from profile_quality import generate_without_disputed_slots, profile_targets
 
 
 class SemanticRepairTests(unittest.TestCase):
@@ -34,6 +34,16 @@ class SemanticRepairTests(unittest.TestCase):
             {"object":"sku/D","check":"产品主张","status":"unknown","reason":"待核"},
         ]
         self.assertEqual(set(profile_targets({"business":{"flagged":errors}})), {"A", "C"})
+
+    def test_disputed_profile_source_is_auditable_but_not_used_to_generate_claims(self):
+        original = '规则\n本款输入：\n{"原句":{"E1.1":"本款卖点","E4.1":"对比另一型号"}}\n重试说明'
+        with patch("profile_quality.deepseek", return_value={"notes":{}}) as provider:
+            output = generate_without_disputed_slots(original, {}, {"E4":"对比机型号不同"}, [])
+        prompt = provider.call_args.args[0]
+        self.assertIn("本款卖点", prompt)
+        self.assertNotIn("对比另一型号", prompt)
+        self.assertIn("重试说明", prompt)
+        self.assertEqual(output["notes"], {"E4":"对比机型号不同"})
 
     def test_unanswered_item_keeps_a_gap_while_valid_rows_continue(self):
         rows = {name:[name, name, [], [], {}] for name in ("T1", "T2")}

@@ -46,6 +46,35 @@ def qualified(doc, finding, settings):
     return result
 
 
+def excluded_slots(doc, findings, config):
+    source = {"型号":doc["model"],"本款参数":doc["parameters"],"厂家栏目":doc["source_slots"],"质检反馈":findings}
+    prompt = ("只确认整栏涉及其他型号或归属明显冲突的厂家栏目。读完整栏目，区分对比机型、前代与本款。"
+              "如果某项能力在一栏明确写成另一机型的升级项，且另一栏目仅重复该描述、不能独立辨明型号，"
+              "两栏都应列为待核。对能从本型号其他证据独立证实的栏目保留。"
+              '只返回 JSON 对象 {"excluded":{"E1":"为何此栏不能作为本款证据"}}，没有排除项返回空对象。')
+    result = deepseek(prompt + "\n" + json.dumps(source,ensure_ascii=False),
+                      {**config,"model_io":None})
+    withdrawn = result.get("excluded")
+    if (not isinstance(withdrawn, dict) or not withdrawn.keys() <= doc["source_slots"].keys()
+            or not all(isinstance(reason, str) and reason.strip() for reason in withdrawn.values())):
+        raise ValueError("源栏目归属判定返回无效")
+    return withdrawn
+
+
+def generate_without_disputed_slots(prompt, model, withdrawn, notes):
+    rules, sep, data = prompt.partition("\n本款输入：\n")
+    if not sep:
+        raise ValueError("无法定位 SKU 原文输入")
+    payload, end = json.JSONDecoder().raw_decode(data.lstrip())
+    payload["原句"] = {ref:quote for ref,quote in payload["原句"].items() if ref.split(".", 1)[0] not in withdrawn}
+    directive = ("只使用本批提供的原句及本款参数。与其他型号有冲突的栏目只留待核备注。"
+                 "不能引用未提供的原句或从品类示例推断功能。复核反馈需要回到本款证据。")
+    answer = deepseek(directive + "\n" + json.dumps(notes,ensure_ascii=False) + "\n" + rules + sep
+                      + json.dumps(payload,ensure_ascii=False) + data.lstrip()[end:], model)
+    answer["notes"] = dict(answer.get("notes", {}), **withdrawn)
+    return answer
+
+
 def repair(work, config, feedback):
     work = work.resolve()
     settings = read(config)
@@ -69,24 +98,33 @@ def repair(work, config, feedback):
         fresh_settings = {key:value for key,value in settings.items() if key != "result_cache"}
         for sku, reasons in sorted(findings.items()):
             original = batch.out / sku
-            read_verified_sku(original, sku, batch.products[sku], settings, batch.manifest)
+            doc, _, _ = read_verified_sku(original, sku, batch.products[sku], settings, batch.manifest)
             notes = list(reasons)
+            for selection_attempt in range(3):
+                try:
+                    withdrawn = excluded_slots(doc, notes, settings)
+                    break
+                except ValueError:
+                    if selection_attempt == 2:
+                        raise
             for attempt in range(4):
                 isolated = staging / str(attempt) / batch.out.name
 
                 def ask(prompt, model):
-                    directive = ("逐条看厂家卖点是否在说本款。来自上一代、升级机型、同系列其他尺寸、行业基线的能力禁止归到本款。"
-                                 "只保留有本款证据的名称和关系。独立质检反馈作为待查问题，用原文重新核对。")
-                    return deepseek(prompt + "\n" + directive + "\n" + json.dumps(notes, ensure_ascii=False), model)
+                    return generate_without_disputed_slots(prompt, model, withdrawn, notes)
 
                 new = Batch(dict(fresh_settings, output=str(isolated)), work, worker=ask, sku=sku)
                 try:
                     new.process(sku)
                     files = isolated / sku
                     doc, _, _ = read_verified_sku(files, sku, batch.products[sku], settings, batch.manifest)
+                    if any(e["ref"] in withdrawn for item in doc["items"] for e in item["evidence"]):
+                        raise ValueError("画像仍引用归属待核栏目")
                     check = qualified(doc, notes, settings)
-                except ValueError:
+                except ValueError as error:
+                    write_state(history / f"{sku}-attempt-{attempt+1}.json", {"status":"invalid","reason":str(error)})
                     continue
+                write_state(history / f"{sku}-attempt-{attempt+1}.json", check)
                 if check["accepted"]:
                     break
                 notes.append(check["reason"])
@@ -95,7 +133,7 @@ def repair(work, config, feedback):
             before = digest(original / "五维分析.json")
             after = digest(files / "五维分析.json")
             staged[sku] = files
-            completed[sku] = dict(input=before, output=after, assessment=check)
+            completed[sku] = dict(input=before, output=after, assessment=check, excluded_slots=withdrawn)
         for sku, files in staged.items():
             original = batch.out / sku
             for name in ("五维分析.json", "执行记录.json"):
