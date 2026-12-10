@@ -19,7 +19,8 @@ def catalogue_binding(catalogue):
 
 def check_binding(config, catalogue):
     portfolio = config.get("decision_portfolio",{})
-    used = set(config.get("criterion_rules",{})) | set(config.get("different_form",{}).get("criteria",[]))
+    used = (set(config.get("criterion_rules",{})) | set(config.get("criterion_attribute_checks", {}))
+            | set(config.get("different_form",{}).get("criteria",[])))
     for key in ("criterion_quote_patterns","criterion_quote_exclusions","criterion_contexts"):
         used.update(portfolio.get(key,{}))
     used.update(portfolio.get("original_claim_criteria",{}).values())

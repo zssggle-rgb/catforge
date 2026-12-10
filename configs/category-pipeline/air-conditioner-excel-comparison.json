@@ -2,6 +2,20 @@
   "version": "1.4-ac-excel",
   "require_business_review_before_publish": true,
   "business_review_retries": 8,
+  "criterion_attribute_checks": {
+    "ENERGY": [
+      {
+        "attribute": "energy_level",
+        "levels": [
+          {"values": ["一级", "新一级", "1级", "新1级"], "pattern": "(?:超|新)?[一1]级能效"},
+          {"values": ["二级", "新二级", "2级", "新2级"], "pattern": "(?:新)?[二2]级能效"},
+          {"values": ["三级", "新三级", "3级", "新3级"], "pattern": "(?:新)?[三3]级能效"},
+          {"values": ["四级", "新四级", "4级", "新4级"], "pattern": "(?:新)?[四4]级能效"},
+          {"values": ["五级", "新五级", "5级", "新5级"], "pattern": "(?:新)?[五5]级能效"}
+        ]
+      }
+    ]
+  },
   "decision_portfolio": {
     "weights": {"core": 3, "focus": 2, "support": 1},
     "support_cap": 2,

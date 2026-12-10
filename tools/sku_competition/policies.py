@@ -53,6 +53,14 @@ class CategoryPolicy:
         return quote, ""
 
     def check_scoped_benefits(self, anchor, peer, a, b, cfg):
+        for product, reason in ((anchor, a), (peer, b)):
+            for rule in cfg.get("criterion_attribute_checks", {}).get(reason.criterion, []):
+                value = product.attr(rule["attribute"])
+                sources = [row for row in rule["levels"] if value in row["values"]]
+                claims = [row for row in rule["levels"]
+                          if re.search(row["pattern"], reason.claim) and re.search(row["pattern"], reason.quote)]
+                if len(sources) == len(claims) == 1 and sources != claims:
+                    return False
         for scope in cfg.get("benefit_scopes", []):
             if scope.get("supplement_only") and scope["benefit_id"] not in (a.benefit_id, b.benefit_id):
                 continue

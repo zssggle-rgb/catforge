@@ -12,6 +12,25 @@ from tools.sku_competition.test_portfolio import RULES, proof
 
 
 class PurchaseFitTests(unittest.TestCase):
+    def test_conflicting_attribute_drops_only_the_unsupported_purchase_reason(self):
+        path = Path(__file__).resolve().parents[2] / "configs/category-pipeline/air-conditioner-excel-comparison.json"
+        cfg = dict(json.loads(path.read_bytes()), policy="generic")
+
+        def sku(grade, quote="新一级能效"):
+            energy = replace(proof("Q1", 2, 2).left, criterion="ENERGY", claim=quote, quote=quote, tasks={"ENERGY"})
+            coverage = replace(proof("Q2", 1, 1).left, criterion="REACH", tasks={"REACH"})
+            return SimpleNamespace(core=["Q1"], by_code={"ENERGY": [energy], "REACH": [coverage]},
+                                   attr=lambda name: grade if name == "energy_level" else "未知")
+
+        def compare(home, candidate):
+            return {m.outcome for m in matches(home, candidate, cfg, False, all_factors=True)[0]}
+
+        first, third, missing = sku("新一级"), sku("新三级"), sku("未知")
+        self.assertEqual(compare(first, third), {"REACH"})
+        self.assertEqual(compare(third, first), {"REACH"})
+        self.assertEqual(compare(first, missing), {"ENERGY", "REACH"})
+        self.assertEqual(compare(first, sku("新三级", "AI按需节电")), {"ENERGY", "REACH"})
+
     def test_context_requires_same_object_in_actual_citation(self):
         settings = dict(RULES, criterion_quote_patterns={"F": "新鲜"},
                         criterion_contexts={"F": {"鲜菜": "青菜|蔬果", "冻肉": "冷冻|解冻"}})
