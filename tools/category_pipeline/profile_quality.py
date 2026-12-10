@@ -15,6 +15,7 @@ sys.path.insert(0, str(CODE / "tools/sku_profiles"))
 from audit import read_verified_sku
 from batch import Batch
 from model_api import deepseek
+from repair_candidates import retain_supported_candidates
 
 
 def read(path):
@@ -69,8 +70,9 @@ def generate_without_disputed_slots(prompt, model, withdrawn, notes):
     payload["原句"] = {ref:quote for ref,quote in payload["原句"].items() if ref.split(".", 1)[0] not in withdrawn}
     directive = ("只使用本批提供的原句及本款参数。与其他型号有冲突的栏目只留待核备注。"
                  "不能引用未提供的原句或从品类示例推断功能。复核反馈需要回到本款证据。")
-    answer = deepseek(directive + "\n" + json.dumps(notes,ensure_ascii=False) + "\n" + rules + sep
-                      + json.dumps(payload,ensure_ascii=False) + data.lstrip()[end:], model)
+    request = (directive + "\n" + json.dumps(notes,ensure_ascii=False) + "\n" + rules + sep
+               + json.dumps(payload,ensure_ascii=False) + data.lstrip()[end:])
+    answer = retain_supported_candidates(deepseek(request, model), request)
     answer["notes"] = dict(answer.get("notes", {}), **withdrawn)
     return answer
 
@@ -118,7 +120,10 @@ def repair(work, config, feedback):
                     new.process(sku)
                     files = isolated / sku
                     doc, _, _ = read_verified_sku(files, sku, batch.products[sku], settings, batch.manifest)
-                    if any(e["ref"] in withdrawn for item in doc["items"] for e in item["evidence"]):
+                    used = set(doc["positioning"]["evidence"])
+                    used.update(e["ref"] for item in doc["items"] for e in item["evidence"])
+                    used.update(ref for edge in doc["relations"] for ref in edge["evidence"])
+                    if used.intersection(withdrawn):
                         raise ValueError("画像仍引用归属待核栏目")
                     check = qualified(doc, notes, settings)
                 except ValueError as error:
