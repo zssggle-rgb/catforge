@@ -142,7 +142,8 @@ def execute(action, config, bindings, package=None, sku=None, reverse=False):
         require(state["is_current"], "榜单不是当前版本")
         return dict(state, **checks)
 
-    return deliver(action, cfg, m, graph, opt.get("target"), verified)
+    receipt = deliver(action, cfg, m, graph, opt.get("target"), verified)
+    return dict(receipt, package=str(directory))
 
 
 if __name__ == "__main__":

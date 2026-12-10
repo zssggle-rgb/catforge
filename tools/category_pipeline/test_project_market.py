@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from project_market import direct_response, markets
+from project_market import direct_response, markets, published_predecessor
+from run import fingerprint, write_state
 
 SPEC = ["door"]
 QUESTION = {("A", "Q1"): dict(core=True, question="怎样冷藏更省空间"),
@@ -20,6 +21,27 @@ COLUMNS = ["SKU", "购买问题编号", "基础市场", "问题编号", "角色"
            "选择标准", "通用关注点", "卖点编号", "直接卖点", "厂家引文", "原文依据", "比较前提",
            "支持范围", "产品分组", "客群", "场景", "用户任务", "条件归属", "战场编码", "依据", "去向",
            "审阅说明", "价值战场", "条件战场", "编码", "直接回应", "本次采用卖点"]
+
+
+class CompetitorResumeTests(unittest.TestCase):
+    def test_previous_brand_release_is_pinned_for_changed_content(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            key = "a" * 64
+            package = root / "graph-code" / key
+            package.mkdir(parents=True)
+            manifest = dict(batch_key=key, previous=None, version="run-brand-1-old", scope={"brand":"Home"},
+                            approved_review_sha256="original")
+            write_state(package / "manifest.json", manifest)
+            receipt = root / "verify.json"
+            write_state(receipt, dict(status="verified", is_current=True, brain_id="brain", source="default",
+                                      entry=f"sources/graph-{key}-batch-{'b' * 64}",
+                                      manifest_sha256=fingerprint(manifest)))
+            target = {"expected_brain_id":"brain", "source":"default"}
+            self.assertIsNone(published_predecessor(receipt,target,root,"run-brand-1-","Home","original"))
+            self.assertEqual(published_predecessor(receipt,target,root,"run-brand-1-","Home","updated"),key)
+            with self.assertRaisesRegex(ValueError,"品牌"):
+                published_predecessor(receipt,target,root,"run-brand-1-","Other","updated")
 
 
 def field_row(sku, code, qid, standard, quote, adopted):

@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+import re
 import subprocess
 import sys
 from collections import defaultdict
@@ -304,12 +305,38 @@ def battle(work, profile, options):
     return result
 
 
+def published_predecessor(receipt_path, target, packages, series, brand, proof, configured=None):
+    """Continue a partial multi-brand release from the exact verified batch for this brand."""
+    if not receipt_path.is_file():
+        return configured
+    receipt = read(receipt_path)
+    if (receipt["status"] != "verified" or not receipt.get("is_current")
+            or (receipt["brain_id"], receipt["source"]) != (target["expected_brain_id"], target["source"])):
+        raise ValueError("前次竞品回读与当前目标脑或来源不符")
+    if receipt.get("package"):
+        paths = [Path(receipt["package"]) / "manifest.json"]
+    else:
+        old_key = re.search(r"-([a-f0-9]{64})-batch-[a-f0-9]{64}$", receipt["entry"])
+        paths = list(Path(packages).glob("*/" + old_key[1] + "/manifest.json")) if old_key else []
+    if len(paths) != 1:
+        raise ValueError("无法定位前次竞品回读所对应的归档")
+    prior = read(paths[0])
+    if fingerprint(prior) != receipt["manifest_sha256"] or prior["scope"]["brand"] != brand:
+        raise ValueError("前次竞品回读与归档摘要或品牌不符")
+    if not prior["version"].startswith(series):
+        return configured
+    if prior["approved_review_sha256"] == proof:
+        return prior.get("previous")
+    return prior["batch_key"]
+
+
 def competition(work, profile, options):
     check_snapshot(options, "competition")
     shared=options["graph"]
     edition=shared["edition"]
     scope_path=work/"excel-scope.json"
     scope=read(scope_path)
+    target = read(Path(shared["target"]))
     products=read(work/"inventory.json")["products"]
     brands=sorted({products[s]["brand"] for s in scope["anchors"]})
     criteria=work/"criteria-catalogue.json"
@@ -355,14 +382,18 @@ def competition(work, profile, options):
             if refined["source_hashes"] != proof:
                 raise ValueError("发布源文件与购买理由复核的版本不同")
         publish_binding=work/f"competitor-{key}-bind.json"
-        previous = options.get("previous_competitors", {}).get(brand)
+        receipt_path = work/f"competitor-{key}-verify.json"
+        approved = fingerprint(proof)
+        series = f"{edition}-{key}-"
+        previous = published_predecessor(receipt_path, target, shared["packages"], series, brand, approved,
+                                         options.get("previous_competitors", {}).get(brand))
         release = fingerprint([proof, previous])
-        target_binding = dict(shared, edition=f"{edition}-{key}-{release[:12]}", brand=brand, top_n=10,
-                              excel_scope=str(scope_path), review=str(folder), approved_review_sha256=fingerprint(proof))
+        target_binding = dict(shared, edition=f"{series}{release[:12]}", brand=brand, top_n=10,
+                              excel_scope=str(scope_path), review=str(folder), approved_review_sha256=approved)
         if previous:
             target_binding["previous"] = previous
         write_state(publish_binding, target_binding)
-        receipt=publish(Path("tools/competitor_graph/competitor_graph.py"),profile,publish_binding,work/f"competitor-{key}-verify.json")
+        receipt=publish(Path("tools/competitor_graph/competitor_graph.py"),profile,publish_binding,receipt_path)
         result[brand].update(status=receipt["status"],written=receipt["directions"]["out"],receipt=receipt)
     if sum(r["anchors"] for r in result.values()) != len(scope["anchors"]):
         raise ValueError("Excel home SKU scope was not covered exactly")
