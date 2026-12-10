@@ -200,7 +200,7 @@ def candidate_coverage(work,binding,scope,overview,ranking):
                 outcomes=Counter(r["结论"] for r in rows))
 
 
-def verify_live(work, report, verify=run_json):
+def verify_live(work, report, verify=run_json, selected=None):
     target=read(work/"graph-target.json")
     fact_cfg,_=load_config(work/"fact-config.json")
     os.environ[fact_cfg["publish"]["target_config_env"]]=str(work/"graph-target.json")
@@ -216,6 +216,8 @@ def verify_live(work, report, verify=run_json):
         checks.append((bound.name.removesuffix("-bind.json"),"tools/competitor_graph/competitor_graph.py","profile-config.json",bound.name))
     report["live_graphs"]={}
     for key,entry,config,binding in checks:
+        if selected is not None and key not in selected:
+            continue
         original=read(work/(key+"-verify.json"))
         args=["--config",work/config]
         if binding:
@@ -229,6 +231,8 @@ def verify_live(work, report, verify=run_json):
         require(original["manifest_sha256"]==live["manifest_sha256"],key+" 与生成批次摘要不符")
         report["live_graphs"][key]={k:live[k] for k in ("status","brain_id","pages_verified","links_verified",
             "manifest_sha256","directions","verified_anchors","verified_peers") if k in live}
+    if selected is not None:
+        same_ids(selected, report["live_graphs"], "本阶段图谱回读")
 
 
 def checkpoints(plan):
@@ -339,7 +343,10 @@ def run(plan_path,options_path=None,diagnostic=False):
     write_state(report_path,report)
     try:
         report["checkpoints"]=checkpoints(plan)
-        state=plan.status()["stages"]
+        pipeline_state=plan.status()
+        state=pipeline_state["stages"]
+        if pipeline_state.get("reviews"):
+            report["stage_reviews"]=pipeline_state["reviews"]
         if not report["checkpoints"] or all(state.get(k,{}).get("status")=="verified" for k in ("scope","fact-package","research")):
             report["scope"]=check_scope(work)
             report["checks"]["excel_to_facts"]="passed"

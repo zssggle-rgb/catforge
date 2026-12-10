@@ -68,9 +68,18 @@ class Pipeline:
                 raise ValueError(f"Verification receipt does not match expected fields: {path}")
         return outputs
 
-    def run(self, until=None):
+    def signature(self, stage, checkpoints):
+        parents = stage.get("depends_on", ())
+        return fingerprint(dict(stage=stage, inputs=self.files(stage.get("inputs", [])),
+                                upstream={key: checkpoints[key]["signature"] for key in parents},
+                                upstream_outputs={key: checkpoints[key]["outputs"] for key in parents}))
+
+    def run(self, until=None, resume_review=None):
         if until is not None and until not in self.names:
             raise ValueError(f"Unknown stopping stage: {until}")
+        review = self.config.get("stage_review", {})
+        if resume_review and (until or resume_review not in review.get("stages", ())):
+            raise ValueError("定向复验须指定配置中的一个复核阶段")
         self.workspace.mkdir(parents=True, exist_ok=True)
         with (self.workspace / ".pipeline.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -78,14 +87,26 @@ class Pipeline:
             logs = self.workspace / "logs"
             logs.mkdir(exist_ok=True)
             checkpoints = state["stages"]
+            before_resume = bool(resume_review)
             for stage in self.stages:
+                name = stage["name"]
+                if before_resume and name != resume_review:
+                    existing = checkpoints.get(name, {})
+                    if (existing.get("status") != "verified" or existing.get("outputs") != self.outputs(stage)
+                            or existing.get("signature") != self.signature(stage, checkpoints)):
+                        raise ValueError(f"定向复验的上游断点不可复用：{name}")
+                    continue
+                before_resume = False
                 required = stage.get("approval_receipt")
                 if required and not (self.workspace / required).is_file():
                     checkpoints[stage["name"]] = {"status":"awaiting_confirmation","receipt":required}
                     write_state(self.state_path,state)
                     break
                 try:
-                    self.run_stage(state, checkpoints, stage, logs)
+                    if name in review.get("stages", ()):
+                        self.run_reviewed_stage(state, stage, logs, review, name == resume_review)
+                    else:
+                        self.run_stage(state, checkpoints, stage, logs)
                 except RuntimeError:
                     command=self.config.get("failure_report")
                     if command and stage["name"]!="acceptance":
@@ -96,6 +117,81 @@ class Pipeline:
                     break
         return state
 
+    def run_reviewed_stage(self, state, stage, logs, policy, inspect_existing):
+        name = stage["name"]
+        checkpoints = state["stages"]
+        reviews = state.setdefault("reviews", {})
+        directory = self.workspace / "stage-reviews"
+        directory.mkdir(exist_ok=True)
+        session = Path(tempfile.mkdtemp(prefix=name + "-", dir=directory))
+        verifier = self.files(policy["version_files"])
+        generation_error = None
+        current = checkpoints.get(name, {})
+        if inspect_existing and (not current.get("signature") or current["signature"] != self.signature(stage, checkpoints)):
+            raise RuntimeError(f"{name} 断点与当前输入版本不符")
+        if not inspect_existing:
+            try:
+                self.run_stage(state, checkpoints, stage, logs)
+            except RuntimeError as exc:
+                generation_error = exc
+
+        def inspect(label, replay=None):
+            report_path = session / (label + ".json")
+            args = [*policy["reviewer"], "--stage", name, "--report", str(report_path)]
+            if replay is not None:
+                args.extend(["--replay", str(replay)])
+            with (logs / (name + "-review.log")).open("ab") as log:
+                subprocess.run(args, cwd=self.workspace, stdout=log, stderr=subprocess.STDOUT, check=True)
+            report = json.loads(report_path.read_bytes())
+            recorded = checkpoints[name]
+            if (report["run_id"], report["stage"], report["input_signature"]) != (
+                    state["run_id"], name, recorded["signature"]):
+                raise ValueError(f"{name} 复核报告与生成版本不同")
+            return report_path, report
+
+        try:
+            current = checkpoints[name]
+            proof = reviews.get(name, {})
+            if (not inspect_existing and current["status"] == "verified" and proof.get("status") == "passed"
+                    and proof.get("checkpoint") == current["signature"] and proof.get("outputs") == current["outputs"]
+                    and proof.get("verifier") == verifier and Path(proof["report"]).is_file()
+                    and digest(Path(proof["report"])) == proof.get("report_sha256")):
+                session.rmdir()
+                return
+            first_path, first = inspect("review")
+            paths = {"initial": str(first_path)}
+            latest, result = first_path, first
+            if first["status"] == "needs_repair":
+                if first.get("targets"):
+                    receipt = session / "replay.json"
+                    with (logs / (name + "-review.log")).open("ab") as log:
+                        subprocess.run([*policy["replay"], "--feedback", str(first_path), "--receipt", str(receipt)],
+                                       cwd=self.workspace, stdout=log, stderr=subprocess.STDOUT, check=True)
+                    latest, result = inspect("scoped-recheck", receipt)
+                    paths.update(replay=str(receipt), scoped_recheck=str(latest))
+                if not first.get("targets") or result["status"] == "passed":
+                    checkpoints[name]["status"] = "repairing"
+                    try:
+                        self.run_stage(state, checkpoints, stage, logs)
+                        generation_error = None
+                    except RuntimeError as exc:
+                        generation_error = exc
+                    latest, result = inspect("recheck")
+            current = checkpoints[name]
+            reviews[name] = dict(status=result["status"], report=str(latest), report_sha256=digest(latest),
+                                 checkpoint=current["signature"], outputs=current.get("outputs"),
+                                 verifier=verifier, reason=result.get("reason", ""), **paths)
+            if generation_error or result["status"] != "passed":
+                current["status"] = "failed"
+                write_state(self.state_path, state)
+                raise RuntimeError(f"{name} 未通过独立复核，见 {latest}") from generation_error
+            write_state(self.state_path, state)
+        except (OSError, KeyError, ValueError, subprocess.SubprocessError) as exc:
+            checkpoints[name]["status"] = "failed"
+            reviews[name] = dict(status="incomplete", directory=str(session), reason=str(exc))
+            write_state(self.state_path, state)
+            raise RuntimeError(f"{name} 无法完成独立复核，见 {session}") from None
+
     def run_stage(self, state, checkpoints, stage, logs):
         name = stage["name"]
         old = checkpoints.get(name, {})
@@ -104,9 +200,7 @@ class Pipeline:
         started = datetime.now(timezone.utc)
         current = {"status": "running", "started_at": started.isoformat(), "log": str(log)}
         try:
-            signature = fingerprint({"stage": stage, "inputs": self.files(stage.get("inputs", [])),
-                                     "upstream": {key: checkpoints[key]["signature"] for key in stage.get("depends_on", ())},
-                                     "upstream_outputs": {key: checkpoints[key]["outputs"] for key in stage.get("depends_on", ())}})
+            signature = self.signature(stage, checkpoints)
             current["signature"] = signature
             if not stage.get("always_run") and old.get("status") == "verified" and old["signature"] == signature:
                 try:

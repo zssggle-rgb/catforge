@@ -9,7 +9,7 @@ from stages import run_json
 from review import load_config
 
 
-def start(deployment, until=None, request=None):
+def start(deployment, until=None, request=None, resume_review=None):
     settings = read(deployment)
     work = (deployment.parent / settings["workspace"]).resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -55,7 +55,8 @@ def start(deployment, until=None, request=None):
                                                  repeat=reused["action"], proof=verified))
     facts, _ = load_config((deployment.parent / settings["fact_config"]).resolve())
     os.environ[facts["publish"]["target_config_env"]] = str(pinned)
-    return Pipeline(prepare(deployment, pinned_target=pinned)).run(until)
+    pipeline = Pipeline(prepare(deployment, pinned_target=pinned))
+    return pipeline.run(until, resume_review) if resume_review else pipeline.run(until)
 
 
 if __name__ == "__main__":
@@ -63,5 +64,6 @@ if __name__ == "__main__":
     parser.add_argument("deployment", type=Path)
     parser.add_argument("--until")
     parser.add_argument("--request", type=Path)
+    parser.add_argument("--resume-review")
     args = parser.parse_args()
-    start(args.deployment.resolve(), args.until, args.request)
+    start(args.deployment.resolve(), args.until, args.request, args.resume_review)

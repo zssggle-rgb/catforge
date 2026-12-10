@@ -110,6 +110,13 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
         {"acceptance-report.json":{"status":"passed"}})
     stages["acceptance"]["always_run"]=True
     plan["failure_report"]=[*stages["acceptance"]["argv"],"--diagnostic"]
+    plan["stage_review"] = {
+        "stages": ["fact-graph", "industry-graph", "profiles", "parsed-graph", "common-claims",
+                   "semantic", "audiences", "scenes", "tasks", "criteria", "battle", "competitors"],
+        "reviewer": [sys.executable, str(TOOLS / "stage_review.py"), "--plan", str(plan_path.resolve())],
+        "replay": [sys.executable, str(TOOLS / "repair_stage.py"), "--plan", str(plan_path.resolve())],
+        "version_files": [str(TOOLS / name) for name in ("acceptance.py", "stage_review.py", "repair_stage.py")],
+    }
     plan["stages"] = list(stages.values())
     write_state(plan_path,plan)
 
