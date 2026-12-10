@@ -71,13 +71,14 @@ def assess(packet, model, cache, ask=deepseek, *, clarification="", prompt_overr
 
 
 def recheck_competitor_evidence(packet, reviewed, model, cache, ask=deepseek):
-    unknown = {key: result["reason"] for key, result in reviewed.items() if result["status"] == "unknown"}
-    if not unknown:
+    unresolved = {key: result["reason"] for key, result in reviewed.items()
+                  if result["status"] == "unknown" or (result["status"] == "fail" and not result.get("unsupported"))}
+    if not unresolved:
         return reviewed
-    checks = {key: packet["checks"][key] for key in unknown}
+    checks = {key: packet["checks"][key] for key in unresolved}
     sources = {source for check in checks.values() for group in check["source_groups"] for source in group}
     subset = dict(packet, checks=checks, sources={key: packet["sources"][key] for key in sorted(sources)},
-                  evidence={key: packet["evidence"][key] for key in checks}, previous_findings=unknown)
+                  evidence={key: packet["evidence"][key] for key in checks}, previous_findings=unresolved)
     clarification = ("\n复验这些未决候选。若所有渠道均缺少同周成对价格，只跳过价格比较。"
                      "已核准的规格、共同购买理由成立时可以通过，缺价本身不能导致未知。"
                      "技术不同或参数未披露的情况下，仍可核对双方原文直接支持的共同购买利益。"

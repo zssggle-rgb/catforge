@@ -75,10 +75,13 @@ class AcceptanceTests(unittest.TestCase):
                       evidence={"B":{},"C":{}})
         passed = {"status":"pass","reason":"共同理由成立","refs":["A1","B1"]}
         unclear = {"status":"unknown","reason":"缺价格","refs":[]}
+        wrong_price_rejection = {"status":"fail","reason":"缺价格","refs":["A1","C1"],"unsupported":[]}
         resolved = {"status":"pass","reason":"跳过缺价，理由成立","refs":["A1","C1"]}
         with tempfile.TemporaryDirectory() as folder:
             provider = Mock(return_value={"checks":{"C":resolved}})
             result = recheck_competitor_evidence(packet, {"B":passed,"C":unclear}, {}, Path(folder), provider)
+            self.assertEqual(result, {"B":passed,"C":resolved})
+            result = recheck_competitor_evidence(packet, {"B":passed,"C":wrong_price_rejection}, {}, Path(folder), provider)
             self.assertEqual(result, {"B":passed,"C":resolved})
             request = provider.call_args.args[0]
             self.assertIn("只跳过价格比较", request)
