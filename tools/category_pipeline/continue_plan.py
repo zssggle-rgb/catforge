@@ -75,7 +75,8 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
 
     if recovery.get("profile_targets"):
         profiles = stages["profiles"]
-        add("profiles", "profile_quality.py", [work,profile_path,quality],
+        repair_model = ["--model", target["profile_repair_model"]] if target.get("profile_repair_model") else []
+        add("profiles", "profile_quality.py", [work,profile_path,quality,*repair_model],
             [*profiles["inputs"], Path(quality)], [*profiles["outputs"], "profile-quality-verify.json"],
             profiles["depends_on"])
 

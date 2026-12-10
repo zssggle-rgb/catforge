@@ -190,6 +190,7 @@ def prepare(path, review_only=False, pinned_target=None):
         previous_graphs=predecessors,
         previous_battlefield=deployment.get("previous_battlefield"),
         previous_competitors=deployment.get("previous_competitors", {}),
+        profile_repair_model=deployment.get("profile_repair_model"),
     ))
     complete_plan(plan,profile_template,options,work/"claim-seed.json" if cold else absolute("claim_seed"),deployment_binding,parsed_bind)
     # Downstream commands refer to the materialized configuration. Planner metadata can use the template.

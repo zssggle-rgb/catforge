@@ -6,7 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from run import digest, fingerprint, write_state
-from profile_quality import profile_targets
+from profile_quality import has_direct_buying_evidence, profile_targets
 from semantic_repair import targets
 
 
@@ -40,6 +40,28 @@ def ranking_rejections(bound, flagged):
     return dict(rejected)
 
 
+def battlefield_profile_feedback(work, run_id):
+    feedback = work / "battle-coverage-feedback.json"
+    if not feedback.is_file():
+        return None
+    state = read(work / "pipeline-state.json")
+    stage = state["stages"].get("battle", {})
+    if state["run_id"] != run_id or stage.get("status") != "failed":
+        return None
+    scope = read(work / "excel-scope.json")
+    skus = read(feedback)["skus"]
+    if not set(skus) <= set(scope["anchors"] + scope["candidates"]):
+        raise ValueError("战场回查反馈含本批名册之外的型号")
+    profiles = work / read(work / "profile-config.json")["output"]
+    rows = [dict(object="sku/" + sku, check="购买理由角色", status="fail",
+                 reason="该型号未进入基础市场下的战场。现有画像没有直接购买理由，逐项回查原文，核对是否将直接回应误标为比较前提。")
+            for sku in skus if not has_direct_buying_evidence(read(profiles / sku / "五维分析.json"))]
+    if not rows:
+        return None
+    return dict(run_id=run_id, status="needs_review", origin="battlefield_coverage",
+                evidence_sha256=digest(feedback), business=dict(flagged=rows))
+
+
 def prepare_quality(deployment, work, pinned):
     report = work / "acceptance-report.json"
     checkpoint = work / "quality-input.json"
@@ -47,20 +69,21 @@ def prepare_quality(deployment, work, pinned):
     old = read(checkpoint) if checkpoint.is_file() else {}
     strategy = fingerprint([digest(Path(__file__).with_name(name)) for name in
                             ("quality_recovery.py", "semantic_repair.py", "acceptance_business.py", "profile_quality.py")])
-    if not report.is_file():
-        return effective if checkpoint.is_file() else None
-    data = read(report)
+    config = read(deployment)
+    data = read(report) if report.is_file() else {}
     if (data.get("checks", {}).get("readback") != "passed" and old.get("feedback")
             and strategy != old.get("strategy")):
         report = Path(old["feedback"])
         data = read(report)
-    if (data["status"] not in ("failed", "needs_review")
-            or data.get("checks", {}).get("readback") != "passed"):
+    if data.get("checks", {}).get("readback") != "passed":
+        data = battlefield_profile_feedback(work, config["run_id"]) or {}
+    coverage_repair = data.get("origin") == "battlefield_coverage"
+    if data.get("status") not in ("failed", "needs_review"):
         return effective if checkpoint.is_file() else None
     peers = [item for item in data.get("business", {}).get("flagged", [])
              if item["object"].startswith("rank/") and item.get("unsupported")]
     profiles = profile_targets(data)
-    if profiles and check_profile_repair(work, report):
+    if profiles and not coverage_repair and check_profile_repair(work, report):
         profiles = {}
     if not targets(data) and not peers and not profiles:
         return effective if checkpoint.is_file() else None
@@ -68,7 +91,6 @@ def prepare_quality(deployment, work, pinned):
     attempts = old.get("attempt", 0) if strategy == old.get("strategy") else 0
     if (attempts and signature == old.get("signature")) or attempts >= 2:
         return effective if checkpoint.is_file() else None
-    config = read(deployment)
     target = read(pinned)
     if data["run_id"] != config["run_id"]:
         raise ValueError("总验收修正回执与本批不符")
@@ -93,12 +115,17 @@ def prepare_quality(deployment, work, pinned):
             existing = items.setdefault(sku, {})
             for peer, reasons in pairs.items():
                 existing[peer] = sorted(set(existing.get(peer, ())) | set(reasons))
-    archive = work / ("quality-feedback-" + digest(report)[:16] + ".json")
+    feedback_sha = fingerprint(data) if coverage_repair else digest(report)
+    archive = work / ("quality-feedback-" + feedback_sha[:16] + ".json")
     rejection_file = archive.with_name(archive.stem + "-rankings.json")
     write_state(archive, data)
     write_state(rejection_file, rejected)
+    battle_receipt = work / "battle-verify.json"
+    battle_predecessor = verified_batch(battle_receipt, target) if battle_receipt.is_file() else None
+    if not coverage_repair and battle_predecessor is None:
+        raise ValueError("总验收反馈缺少当前价值战场回读")
     write_state(effective, dict(config, previous_graphs=dict(config.get("previous_graphs", {}), **previous),
-                                previous_battlefield=verified_batch(work / "battle-verify.json", target),
+                                previous_battlefield=battle_predecessor,
                                 previous_competitors=competitors))
     write_state(checkpoint, dict(feedback=str(archive), ranking_rejections=str(rejection_file),
                                  profile_targets=sorted(profiles), reproject_profiles=reproject_profiles,

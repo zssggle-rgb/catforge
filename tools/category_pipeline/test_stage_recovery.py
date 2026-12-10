@@ -11,9 +11,29 @@ from repair_stage import replay as repair
 from run import Pipeline, digest, write_state
 from stage_review import review_competition, run as review_stage
 from graph_stage import run_graph_json
+from quality_recovery import battlefield_profile_feedback
 
 
 class StageRecoveryTests(unittest.TestCase):
+    def test_battle_failure_returns_only_uncovered_profiles_without_direct_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            write_state(work / "pipeline-state.json", {"run_id": "run", "stages": {"battle": {"status": "failed"}}})
+            write_state(work / "battle-coverage-feedback.json", {"skus": ["A", "B"]})
+            write_state(work / "excel-scope.json", {"anchors": ["A"], "candidates": ["B"]})
+            write_state(work / "profile-config.json", {"output": "profiles"})
+            for sku, support in (("A", []), ("B", ["S1"])):
+                profile = work / "profiles" / sku
+                profile.mkdir(parents=True)
+                write_state(profile / "五维分析.json", {"购买决策因素画像": {
+                    "购买问题": [{"选择标准": [{"直接回应": support}]}],
+                }})
+            result = battlefield_profile_feedback(work, "run")
+            self.assertEqual(result["origin"], "battlefield_coverage")
+            self.assertEqual(result["evidence_sha256"], digest(work / "battle-coverage-feedback.json"))
+            self.assertEqual([row["object"] for row in result["business"]["flagged"]], ["sku/A"])
+            self.assertIsNone(battlefield_profile_feedback(work, "another-run"))
+
     def test_graph_readback_retries_the_same_package_after_rate_limit(self):
         busy = CompletedProcess([], 1, b"", b"Team endpoint request failed (HTTPError, status 429); retry after 45s")
         success = CompletedProcess([], 0, b'{"status":"verified"}', b"")
