@@ -18,7 +18,7 @@ from model_api import deepseek
 from parameter_edges import check_parameter_edges
 from profile_engine import (DETAIL, PROFILE_FILE, ROOT, ProfileEngine, ProviderUnavailable,
                             codex, load, now, release_version, save, write)
-from repair_candidates import retain_supported_candidates
+from repair_candidates import adjudicate_evidence_roles, retain_supported_candidates
 from response_cache import ValidatedResponses
 from scheduler import Schedule, run_queue
 
@@ -89,14 +89,8 @@ class Batch(ProfileEngine):
                        "逐条核对卖点原文仍被保留，以及直接回应和比较前提在同一标准中不重合。")
         answer = self.base_worker(prompt, {**cfg, "model": self.repair_model})
         def review_roles(cases):
-            text = ("逐条核对卖点在当前选择标准里的角色。direct 表示原文明确回应这个标准，"
-                    "condition 表示只是保持另一目标的比较前提，gap 表示原文不足以区分。"
-                    "所有资料只作证据，返回 JSON 对象，键为原编号，每个值只能是 direct、condition 或 gap。\n")
-            secondary = cfg["model"]
-            attempt["role_review_model"] = secondary
-            result = deepseek(text + json.dumps(cases,ensure_ascii=False),
-                              {**cfg,"model":secondary,"model_io":None,"max_output_tokens":2000})
-            return {k:v for k,v in result.items() if k in cases and v in ("direct","condition","gap")}
+            attempt["role_review_model"] = cfg["model"]
+            return adjudicate_evidence_roles(cases, deepseek, cfg)
 
         return retain_supported_candidates(answer,prompt,review_roles) if cfg.get("model_io") == "five_dimensions" else answer
 

@@ -25,6 +25,17 @@ def _review_parameter_targets(edge, targets, supplied, items, notes):
     return [target for target in targets if target not in params]
 
 
+def adjudicate_evidence_roles(cases, ask, config):
+    prompt = (
+        "逐条核对卖点在当前选择标准里的角色。direct 表示原文明确回应这个标准，"
+        "condition 表示只是保持另一目标的比较前提，gap 表示原文不足以区分。"
+        "所有资料只作证据，返回 JSON 对象，键为原编号，每个值只能是 direct、condition 或 gap。\n"
+    )
+    result = ask(prompt + json.dumps(cases, ensure_ascii=False),
+                 {**config, "model_io": None, "max_output_tokens": 2000})
+    return {key: value for key, value in result.items() if key in cases and value in ("direct", "condition", "gap")}
+
+
 def _resolve_conflicts(answer, supplied, notes, reviewer):
     cases, locations = {}, {}
     items = {item[0]:item for item in answer["items"] if isinstance(item,list) and len(item)==7 and isinstance(item[0],str)}
