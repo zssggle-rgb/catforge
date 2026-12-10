@@ -9,7 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from graph_stage import run as publish
-from market_coverage import choose_fields, review_uncovered
+from market_coverage import balance_markets, choose_fields, review_uncovered
 from run import digest, fingerprint, write_state
 from stages import CODE, run_json
 
@@ -141,7 +141,7 @@ def markets(work, profiles, shape, model, edition):
                       standard=row.get("选择标准", ""), source=row.get("厂家引文", ""), adopted=named)
         evidence[spec][code].setdefault((sku, qid), []).append(record)
     needs={g["code"]:dict(codes=[g["code"]],criterion=r"\S",point=r"\S") for g in catalog}
-    compiled, unresolved, unmapped=[], [], []
+    compiled, unresolved, unmapped, pools = [], [], [], []
     defined=set()
     for n, market in enumerate(shape["base_markets"],1):
         specs = {tuple(s) for s in market["specs"]}
@@ -207,8 +207,16 @@ def markets(work, profiles, shape, model, edition):
             kept.append(dict(field, reason=reason))
         if kept:
             unresolved.append(dict(market=market["name"],limit=market["limit"],fields=kept))
-        if shape.get("review_coverage"):
-            verified = choose_fields(verified, catalog, by_code, market["limit"])
+        pools.append((verified, by_code, market["limit"]))
+    if shape.get("balance_field_limits"):
+        portfolios = balance_markets(pools, catalog, shape["battlefield_limit"])
+    elif shape.get("review_coverage"):
+        portfolios = [choose_fields(fields, catalog, by_code, limit) for fields, by_code, limit in pools]
+    else:
+        portfolios = [fields for fields, _, _ in pools]
+    for n, (market, (_, by_code, _), verified) in enumerate(
+            zip(shape["base_markets"], pools, portfolios), 1):
+        if shape.get("review_coverage") or shape.get("balance_field_limits"):
             selected_codes = {c for field in verified for c in field["needs"]}
             unmapped = [r for r in unmapped if r["market"] != market["name"]]
             unmapped.extend(dict(market=market["name"], code=code, skus=sorted({s for s,_ in by_code[code]}))

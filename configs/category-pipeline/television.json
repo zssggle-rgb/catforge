@@ -17,6 +17,7 @@
     "round_steps": [[0, 100], [2000, 200], [5000, 500]],
     "battlefield_limit": 20,
     "review_coverage": true,
+    "balance_field_limits": true,
     "base_markets": [
       {"name": "43 英寸及以下彩电", "specs": [["27"], ["32"], ["40"], ["43"]], "limit": 2},
       {"name": "50–55 英寸彩电", "specs": [["50"], ["55"]], "limit": 3},
