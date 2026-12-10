@@ -1,0 +1,166 @@
+{
+  "attribute_table": "public.dr_dim",
+  "required_parameters": [
+    "volume_section",
+    "volume"
+  ],
+  "catalogue_policy": {
+    "max_primary": 20
+  },
+  "model": {
+    "model": "deepseek-flash",
+    "timeout_seconds": 145,
+    "max_output_tokens": 11000
+  },
+  "market": {
+    "period": "26W47",
+    "channels": [
+      "专业电商",
+      "平台电商"
+    ],
+    "spec_fields": [
+      "volume_section"
+    ],
+    "capacity_field": "volume",
+    "broad_values": [
+      "b.40-49升",
+      "c.50-59升",
+      "d.60-69升",
+      "f.80-89升",
+      "h.≥100升"
+    ],
+    "capacity_gap": 0.29,
+    "price_gap": 0.32,
+    "boundary_gap": 0.22,
+    "minimum_peer_price_ratio": 0.65,
+    "median_min": 8,
+    "quartile_min": 20,
+    "round_steps": [
+      [
+        0,
+        100
+      ],
+      [
+        2500,
+        200
+      ],
+      [
+        5000,
+        500
+      ]
+    ],
+    "battlefield_limit": 20,
+    "review_coverage": true,
+    "balance_field_limits": true,
+    "base_markets": [
+      {
+        "name": "40–50 升储水式电热水器",
+        "specs": [
+          [
+            "b.40-49升"
+          ],
+          [
+            "c.50-59升"
+          ]
+        ],
+        "limit": 5
+      },
+      {
+        "name": "60 升储水式电热水器",
+        "specs": [
+          [
+            "d.60-69升"
+          ]
+        ],
+        "limit": 8
+      },
+      {
+        "name": "80 升及以上储水式电热水器",
+        "specs": [
+          [
+            "f.80-89升"
+          ],
+          [
+            "h.≥100升"
+          ]
+        ],
+        "limit": 5
+      }
+    ]
+  },
+  "competition": {
+    "version": "1.0-dr-excel",
+    "policy": "generic",
+    "minimum_competitors": 3,
+    "require_business_review_before_publish": true,
+    "business_review_retries": 8,
+    "decision_portfolio": {
+      "weights": {
+        "core": 3,
+        "focus": 2,
+        "support": 1
+      },
+      "support_cap": 2,
+      "important_reason_role": "either",
+      "single_reason_min_spec_similarity": 0.9,
+      "purchase_fit": {
+        "price_step": 0.05,
+        "spec_step": 0.05
+      },
+      "strong_reason_discount_floor": 0.5
+    },
+    "size_ladders": [
+      [
+        [
+          "b.40-49升"
+        ],
+        [
+          "c.50-59升"
+        ]
+      ],
+      [
+        [
+          "d.60-69升"
+        ]
+      ],
+      [
+        [
+          "f.80-89升"
+        ],
+        [
+          "h.≥100升"
+        ]
+      ]
+    ]
+  },
+  "sources": [
+    {
+      "id": "DR-AVC",
+      "title": "2025 年上半年热水器市场总结",
+      "publisher": "奥维云网／中国家电网",
+      "period": "2025 年上半年",
+      "url": "https://info.cheaa.com/2025/0813/648725.shtml"
+    },
+    {
+      "id": "DR-TREND",
+      "title": "储水式电热水器容量与品质趋势",
+      "publisher": "中国工业报",
+      "period": "2025 年市场",
+      "url": "https://www.citmt.cn/news/202602/121259.html"
+    },
+    {
+      "id": "DR-HAIER",
+      "title": "电热水器产品目录和功能划分",
+      "publisher": "海尔",
+      "period": "访问时公开目录",
+      "url": "https://www.haier.com/water_heaters/drsq/"
+    },
+    {
+      "id": "DR-CSJ",
+      "title": "海尔智家 2024 年度业务回顾",
+      "publisher": "海尔智家／中国证券报",
+      "period": "2024 年",
+      "url": "https://epaper.cs.com.cn/zgzqb/html/2025-03/28/nw.D110000zgzqb_20250328_1-B116.htm"
+    }
+  ]
+}

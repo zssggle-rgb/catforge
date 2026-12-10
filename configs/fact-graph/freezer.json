@@ -1,0 +1,46 @@
+{
+  "extends": "common.json",
+  "category": {
+    "code": "FREEZER",
+    "name": "冰柜",
+    "price_labels": [
+      "冰柜"
+    ]
+  },
+  "inputs": {
+    "sku_attributes": {
+      "table": "public.bg_dim",
+      "parameter_fields": [
+        "prod_class",
+        "if_drink",
+        "if_glass",
+        "conpacity",
+        "energy_level",
+        "online_week",
+        "online_month",
+        "refrigeration_method",
+        "compressor",
+        "width",
+        "temperature_control",
+        "thickness",
+        "power_consumption",
+        "height"
+      ]
+    },
+    "sku_selling_points": {
+      "category_filter": {
+        "values": [
+          "冰柜"
+        ]
+      }
+    },
+    "weekly_retail": {
+      "table": "public.bg_online_weekly_fact",
+      "row_identity": "snapshot_content"
+    }
+  },
+  "publish": {
+    "graph_code": "freezer-sku-facts",
+    "graph_name": "冰柜 SKU 事实图谱"
+  }
+}
