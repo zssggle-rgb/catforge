@@ -233,7 +233,8 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
         eligible = match if evaluation is None or evaluation["admitted"] else []
         status, reason, qualified = classify(anchor, peer, scope, budgets, eligible, conflicts, external, cfg)
         if evaluation is not None and not evaluation["admitted"]:
-            reason = unique([reason, "整机替代依据不足，需有两项独立利益且至少一项为双方重要购买理由"])
+            role = "至少一方" if settings.get("important_reason_role") == "either" else "双方"
+            reason = unique([reason, f"整机替代依据不足，需有两项独立利益且至少一项为{role}重要购买理由"])
     # Report the scope of every admitted substitution. Several narrow responses need not
     # add up to a single competitor promise meeting the whole compound question.
     by_pair = defaultdict(list)

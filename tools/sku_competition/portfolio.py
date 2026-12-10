@@ -11,6 +11,8 @@ def validate(settings):
     if not isinstance(mapped, dict) or not isinstance(patterns, dict) or not set(mapped.values()) <= patterns.keys():
         raise ValueError("每个补充卖点映射的关注点须有原文核验规则")
     exclusions = settings.get("criterion_quote_exclusions", {})
+    if settings.get("important_reason_role", "both") not in ("both", "either"):
+        raise ValueError("重要购买理由角色须配置为 both 或 either")
     if not isinstance(exclusions, dict) or not set(exclusions) <= patterns.keys():
         raise ValueError("原文对象排除规则须对应已配置的关注点")
     for pattern in (*patterns.values(), *exclusions.values()):
@@ -72,7 +74,12 @@ def evaluate(proofs, anchor, settings):
     core = sum(m.left.question in anchor.core for m in proofs)
     focus = sum(m.left.question not in anchor.core and m.left.priority == 1 for m in proofs)
     support = len(proofs) - core - focus
-    active = any((m.left.question in anchor.core or m.left.priority == 1) and m.right.priority >= 1 for m in proofs)
+    def important(match):
+        home = match.left.question in anchor.core or match.left.priority >= 1
+        peer = match.right.priority >= 1
+        return (home or peer) if settings.get("important_reason_role") == "either" else (home and peer)
+
+    active = any(important(m) for m in proofs)
     admitted = len(proofs) >= 2 and active
     points = core * weights["core"] + focus * weights["focus"] + min(support * weights["support"], settings["support_cap"])
     route = "依据不足"

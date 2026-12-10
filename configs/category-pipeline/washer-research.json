@@ -76,6 +76,12 @@
         "check_question": true,
         "when": "烘干(?:时间|速度|效率)|快烘|速烘",
         "evidence": "快烘|速烘|烘干更快|缩短烘干|烘干(?:更)?高效|提升烘干效率|(?:分钟|min).{0,6}烘"
+      },
+      {
+        "name": "多筒可同时工作",
+        "check_question": true,
+        "when": "同时(?:洗|运行|烘)|同步(?:洗烘|运行)|多筒同[洗烘]",
+        "evidence": "(?:同时|同步|并行).{0,12}(?:洗|脱|烘|运行|工作)|(?:多筒|三筒|双筒|分筒).{0,10}(?:同洗|同烘|同步|同时)"
       }
     ],
     "decision_similarity": {
@@ -104,6 +110,7 @@
     "decision_portfolio": {
       "weights": {"core": 3, "focus": 2, "support": 1},
       "support_cap": 2,
+      "important_reason_role": "either",
       "reviewed_claim_scopes": {
         "洗净顽渍": {"衣物去污洗净": "洗净|洁净力|去渍|去污|洁净洗|净洗|洁净比"},
         "衣物除菌或除螨": {"衣物除菌": "除菌|杀菌|灭菌|抑菌|抗菌", "衣物除螨": "除螨|杀螨|抑螨"},

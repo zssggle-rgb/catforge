@@ -50,6 +50,14 @@ class TestPortfolio(unittest.TestCase):
         blank = replace(alternative, right=replace(alternative.right, source=""))
         self.assertFalse(self.assess([first, blank])["admitted"])
 
+    def test_direct_proofs_can_qualify_when_either_side_prioritizes_one(self):
+        settings = dict(RULES, important_reason_role="either")
+        proofs = [proof("Q2", 0, 2), proof("Q3", 0, 0)]
+        self.assertTrue(evaluate(independent(proofs, ANCHOR, settings), ANCHOR, settings)["admitted"])
+        self.assertFalse(evaluate(proofs[:1], ANCHOR, settings)["admitted"])
+        auxiliary = [proof("Q2", 0, 0), proof("Q3", 0, 0)]
+        self.assertFalse(evaluate(auxiliary, ANCHOR, settings)["admitted"])
+
     def test_full_score_changes_ranking_across_core_signatures(self):
         items = [dict(purchase_points=n, features={"A"}, budgets={}) for n in (3,7,5,7)]
         rank(items,{})
