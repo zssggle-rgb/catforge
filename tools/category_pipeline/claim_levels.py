@@ -115,7 +115,17 @@ def select_plan(details, quotes, policy, ask):
             else:
                 plan = ask(prompt+"修复验收不通过的条目，返回完整方案。",dict(payload,proposal=plan,validation=str(err)))
     validate_plan(plan,active,limit)
-    return plan
+    primary, features = [], list(plan["features"])
+    for group in plan["primary"]:
+        supporting_skus = {row["SKU"] for child in group["children"] for row in quotes[child]}
+        if len(supporting_skus) >= 2:
+            primary.append(group)
+        else:
+            features.extend(dict(child=child, kind="sku", reason="本批引文只支撑一款型号，保留为 SKU 特征。")
+                            for child in group["children"])
+    adjusted = dict(primary=primary, features=features)
+    validate_plan(adjusted,active,limit)
+    return adjusted
 
 
 def project(work, draft_path, source_path, options):

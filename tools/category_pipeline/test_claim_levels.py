@@ -61,6 +61,13 @@ class ClaimLevelTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"唯一去向"):
             select_plan(self.details,{k:v for k,v in self.quotes.items() if k!="a"},{},model)
 
+    def test_single_model_benefit_keeps_its_evidence_as_a_sku_feature(self):
+        quotes = {**self.quotes, "d": [{"SKU": "S1", "证据原句": "中途添衣"}]}
+        result = select_plan(self.details, quotes, {}, Mock(side_effect=[self.plan, self.plan]))
+        self.assertEqual([group["children"] for group in result["primary"]], [["a", "b"], ["c"]])
+        self.assertIn(dict(child="d", kind="sku", reason="本批引文只支撑一款型号，保留为 SKU 特征。"),
+                      result["features"])
+
     def test_over_limit_requires_explicit_disposition_and_recounts(self):
         move=dict(name="中途添衣",target="sku",reason="本次只在特定型号场景下采用")
         model=Mock(side_effect=[self.plan,self.plan,{"moves":[move]}])
