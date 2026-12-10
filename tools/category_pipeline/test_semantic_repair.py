@@ -10,8 +10,8 @@ class SemanticRepairTests(unittest.TestCase):
         catalog = {"tasks":[{"code":"TA01","name":"观看电视直播"}]}
         prior = {"tasks":{"T1":[{}, "原分类未完成"]}}
         model = Mock(side_effect=[
-            {"assignments":[["T1", {"TA01":["S2"]}, "引用其他证据"]]},
-            {"assignments":[["T1", {"TA01":["S1"]}, "可接收地面电视直播"]]},
+            {"assignments":[["R001", {"TA01":["S2"]}, "引用其他证据"]]},
+            {"assignments":[["R001", {"TA01":["S1"]}, "可接收地面电视直播"]]},
         ])
         result = revise(sections, catalog, prior, ["待核"], {}, model)
         self.assertEqual(result["tasks"]["T1"][0], {"TA01":["S1"]})

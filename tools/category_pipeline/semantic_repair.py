@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from run import digest, fingerprint, write_state
-from semantic import canonical_evidence, deepseek, encode, material, read, run, validate
+from semantic import DIMENSIONS, canonical_evidence, deepseek, encode, material, read, run, validate
 
 
 PROMPT = (
@@ -15,7 +15,8 @@ PROMPT = (
     "仅表示技术、同一人群或属于同一大类的词不能作为归类依据。上次审阅是待查线索，仍逐条按输入判断。"
     "保留已有正确归属。直接引用编号原样使用本行 direct 中的键，禁止用比较前提。"
     "同一通用类的重复表述可以归到同一类，原条目都应保留。"
-    '只输出 JSON 对象 {"assignments":[["编号",{"通用编码":["直接引用编号"]},"依据"]]}。'
+    '只输出 JSON 对象，例如 {"assignments":[["R001",{"TA01":["S1"]},"原句直接回应这项任务"],'
+    '["R002",{},"该场景不在现有目录中"]]}。例子只展示格式，使用本批编号、类别编码和直接引用编号。'
 )
 
 
@@ -35,39 +36,50 @@ def revise(sections, catalog, previous, notes, model, ask=deepseek):
         if not records:
             result[dimension] = {}
             continue
-        rows = [dict(id=key, name=item[0], meaning=item[1], quotes=item[2], context=item[3],
-                     direct=item[4], previous=previous[dimension][key]) for key, item in records.items()]
-        pending = {item["id"]: item for item in rows}
+        pending = {f"R{index:03}": dict(id=f"R{index:03}", identity=key, name=item[0], meaning=item[1],
+                    quotes=item[2], context=item[3], direct=item[4], previous=previous[dimension][key])
+                   for index, (key, item) in enumerate(records.items(), 1)}
         repaired = {}
-        context = dict(dimension=dimension, groups=catalog[dimension], feedback=notes)
-        for _ in range(4):
-            answer = ask(PROMPT + "\n" + encode(dict(context, rows=list(pending.values()))), model)
-            for choice in answer.get("assignments", []):
-                if not isinstance(choice, list) or len(choice) != 3 or not isinstance(choice[0], str):
-                    continue
-                key, categories, reason = choice
-                if (key not in pending or not isinstance(reason, str) or not reason.strip()
-                        or not isinstance(categories, dict) or not all(
-                            isinstance(refs, list) and all(isinstance(ref, str) for ref in refs)
-                            for refs in categories.values())):
-                    continue
-                allowed = records[key][-1]
-                if not allowed and dimension == "tasks" and len(categories) > 1:
-                    continue
-                resolved = {code:[canonical_evidence(ref, allowed) for ref in refs] for code, refs in categories.items()}
-                try:
-                    validate({dimension: {key: [resolved, reason]}}, {dimension: {key: records[key]}}, catalog)
-                except (TypeError, ValueError, AttributeError):
-                    continue
-                repaired[key] = [resolved, reason]
-                pending.pop(key)
+        context = dict(dimension=DIMENSIONS.get(dimension, dimension), groups=catalog[dimension], feedback=notes)
+        names = {group.get("name"):group["code"] for group in catalog[dimension]}
+        for attempt in range(4):
+            batches = [list(pending)] if attempt < 2 else [[ref] for ref in pending]
+            for batch in batches:
+                inputs = dict(context, remaining=batch, rows=[pending[ref] for ref in batch])
+                answer = ask(PROMPT + "\n" + encode(inputs), model)
+                if isinstance(answer.get("assignments"), list):
+                    accept_rows(answer["assignments"], pending, repaired, records, names, dimension, catalog)
             if not pending:
                 break
         if pending:
-            raise ValueError(f"复验未覆盖 {dimension} 的来源编号 {sorted(pending)}")
+            raise ValueError(f"复验未覆盖 {dimension} 的来源编号 {[row['identity'] for row in pending.values()]}")
         result[dimension] = repaired
     validate(result, sections, catalog)
     return result
+
+
+def accept_rows(choices, pending, repaired, records, names, dimension, catalog):
+    for choice in choices:
+        if not isinstance(choice, list) or len(choice) != 3 or not isinstance(choice[0], str):
+            continue
+        ref, categories, reason = choice
+        if (ref not in pending or not isinstance(reason, str) or not reason.strip()
+                or not isinstance(categories, dict) or not all(
+                    isinstance(refs, list) and all(isinstance(value, str) for value in refs)
+                    for refs in categories.values())):
+            continue
+        key = pending[ref]["identity"]
+        allowed = records[key][-1]
+        if not allowed and dimension == "tasks" and len(categories) > 1:
+            continue
+        resolved = {names.get(code, code):[canonical_evidence(value, allowed) for value in refs] if allowed else []
+                    for code, refs in categories.items()}
+        try:
+            validate({dimension: {key: [resolved, reason]}}, {dimension: {key: records[key]}}, catalog)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        repaired[key] = [resolved, reason]
+        pending.pop(ref)
 
 
 def repair(work, profile, feedback, model, ask=deepseek):
