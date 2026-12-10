@@ -51,6 +51,7 @@ class AcceptanceTests(unittest.TestCase):
             model=Mock(side_effect=[invalid,dict(checks={}),valid])
             self.assertEqual(assess(packet,{},cache,model),valid["checks"])
             self.assertEqual(model.call_count,3)
+            self.assertIn("JSON",model.call_args_list[0].args[0])
             self.assertEqual(assess(packet,{},cache,Mock(side_effect=AssertionError)),valid["checks"])
             model=Mock(return_value=invalid)
             self.assertEqual(assess(packet,dict(model="new"),cache,model)["B"]["status"],"unknown")
