@@ -54,6 +54,8 @@ class CategoryPolicy:
 
     def check_scoped_benefits(self, anchor, peer, a, b, cfg):
         for scope in cfg.get("benefit_scopes", []):
+            if scope.get("supplement_only") and scope["benefit_id"] not in (a.benefit_id, b.benefit_id):
+                continue
             fields = ("standard", "claim", "name") if scope.get("check_question") else ("standard", "claim")
             if any(re.search(scope["when"], getattr(reason, field))
                    for reason in (a, b) for field in fields):
@@ -88,7 +90,9 @@ class CategoryPolicy:
             if not (cross_form and b.priority == 2 and a.scenes & b.scenes and a.audiences & b.audiences):
                 return None
             fit.condition = "两款的直接卖点在同一使用场景回应同一客群的核心选择标准"
-        if a.scenes and b.scenes and not a.scenes & b.scenes and not a.tasks & b.tasks:
+        supplement = common and any(s.get("supplement_only") and s["benefit_id"] == a.benefit_id
+                                    for s in cfg.get("benefit_scopes", []))
+        if not supplement and a.scenes and b.scenes and not a.scenes & b.scenes and not a.tasks & b.tasks:
             return None
         return fit
 

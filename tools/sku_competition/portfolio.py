@@ -16,6 +16,9 @@ def validate(settings):
     single = settings.get("single_reason_min_spec_similarity")
     if single is not None and (type(single) not in (int, float) or not 0 < single <= 1):
         raise ValueError("单项重要购买理由入围的规格相似度须在 (0,1] 内")
+    discount = settings.get("strong_reason_discount_floor")
+    if discount is not None and (single is None or type(discount) not in (int, float) or not 0 < discount < 1):
+        raise ValueError("低价替代须配置规格相似度及 (0,1) 内的价格比")
     if not isinstance(exclusions, dict) or not set(exclusions) <= patterns.keys():
         raise ValueError("原文对象排除规则须对应已配置的关注点")
     for pattern in (*patterns.values(), *exclusions.values()):

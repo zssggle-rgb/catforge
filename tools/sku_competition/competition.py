@@ -10,7 +10,7 @@ from pathlib import Path
 from tools.sku_competition.matching import ADMISSIBLE_SCOPES, CROSS_FORM, budget, classify, comparison_scope, matches, product, rank, scoring_facts, size_scope, unique
 from tools.sku_competition.offers import additional_offers, attach_reviewed_benefits, reviewed_claims
 from tools.sku_competition.portfolio import evaluate, independent, validate
-from tools.sku_competition.purchase_fit import measurements, purchase_fit, rank_by_fit
+from tools.sku_competition.purchase_fit import measurements, positive, purchase_fit, rank_by_fit
 from tools.sku_competition.criterion_binding import check_binding
 from tools.sku_competition.policies import category_policy, explicit_same_benefit
 from tools.sku_competition.reviewed_evidence import apply_reviews
@@ -208,6 +208,15 @@ def secondary_matches(core, focused, anchor):
     return kept
 
 
+def discount_channels(ids, prices, budgets, floor):
+    channels = []
+    for ch, (allowed, _, _) in budgets.items():
+        a, b = (positive(prices.get((sku, ch))) for sku in ids)
+        if allowed is False and a is not None and b is not None and floor <= float(b / a) < 1:
+            channels.append(ch)
+    return channels
+
+
 def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references, checks, scope_note="", focused=False,
             blocked_proofs=()):
     ids = anchor.sku, peer.sku
@@ -217,6 +226,7 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
     budgets = {c: budget(prices.get((ids[0], c)), prices.get((ids[1], c)), cuts, market) for c in chs}
     settings = cfg.get("decision_portfolio")
     policy = category_policy(cfg)
+    lower_price = []
     def permitted(left, right):
         return proof_key(left, right) not in blocked_proofs
 
@@ -247,6 +257,13 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
             evaluation = evaluate(match, anchor, settings, similar_spec=similar_spec)
         eligible = match if evaluation is None or evaluation["admitted"] else []
         status, reason, qualified = classify(anchor, peer, scope, budgets, eligible, conflicts, external, cfg)
+        if (status != "认定" and settings and "strong_reason_discount_floor" in settings
+                and similar_spec and not conflicts and len(eligible) >= 2 and evaluation["core_count"]):
+            lower_price = discount_channels(ids, prices, budgets, settings["strong_reason_discount_floor"])
+            if lower_price:
+                status, qualified = "认定", lower_price
+                evaluation["route"] = "有多项共同购买理由的较低价替代"
+                reason = unique(m.left.name + " ↔ " + m.right.name for m in eligible)
         if evaluation is not None and not evaluation["admitted"]:
             role = "至少一方" if settings.get("important_reason_role") == "either" else "双方"
             requirement = f"需有两项独立利益且至少一项为{role}重要购买理由"
@@ -336,6 +353,8 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
         for m in match
     ], ensure_ascii=False, separators=(",", ":"))
     row["规格通过"] = "是" if scope in ADMISSIBLE_SCOPES else "否"
+    if lower_price:
+        row["价格比较"] += "；" + unique(lower_price) + "价格低于常规价带，以接近规格和多项共同理由列为较低价替代"
     for ch in chs:
         for i, label in zip(ids, ("本品", "候选")):
             row[ch + label + "价"] = "" if (i, ch) not in prices else f"{prices[i,ch]:.2f}"
@@ -354,6 +373,7 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
     if evaluation is not None:
         if "purchase_fit" in settings:
             fit = purchase_fit(anchor, peer, match, evaluation, prices, chs, settings)
+            fit["discount"] = bool(lower_price)
             row["排名核心理由"] = unique(m.left.question + " " + m.left.name for m in match if m.left.question in anchor.core)
             row["排名重点理由"] = unique(m.left.question + " " + m.left.name for m in match
                                     if m.left.question not in anchor.core and m.left.priority == 1)
@@ -364,7 +384,8 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
             row["双方重要理由数"], row["辅助利益封顶分"] = fit["secondary"]
             row["利益对象依据"] = unique(f"{m.left.question} {m.left.comparison_context} ↔ {m.right.question} {m.right.comparison_context}"
                                      for m in match if m.left.comparison_context)
-            return dict(row=row, channels=qualified, budgets=budgets, features=features, purchase_fit=fit)
+            rank_budgets = {ch: (True, *value[1:]) if ch in lower_price else value for ch, value in budgets.items()}
+            return dict(row=row, channels=qualified, budgets=rank_budgets, features=features, purchase_fit=fit)
         return dict(row=row, channels=qualified, budgets=budgets, features=features, purchase_points=evaluation["points"])
     return dict(row=row, channels=qualified, budgets=budgets, features=features,
                 core_signature=frozenset((m.left.question, m.outcome) for m in core),

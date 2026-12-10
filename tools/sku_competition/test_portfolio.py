@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import unittest
 
 from tools.sku_competition.matching import Match, Reason, criterion_evidence, rank
+from tools.sku_competition.competition import discount_channels
 from tools.sku_competition.offers import additional_offers
 from tools.sku_competition.portfolio import evaluate, independent, validate
 
@@ -71,6 +72,13 @@ class TestPortfolio(unittest.TestCase):
                         {**RULES,"original_claim_criteria":{"other":"unverified"}}):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 validate(invalid)
+
+    def test_discount_route_requires_observed_lower_price_within_limit(self):
+        prices = {("home",ch): 100 for ch in ("lower", "higher", "out", "missing")}
+        prices.update({("peer","lower"): 55, ("peer","higher"): 150, ("peer","out"): 49})
+        budgets = {ch: (False, 2, "不可比价带") for ch in ("lower", "higher", "out")}
+        budgets["missing"] = (None, None, "缺候选价")
+        self.assertEqual(discount_channels(("home", "peer"), prices, budgets, 0.5), ["lower"])
 
     def test_cite_the_specific_part_of_a_compound_quote(self):
         r = replace(proof("Q1",2,2).left, criterion="A", claim="分区独立循环",

@@ -66,6 +66,8 @@ def purchase_fit(anchor, peer, matches, evaluation, prices, channels, policy):
 
 
 def relative_fit(left, right, channel):
+    if left.get("discount", False) != right.get("discount", False):
+        return -1 if left.get("discount", False) else 1
     if left["tier"] != right["tier"]:
         return int(left["tier"] > right["tier"]) - int(left["tier"] < right["tier"])
     keys = left["specs"].keys() & right["specs"].keys()

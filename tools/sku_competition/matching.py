@@ -132,18 +132,22 @@ def offer_conflicts(product, source_slots, rules):
 def label_benefits(product, cfg):
     """Keep the original question and criterion on each independently supported scoped benefit."""
     policy = category_policy(cfg)
+    scopes = cfg.get("benefit_scopes", [])
+    restrictive = {s["benefit_id"] for s in scopes if s.get("benefit_id") and not s.get("supplement_only")}
     for code, reasons in product.by_code.items():
         labelled = []
         for reason in reasons:
             proofs = []
-            for scope in cfg.get("benefit_scopes", []):
+            for scope in scopes:
                 if not scope.get("benefit_id"):
                     continue
                 quote, conflict = policy.scope_status(product, reason, scope)
                 if quote:
                     proofs.append(replace(reason, benefit_id=scope["benefit_id"], benefit_quote=quote,
                                           benefit_conflict=conflict))
-            labelled.extend(proofs or [reason])
+            if not any(p.benefit_id in restrictive for p in proofs):
+                labelled.append(reason)
+            labelled.extend(proofs)
         product.by_code[code] = labelled
 
 
