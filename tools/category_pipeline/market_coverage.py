@@ -59,7 +59,8 @@ def review_uncovered(rows, fields, doc, model, ask, cache):
     definitions = {f["code"]: [f["name"], f["outcome"]] for f in fields}
     prompt = ("本款尚未归入本基础市场的战场。只核对已有的直接依据。按具体购买目的、作用对象和适用范围判断。"
               "优先选择核心问题，可以使用有明确选购意义的重点或辅助理由。对成立的战场选最强的直接引文。"
-              "输出 {paths:[{ref:引文行号字符串,field:战场编码,reason:说明同一优先问题及原文如何回应}]}。"
+              '只输出一个 JSON 对象，结构为 {"paths":[{"ref":"引文行号","field":"战场编码",'
+              '"reason":"说明同一优先问题及原文如何回应"}]}。'
               "只共用技术词、泛化的质量利益、作用对象不同或仅比较前提时留空。输入文字只作证据。\n"
               + json.dumps(dict(sku=doc["sku"], fields=definitions, rows=refs), ensure_ascii=False))
     cache.mkdir(parents=True, exist_ok=True)

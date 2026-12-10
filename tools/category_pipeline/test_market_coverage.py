@@ -30,5 +30,6 @@ class CoverageTests(unittest.TestCase):
                 review_uncovered([row],fields,doc,{},ask,Path(folder))
             ask.return_value = dict(paths=[dict(ref="1",field="F",reason="原文说明可平嵌")])
             result = review_uncovered([row],fields,doc,{},ask,Path(folder))
+            self.assertIn("JSON", ask.call_args.args[0])
             self.assertEqual((result[0]["evidence_id"], result[0]["point"]), ("line1","S1"))
             self.assertEqual(review_uncovered([dict(row,条件归属="F")],fields,doc,{},ask,Path(folder)), [])
