@@ -12,7 +12,8 @@ from acceptance_business import review_packets
 from run import Pipeline, digest, fingerprint, write_state
 from scope import normalized, read_rosters, resolve, source_rows
 from semantic import material, validate
-from stages import CODE, run_json
+from stages import CODE
+from graph_stage import run_graph_json
 from review import load_config
 from audit import read_verified_sku
 from business_names import validate_names
@@ -302,7 +303,7 @@ def repair_competitor_ranking(work, folder, config, rank_binding, retries):
     return folder, result
 
 
-def verify_live(work, report, verify=run_json, selected=None):
+def verify_live(work, report, verify=run_graph_json, selected=None):
     target=read(work/"graph-target.json")
     fact_cfg,_=load_config(work/"fact-config.json")
     os.environ[fact_cfg["publish"]["target_config_env"]]=str(work/"graph-target.json")
