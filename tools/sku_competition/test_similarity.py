@@ -78,6 +78,18 @@ class EvidenceSimilarityTests(unittest.TestCase):
         self.assertEqual(scope, "同市场，覆盖能力待核")
         self.assertFalse(similarity.assessment(self.anchor, peer, scope, self.config, self.rules, {}, {}, [])["admitted"])
 
+    def test_feedback_removes_specific_proof_and_recomputes_score(self):
+        peer = self.evidence_product("b", 2, "双筒独立分洗", "可嵌入标准柜体")
+        left = self.anchor.similarity_evidence["embed"][0].reason
+        right = peer.similarity_evidence["embed"][0].reason
+        cfg = dict(labels={}, decision_similarity=self.config, similarity_rules=self.rules)
+        row = competition.compare(self.anchor, peer, "同基础市场", cfg, {"channels": []}, [], {}, {}, {}, {},
+                                  blocked_proofs={competition.proof_key(left, right)})["row"]
+        self.assertEqual(row["结论"], "认定")
+        details = json.loads(row["计分理由明细"])
+        self.assertEqual([r["reason"] for r in details], ["独立分洗"])
+        self.assertEqual(row["相似度试算"], "75.00")
+
     def test_sale_unit_conflict_requires_a_claim_for_the_current_offer(self):
         self.anchor.attributes["P.drying"] = {"raw": "无"}
         rule = dict(name="组合不一致", attribute="drying", values=["无"], slots=[1],

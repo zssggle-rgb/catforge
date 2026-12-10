@@ -31,6 +31,7 @@
     "policy": "generic",
     "minimum_competitors": 3,
     "require_business_review_before_publish": true,
+    "business_review_retries": 3,
     "offer_scope": [
       {
         "name": "厂家将本款定义为洗烘套装，属性只覆盖单洗",

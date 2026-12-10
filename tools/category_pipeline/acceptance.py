@@ -216,7 +216,7 @@ def candidate_coverage(work,binding,scope,overview,ranking, *, config=None, rank
                 outcomes=Counter(r["结论"] for r in rows))
 
 
-def review_competitor_ranking(work, folder, config, rank_binding):
+def review_competitor_ranking(work, folder, config, rank_binding, *, cache=None):
     """Review a frozen competitor ranking before publishing it to the test graph."""
     from stage_review import verify_prices
     if str(CODE) not in sys.path:
@@ -250,7 +250,7 @@ def review_competitor_ranking(work, folder, config, rank_binding):
         for start in range(0, len(top), 5):
             packets.append(ranking_packet(f"rank/{sku}/{start}", summary["category_code"], prod[sku],
                                           top[start:start+5], market["channels"]))
-    reviewed = review_packets(packets, options["model"], options["workers"], folder / "质检缓存")
+    reviewed = review_packets(packets, options["model"], options["workers"], cache or folder / "质检缓存")
     same_ids([p["id"] for p in packets], reviewed, "前十购买理由复核")
     for packet in packets:
         same_ids(packet["checks"], reviewed[packet["id"]], "逐对购买理由复核")
@@ -261,6 +261,44 @@ def review_competitor_ranking(work, folder, config, rank_binding):
                   top_count=sum(counts.values()), business_counts=counts, business_sha256=digest(business_path))
     write_state(report_path, result)
     return result
+
+
+def repair_competitor_ranking(work, folder, config, rank_binding, retries):
+    """Replay only the affected comparison evidence, then review the complete new ranking."""
+    require(type(retries) is int and 0 <= retries <= 3, "竞品复验次数须在 0–3")
+    if str(CODE) not in sys.path:
+        sys.path.insert(0, str(CODE))
+    from tools.sku_competition.competition import run as recalculate
+    base, binding = folder, read(rank_binding)
+    rejected, history = {}, []
+    for attempt in range(retries + 1):
+        result = review_competitor_ranking(work, folder, config, rank_binding, cache=base / "质检缓存")
+        history.append(dict(ranking=str(folder), result=result))
+        write_state(base / "竞品复验记录.json", history)
+        if result["status"] != "needs_review" or attempt == retries:
+            break
+        reviews = read(folder / "购买理由复核.json")
+        proofs = {(row["本品SKU"], row["候选SKU"]): json.loads(row["计分理由明细"])
+                  for row in table(folder / "逐款竞品全榜.csv") if row.get("计分理由明细")}
+        changes = 0
+        for key, group in reviews.items():
+            sku = key.split("/")[1]
+            for peer, decision in group.items():
+                indices = decision.get("unsupported", [])
+                if decision["status"] != "fail" or not indices:
+                    continue
+                pair = rejected.setdefault(sku, {}).setdefault(peer, [])
+                fixes = [proofs[sku, peer][index - 1]["id"] for index in indices]
+                changes += len(set(fixes) - set(pair))
+                pair.extend(x for x in fixes if x not in pair)
+        if not changes:
+            break
+        folder = base / "复算" / fingerprint(rejected)[:16]
+        rank_binding = folder / "输入绑定.json"
+        write_state(rank_binding, dict(binding, output=str(folder)))
+        write_state(folder / "回避的理由证据.json", rejected)
+        recalculate(config, rank_binding, rejected_proofs=rejected)
+    return folder, result
 
 
 def verify_live(work, report, verify=run_json, selected=None):

@@ -157,6 +157,11 @@ def reason_proof(reason):
                 source=reason.source, quote=reason.benefit_quote or reason.quote)
 
 
+def proof_key(left, right):
+    evidence = [(r.point, r.source, r.benefit_quote or r.quote) for r in (left, right)]
+    return hashlib.sha256(json.dumps(evidence, ensure_ascii=False).encode()).hexdigest()
+
+
 def scoped_traces(anchor, peer):
     rows = []
     for reasons in anchor.by_code.values():
@@ -203,7 +208,8 @@ def secondary_matches(core, focused, anchor):
     return kept
 
 
-def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references, checks, scope_note="", focused=False):
+def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references, checks, scope_note="", focused=False,
+            blocked_proofs=()):
     ids = anchor.sku, peer.sku
     external = references.get(ids, [])
     business = any(kind == "业务对照" for kind, _ in external)
@@ -211,8 +217,11 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
     budgets = {c: budget(prices.get((ids[0], c)), prices.get((ids[1], c)), cuts, market) for c in chs}
     settings = cfg.get("decision_portfolio")
     policy = category_policy(cfg)
+    def permitted(left, right):
+        return proof_key(left, right) not in blocked_proofs
+
     fit = similarity.assessment(anchor, peer, scope, cfg["decision_similarity"], cfg["similarity_rules"],
-                                budgets, prices, chs, lambda a, b: policy.check_scoped_benefits(
+                                budgets, prices, chs, lambda a, b: permitted(a,b) and policy.check_scoped_benefits(
                                     anchor, peer, a, b, cfg)) if (
         cfg.get("similarity_rules") and similarity.covers_important_questions(anchor)) else None
     if fit is not None:
@@ -224,6 +233,8 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
     else:
         match, conflicts = matches(anchor, peer, cfg, business, cross_form=scope == CROSS_FORM, focused=focused,
                                    all_factors=bool(settings))
+        if blocked_proofs:
+            match = [m for m in match if permitted(m.left, m.right)]
         if scope == CROSS_FORM:
             match = [m for m in match if m.left.criterion in cfg["different_form"]["criteria"]]
         evaluation = None
@@ -313,7 +324,8 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
         features = {m.outcome for m in match}
     row["计分事实"] = unique(sorted(features)) if status == "认定" else ""
     row["计分理由明细"] = json.dumps([
-        dict(reason=m.outcome, condition=m.condition, anchor=reason_proof(m.left), candidate=reason_proof(m.right))
+        dict(id=proof_key(m.left, m.right), reason=m.outcome, condition=m.condition,
+             anchor=reason_proof(m.left), candidate=reason_proof(m.right))
         for m in match
     ], ensure_ascii=False, separators=(",", ":"))
     row["规格通过"] = "是" if scope in ADMISSIBLE_SCOPES else "否"
@@ -387,7 +399,7 @@ def overview_report(brand, period, overview, portfolio=False, use_fit=False, sim
     return "\n".join(lines) + "\n"
 
 
-def run(config, bindings, anchor_skus=None):
+def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
     (brand, out, cfg, market, products, prices, quantities, refs, references, cuts, size_map,
      snapshot, hashes, checks, revised) = load(config, bindings)
     anchors = [p for p in products.values() if p.row["品牌"] == brand]
@@ -398,6 +410,12 @@ def run(config, bindings, anchor_skus=None):
     results, overview = [], []
     peers = [p for p in products.values() if p.row["品牌"] not in family]
     batch = json.loads(bindings.read_bytes())
+    rejected_proofs = rejected_proofs or {}
+    if rejected_proofs:
+        require(set(rejected_proofs) <= {p.sku for p in anchors}
+                and all(set(rejected_proofs[sku]) <= {p.sku for p in peers} for sku in rejected_proofs),
+                "竞品复核反馈超出本品与外牌名单")
+        hashes["rejected_proofs"] = content_hash(rejected_proofs)
     if "excel_scope" in batch:
         scope_path = bindings.parent / batch["excel_scope"]
         raw = scope_path.read_bytes()
@@ -422,7 +440,8 @@ def run(config, bindings, anchor_skus=None):
                 scoped.append((b, scope, note))
         def compare_peer(peer, focused=False):
             b, scope, note = peer
-            return compare(a, b, scope, cfg, market, cuts[a.row["基础市场"]], prices, refs, references, checks, note, focused)
+            return compare(a, b, scope, cfg, market, cuts[a.row["基础市场"]], prices, refs, references, checks, note,
+                           focused, rejected_proofs.get(a.sku, {}).get(b.sku, ()))
 
         items = [compare_peer(peer) for peer in scoped]
         admitted = [i for i in items if i["row"]["结论"] == "认定"]
