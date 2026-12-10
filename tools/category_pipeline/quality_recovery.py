@@ -68,6 +68,7 @@ def prepare_quality(deployment, work, pinned):
     previous = {key:verified_batch(work / f"{key}-verify.json", target) for key in kind}
     competitors = {}
     rejected = {}
+    earlier_rejections = read(old["ranking_rejections"]) if old.get("ranking_rejections") else {}
     pair_flags = {(item["object"].split("/")[1], item["check"]):item["unsupported"] for item in peers}
     for bound in sorted(work.glob("competitor-brand-*-bind.json")):
         brand = read(bound)["brand"]
@@ -75,6 +76,11 @@ def prepare_quality(deployment, work, pinned):
         rejected[brand] = ranking_rejections(bound, pair_flags)
     if {(sku,peer) for brand in rejected.values() for sku, pairs in brand.items() for peer in pairs} != pair_flags.keys():
         raise ValueError("竞品待修理由未定位到已发布榜单")
+    for brand, items in rejected.items():
+        for sku, pairs in earlier_rejections.get(brand, {}).items():
+            existing = items.setdefault(sku, {})
+            for peer, reasons in pairs.items():
+                existing[peer] = sorted(set(existing.get(peer, ())) | set(reasons))
     archive = work / ("quality-feedback-" + digest(report)[:16] + ".json")
     rejection_file = archive.with_name(archive.stem + "-rankings.json")
     write_state(archive, data)
