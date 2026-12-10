@@ -106,7 +106,7 @@ def group_market(market, entries, research, model):
     return fields
 
 
-def markets(work, profiles, shape, model, edition):
+def markets(work, profiles, shape, model, edition, priority_skus=frozenset()):
     # A fully configured shape (every market has fields, and needs is present) is replayed as-is.
     configured = [bool(market.get("fields")) for market in shape.get("base_markets") or []]
     if shape.get("base_markets") and all(configured):
@@ -210,7 +210,7 @@ def markets(work, profiles, shape, model, edition):
             unresolved.append(dict(market=market["name"],limit=market["limit"],fields=kept))
         pools.append((verified, by_code, market["limit"]))
     if shape.get("balance_field_limits"):
-        portfolios = balance_markets(pools, catalog, shape["battlefield_limit"])
+        portfolios = balance_markets(pools, catalog, shape["battlefield_limit"], priority_skus)
     elif shape.get("review_coverage"):
         portfolios = [choose_fields(fields, catalog, by_code, limit) for fields, by_code, limit in pools]
     else:
@@ -248,12 +248,16 @@ def battle(work, profile, options):
     shared=options["graph"]
     edition=shared["edition"]
     market=work/"market-criteria.json"
-    write_state(market,markets(work,work/read(profile)["output"],options["market"],options["model"],edition))
+    criteria=work/"criteria-reviews"/edition
+    criteria_digest = digest(criteria/"核对.json")
+    recovery_path = work / "battle-coverage-feedback.json"
+    recovery = read(recovery_path) if recovery_path.is_file() else {}
+    stamp = fingerprint([criteria_digest, options["market"], edition])
+    priority = set(recovery["skus"]) if recovery.get("signature") == stamp else set()
+    write_state(market,markets(work,work/read(profile)["output"],options["market"],options["model"],edition,priority))
     scoped=work/"market-profile-config.json"
     write_state(scoped,{**read(profile),"market_battlefields":str(market)})
     review_root=work/"battle-reviews"
-    criteria=work/"criteria-reviews"/edition
-    criteria_digest = digest(criteria/"核对.json")
     previous = options.get("previous_battlefield")
     revision = fingerprint([digest(market), criteria_digest, previous,
                             digest(CODE/"tools/value_battlefields/demand_review.py")])
@@ -289,6 +293,8 @@ def battle(work, profile, options):
     binding=work/"battle-publish-bind.json"
     review=review_root/review_edition
     if options["market"].get("review_coverage") and read(review/"核对.json")["uncovered"]:
+        missing = {row["SKU"] for row in table(review/"逐款归属.csv") if row["战场数"] == "0"}
+        write_state(recovery_path, dict(signature=stamp, skus=sorted(priority|missing)))
         raise ValueError(f"战场仍有未覆盖型号，核对逐款归属与直接证据：{review}")
     deps={name+"_package":read(work/f"{key}-verify.json")["package"] for name,key in (
         ("industry","industry"),("parsed","parsed"),("audience","audiences"),("scene","scenes"),

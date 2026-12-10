@@ -199,6 +199,11 @@ def run(plan, stage, replay=None):
         elif stage == "claim-details":
             definition = next(item for item in pipeline.stages if item["name"] == stage)
             result = review_claim_details(definition, checkpoint, replay)
+        elif stage == "battle" and checkpoint.get("status") != "verified" and (work / "battle-coverage-feedback.json").is_file():
+            feedback = read(work / "battle-coverage-feedback.json")
+            result = dict(status="needs_repair", rule="battlefield_coverage",
+                          reason="按未覆盖型号的直接证据重新均衡战场名额 " + digest(work / "battle-coverage-feedback.json"),
+                          checks={"uncovered_priority": len(feedback["skus"])})
         elif checkpoint.get("status") != "verified":
             result = dict(status="needs_repair", reason="没有可复核的生成回执")
         elif stage in GRAPHS:

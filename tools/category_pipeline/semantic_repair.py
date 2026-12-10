@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from run import digest, fingerprint, write_state
-from semantic import DIMENSIONS, canonical_evidence, deepseek, encode, material, read, run, validate
+from semantic import DIMENSIONS, canonical_evidence, classify, deepseek, encode, material, read, validate
 
 
 PROMPT = (
@@ -156,6 +156,21 @@ def repair(work, profile, feedback, model, ask=deepseek):
     return dict(status="verified", skus=sorted(selected), unresolved=gaps, feedback=fingerprint(feedback))
 
 
+def update_changed_profiles(work, profile, model):
+    out = work / "semantic"
+    root = work / profile["output"]
+    catalogue = read(work / "semantic-catalogues.json")["catalogues"]
+    verified = work / "semantic-verify.json"
+    state = read(verified)
+    for sku in state["decisions"]:
+        source = root / sku / "五维分析.json"
+        dest = out / f"{sku}.json"
+        if read(dest)["source"] != digest(source):
+            classify(source, out, catalogue, model, ())
+            state["decisions"][sku] = digest(dest)
+    write_state(verified, state)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("workspace", "profiles", "options", "seed", "feedback"):
@@ -163,6 +178,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     profile = read(args.profiles)
     model = read(args.options)["model"]
-    run(args.workspace, profile, model, read(args.seed), ())
+    update_changed_profiles(args.workspace, profile, model)
     result = repair(args.workspace, profile, read(args.feedback), model)
     write_state(args.workspace / "semantic-repair-verify.json", result)

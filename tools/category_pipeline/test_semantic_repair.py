@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import Mock
 
 from semantic_repair import revise, targets
+from profile_quality import profile_targets
 
 
 class SemanticRepairTests(unittest.TestCase):
@@ -24,6 +25,15 @@ class SemanticRepairTests(unittest.TestCase):
             {"object":"sku/B","check":"战场归属","reason":"缺战场证据"},
         ]}, "dimension_gaps":{"unresolved":[{"sku":"C","dimension":"tasks","item":"T2"}]}}
         self.assertEqual(set(targets(feedback)), {"A", "C"})
+
+    def test_only_source_profile_failures_trigger_regeneration(self):
+        errors = [
+            {"object":"sku/A","check":"产品主张","status":"fail","reason":"前代对比误作本款"},
+            {"object":"sku/B","check":"维度与直接证据","status":"fail","reason":"通用项归类错误"},
+            {"object":"sku/C","check":"维度与直接证据","status":"fail","reason":"原条目跨品类错配"},
+            {"object":"sku/D","check":"产品主张","status":"unknown","reason":"待核"},
+        ]
+        self.assertEqual(set(profile_targets({"business":{"flagged":errors}})), {"A", "C"})
 
     def test_unanswered_item_keeps_a_gap_while_valid_rows_continue(self):
         rows = {name:[name, name, [], [], {}] for name in ("T1", "T2")}

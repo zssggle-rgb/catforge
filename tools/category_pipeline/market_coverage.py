@@ -10,12 +10,14 @@ def members(field, records):
     return {sku for sku, _ in keys}, {key[0] for key in keys if primary[key][0]["core"]}
 
 
-def portfolio_score(fields, records):
+def portfolio_score(fields, records, priority_skus=None):
     included, core = set(), set()
     for field in fields:
         skus, priorities = members(field, records)
         included.update(skus)
         core.update(priorities)
+    if priority_skus is not None:
+        return len(included & priority_skus), len(included), len(core)
     return len(included), len(core)
 
 
@@ -35,7 +37,7 @@ def field_candidates(proposed, groups, records):
     return candidates
 
 
-def choose_fields(proposed, groups, records, limit):
+def choose_fields(proposed, groups, records, limit, priority_skus=()):
     """Compare original compound themes with evidenced single needs under the same market limit."""
     candidates = field_candidates(proposed, groups, records)
     covered, important, chosen, used = set(), set(), [], set()
@@ -46,7 +48,8 @@ def choose_fields(proposed, groups, records, limit):
             if used.intersection(needs) or any(f["name"] == field["name"] for f in chosen):
                 continue
             skus, core = members(field, records)
-            eligible.append(((len(skus-covered), len(core-important), len(core), index < len(proposed),
+            eligible.append(((len((skus-covered).intersection(priority_skus)), len(skus-covered),
+                              len(core-important), len(core), index < len(proposed),
                               len(skus), -index), field, skus, core))
         if not eligible:
             break
@@ -58,10 +61,10 @@ def choose_fields(proposed, groups, records, limit):
     return chosen
 
 
-def improve_portfolio(fields, proposed, groups, records):
+def improve_portfolio(fields, proposed, groups, records, priority_skus):
     """Try replacing a theme while keeping distinct needs and increasing coverage."""
     options = field_candidates(proposed, groups, records)
-    best, score = fields, portfolio_score(fields, records)
+    best, score = fields, portfolio_score(fields, records, priority_skus)
     for index in range(len(fields)):
         others = [field for pos, field in enumerate(fields) if pos != index]
         used = {code for field in others for code in field["needs"]}
@@ -70,13 +73,13 @@ def improve_portfolio(fields, proposed, groups, records):
             if used.intersection(choice["needs"]) or choice["name"] in names:
                 continue
             trial = fields[:index] + [choice] + fields[index+1:]
-            rank = portfolio_score(trial, records)
+            rank = portfolio_score(trial, records, priority_skus)
             if rank > score:
                 best, score = trial, rank
     return best, score
 
 
-def balance_markets(pools, groups, maximum):
+def balance_markets(pools, groups, maximum, priority_skus=frozenset()):
     """Use the category-wide field budget where it adds the most distinct SKU coverage."""
     trials = {}
 
@@ -84,8 +87,8 @@ def balance_markets(pools, groups, maximum):
         key = index, limit
         if key not in trials:
             proposed, records, _ = pools[index]
-            fields = choose_fields(proposed, groups, records, limit)
-            trials[key] = improve_portfolio(fields, proposed, groups, records)
+            fields = choose_fields(proposed, groups, records, limit, priority_skus)
+            trials[key] = improve_portfolio(fields, proposed, groups, records, priority_skus)
         return trials[key]
 
     limits = [limit for _, _, limit in pools]
@@ -96,7 +99,7 @@ def balance_markets(pools, groups, maximum):
         best = None
         for receiver, (fields, old) in enumerate(current):
             expanded, new = trial(receiver, len(fields)+1)
-            if len(expanded) <= len(fields) or new[0] <= old[0]:
+            if len(expanded) <= len(fields) or new[:2] <= old[:2]:
                 continue
             donors = [None] if sum(len(fields) for fields, _ in current) < maximum else [
                 index for index, (fields, _) in enumerate(current) if receiver != index and len(fields) > 1
@@ -107,7 +110,7 @@ def balance_markets(pools, groups, maximum):
                     withdrawn, old_donor = current[donor]
                     _, new_donor = trial(donor, len(withdrawn)-1)
                     delta = tuple(gain + after-before for gain, before, after in zip(delta,old_donor,new_donor))
-                if delta[0] > 0 and (best is None or delta > best[0]):
+                if delta[:2] > (0, 0) and (best is None or delta > best[0]):
                     best = delta, receiver, donor
         if best is None:
             return [fields for fields, _ in current]

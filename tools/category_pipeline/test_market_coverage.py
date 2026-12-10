@@ -34,6 +34,12 @@ class CoverageTests(unittest.TestCase):
         fields, = balance_markets([([], pool, 2)], groups, 2)
         self.assertEqual(portfolio_score(fields, pool)[0], 10)
 
+    def test_feedback_gives_priority_to_a_previously_uncovered_sku(self):
+        pool = {"a":records(["common-1","common-2"]), "b":records(["missed"])}
+        groups = [dict(code=code, name=code, definition="原文直接支撑") for code in pool]
+        fields, = balance_markets([([], pool, 1)], groups, 1, {"missed"})
+        self.assertEqual(fields[0]["needs"], ["b"])
+
     def test_review_retains_actual_source_and_rejects_outside_field(self):
         row = {"问题编号":"Q1", "题内序号":1, "关注点编号":"C1", "卖点编号":"S1", "选择标准":"厚度",
                "直接卖点":"柜内安装", "角色":"核心选购因素", "购买问题":"能否平嵌", "原文依据":"line1",

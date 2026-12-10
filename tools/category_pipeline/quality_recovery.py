@@ -6,6 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from run import digest, fingerprint, write_state
+from profile_quality import profile_targets
 from semantic_repair import targets
 
 
@@ -43,20 +44,25 @@ def prepare_quality(deployment, work, pinned):
     report = work / "acceptance-report.json"
     checkpoint = work / "quality-input.json"
     effective = deployment.parent / f"{deployment.stem}-quality.json"
+    old = read(checkpoint) if checkpoint.is_file() else {}
+    strategy = fingerprint([digest(Path(__file__).with_name(name)) for name in
+                            ("quality_recovery.py", "semantic_repair.py", "acceptance_business.py", "profile_quality.py")])
     if not report.is_file():
         return effective if checkpoint.is_file() else None
     data = read(report)
+    if (data.get("checks", {}).get("readback") != "passed" and old.get("feedback")
+            and strategy != old.get("strategy")):
+        report = Path(old["feedback"])
+        data = read(report)
     if (data["status"] not in ("failed", "needs_review")
             or data.get("checks", {}).get("readback") != "passed"):
         return effective if checkpoint.is_file() else None
     peers = [item for item in data.get("business", {}).get("flagged", [])
              if item["object"].startswith("rank/") and item.get("unsupported")]
-    if not targets(data) and not peers:
+    profiles = profile_targets(data)
+    if not targets(data) and not peers and not profiles:
         return effective if checkpoint.is_file() else None
-    old = read(checkpoint) if checkpoint.is_file() else {}
-    signature = fingerprint([targets(data), peers])
-    strategy = fingerprint([digest(Path(__file__).with_name(name)) for name in
-                            ("quality_recovery.py", "semantic_repair.py", "acceptance_business.py")])
+    signature = fingerprint([targets(data), peers, profiles])
     attempts = old.get("attempt", 0) if strategy == old.get("strategy") else 0
     if (attempts and signature == old.get("signature")) or attempts >= 2:
         return effective if checkpoint.is_file() else None
@@ -66,6 +72,10 @@ def prepare_quality(deployment, work, pinned):
         raise ValueError("总验收修正回执与本批不符")
     kind = ("audiences", "scenes", "tasks", "criteria")
     previous = {key:verified_batch(work / f"{key}-verify.json", target) for key in kind}
+    reproject_profiles = bool(profiles or old.get("reproject_profiles"))
+    if reproject_profiles:
+        previous.update(parsed=verified_batch(work / "parsed-verify.json", target),
+                        claims=verified_batch(work / "claims-verify.json", target))
     competitors = {}
     rejected = {}
     earlier_rejections = read(old["ranking_rejections"]) if old.get("ranking_rejections") else {}
@@ -89,5 +99,6 @@ def prepare_quality(deployment, work, pinned):
                                 previous_battlefield=verified_batch(work / "battle-verify.json", target),
                                 previous_competitors=competitors))
     write_state(checkpoint, dict(feedback=str(archive), ranking_rejections=str(rejection_file),
+                                 profile_targets=sorted(profiles), reproject_profiles=reproject_profiles,
                                  signature=signature, strategy=strategy, attempt=attempts+1))
     return effective

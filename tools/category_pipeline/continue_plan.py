@@ -45,13 +45,17 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     claim_options = work / "common-claim-options.json"
     predecessors = target.get("previous_graphs", {})
     claim_graph = dict(graph, previous=predecessors["claims"]) if "claims" in predecessors else graph
-    write_state(claim_options, dict(model=model, graph=claim_graph, workers=cfg["scheduling"]["max_workers"],
-                                    coarse=target["coarse"]))
     battle_options = work / "battle-options.json"
     if quality:
         feedback_sha = digest(Path(quality))
         release = fingerprint([feedback_sha, recovery["strategy"]]) if recovery.get("strategy") else feedback_sha
         graph = dict(graph, edition=graph["edition"] + "-quality-" + release[:10])
+        if recovery.get("reproject_profiles"):
+            parsed = read(parsed_bindings)
+            write_state(parsed_bindings, dict(parsed, edition=graph["edition"], previous=predecessors["parsed"]))
+            claim_graph = dict(claim_graph, edition=graph["edition"])
+    write_state(claim_options, dict(model=model, graph=claim_graph, workers=cfg["scheduling"]["max_workers"],
+                                    coarse=target["coarse"]))
     write_state(battle_options, dict(model=model, graph=graph, **rule_options("market", category["market"], category_options),
                                      previous_battlefield=target.get("previous_battlefield")))
     competitor_options = work / "competitor-options.json"
@@ -68,6 +72,12 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
         script = TOOLS / entry
         stages[name] = dict(name=name,argv=[sys.executable,str(script),*map(str,arguments)],
                             inputs=[str(script),*map(str,files)],outputs=outputs,depends_on=parents,checks=checks or {})
+
+    if recovery.get("profile_targets"):
+        profiles = stages["profiles"]
+        add("profiles", "profile_quality.py", [work,profile_path,quality],
+            [*profiles["inputs"], Path(quality)], [*profiles["outputs"], "profile-quality-verify.json"],
+            profiles["depends_on"])
 
     parents = ["parsed-graph"]
     if "claim-approval" in stages:
@@ -102,6 +112,8 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     add("battle","project_market.py",["battle",work,profile_path,battle_options],battle_inputs,
         ["battle-verify.json","market-criteria.json","battle-review.json"],
         ["criteria","common-claims","industry-graph"],{"battle-verify.json":verification})
+    if resolved_market["market"].get("balance_field_limits"):
+        stages["battle"]["repair_attempts"] = 3
     score_rules = sorted(path for path in (TOOLS.parent/"sku_competition").glob("*.py")
                          if not path.name.startswith("test_"))
     score_rules.append(work/"criteria-catalogue.json")
