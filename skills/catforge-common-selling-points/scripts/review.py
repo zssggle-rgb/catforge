@@ -50,8 +50,10 @@ def inputs(config):
     groups = read_csv(base / "粗组.csv")
     by_group = defaultdict(list)
     for row in rows:
-        require(row["原表证据"] and (row["原文标题"] or row["原文说明"]), "原文或来源为空")
-        by_group[row["粗组"]].append(row)
+        has_text = bool(row["原文标题"] or row["原文说明"])
+        require(row["原表证据"] and bool(row["粗组"]) == has_text, "原文正文、原表证据或粗组标记不符")
+        if has_text:
+            by_group[row["粗组"]].append(row)
     require(len(rows) == m["item_count"] == len({key(r) for r in rows}) and
             len({r["SKU"] for r in rows}) == m["sku_count"] and
             len(groups) == len(by_group) == m["groups"], "原文批次规模不符")
@@ -169,7 +171,7 @@ def apply(config):
     for r in rows:
         uid = key(r)
         for code, d in cats.items():
-            if uid in dispositions:
+            if not r["粗组"] or uid in dispositions:
                 break
             match = evidence(r, d)
             edit = edits.get((uid, code))
@@ -191,8 +193,9 @@ def apply(config):
             buckets[code].append(record)
             classes_by_key[uid].add(code)
         assigned = classes_by_key[uid]
+        status = dispositions.get(uid, "待审原文") if r["粗组"] else "原文正文为空"
         slots.append(dict(**r, 归入项数=len(assigned), 候选编码=" ".join(sorted(assigned)),
-                          状态="有原文关联" if assigned else dispositions.get(uid, "待审原文")))
+                          状态="有原文关联" if assigned else status))
     require(set(buckets) == set(cats), "存在零关联候选，需修订定义")
     def cite(v):
         return f"{v['品牌']} {v['SKU']}/{v['原文编号']}「{v['证据原句']}」"
@@ -219,7 +222,7 @@ def apply(config):
     receipt = dict(status="candidate", project_id=m["project_id"], category_code=m["category_code"],
                    version=c["version"], snapshot=m["snapshot"], source_sha256=stamp,
                    definitions_sha256=digest(version), decisions_sha256=digest(config.parent/c["decisions"]) if c.get("decisions") else None,
-                   groups=len({r["粗组"] for r in rows}), slots=len(slots), skus=len({r["SKU"] for r in rows}), categories=len(table),
+                   groups=len({r["粗组"] for r in rows if r["粗组"]}), slots=len(slots), skus=len({r["SKU"] for r in rows}), categories=len(table),
                    links=len(linked), unlinked=counts[0], statuses=dict(Counter(r["状态"] for r in slots)),
                    distribution=dict(sorted(counts.items())))
     receipt["program_sha256"] = digest(Path(__file__))

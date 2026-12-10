@@ -123,7 +123,7 @@ def run(work, profile, options, seed_path):
         pairs = workbook_brand_pairs(read(work/"excel-scope.json"),read(work/"inventory.json")["products"])
         selected, edits = reviewed_assignments(seed,seed_path,originals,pairs)
     else:
-        selected, edits = classify_originals(work,originals,options,seed_rows)
+        selected, edits = classify_originals(work,[row for row in originals if row["粗组"]],options,seed_rows)
     definitions = []
     for row in seed_rows:
         code = row["code"]

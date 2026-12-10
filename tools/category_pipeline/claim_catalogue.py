@@ -221,7 +221,7 @@ def propose(work, profile, options):
         term = dict(definition,match=re.compile(definition["pattern"],re.I),requires_context=None,exclude_row=None,exclude=None)
         members[term["code"]] = {review.key(r) for r in originals if review.evidence(r,term)}
     classified = set().union(*members.values())
-    missed = [row for row in originals if review.key(row) not in classified]
+    missed = [row for row in originals if row["粗组"] and review.key(row) not in classified]
     by_key = {review.key(row):row for row in originals}
     examples = {d["name"]:[by_key[key]["原文标题"] for key in sorted(members[d["code"]])[:5]]
                 for d in definitions}
@@ -246,7 +246,8 @@ def propose(work, profile, options):
     members = {d["code"]:set() for d in definitions}
     unmatched = defaultdict(list)
     for row in originals:
-        unmatched[(row["原文标题"],row["原文说明"])].append(review.key(row))
+        if row["粗组"]:
+            unmatched[(row["原文标题"],row["原文说明"])].append(review.key(row))
     edits = []
     if unmatched:
         cache = work/"claim-unmatched-decisions"

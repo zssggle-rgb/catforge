@@ -21,9 +21,8 @@ class ClaimGroupsTest(unittest.TestCase):
         items = list(original_selling_points(source))
         self.assertEqual([i["item_id"] for i in items], ["E4", "E9"])
         self.assertTrue(all(i["statement"] == "原文" for i in items))
-        for changed in (dict(description=" "), dict(evidence_id="")):
-            with self.assertRaisesRegex(ValueError, "sku/E9"):
-                list(original_selling_points(dict(sku="sku", source_slots={"E9": dict(slot, **changed)})))
+        with self.assertRaisesRegex(ValueError, "sku/E9"):
+            list(original_selling_points(dict(sku="sku", source_slots={"E9": dict(slot, evidence_id="")})))
 
     def test_incremental_clusters_keep_ownership_and_flag_singletons(self):
         v = np.array([[1, 0, 0], [1, 0, 0], [0.99, 0.03, 0], [0, 1, 0]], np.float32)
@@ -65,7 +64,9 @@ class ClaimGroupsTest(unittest.TestCase):
                           items=[dict(dimension="卖点", id="S1", name="名称", statement="已有含义"),
                                  dict(dimension="场景", id="U1")])
             source["source_slots"] = {"E4": dict(kind="selling_point", slot=4, role="商详卖点",
-                                                 title="即开即热", description="即开即热", evidence_id="row:4")}
+                                                 title="即开即热", description="即开即热", evidence_id="row:4"),
+                                      "E8": dict(kind="selling_point", slot=8, role="商详卖点",
+                                                 title="  ", description="", evidence_id="row:8")}
             raw = json.dumps(source).encode()
             (folder / "五维分析.json").write_bytes(raw)
             (folder / "执行记录.json").write_text(json.dumps(dict(sku="sku", state="已校验",
@@ -95,10 +96,13 @@ class ClaimGroupsTest(unittest.TestCase):
                 self.assertEqual(original["encoder_fingerprint"], output["encoder_fingerprint"])
                 self.assertEqual(run(config, binding)["encoded_texts"], 0)
             with (Path(original["output"]) / "卖点归属.csv").open(encoding="utf-8-sig") as stream:
-                original_row, = csv.DictReader(stream)
+                original_row, blank = csv.DictReader(stream)
             self.assertEqual((original_row["粗组"], original_row["条目"], original_row["原文说明"],
                               original_row["原表证据"]), ("R0001", "E4", "即开即热", "row:4"))
             self.assertNotIn("已有含义", original_row)
+            self.assertEqual((blank["粗组"], blank["条目"], blank["原表证据"], blank["待复核原因"]),
+                             ("", "E8", "row:8", "原文正文为空"))
+            self.assertEqual((original["item_count"], original["groups"], original["unique_text_count"]), (2, 1, 1))
             with self.assertRaisesRegex(ValueError, "输入口径"):
                 load_items(p, scope, source_kind="unknown")
             (folder / "五维分析.json").write_bytes(raw + b" ")

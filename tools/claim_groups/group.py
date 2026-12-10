@@ -25,7 +25,7 @@ def original_selling_points(source):
     for key, slot in sorted(slots, key=lambda pair: pair[1]["slot"]):
         title = (slot.get("title") or "").strip()
         description = (slot.get("description") or "").strip()
-        require((title or description) and slot.get("evidence_id"), f"{source['sku']}/{key} 缺少原文或原表定位")
+        require(slot.get("evidence_id"), f"{source['sku']}/{key} 缺少原表定位")
         yield dict(item_id=key, name=title, statement=description, evidence_id=slot["evidence_id"],
                    slot=slot["slot"], role=slot["role"])
 
@@ -167,6 +167,9 @@ def run(config, bindings, probe=None):
     if probe is not None:
         require(probe > 0, "测速条数须为正")
         items = items[:probe]
+    empty_items = [item for item in items if not (item["name"] or item["statement"])]
+    items = [item for item in items if item["name"] or item["statement"]]
+    require(items, "没有可参加分组的卖点正文")
     texts = [i["name"] + "。" + i["statement"] for i in items]
     if source_kind == "original":
         texts = ["。".join(dict.fromkeys(t for t in (i["name"], i["statement"]) if t)) for i in items]
@@ -182,11 +185,13 @@ def run(config, bindings, probe=None):
         prefix = "R" if source_kind == "original" else "G"
         return f"{prefix}{g + 1:04d}"
     members, summary = [], []
-    for i, (g, score, other, gap, peer, peer_score, flag) in enumerate(decisions):
-        item = items[i]
-        members.append(dict(粗组=group_id(g), SKU=item["sku"], 品牌=item["brand"], 型号=item["model"],
+    valid = [(item, (group_id(g), round(score, 5), other, gap, peer, peer_score, flag))
+             for item, (g, score, other, gap, peer, peer_score, flag) in zip(items, decisions)]
+    for item, (group, score, other, gap, peer, peer_score, flag) in (
+            valid + [(item, ("", "", None, None, None, None, "原文正文为空")) for item in empty_items]):
+        members.append(dict(粗组=group, SKU=item["sku"], 品牌=item["brand"], 型号=item["model"],
                             条目=item["item_id"], 解析卖点=item["name"], 已有含义=item["statement"],
-                            组中心相似度=round(score, 5), 最近备选组=group_id(other) if other is not None else "",
+                            组中心相似度=score, 最近备选组=group_id(other) if other is not None else "",
                             与备选分差=round(gap, 5) if gap is not None else "",
                             对比SKU=items[peer]["sku"] if peer is not None else "",
                             对比条目=items[peer]["item_id"] if peer is not None else "",
@@ -203,13 +208,14 @@ def run(config, bindings, probe=None):
                             品牌数=len({items[i]["brand"] for i in indices}),
                             待复核条数=sum(bool(decisions[i][-1]) for i in indices)))
     summary.sort(key=lambda r: (-r["卖点数"], r["粗组"]))
-    source_hash = hashlib.sha256(json.dumps([(r["sku"], r["item_id"], r["result_sha256"]) for r in items],
+    roster_items = items + empty_items
+    source_hash = hashlib.sha256(json.dumps([(r["sku"], r["item_id"], r["result_sha256"]) for r in roster_items],
                                             separators=(",", ":")).encode()).hexdigest()
     info = dict(schema_version=1, project_id=manifest["project_id"], category_code=manifest["category_code"],
                 snapshot=manifest["snapshot"], source_sha256=source_hash, algorithm="online-centroid-refit-v1",
-                encoder=enc, encoder_fingerprint=encoder.namespace, grouping=algorithm, sku_count=len({r["sku"] for r in items}),
-                item_count=len(items), groups=len(groups), singletons=sum(len(g) == 1 for g in groups),
-                review_items=sum(bool(v[-1]) for v in decisions), status="candidate", probe=probe)
+                encoder=enc, encoder_fingerprint=encoder.namespace, grouping=algorithm, sku_count=len({r["sku"] for r in roster_items}),
+                item_count=len(roster_items), groups=len(groups), singletons=sum(len(g) == 1 for g in groups),
+                review_items=sum(bool(v[-1]) for v in decisions) + len(empty_items), status="candidate", probe=probe)
     if source_kind == "original":
         info.update(source_kind=source_kind, text_fields=["source_slots.title", "source_slots.description"],
                     slot_kind="selling_point", unique_text_count=len(set(texts)))
