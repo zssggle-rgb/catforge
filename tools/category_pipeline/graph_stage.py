@@ -13,7 +13,7 @@ from stages import CODE, run_json
 
 
 def run_graph_json(path, action, *args):
-    if action not in ("publish", "verify"):
+    if action not in ("ensure", "publish", "verify"):
         return run_json(path, action, *args)
     argv = [sys.executable, str(CODE / path), action, *map(str, args)]
     for cooldown in (30, 60, 90, None):
@@ -27,7 +27,7 @@ def run_graph_json(path, action, *args):
         if cooldown is None or not busy:
             answer.check_returncode()
         delay = max(cooldown, int(busy[1] or "0"))
-        if delay > 300:
+        if delay > 1200:
             answer.check_returncode()
         print(f"GBrain 限流，{delay} 秒后继续 {path} {action}", file=sys.stderr, flush=True)
         time.sleep(delay)

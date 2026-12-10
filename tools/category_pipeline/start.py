@@ -5,7 +5,7 @@ from pathlib import Path
 
 from prepare_plan import prepare, read
 from run import Pipeline, digest, write_state
-from stages import run_json
+from graph_stage import run_graph_json as run_json
 from review import load_config
 
 
@@ -34,25 +34,31 @@ def start(deployment, until=None, request=None, resume_review=None):
         if read(request) != expected_order:
             raise ValueError("OpenClaw 任务与批次、实例或确认版本不符")
     pinned = work / "graph-target.json"
-    if pinned.exists():
+    resuming = pinned.exists()
+    if resuming:
         previous = read(pinned)
         if (any(previous.get(k) != v for k, v in config.items())
                 or set(previous) - set(config) != ({"expected_brain_id"} - set(config))):
             raise ValueError("该批次的测试脑配置已变化")
     entry = "tools/team_brain/brain.py"
-    created = run_json(entry, "ensure", "--config", pinned if pinned.exists() else template)
-    expected = config.get("expected_brain_id", created["brain_id"])
+    created = run_json(entry, "ensure", "--config", pinned if resuming else template)
+    expected = (previous if resuming else config).get("expected_brain_id", created["brain_id"])
     if expected != created["brain_id"]:
         raise ValueError("建脑实例和配置不一致")
     write_state(pinned, dict(config, expected_brain_id=expected))
-    reused = run_json(entry, "ensure", "--config", pinned)
-    if reused["action"] != "reuse" or reused["brain_id"] != expected:
-        raise ValueError("第二次建脑没有复用同一个实例")
-    verified = run_json(entry, "verify", "--config", pinned)
-    if verified["brain_id"] != expected or verified["source"] != config["source"]:
-        raise ValueError("测试脑回读实例或来源不符")
-    write_state(work / "brain-verify.json", dict(name=config["name"], ensure=created["action"],
-                                                 repeat=reused["action"], proof=verified))
+    proof = work / "brain-verify.json"
+    if resuming and proof.is_file():
+        verified = read(proof)["proof"]
+        if created["action"] != "reuse" or verified["brain_id"] != expected or verified["source"] != config["source"]:
+            raise ValueError("断点回执与复用的测试脑不符")
+    else:
+        reused = run_json(entry, "ensure", "--config", pinned)
+        if reused["action"] != "reuse" or reused["brain_id"] != expected:
+            raise ValueError("第二次建脑没有复用同一个实例")
+        verified = run_json(entry, "verify", "--config", pinned)
+        if verified["brain_id"] != expected or verified["source"] != config["source"]:
+            raise ValueError("测试脑回读实例或来源不符")
+        write_state(proof, dict(name=config["name"], ensure=created["action"], repeat=reused["action"], proof=verified))
     facts, _ = load_config((deployment.parent / settings["fact_config"]).resolve())
     os.environ[facts["publish"]["target_config_env"]] = str(pinned)
     pipeline = Pipeline(prepare(deployment, pinned_target=pinned))
