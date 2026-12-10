@@ -174,15 +174,13 @@ def deliver(action, cfg, manifest, projection, target_path, on_verified=None, *,
     brain = Brain(target)
     if brain.preflight()["action"] != "reuse":
         raise ValueError("Selected brain is not ready")
-    def reader():
-        return connect_team(brain.endpoint, brain.handoff, target.expected_brain_id, target.source)
-    reader()
     journal = brain.home / "catforge-fact-releases"
     journal.mkdir(mode=0o700, exist_ok=True)
     with (journal / "publish.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        client = connect_team(brain.endpoint, brain.handoff, target.expected_brain_id, target.source)
         if before_verify:
-            before_verify(brain, reader())
+            before_verify(brain, client)
         state = journal / (hash_of(projection.root) + ".json")
         fingerprint = hash_of(manifest)
         if state.exists() and json.loads(state.read_text())["manifest_sha256"] != fingerprint:
@@ -201,13 +199,13 @@ def deliver(action, cfg, manifest, projection, target_path, on_verified=None, *,
                     raise ValueError("Incomplete native readback after import")
         elif pages or links:
             raise ValueError(f"Missing native pages or links ({len(pages)}, {len(links)})")
-        projection.check_client(reader())
+        projection.check_client(client)
         receipt = {"status": "verified", "manifest_sha256": fingerprint, "brain_id": target.expected_brain_id,
                    "source": target.source, "graph": cfg["publish"]["graph_name"], "entry": projection.root,
                    "pages_verified": len(projection.pages), "links_verified": len(projection.links), "sample_bidirectional": True,
                    "pages_missing_before": len(pages), "links_missing_before": len(links)}
         if on_verified:
-            receipt.update(on_verified(brain, reader(), projection))
+            receipt.update(on_verified(brain, client, projection))
         if action == "publish":
             save_json(state, receipt)
         return receipt

@@ -167,7 +167,7 @@ class FactReleaseTests(unittest.TestCase):
             edge_rows = "\n".join(canonical([*key, value]) for key, value in projection.links.items())
             target_brain.sql.side_effect = lambda query: edge_rows if "from links" in query else page_rows
         with patch.object(publish.Target, "load", return_value=target), patch("publish.Brain", return_value=brain), \
-                patch("publish.connect_team"), patch.object(publish.Projection, "check_client"), \
+                patch("publish.connect_team") as connect, patch.object(publish.Projection, "check_client") as check_client, \
                 patch.object(publish.Projection, "write", new=fill):
             def run(action):
                 return publish.execute(action, self.config, self.package, Path("mock"))
@@ -176,10 +176,18 @@ class FactReleaseTests(unittest.TestCase):
             cfg, manifest, nodes, edges = publish.load_package(self.config, self.package)
             p = publish.Projection(cfg, manifest, nodes, edges)
             timings = {}
+            connect.reset_mock()
+            before_verify = Mock()
+            after_verify = Mock(return_value={})
             with patch.object(publish, "perf_counter", side_effect=[10, 13.5]):
-                first = publish.deliver("publish", cfg, manifest, p, Path("mock"), timings=timings)
+                first = publish.deliver("publish", cfg, manifest, p, Path("mock"), after_verify,
+                                        timings=timings, before_verify=before_verify)
             self.assertEqual(first["status"], "verified")
             self.assertEqual(timings["native_write"], 3.5)
+            connect.assert_called_once_with(brain.endpoint, brain.handoff, target.expected_brain_id, target.source)
+            before_verify.assert_called_once_with(brain, connect.return_value)
+            check_client.assert_called_once_with(connect.return_value)
+            after_verify.assert_called_once_with(brain, connect.return_value, p)
             again = publish.deliver("publish", cfg, manifest, p, Path("mock"), timings=timings)
             self.assertEqual(again["pages_missing_before"], 0)
             self.assertEqual(timings["native_write"], 0)
