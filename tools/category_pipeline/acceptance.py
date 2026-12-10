@@ -266,7 +266,7 @@ def review_competitor_ranking(work, folder, config, rank_binding, *, cache=None)
 
 def repair_competitor_ranking(work, folder, config, rank_binding, retries):
     """Replay only the affected comparison evidence, then review the complete new ranking."""
-    require(type(retries) is int and 0 <= retries <= 3, "竞品复验次数须在 0–3")
+    require(type(retries) is int and 0 <= retries <= 10, "竞品复验次数须在 0–10")
     if str(CODE) not in sys.path:
         sys.path.insert(0, str(CODE))
     from tools.sku_competition.competition import run as recalculate

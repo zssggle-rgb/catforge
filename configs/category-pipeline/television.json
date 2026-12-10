@@ -32,7 +32,7 @@
     "policy": "generic",
     "minimum_competitors": 3,
     "require_business_review_before_publish": true,
-    "business_review_retries": 3,
+    "business_review_retries": 6,
     "decision_portfolio": {
       "weights": {"core": 3, "focus": 2, "support": 1},
       "support_cap": 2,
