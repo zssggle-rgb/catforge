@@ -60,6 +60,8 @@ def prepare_quality(deployment, work, pinned):
     peers = [item for item in data.get("business", {}).get("flagged", [])
              if item["object"].startswith("rank/") and item.get("unsupported")]
     profiles = profile_targets(data)
+    if profiles and check_profile_repair(work, report):
+        profiles = {}
     if not targets(data) and not peers and not profiles:
         return effective if checkpoint.is_file() else None
     signature = fingerprint([targets(data), peers, profiles])
@@ -102,3 +104,17 @@ def prepare_quality(deployment, work, pinned):
                                  profile_targets=sorted(profiles), reproject_profiles=reproject_profiles,
                                  signature=signature, strategy=strategy, attempt=attempts+1))
     return effective
+
+
+def check_profile_repair(work, report):
+    receipt_path = work / "profile-quality-verify.json"
+    if not receipt_path.is_file():
+        return False
+    profile_config = work / "profile-config.json"
+    receipt = read(receipt_path)
+    origin = fingerprint([digest(report), digest(profile_config),
+                          digest(Path(__file__).with_name("profile_quality.py"))])
+    folder = work / read(profile_config)["output"]
+    return (receipt["status"] == "verified" and receipt["signature"] == origin
+            and all(digest(folder / sku / "五维分析.json") == record["output"]
+                    for sku,record in receipt["skus"].items()))

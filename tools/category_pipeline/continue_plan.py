@@ -113,7 +113,7 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
         ["battle-verify.json","market-criteria.json","battle-review.json"],
         ["criteria","common-claims","industry-graph"],{"battle-verify.json":verification})
     if resolved_market["market"].get("balance_field_limits"):
-        stages["battle"]["repair_attempts"] = 3
+        stages["battle"]["repair_attempts"] = 10
     score_rules = sorted(path for path in (TOOLS.parent/"sku_competition").glob("*.py")
                          if not path.name.startswith("test_"))
     score_rules.append(work/"criteria-catalogue.json")

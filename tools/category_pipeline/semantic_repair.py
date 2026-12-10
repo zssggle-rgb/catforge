@@ -63,6 +63,15 @@ def revise(sections, catalog, previous, notes, model, ask=deepseek):
                                 final=attempt == 3)
             if not pending:
                 break
+        for ref, row in list(pending.items()):
+            fresh = {key:value for key,value in row.items() if key != "previous"}
+            try:
+                answer = ask(PROMPT + "\n" + encode(dict(dimension=context["dimension"], groups=context["groups"],
+                                                           remaining=[ref], rows=[fresh])), model)
+            except ValueError:
+                continue
+            if isinstance(answer.get("assignments"), list):
+                accept_rows(answer["assignments"], pending, repaired, records, names, dimension, catalog, final=True)
         for row in pending.values():
             key = row["identity"]
             repaired[key] = [{}, f"待核。四次复验仍未取得有效归属，保留原条目 {key}。"]
