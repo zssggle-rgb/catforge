@@ -27,9 +27,57 @@
     ]
   },
   "competition": {
-    "version": "1.1.0-washer-test",
+    "version": "1.2.0-washer-test",
     "policy": "generic",
     "minimum_competitors": 3,
+    "require_business_review_before_publish": true,
+    "offer_scope": [
+      {
+        "name": "厂家将本款定义为洗烘套装，属性只覆盖单洗",
+        "attribute": "drying",
+        "values": ["无"],
+        "slots": [1],
+        "pattern": "洗烘套装|洗干套装|洗衣机.{0,8}(?:与|和|加|搭配)干衣机.{0,6}(?:组成|套装)",
+        "exclude": "(?:可选配|需另购|须另购|可另配|可搭配).{0,8}(?:烘干机|干衣机)"
+      }
+    ],
+    "benefit_scopes": [
+      {
+        "name": "鞋履专洗与护理",
+        "check_question": true,
+        "when": "鞋履|洗鞋|护鞋|鞋子|洗护鞋|鞋筒|衣鞋",
+        "evidence": "鞋履|洗鞋|护鞋|鞋子|洗护鞋|鞋筒|衣鞋"
+      },
+      {
+        "name": "室内排湿控制",
+        "check_question": true,
+        "when": "室内湿度|室内排湿|不排湿|不增.{0,5}湿度|全封闭内循环",
+        "evidence": "不排湿|零排湿|无外排湿|不向室内排|全封闭内循环|全封闭.{0,5}水路|烘干.{0,8}不增.{0,5}湿"
+      },
+      {
+        "name": "衣物低温烘干护理",
+        "check_question": true,
+        "when": "低温.{0,5}(?:烘|柔干|娇贵面料护理)|柔烘|娇贵面料低温护理",
+        "evidence": "低温.{0,5}烘|柔烘|柔干|(?:[34][0-9][ ]*℃).{0,8}烘|烘.{0,8}(?:[34][0-9][ ]*℃)"
+      },
+      {
+        "name": "跨筒独立水路",
+        "when": "独立水路|水路独立|各筒.{0,5}水路",
+        "evidence": "独立水路|水路独立|各筒.{0,5}水路|水路.{0,8}不互通"
+      },
+      {
+        "name": "阻垢与衣物防发黄发硬",
+        "check_question": true,
+        "when": "阻垢|防水垢|发黄发硬|防发黄变硬",
+        "evidence": "阻垢|水垢|硬水|发黄.{0,6}发硬|防发黄.{0,4}变硬"
+      },
+      {
+        "name": "缩短烘干时间",
+        "check_question": true,
+        "when": "烘干(?:时间|速度|效率)|快烘|速烘",
+        "evidence": "快烘|速烘|烘干更快|缩短烘干|烘干(?:更)?高效|提升烘干效率|(?:分钟|min).{0,6}烘"
+      }
+    ],
     "decision_similarity": {
       "weights": {"reasons": 60, "specification": 20, "price": 20},
       "minimum_reason_coverage": 0.65,

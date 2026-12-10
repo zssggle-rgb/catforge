@@ -5,7 +5,8 @@ from decimal import Decimal
 from pathlib import Path
 
 from tools.sku_competition import competition, similarity
-from tools.sku_competition.matching import Product, Reason
+from tools.sku_competition.matching import Product, Reason, comparison_scope, offer_conflicts
+from tools.sku_competition.policies import CategoryPolicy
 
 
 class EvidenceSimilarityTests(unittest.TestCase):
@@ -67,6 +68,33 @@ class EvidenceSimilarityTests(unittest.TestCase):
                 fit = similarity.assessment(self.anchor, peer, "同基础市场", self.config, self.rules, {}, {}, [])
                 self.assertFalse(fit["admitted"])
                 self.assertIn(problem, fit["problems"])
+
+    def test_similarity_respects_the_same_scope_used_by_the_candidate_gate(self):
+        peer = self.evidence_product("b", 2, "双筒独立分洗", "可嵌入标准柜体", capacity="10.25")
+        for item in (self.anchor, peer):
+            item.row["原始规格"] = "有 · 滚筒"
+        scope, _ = comparison_scope(self.anchor, peer, {"有 · 滚筒": (0, 0)},
+                                    {"broad_values": ["滚筒"], "capacity_gap": .22}, {}, False)
+        self.assertEqual(scope, "同市场，覆盖能力待核")
+        self.assertFalse(similarity.assessment(self.anchor, peer, scope, self.config, self.rules, {}, {}, [])["admitted"])
+
+    def test_sale_unit_conflict_requires_a_claim_for_the_current_offer(self):
+        self.anchor.attributes["P.drying"] = {"raw": "无"}
+        rule = dict(name="组合不一致", attribute="drying", values=["无"], slots=[1],
+                    pattern="洗烘套装", exclude="需另购")
+        slot = dict(slot=1, title="洗烘套装", evidence_id="原文1")
+        self.assertEqual(offer_conflicts(self.anchor, {"E1": slot}, [rule]), ("组合不一致〔原文1〕",))
+        self.assertEqual(offer_conflicts(self.anchor, {"E1": dict(slot, description="需另购")}, [rule]), ())
+        self.assertEqual(offer_conflicts(self.anchor, {"E1": dict(slot, slot=4)}, [rule]), ())
+
+    def test_named_purchase_reason_requires_both_sides_to_document_its_object(self):
+        reason = self.anchor.by_code["试"][0]
+        shoe = replace(reason, name="护理鞋履", claim="独立洗鞋", quote="专用洗鞋程序")
+        garment = replace(reason, name="护理衣物", claim="轻柔洗衣", quote="轻柔洗衣程序")
+        rule = dict(name="鞋履护理", when="鞋履", evidence="洗鞋", check_question=True)
+        policy = CategoryPolicy()
+        self.assertFalse(policy.check_scoped_benefits(self.anchor, self.anchor, shoe, garment, {"benefit_scopes": [rule]}))
+        self.assertTrue(policy.check_scoped_benefits(self.anchor, self.anchor, shoe, shoe, {"benefit_scopes": [rule]}))
 
     def test_same_evidence_fragment_counts_once_and_score_ties_survive(self):
         record = self.anchor.similarity_evidence["separate"][0]

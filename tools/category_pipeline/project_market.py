@@ -333,6 +333,14 @@ def competition(work, profile, options):
             result[brand].update(status="blocked_by_competitor_coverage",written=0)
             continue
         proof={name:digest(folder/name) for name in ("运行摘要.json","本品汇总.csv","逐款竞品全榜.csv")}
+        if options["competition"].get("require_business_review_before_publish"):
+            from acceptance import review_competitor_ranking
+            refined = review_competitor_ranking(work, folder, cfg, bindings)
+            if refined["status"] != "passed":
+                result[brand].update(status="blocked_by_purchase_reasons", written=0, review=refined)
+                continue
+            if refined["source_hashes"] != proof:
+                raise ValueError("发布源文件与购买理由复核的版本不同")
         publish_binding=work/f"competitor-{key}-bind.json"
         previous = options.get("previous_competitors", {}).get(brand)
         release = fingerprint([proof, previous])

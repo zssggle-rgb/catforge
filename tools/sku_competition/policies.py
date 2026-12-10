@@ -54,7 +54,9 @@ class CategoryPolicy:
 
     def check_scoped_benefits(self, anchor, peer, a, b, cfg):
         for scope in cfg.get("benefit_scopes", []):
-            if any(re.search(scope["when"], text) for r in (a, b) for text in (r.standard, r.claim)):
+            fields = ("standard", "claim", "name") if scope.get("check_question") else ("standard", "claim")
+            if any(re.search(scope["when"], getattr(reason, field))
+                   for reason in (a, b) for field in fields):
                 for product, reason in ((anchor, a), (peer, b)):
                     quote, conflict = self.scope_status(product, reason, scope)
                     if not quote or conflict:

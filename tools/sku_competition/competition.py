@@ -7,12 +7,12 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from tools.sku_competition.matching import CROSS_FORM, budget, classify, comparison_scope, matches, product, rank, scoring_facts, size_scope, unique
+from tools.sku_competition.matching import ADMISSIBLE_SCOPES, CROSS_FORM, budget, classify, comparison_scope, matches, product, rank, scoring_facts, size_scope, unique
 from tools.sku_competition.offers import additional_offers, attach_reviewed_benefits, reviewed_claims
 from tools.sku_competition.portfolio import evaluate, independent, validate
 from tools.sku_competition.purchase_fit import measurements, purchase_fit, rank_by_fit
 from tools.sku_competition.criterion_binding import check_binding
-from tools.sku_competition.policies import explicit_same_benefit
+from tools.sku_competition.policies import category_policy, explicit_same_benefit
 from tools.sku_competition.reviewed_evidence import apply_reviews
 from tools.sku_competition import similarity
 from tools.sku_competition.upstream import ReviewChain, content_hash
@@ -151,6 +151,12 @@ def trace_reason(r):
             f"〔{r.source}〕“{r.benefit_quote or r.quote}”")
 
 
+def reason_proof(reason):
+    return dict(question=reason.question, priority=reason.priority, name=reason.name,
+                standard=reason.standard, point=reason.point, claim=reason.claim,
+                source=reason.source, quote=reason.benefit_quote or reason.quote)
+
+
 def scoped_traces(anchor, peer):
     rows = []
     for reasons in anchor.by_code.values():
@@ -204,8 +210,10 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
     chs = market["channels"]
     budgets = {c: budget(prices.get((ids[0], c)), prices.get((ids[1], c)), cuts, market) for c in chs}
     settings = cfg.get("decision_portfolio")
+    policy = category_policy(cfg)
     fit = similarity.assessment(anchor, peer, scope, cfg["decision_similarity"], cfg["similarity_rules"],
-                                budgets, prices, chs) if (
+                                budgets, prices, chs, lambda a, b: policy.check_scoped_benefits(
+                                    anchor, peer, a, b, cfg)) if (
         cfg.get("similarity_rules") and similarity.covers_important_questions(anchor)) else None
     if fit is not None:
         match = fit["matches"]
@@ -303,6 +311,11 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
         })
         features = {m.outcome for m in match}
     row["计分事实"] = unique(sorted(features)) if status == "认定" else ""
+    row["计分理由明细"] = json.dumps([
+        dict(reason=m.outcome, condition=m.condition, anchor=reason_proof(m.left), candidate=reason_proof(m.right))
+        for m in match
+    ], ensure_ascii=False, separators=(",", ":"))
+    row["规格通过"] = "是" if scope in ADMISSIBLE_SCOPES else "否"
     for ch in chs:
         for i, label in zip(ids, ("本品", "候选")):
             row[ch + label + "价"] = "" if (i, ch) not in prices else f"{prices[i,ch]:.2f}"

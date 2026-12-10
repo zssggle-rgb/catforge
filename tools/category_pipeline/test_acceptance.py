@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from acceptance import candidate_coverage, checkpoints, competitor_shortfalls, ranking_packets, run, same_ids, verify_live
+from acceptance import candidate_coverage, checkpoints, competitor_shortfalls, ranking_packet, ranking_packets, run, same_ids, verify_live
 from acceptance_business import assess
 from run import Pipeline, write_state
 
@@ -147,6 +147,17 @@ class AcceptanceTests(unittest.TestCase):
                 peers[-1]["候选SKU"]="pool-outside"
                 with self.assertRaisesRegex(ValueError,"池外"):
                     ranking_packets(work,{})
+
+    def test_ranking_packet_carries_reason_evidence_and_frozen_budget(self):
+        proof = dict(anchor=dict(source="a", quote="衣物分开洗"), candidate=dict(source="b", quote="内外衣分开洗"))
+        row = dict(候选SKU="b", 本品厂家引文="衣物分开洗", 候选厂家引文="内外衣分开洗", 本品直接依据="S1",
+                   候选直接依据="S2", 计分理由明细=json.dumps([proof]), 规格通过="是", 同渠道预算="缺候选当周同渠道价")
+        packet = ranking_packet("rank/a/0", "washer", "a", [row], ["同渠道"])
+        self.assertEqual(packet["stage"], "competitors")
+        self.assertEqual(packet["evidence"]["b"]["共同理由及原文"], [proof])
+        self.assertEqual(packet["evidence"]["b"]["价格复算"], {"同渠道": "缺候选当周同渠道价"})
+        with self.assertRaisesRegex(ValueError, "规格复算"):
+            ranking_packet("rank/a/0", "washer", "a", [dict(row, 规格通过="否")], [])
 
     def test_full_report_preserves_unknown_and_failure(self):
         with tempfile.TemporaryDirectory() as folder:

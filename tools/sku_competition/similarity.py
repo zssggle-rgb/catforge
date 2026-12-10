@@ -118,7 +118,7 @@ def covers_important_questions(anchor):
     }
 
 
-def assessment(anchor, peer, scope, settings, configured, budgets, prices, channels):
+def assessment(anchor, peer, scope, settings, configured, budgets, prices, channels, evidence_check=None):
     """Calculate evidence, scope and market similarity independently of candidate marketing roles."""
     matches, details, seen_a, seen_b = [], [], set(), set()
     earned = possible = Decimal(0)
@@ -130,7 +130,8 @@ def assessment(anchor, peer, scope, settings, configured, budgets, prices, chann
         own = next((e for e in evidence_a if (e.reason.source, e.reason.quote) not in seen_a), None)
         if own is None:
             continue
-        other = next((e for e in evidence_b if (e.reason.source, e.reason.quote) not in seen_b), None)
+        other = next((e for e in evidence_b if (e.reason.source, e.reason.quote) not in seen_b
+                      and (evidence_check is None or evidence_check(own.reason, e.reason))), None)
         seen_a.add((own.reason.source, own.reason.quote))
         grade = min(own.grade, other.grade) if other else Decimal(0)
         maximum = rule.points * own.grade
@@ -148,8 +149,7 @@ def assessment(anchor, peer, scope, settings, configured, budgets, prices, chann
         return None
     coverage = earned / possible
     size = comparable_ratio(anchor.row.get("额定能力原值"), peer.row.get("额定能力原值"))
-    same_market = anchor.row["基础市场"] == peer.row["基础市场"]
-    size_ok = (same_market or scope in ADMISSIBLE_SCOPES) and (
+    size_ok = scope in ADMISSIBLE_SCOPES and (
         size is None or size >= Decimal(str(settings["minimum_spec_similarity"])))
     metric = score_components(anchor, peer, coverage, size, settings, budgets, prices, channels)
     problems = []

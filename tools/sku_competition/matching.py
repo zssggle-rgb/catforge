@@ -62,6 +62,7 @@ class Product:
     question_names: dict = field(default_factory=dict)
     measured_specs: dict = field(default_factory=dict)
     similarity_evidence: dict = field(default_factory=dict)
+    offer_conflicts: tuple = ()
 
     def attr(self, key):
         raw = self.attributes.get("P." + key, {}).get("raw")
@@ -106,8 +107,26 @@ def product(row, doc, evidence, tasks, scenes, audiences, cfg):
     names.update({q["编号"]: q["因素名称"] for q in questions if q.get("因素名称")})
     result = Product(row["SKU"], row, by_code, core, proposal, driver_text, support, doc["parameters"],
                      question_names=names)
+    if rules := cfg.get("offer_scope"):
+        result.offer_conflicts = offer_conflicts(result, doc["source_slots"], rules)
     label_benefits(result, cfg)
     return result
+
+
+def offer_conflicts(product, source_slots, rules):
+    """Detect declarations for a different sale unit before comparing price or capacity."""
+    result = []
+    for rule in rules:
+        if product.attr(rule["attribute"]) not in rule["values"]:
+            continue
+        for slot in source_slots.values():
+            if slot["slot"] not in rule["slots"]:
+                continue
+            text = " ".join(filter(None, (slot.get("title"), slot.get("description"))))
+            if re.search(rule["pattern"], text) and not (
+                    rule.get("exclude") and re.search(rule["exclude"], text)):
+                result.append(f'{rule["name"]}〔{slot["evidence_id"]}〕')
+    return tuple(dict.fromkeys(result))
 
 
 def label_benefits(product, cfg):
@@ -274,6 +293,10 @@ def size_scope(a, b, size_map, market):
 
 def comparison_scope(a, b, sizes, market, cfg, allow_cross_form):
     scope = size_scope(a.row, b.row, sizes, market)
+    if scope and (getattr(a, "offer_conflicts", ()) or getattr(b, "offer_conflicts", ())):
+        note = unique(f"{side} {reason}" for side, product in (("本品", a), ("候选", b))
+                      for reason in getattr(product, "offer_conflicts", ()))
+        return "销售组合与单机事实待核", note
     range_scope = ADJACENT if scope.startswith("相邻规格") else ""
     if (scope == "同市场，覆盖能力待核" and cfg.get("range_comparison_max_capacity_ratio")
             and sizes[a.row["原始规格"]][0] == sizes[b.row["原始规格"]][0]):

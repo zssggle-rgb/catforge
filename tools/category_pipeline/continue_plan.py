@@ -91,6 +91,8 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
                          if not path.name.startswith("test_"))
     score_rules.append(work/"criteria-catalogue.json")
     resolved_competition = read(competitor_options)
+    if resolved_competition["competition"].get("require_business_review_before_publish"):
+        score_rules.extend(TOOLS/name for name in ("acceptance.py", "acceptance_business.py", "stage_review.py"))
     portfolio = resolved_competition["competition"].get("decision_portfolio", {})
     if portfolio.get("original_claim_criteria") or portfolio.get("reviewed_claim_scopes"):
         score_rules.append(work / "claims-publish-bind.json")

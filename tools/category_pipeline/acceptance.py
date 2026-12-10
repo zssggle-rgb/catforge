@@ -119,6 +119,31 @@ def sku_packets(work, report):
     return packets
 
 
+def ranking_packet(packet_id, category, model, rows, channels):
+    checks, sources, evidence = {}, {}, {}
+    for row in rows:
+        peer = row["候选SKU"]
+        left, right = "本/" + peer, "候/" + peer
+        sources[left], sources[right] = row["本品厂家引文"], row["候选厂家引文"]
+        require(sources[left] and sources[right] and row["本品直接依据"] and row["候选直接依据"],
+                peer + " 缺双端证据")
+        checks[peer] = dict(source_groups=[[left], [right]])
+        pair = {key: row[key] for key in ("候选型号", "本品购买问题", "候选购买问题", "逐题已证取舍",
+                "规格关系", "规格可比条件及依据", "本品规格量值", "候选规格量值", "价格比较", "比较路径") if key in row}
+        if row.get("计分理由明细"):
+            details = json.loads(row["计分理由明细"])
+            require(details and all(d[side]["source"] and d[side]["quote"]
+                                    for d in details for side in ("anchor", "candidate")),
+                    peer + " 缺逐项可回查证据")
+            pair["共同理由及原文"] = details
+        if "规格通过" in row:
+            require(row["规格通过"] == "是", peer + " 规格复算未通过")
+        pair["价格复算"] = {c: row[c + "预算"] for c in channels}
+        evidence[peer] = pair
+    return dict(id=packet_id, category=category, model=model, stage="competitors",
+                checks=checks, sources=sources, evidence=evidence)
+
+
 def ranking_packets(work, report):
     cfg=read(work/"competition-config.json")
     market=read(work/"market-criteria.json")
@@ -152,19 +177,8 @@ def ranking_packets(work, report):
             sizes[sku]=len(required)
             count+=len(required)
             for start in range(0,len(required),5):
-                checks, sources, evidence={}, {}, {}
-                for r in required[start:start+5]:
-                    peer=r["候选SKU"]
-                    left,right="本/"+peer,"候/"+peer
-                    sources[left]=r["本品厂家引文"]
-                    sources[right]=r["候选厂家引文"]
-                    require(sources[left] and sources[right] and r["本品直接依据"] and r["候选直接依据"],sku+"/"+peer+" 缺双端证据")
-                    checks[peer]=dict(source_groups=[[left],[right]])
-                    evidence[peer]={k:r[k] for k in ("候选型号","名次","本品购买问题","候选购买问题","逐题已证取舍",
-                        "基础市场","候选基础市场","规格关系","本品规格量值","候选规格量值","价格比较","比较路径") if k in r}
-                    evidence[peer]["价格"]={c:[r[c+"本品价"],r[c+"候选价"],r[c+"预算"]] for c in market["channels"]}
-                packets.append(dict(id=f"rank/{sku}/{start}",category=cfg["category_code"],model=inventory[sku]["model"],
-                                    sources=sources,checks=checks,evidence=evidence))
+                packets.append(ranking_packet(f"rank/{sku}/{start}", cfg["category_code"], inventory[sku]["model"],
+                                              required[start:start+5], market["channels"]))
         require(seal["directions"]==dict(out=count,**{"in":count}),"前十含并列的双向回读数量不符")
         total+=count
     same_ids(scope["anchors"], anchors, "竞品发布本品")
@@ -172,16 +186,18 @@ def ranking_packets(work, report):
     return packets
 
 
-def candidate_coverage(work,binding,scope,overview,ranking):
+def candidate_coverage(work,binding,scope,overview,ranking, *, config=None, rank_binding=None, folder=None):
     """Enumerate the eligible pool with the released range rule and account for every ordered pair."""
     if str(CODE) not in sys.path:
         sys.path.insert(0,str(CODE))
     from tools.sku_competition.competition import load as load_competition
     from tools.sku_competition.matching import comparison_scope, size_scope
-    tag=binding.name.removeprefix("competitor-").removesuffix("-bind.json")
+    if rank_binding is None:
+        tag=binding.name.removeprefix("competitor-").removesuffix("-bind.json")
+        rank_binding=work/f"rank-{tag}-bind.json"
     (_,_,cfg,market,products,_prices,_quantities,_refs,_references,_cuts,sizes,
-     *_audit)=load_competition(work/"competition-config.json",work/f"rank-{tag}-bind.json")
-    rows=table(Path(read(binding)["review"])/"逐对候选核验.csv")
+     *_audit)=load_competition(config or work/"competition-config.json",rank_binding)
+    rows=table((folder or Path(read(binding)["review"]))/"逐对候选核验.csv")
     seen=defaultdict(list)
     for r in rows:
         require(r["结论"] in ("认定","排除","待核") and r["认定或未认定原因"].strip(),"候选核验缺去向或原因")
@@ -198,6 +214,53 @@ def candidate_coverage(work,binding,scope,overview,ranking):
     all_pairs=len(overview)*len(scope["candidates"])
     return dict(all_pairs=all_pairs,range_excluded=all_pairs-len(rows),reviewed=len(rows),
                 outcomes=Counter(r["结论"] for r in rows))
+
+
+def review_competitor_ranking(work, folder, config, rank_binding):
+    """Review a frozen competitor ranking before publishing it to the test graph."""
+    from stage_review import verify_prices
+    if str(CODE) not in sys.path:
+        sys.path.insert(0, str(CODE))
+    from tools.competitor_graph.ranking import inputs, select
+
+    summary, overview, ranking, hashes = inputs(folder)
+    scope = read(work / "excel-scope.json")
+    market = read(work / "market-criteria.json")
+    options = read(work / "acceptance-options.json")
+    anchor_ids = {row["本品SKU"] for row in overview}
+    require(anchor_ids <= set(scope["anchors"]), "榜单含未授权本品")
+    audits = candidate_coverage(work, None, scope, overview, ranking, config=config, rank_binding=rank_binding, folder=folder)
+    prices = verify_prices(work, folder, anchor_ids)
+    require(not prices["conflicts"], "竞品价格复算与来源不符")
+    result = dict(status="blocked" if summary["below_minimum"] else "reviewing", source_hashes=hashes,
+                  anchors=len(anchor_ids), candidate_count=len(scope["candidates"]), audits=audits, prices=prices,
+                  minimum_observed=min(int(row["认定"]) for row in overview), below_minimum=summary["below_minimum"])
+    report_path = folder / "发布前复核.json"
+    write_state(report_path, result)
+    if summary["below_minimum"]:
+        return result
+
+    selected = select(summary, overview, ranking, 10)
+    prod = {row["本品SKU"]: row["本品型号"] for row in overview}
+    pool = set(scope["candidates"])
+    packets = []
+    for sku, items in selected.items():
+        top = [item["detail"] for item in items]
+        require(all(row["候选SKU"] in pool for row in top), sku + " 前十含池外候选")
+        for start in range(0, len(top), 5):
+            packets.append(ranking_packet(f"rank/{sku}/{start}", summary["category_code"], prod[sku],
+                                          top[start:start+5], market["channels"]))
+    reviewed = review_packets(packets, options["model"], options["workers"], folder / "质检缓存")
+    same_ids([p["id"] for p in packets], reviewed, "前十购买理由复核")
+    for packet in packets:
+        same_ids(packet["checks"], reviewed[packet["id"]], "逐对购买理由复核")
+    counts = Counter(row["status"] for group in reviewed.values() for row in group.values())
+    business_path = folder / "购买理由复核.json"
+    write_state(business_path, reviewed)
+    result.update(status="passed" if not (counts["fail"] or counts["unknown"]) else "needs_review",
+                  top_count=sum(counts.values()), business_counts=counts, business_sha256=digest(business_path))
+    write_state(report_path, result)
+    return result
 
 
 def verify_live(work, report, verify=run_json, selected=None):
