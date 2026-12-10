@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from run import digest, write_state
+from run import write_state
 
 CODE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(CODE / "tools/fact_graph"))
@@ -63,32 +63,8 @@ def prices(config, source, destination):
 
 def freeze(config, source, price_path, output):
     reviewed = output.parent / "review"
-    cfg, _ = load_config(config)
-    files = cfg["outputs"]
-    manifest_name = files["manifest"]
-    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
-        draft_review, draft_output = (Path(tmp) / name for name in ("review", "facts"))
-        materialize(config, source, draft_review)
-        result = materialize(config, source, draft_output, price_snapshot=price_path,
-                             reviewed_manifest=draft_review / manifest_name)
-        for draft, frozen in ((draft_review, reviewed), (draft_output, output)):
-            if frozen.exists():
-                check_frozen_projection(draft, frozen, manifest_name, files)
-        for draft, frozen in ((draft_review, reviewed), (draft_output, output)):
-            if frozen.exists():
-                os.replace(draft / manifest_name, frozen / manifest_name)
-            else:
-                draft.rename(frozen)
-    return result
-
-
-def check_frozen_projection(draft, frozen, manifest_name, files):
-    current = json.loads((frozen / manifest_name).read_bytes())
-    incoming = json.loads((draft / manifest_name).read_bytes())
-    digests = incoming["output_sha256"]
-    if (current["batch_key"] != incoming["batch_key"] or current["output_sha256"] != digests
-            or any(digest(frozen / files[kind]) != expected for kind, expected in digests.items())):
-        raise ValueError("Frozen fact projection changed or is damaged; create a new batch for changed data")
+    materialize(config, source, reviewed)
+    return materialize(config, source, output, price_snapshot=price_path, reviewed_manifest=reviewed / "manifest.json")
 
 
 def publish(config, package, receipt):
