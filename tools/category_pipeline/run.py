@@ -135,8 +135,8 @@ class Pipeline:
             except RuntimeError as exc:
                 generation_error = exc
 
-        def inspect(label, replay=None):
-            report_path = session / (label + ".json")
+        def inspect(label, replay=None, directory=session):
+            report_path = directory / (label + ".json")
             args = [*policy["reviewer"], "--stage", name, "--report", str(report_path)]
             if replay is not None:
                 args.extend(["--replay", str(replay)])
@@ -158,25 +158,39 @@ class Pipeline:
                     and digest(Path(proof["report"])) == proof.get("report_sha256")):
                 session.rmdir()
                 return
-            first_path, first = inspect("review")
-            paths = {"initial": str(first_path)}
-            latest, result = first_path, first
-            if first["status"] == "needs_repair":
-                if first.get("targets"):
-                    receipt = session / "replay.json"
+            latest, result = inspect("review")
+            paths = {"initial": str(latest), "attempts": []}
+            handled = set()
+            for attempt in range(stage.get("repair_attempts", 1)):
+                if result["status"] != "needs_repair":
+                    break
+                issue = fingerprint([result.get("rule"), result.get("targets"), result.get("reason")])
+                if issue in handled:
+                    break
+                handled.add(issue)
+                directory = latest.parent
+                correction = {"feedback": str(latest)}
+                if result.get("targets"):
+                    receipt = directory / "replay.json"
                     with (logs / (name + "-review.log")).open("ab") as log:
-                        subprocess.run([*policy["replay"], "--feedback", str(first_path), "--receipt", str(receipt)],
+                        subprocess.run([*policy["replay"], "--feedback", str(latest), "--receipt", str(receipt)],
                                        cwd=self.workspace, stdout=log, stderr=subprocess.STDOUT, check=True)
-                    latest, result = inspect("scoped-recheck", receipt)
+                    latest, result = inspect("scoped-recheck", receipt, directory)
                     paths.update(replay=str(receipt), scoped_recheck=str(latest))
-                if not first.get("targets") or result["status"] == "passed":
-                    checkpoints[name]["status"] = "repairing"
-                    try:
-                        self.run_stage(state, checkpoints, stage, logs)
-                        generation_error = None
-                    except RuntimeError as exc:
-                        generation_error = exc
-                    latest, result = inspect("recheck")
+                    correction.update(replay=str(receipt), scoped_recheck=str(latest))
+                    if result["status"] != "passed":
+                        paths["attempts"].append(correction)
+                        break
+                checkpoints[name]["status"] = "repairing"
+                try:
+                    self.run_stage(state, checkpoints, stage, logs)
+                    generation_error = None
+                except RuntimeError as exc:
+                    generation_error = exc
+                followup = session / f"attempt-{attempt+1}"
+                followup.mkdir()
+                latest, result = inspect("review", directory=followup)
+                paths["attempts"].append(dict(correction, recheck=str(latest)))
             current = checkpoints[name]
             reviews[name] = dict(status=result["status"], report=str(latest), report_sha256=digest(latest),
                                  checkpoint=current["signature"], outputs=current.get("outputs"),
@@ -209,11 +223,18 @@ class Pipeline:
                 except (OSError, ValueError):
                     pass
             checkpoints[name] = current
+            environment = {}
+            if stage.get("generation_feedback"):
+                path = logs / f"{name}-generation-{started:%Y%m%dT%H%M%S%f}.json"
+                write_state(path, dict(run_id=state["run_id"], stage=name, input_signature=signature))
+                current["generation_feedback"] = str(path)
+                environment["env"] = dict(os.environ, CATFORGE_GENERATION_FEEDBACK=str(path))
             write_state(self.state_path, state)
             with log.open("ab") as stream:
                 stream.write(f"\n{started.isoformat()} {name}\n".encode())
                 stream.flush()
-                proc = subprocess.run(argv, cwd=self.workspace, stdout=stream, stderr=subprocess.STDOUT, check=False)
+                proc = subprocess.run(argv, cwd=self.workspace, stdout=stream, stderr=subprocess.STDOUT,
+                                      check=False, **environment)
             current["exit_code"] = proc.returncode
             if proc.returncode:
                 raise RuntimeError(f"Command exited with {proc.returncode}")

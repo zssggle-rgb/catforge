@@ -64,6 +64,10 @@ def review_stages(path, deployment, work, *, from_facts=False):
     review_files = ["claim-catalogue-review/"+name for name in
                     ("核对.json","卖点候选表.csv","原文关联.csv","逐栏核对.csv","粗组去向.csv")]
     levels = TOOLS/"claim_levels.py"
+    approval = (dict(argv=list(map(str,[sys.executable,prog,"auto-accept",candidate,work/"claim-source.json",opts,receipt,seed])),
+                     outputs=[seed.name,receipt.name]) if from_facts else
+                dict(argv=list(map(str,[sys.executable,prog,"accepted",candidate,receipt,seed])),
+                     outputs=[seed.name],approval_receipt=receipt.name))
     return [
         dict(name="claim-source",argv=list(map(str,[sys.executable,claim_source,source,work/"claim-source.json"])),
              inputs=list(map(str,[claim_source,TOOLS/"scope.py",source,*source_inputs,parent_config,
@@ -74,14 +78,15 @@ def review_stages(path, deployment, work, *, from_facts=False):
              inputs=list(map(str,[prog,profile,opts,skill/"SKILL.md",skill/"scripts/review.py",CODE/"tools/claim_groups/group.py",
                                   CODE/"tools/claim_groups/encoder.py",CODE/"configs/sku-profile/claim-grouping.json",
                                   TOOLS/"project_claims.py",TOOLS/"research_stage.py",CODE/"tools/sku_profiles/model_api.py"])),
-             depends_on=["claim-source"],outputs=["claim-details/"+f for f in
+             depends_on=["claim-source"],generation_feedback=from_facts,repair_attempts=3,
+             claim_detail=dict(folder=str(detail), options=str(opts)),outputs=["claim-details/"+f for f in
                  [candidate.name,"cold-review-bind.json",*review_files]]),
         dict(name="claim-catalogue",argv=list(map(str,[sys.executable,levels,work,detail/candidate.name,work/"claim-source.json",opts])),
              inputs=list(map(str,[levels,prog,opts,skill/"SKILL.md",skill/"scripts/review.py"])),
              depends_on=["claim-details","claim-source"],outputs=[candidate.name,"claim-hierarchy.json",*review_files]),
-        dict(name="claim-approval",argv=list(map(str,[sys.executable,prog,"accepted",candidate,receipt,seed])),
-             inputs=list(map(str,[prog,candidate,receipt])),outputs=[seed.name],depends_on=["claim-catalogue"],
-             approval_receipt=receipt.name)]
+        dict(name="claim-approval",inputs=list(map(str,[prog,candidate,work/"claim-source.json",opts] if from_facts
+                                                  else [prog,candidate,receipt])),
+             depends_on=["claim-catalogue"],**approval)]
 
 
 def prepare(path, review_only=False, pinned_target=None):

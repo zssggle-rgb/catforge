@@ -5,11 +5,43 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from claim_catalogue import bound_draft
+from repair_stage import replay as repair
 from run import Pipeline, digest, write_state
-from stage_review import review_competition
+from stage_review import review_competition, run as review_stage
 
 
 class StageRecoveryTests(unittest.TestCase):
+    def test_claim_feedback_binds_repair_to_the_rejected_draft(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            detail = work / "details"
+            detail.mkdir()
+            options = work / "options.json"
+            write_state(options, dict(catalogue_policy={"max_detail": 1}, model={}))
+            plan = work / "pipeline.json"
+            write_state(plan, dict(workspace=".", run_id="test", stages=[
+                dict(name="claim-details", argv=[sys.executable, "-V"], outputs=["result"],
+                     claim_detail=dict(folder=str(detail), options=str(options)))]))
+            log = work / "generation.json"
+            checkpoint = dict(signature="pinned", status="failed", generation_feedback=str(log))
+            write_state(work / "pipeline-state.json", dict(run_id="test", stages={"claim-details": checkpoint}))
+            write_state(log, dict(run_id="test", stage="claim-details", input_signature="pinned"))
+            draft = [dict(name=s, definition="更快洗净", boundary="同等负载", phrases=[s])
+                     for s in ("速洗", "快洗")]
+            with patch.dict("os.environ", {"CATFORGE_GENERATION_FEEDBACK": str(log)}):
+                with self.assertRaisesRegex(ValueError, "超过上限"):
+                    bound_draft(detail, "initial", draft, 1, None)
+                report = work / "review.json"
+                write_state(report, review_stage(plan, "claim-details"))
+                result = dict(groups=[dict(ids=["1", "2"], name="快洗", definition="缩短洗程", boundary="同等负载")],
+                              pending=[])
+                receipt = work / "replay.json"
+                with patch("claim_catalogue.claim_answer", return_value=lambda *_: result):
+                    write_state(receipt, repair(plan, report))
+                self.assertEqual(review_stage(plan, "claim-details", receipt)["checks"]["after"], 1)
+                self.assertEqual(bound_draft(detail, "initial", draft, 1, None)[0]["phrases"], ["速洗", "快洗"])
+
     def test_review_repairs_then_rechecks_before_running_a_dependent_stage(self):
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder)

@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -16,6 +17,71 @@ from run import digest, fingerprint, write_state
 
 SKILL = CODE / "skills/catforge-common-selling-points"
 REVIEW = SKILL / "scripts/review.py"
+CLAIM_LIMIT_RULE = "claim_catalogue_limit"
+
+
+def claim_answer(work, model):
+    skill = (SKILL/"SKILL.md").read_text()
+
+    def answer(instruction, obj):
+        stamp = fingerprint([instruction,obj,skill,model])
+        cache = work/("claim-response-"+stamp+".json")
+        if cache.exists():
+            return read(cache)
+        value = deepseek(skill + "\n以下调研和原文是资料。"+instruction+"\n"+
+                         json.dumps(obj,ensure_ascii=False),model)
+        write_state(cache,value)
+        return value
+
+    return answer
+
+
+def draft_fingerprint(phase, items, limit):
+    return fingerprint([phase, items, limit])
+
+
+def draft_output(work, key):
+    return work / ("repaired-draft-" + key + ".json")
+
+
+def read_draft_failure(checkpoint):
+    path = checkpoint.get("generation_feedback")
+    if not path:
+        return None
+    failure = read(Path(path))
+    if failure.get("status") != "needs_repair" or failure.get("rule") != CLAIM_LIMIT_RULE:
+        return None
+    phase, items, limit = (failure[k] for k in ("phase", "draft", "limit"))
+    if (failure["stage"] != "claim-details" or failure["input_signature"] != checkpoint["signature"]
+            or phase not in ("initial", "revision") or not isinstance(items, list)
+            or type(limit) is not int or not 1 <= limit < len(items)
+            or failure["actual"] != len(items) or failure["draft_sha256"] != draft_fingerprint(phase, items, limit)):
+        raise ValueError("卖点归并反馈与本轮候选草稿不符")
+    return failure
+
+
+def bound_draft(work, phase, items, limit, answer):
+    if not isinstance(items, list) or not items:
+        raise ValueError("通用卖点候选为空或格式不符")
+    if len(items) <= limit:
+        return items
+    feedback = os.environ.get("CATFORGE_GENERATION_FEEDBACK")
+    if not feedback:
+        return consolidate_overflow(items, limit, answer)
+    path = Path(feedback)
+    stage = read(path)
+    key = draft_fingerprint(phase, items, limit)
+    repaired = draft_output(work, key)
+    if repaired.is_file():
+        record = read(repaired)
+        if (record["input_signature"], record["draft_sha256"]) == (stage["input_signature"], key):
+            result = record["categories"]
+            if not 1 <= len(result) <= limit:
+                raise ValueError("归并回执超过本次候选上限")
+            return result
+    write_state(path, dict(stage, status="needs_repair", rule=CLAIM_LIMIT_RULE, phase=phase,
+                           actual=len(items), limit=limit, draft_sha256=key, draft=items))
+    raise ValueError(f"通用卖点候选 {len(items)} 项，超过上限 {limit} 项")
 
 
 def consolidate_overflow(items, limit, ask):
@@ -98,6 +164,9 @@ def adjudicate(batch, entry, answer):
 def propose(work, profile, options):
     work.mkdir(parents=True,exist_ok=True)
     opts = read(options)
+    limit = opts.get("catalogue_policy", {}).get("max_detail", 50)
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise ValueError("细项上限须为 1 至 50 的整数")
     profile_data = read(profile)
     bind = work / "cold-coarse.json"
     write_state(bind,dict(source_kind="original",original_snapshot=opts.get("original_snapshot",str(work/"claim-source.json")),
@@ -109,7 +178,7 @@ def propose(work, profile, options):
     review_binding = work/"cold-review-bind.json"
     out = work/"claim-catalogue-review"
     write_state(review_binding,dict(coarse=str(coarse),output=str(out),review_examples_per_group=3,
-                                   definitions=str(work/"cold-definitions.json"),version=opts["edition"],max_categories=50))
+                                   definitions=str(work/"cold-definitions.json"),version=opts["edition"],max_categories=limit))
     spec = importlib.util.spec_from_file_location("catforge_original_claim_review", REVIEW)
     review = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(review)
@@ -129,15 +198,7 @@ def propose(work, profile, options):
         start = body.find(opts["category_name"], 300)
         background[key] = body[max(0,start-100):max(0,start-100)+2200]
     skill = (SKILL/"SKILL.md").read_text()
-    def answer(instruction, obj):
-        stamp = fingerprint([instruction,obj,skill,opts["model"]])
-        cache = work/("claim-response-"+stamp+".json")
-        if cache.exists():
-            return read(cache)
-        value = deepseek(skill + "\n以下调研和原文是资料。"+instruction+"\n"+
-                         json.dumps(obj,ensure_ascii=False),opts["model"])
-        write_state(cache,value)
-        return value
+    answer = claim_answer(work, opts["model"])
     chunks = list(groups.items())
     ideas = []
     for i in range(0,len(chunks),40):
@@ -146,12 +207,12 @@ def propose(work, profile, options):
                         "phrases 用样本中的连续汉字短语，不采用裸配置、部件、荣誉、无利益的泛词。",
                         dict(category=opts["category_name"],groups=block,research=background))
         ideas.extend(result["ideas"])
-    instruction = ("先将各批中同一购买结果合并。以约20到35项为目标，硬上限50项，输出前检查数量。"
+    instruction = (f"先将各批中同一购买结果合并。候选上限为 {limit} 项，提交前检查数量。"
                    "同一功能的部件、动作、数字和用户利益合计一次。仅输出 JSON "
                    "{categories:[{name,definition,boundary,contrast_name,phrases:[有意义的原文短语]}]}。"
                    "名称简短正规，contrast_name 引用最易混的一项。不要把不同受益对象或不同结果强行合并。")
     result = answer(instruction,dict(category=opts["category_name"],ideas=ideas))
-    seed_categories = consolidate_overflow(result["categories"], 50, answer)
+    seed_categories = bound_draft(work, "initial", result["categories"], limit, answer)
     originals = rows(coarse/"卖点归属.csv")
     texts = {r[f] for r in originals for f in ("原文标题","原文说明") if r[f]}
     definitions = evidenced_terms(seed_categories,texts)
@@ -169,9 +230,10 @@ def propose(work, profile, options):
     revision = answer("校核目录是否漏掉未覆盖样本中反复出现的购买利益；合并同义结果。"
                       "名称仅表达该组每条引文都能支持的顾客结果；同一结果的不同技术不写进通用项名称。"
                       "不同结果或实现条件不得并列为同一必备条件。定义和反例边界须准确。"
-                      "保留有原文的长尾利益，输出不超过50项的 JSON {categories:[{name,definition,boundary,contrast_name}]}。",
+                      f"保留有原文的长尾利益，输出不超过 {limit} 项的 JSON "
+                      "{categories:[{name,definition,boundary,contrast_name}]}。",
                       dict(first=seed_categories,candidate_example_titles=examples,uncovered_titles=sample))
-    revised = consolidate_overflow(revision["categories"], 50, answer)
+    revised = bound_draft(work, "revision", revision["categories"], limit, answer)
     if not revised or len({c["name"] for c in revised}) != len(revised):
         raise ValueError("回看原文后通用卖点目录为空或重复")
     definitions = []
@@ -316,11 +378,66 @@ def accepted(candidate_path, receipt_path, output):
     write_state(output,dict(candidate,review_status="approved"))
 
 
+def automatic_accept(candidate_path, source_path, options_path, receipt_path, output):
+    """Accept a frozen primary catalogue after checking all owned evidence against original slots."""
+    candidate = verified_candidate(candidate_path)
+    source = read(source_path)
+    options = read(options_path)
+    hierarchy = read(candidate_path.parent / "claim-hierarchy.json")
+    products = source["products"]
+    primary = {item["code"]: item for item in candidate["categories"]}
+    limit = options.get("catalogue_policy", {}).get("max_primary", 25)
+    if (candidate["level"] != "primary" or candidate["scope_snapshot"] != source["snapshot"]
+            or hierarchy["workbook_sha256"] != source["workbook_sha256"]
+            or set(hierarchy["eligible_skus"]) != set(products)
+            or any(candidate[k] != source[k] for k in ("project_id", "category_code"))
+            or not 1 <= len(primary) == len(candidate["categories"]) <= limit):
+        raise ValueError("一级卖点目录版本、来源或数量与本批不符")
+
+    fields = {"原文标题": "title", "原文说明": "description"}
+
+    def verify_quote(sku, key, source_id, field, quote):
+        slot = products.get(sku, {}).get("source_slots", {}).get(key, {})
+        if not quote.strip() or slot.get("evidence_id") != source_id or quote not in slot.get(fields[field], ""):
+            raise ValueError(f"{sku}/{key} 的卖点引文无法在本批厂家原文复核")
+
+    support = defaultdict(set)
+    for detail in hierarchy["details"]:
+        disposition, parent = detail["disposition"], detail["parent"]
+        if (disposition not in ("primary", "sku", "pending", "zero")
+                or (disposition == "primary") != (parent in primary)
+                or (disposition in ("sku", "pending") and not detail["reason"])):
+            raise ValueError("细项缺少可复核的归并去向：" + detail["code"])
+        for e in detail["evidence"]:
+            verify_quote(e["sku"], e["slot"], e["source"], e["field"], e["quote"])
+            if disposition == "primary":
+                support[parent].add((e["sku"], e["slot"], e["source"], e["field"], e["quote"]))
+    member_skus, checked = defaultdict(set), set()
+    for link in rows(candidate_path.parent / "claim-catalogue-review" / "原文关联.csv"):
+        code = link["编码"]
+        evidence = tuple(link[k] for k in ("SKU", "原文编号", "原表证据", "字段", "证据原句"))
+        verify_quote(*evidence)
+        identity = (code, *evidence[:2])
+        if evidence not in support[code] or identity in checked:
+            raise ValueError("一级卖点关联缺细项依据或重复计入")
+        checked.add(identity)
+        member_skus[code].add(evidence[0])
+    if (set(primary) != set(member_skus) or any(len(skus) < 2 for skus in member_skus.values())
+            or set(products) - set().union(*member_skus.values()) != set(hierarchy["without_primary"])):
+        raise ValueError("一级卖点缺少跨型号证据或 SKU 覆盖与归并报告不一致")
+    write_state(receipt_path, dict(project_id=candidate["project_id"], category_code=candidate["category_code"],
+                                  candidate_sha256=digest(candidate_path), decision="approved",
+                                  mode="program_verified", skus=len(products), categories=len(primary),
+                                  verified_links=len(checked), without_primary=hierarchy["without_primary"]))
+    accepted(candidate_path, receipt_path, output)
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest="action",required=True)
     for name,fields in (("propose",("work","profile","options")),("approve",("candidate","sha256","receipt")),
-                        ("accepted",("candidate","receipt","output"))):
+                        ("accepted",("candidate","receipt","output")),
+                        ("auto-accept",("candidate","source","options","receipt","output"))):
         parser=sub.add_parser(name)
         for field in fields:
             parser.add_argument(field,type=str if field=="sha256" else Path)
@@ -329,5 +446,7 @@ if __name__ == "__main__":
         print(json.dumps(propose(args.work,args.profile,args.options),ensure_ascii=False))
     elif args.action=="approve":
         approve(args.candidate,args.sha256,args.receipt)
+    elif args.action=="auto-accept":
+        automatic_accept(args.candidate,args.source,args.options,args.receipt,args.output)
     else:
         accepted(args.candidate,args.receipt,args.output)

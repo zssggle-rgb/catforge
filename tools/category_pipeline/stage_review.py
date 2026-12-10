@@ -21,7 +21,38 @@ GRAPHS = {
     "common-claims": "claims", "audiences": "audiences", "scenes": "scenes",
     "tasks": "tasks", "criteria": "criteria", "battle": "battle",
 }
-STAGES = (*GRAPHS, "profiles", "semantic", "competitors")
+STAGES = (*GRAPHS, "profiles", "semantic", "competitors", "claim-details")
+
+
+def review_claim_details(definition, checkpoint, replay):
+    from claim_catalogue import draft_output, read_draft_failure, verified_candidate, CLAIM_LIMIT_RULE
+
+    options = definition["claim_detail"]
+    folder = Path(options["folder"])
+    limit = read(Path(options["options"])).get("catalogue_policy", {}).get("max_detail", 50)
+    if checkpoint["status"] == "verified":
+        candidate = verified_candidate(folder / "claim-catalogue-candidate.json")
+        require(1 <= len(candidate["categories"]) <= limit, "卖点细项超过发布配置上限")
+        return dict(status="passed", checks={"details": len(candidate["categories"]), "limit": limit})
+    failure = read_draft_failure(checkpoint)
+    if not failure:
+        return dict(status="blocked", reason="卖点生成未提供已登记的修正反馈")
+    require(failure["limit"] == limit, "卖点归并反馈与配置上限不一致")
+    target = {key: failure[key] for key in ("actual", "limit", "phase", "draft_sha256")}
+    if replay is None:
+        return dict(status="needs_repair", rule=CLAIM_LIMIT_RULE, targets=[target],
+                    reason=f"卖点草稿 {failure['actual']} 项，允许最多 {limit} 项")
+    receipt = read(replay)
+    revised = draft_output(folder, failure["draft_sha256"])
+    data = read(revised)
+    require(receipt["feedback_sha256"] == digest(replay.parent / "review.json")
+            and receipt["output_sha256"] == digest(revised)
+            and data["input_signature"] == checkpoint["signature"]
+            and data["draft_sha256"] == failure["draft_sha256"]
+            and 1 <= len(data["categories"]) <= limit,
+            "卖点归并结果与定向修正回执或当前上限不符")
+    return dict(status="passed", checks={"before": failure["actual"], "after": len(data["categories"]),
+                                          "limit": limit})
 
 
 def check_skus(work, stage):
@@ -165,6 +196,9 @@ def run(plan, stage, replay=None):
     try:
         if stage == "competitors":
             result = review_competition(work, checkpoint, replay)
+        elif stage == "claim-details":
+            definition = next(item for item in pipeline.stages if item["name"] == stage)
+            result = review_claim_details(definition, checkpoint, replay)
         elif checkpoint.get("status") != "verified":
             result = dict(status="needs_repair", reason="没有可复核的生成回执")
         elif stage in GRAPHS:

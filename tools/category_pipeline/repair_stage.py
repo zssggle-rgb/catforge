@@ -18,6 +18,25 @@ def replay(plan, feedback):
     checkpoint = pipeline.status()["stages"][note["stage"]]
     require(note["status"] == "needs_repair" and note["run_id"] == pipeline.config["run_id"]
             and note["input_signature"] == checkpoint["signature"], "反馈与当前失败阶段不符")
+    if note["stage"] == "claim-details":
+        from claim_catalogue import (CLAIM_LIMIT_RULE, claim_answer, consolidate_overflow,
+                                     draft_output, read_draft_failure)
+
+        failure = read_draft_failure(checkpoint)
+        require(failure and failure["run_id"] == note["run_id"] and note["rule"] == CLAIM_LIMIT_RULE
+                and len(note["targets"]) == 1 and note["targets"][0]["draft_sha256"] == failure["draft_sha256"],
+                "卖点候选的修正范围与本轮草稿不符")
+        definition = next(item for item in pipeline.stages if item["name"] == note["stage"])
+        cfg = definition["claim_detail"]
+        folder = Path(cfg["folder"])
+        options = read(Path(cfg["options"]))
+        require(failure["limit"] == options.get("catalogue_policy", {}).get("max_detail", 50),
+                "卖点归并反馈与配置上限不一致")
+        result = consolidate_overflow(failure["draft"], failure["limit"], claim_answer(folder, options["model"]))
+        target = draft_output(folder, failure["draft_sha256"])
+        write_state(target, dict(draft_sha256=failure["draft_sha256"], input_signature=checkpoint["signature"],
+                                 categories=result))
+        return dict(run_id=note["run_id"], feedback_sha256=digest(feedback), output_sha256=digest(target))
     require(note["stage"] == "competitors" and note["targets"], "该阶段未提供可定向重算的对象")
     if str(CODE) not in sys.path:
         sys.path.insert(0, str(CODE))
