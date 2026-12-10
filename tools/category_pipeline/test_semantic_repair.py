@@ -35,3 +35,12 @@ class SemanticRepairTests(unittest.TestCase):
         self.assertEqual(result["tasks"]["T2"][0], {})
         self.assertTrue(result["tasks"]["T2"][1].startswith("待核。四次"))
         self.assertIn('"max_categories":1', provider.call_args.args[0])
+
+    def test_valid_compound_without_direct_evidence_preserves_ambiguity(self):
+        sections = {"tasks":{"T1":["观影与游戏", "两项用途并列", [], [], {}]}}
+        catalog = {"tasks":[{"code":"TA01","name":"观影"}, {"code":"TA02","name":"玩游戏"}]}
+        prior = {"tasks":{"T1":[{}, "原分类未完成"]}}
+        provider = Mock(return_value={"assignments":[["R001", {"TA01":[],"TA02":[]}, "均为用户目标"]]})
+        result = revise(sections, catalog, prior, [], {}, provider)["tasks"]["T1"]
+        self.assertEqual(result[0], {})
+        self.assertIn("缺少分别支撑", result[1])

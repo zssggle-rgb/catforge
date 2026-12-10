@@ -55,7 +55,8 @@ def revise(sections, catalog, previous, notes, model, ask=deepseek):
                     # Malformed JSON or a truncated response leaves these IDs for the next attempt.
                     continue
                 if isinstance(answer.get("assignments"), list):
-                    accept_rows(answer["assignments"], pending, repaired, records, names, dimension, catalog)
+                    accept_rows(answer["assignments"], pending, repaired, records, names, dimension, catalog,
+                                final=attempt == 3)
             if not pending:
                 break
         for row in pending.values():
@@ -66,7 +67,7 @@ def revise(sections, catalog, previous, notes, model, ask=deepseek):
     return result
 
 
-def accept_rows(choices, pending, repaired, records, names, dimension, catalog):
+def accept_rows(choices, pending, repaired, records, names, dimension, catalog, *, final=False):
     for choice in choices:
         if not isinstance(choice, list) or len(choice) != 3 or not isinstance(choice[0], str):
             continue
@@ -78,14 +79,17 @@ def accept_rows(choices, pending, repaired, records, names, dimension, catalog):
             continue
         key = pending[ref]["identity"]
         allowed = records[key][-1]
-        if not allowed and dimension == "tasks" and len(categories) > 1:
-            continue
         resolved = {names.get(code, code):[canonical_evidence(value, allowed) for value in refs] if allowed else []
                     for code, refs in categories.items()}
         try:
             validate({dimension: {key: [resolved, reason]}}, {dimension: {key: records[key]}}, catalog)
         except (TypeError, ValueError, AttributeError):
             continue
+        if not allowed and dimension == "tasks" and len(resolved) > 1:
+            if not final:
+                continue
+            reason = "原任务同时涉及多个目的，未识别出一项优先目的，也缺少分别支撑的直接卖点关系。"
+            resolved = {}
         repaired[key] = [resolved, reason]
         pending.pop(ref)
 
