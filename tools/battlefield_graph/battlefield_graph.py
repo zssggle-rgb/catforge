@@ -12,7 +12,7 @@ from battlefield_model import (FIELDS, MEMBERS, OTHER, PATHS, QUESTIONS, ROOT, S
                                UPSTREAM, indexed, load_review, prepare, read, require)
 from common import activate, options, projection_config, read_archive
 from lookup import adjacent, pages
-from publish import Brain, Target, canonical, connect_team, deliver, literal, load_config
+from publish import Brain, Target, canonical, connect_team, deliver, format_graph_code, literal, load_config
 
 
 def check_sources(brain, client, category, opt, fact_config, graph, manifest):
@@ -20,7 +20,7 @@ def check_sources(brain, client, category, opt, fact_config, graph, manifest):
         dep = manifest["upstream"][key]
         settings = read(opt[key + "_config"])
         scope = dict(category["scope"], scope_suffix="")
-        settings["graph_code"] = settings["graph_code"].format_map(scope).lower()
+        settings["graph_code"] = format_graph_code(settings["graph_code"], scope)
         settings["graph_name"] = settings["graph_name"].format_map(scope)
         entry = SimpleNamespace(source=graph.source, root=dep["entry"])
         require(dep["manifest"]["graph"] == settings["graph_code"] and

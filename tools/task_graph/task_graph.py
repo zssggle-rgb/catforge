@@ -10,7 +10,7 @@ from task_model import (AUDIENCES, CONDITION, DIRECT, GAPS, HAS, MEMBER, MEMBERS
                         RAW_POINT, RAW_SCENE, ROOT, ROSTER, SCENES, TABLES, load_review, named_ids, prepare, read, require)
 from common import activate, options, projection_config, read_archive
 from lookup import adjacent, check_directions, pages
-from publish import Brain, Target, canonical, connect_team, deliver, load_config
+from publish import Brain, Target, canonical, connect_team, deliver, format_graph_code, load_config
 
 
 def read_tasks(brain, projection, slugs):
@@ -125,7 +125,7 @@ def execute(action, config, bindings, package=None, **filters):
         for name,dep in manifest["upstream"].items():
             settings = read(opt[name+"_config"])
             scope = dict(category["scope"], scope_suffix="")
-            settings.update(graph_code=settings["graph_code"].format_map(scope).lower(), graph_name=settings["graph_name"].format_map(scope))
+            settings.update(graph_code=format_graph_code(settings["graph_code"], scope), graph_name=settings["graph_name"].format_map(scope))
             require(dep["manifest"]["graph"]==settings["graph_code"] and activate(brain,client,
                     SimpleNamespace(source=p.source,root=dep["entry"]),projection_config(fc,settings),dep["manifest"],False)["is_current"],
                     "任务所引用的上游图已换版 "+name)

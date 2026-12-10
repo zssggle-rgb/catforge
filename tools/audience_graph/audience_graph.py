@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/common_claim_graph"))
 from common import Facts, Graph, activate, dependency, freeze_graph, load_review, options, projection_config, read, read_archive, require
 from lookup import adjacent, check_directions, pages
-from publish import Brain, Target, canonical, connect_team, deliver, hash_of, load_config, load_package
+from publish import Brain, Target, canonical, connect_team, deliver, format_graph_code, hash_of, load_config, load_package
 
 TABLE, MEMBERS, PATHS, ROSTER = "通用客群候选.csv", "逐款客群归属.csv", "直接支撑卖点.csv", "按款查询.csv"
 OTHERS = ("解析客群处置.csv", "客群与全部型号卖点.md")
@@ -210,7 +210,7 @@ def execute(action, config, bindings, package=None, **filters):
     projection.example = [projection.root, sample]
     parsed = m["parsed_manifest"]
     upstream = read(opt["parsed_config"])
-    upstream.update(graph_code=upstream["graph_code"].format(**category["scope"],scope_suffix="").lower(),
+    upstream.update(graph_code=format_graph_code(upstream["graph_code"], dict(category["scope"], scope_suffix="")),
                     graph_name=upstream["graph_name"].format(**category["scope"],scope_suffix=""))
     dep_cfg = projection_config(cfg, upstream)
 

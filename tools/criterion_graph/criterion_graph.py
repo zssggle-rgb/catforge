@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from criterion_model import ROOT, TABLES, load_review, prepare, require
 from criterion_lookup import query, reconcile
 from common import activate, options, projection_config, read, read_archive
-from publish import Brain, Target, canonical, connect_team, deliver, load_config
+from publish import Brain, Target, canonical, connect_team, deliver, format_graph_code, load_config
 
 
 def execute(action, config, bindings, package=None, **filters):
@@ -36,7 +36,7 @@ def execute(action, config, bindings, package=None, **filters):
     def check_upstream(brain,client):
         for key,dep in manifest["upstream"].items():
             settings = read(opt[key+"_config"])
-            settings["graph_code"] = settings["graph_code"].format(**scope,scope_suffix="").lower()
+            settings["graph_code"] = format_graph_code(settings["graph_code"], dict(scope, scope_suffix=""))
             settings["graph_name"] = settings["graph_name"].format(**scope,scope_suffix="")
             current = activate(brain,client,SimpleNamespace(source=p.source,root=dep["entry"]),
                                projection_config(fact_cfg,settings),dep["manifest"],False)

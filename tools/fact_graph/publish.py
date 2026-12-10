@@ -24,6 +24,13 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def format_graph_code(template, scope):
+    code = template.format_map(scope).lower().replace("_", "-")
+    if not re.fullmatch("[a-z0-9-]+", code):
+        raise ValueError("Invalid graph code")
+    return code
+
+
 def slug_for(cfg, batch, node):
     publish = cfg["publish"]
     shared = node["kind"] in publish["shared_entity_kinds"]

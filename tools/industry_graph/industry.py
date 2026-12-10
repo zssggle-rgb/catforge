@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import sys
 import tempfile
 import uuid
@@ -12,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 from graph import Builder, Facts, Graph, RESEARCH_SECTIONS, require
-from publish import Projection, canonical, deliver, digest, hash_of, literal, load_package
+from publish import Projection, canonical, deliver, digest, format_graph_code, hash_of, literal, load_package
 from team_mcp import check_page
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,9 +42,8 @@ def paths(config, bindings, replay=False, research_only=False):
             value = expanded.format_map(scope)
             path = Path(value).expanduser()
             options[k] = path if path.is_absolute() else (bindings or config).parent / path
-    options["graph_code"] = options["graph_code"].format_map(scope).lower()
+    options["graph_code"] = format_graph_code(options["graph_code"], scope)
     options["graph_name"] = options["graph_name"].format_map(scope)
-    require(re.fullmatch("[a-z0-9-]+", options["graph_code"]), "Invalid graph code")
     return category, options
 
 

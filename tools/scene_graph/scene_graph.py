@@ -10,7 +10,7 @@ from scene_model import (AUDIENCE, HAS, MEMBER, MEMBERS, OTHER, OWN, PATHS, RAW_
                          ROSTER, SUPPORT, TABLE, keyed, load_review, prepare, read, require)
 from common import activate, options, projection_config, read_archive
 from lookup import adjacent, check_directions, pages
-from publish import Brain, Target, canonical, connect_team, deliver, load_config
+from publish import Brain, Target, canonical, connect_team, deliver, format_graph_code, load_config
 
 
 def traces(brain, p, selected, *, code=None, audience=None, point=None):
@@ -136,7 +136,7 @@ def execute(action, config, bindings, package=None, **filters):
     def before(brain, client):
         for key, dep in manifest["upstream"].items():
             template = read(opt[key+"_config"])
-            settings = dict(template, graph_code=template["graph_code"].format(**category["scope"],scope_suffix="").lower(),
+            settings = dict(template, graph_code=format_graph_code(template["graph_code"], dict(category["scope"], scope_suffix="")),
                             graph_name=template["graph_name"].format(**category["scope"],scope_suffix=""))
             require(dep["manifest"]["graph"] == settings["graph_code"] and activate(brain, client,
                     SimpleNamespace(source=p.source, root=dep["entry"]), projection_config(fc,settings), dep["manifest"], False)["is_current"],

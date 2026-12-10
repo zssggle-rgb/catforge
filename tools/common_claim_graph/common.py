@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/industry_graph"))
 from graph import Facts, Graph, require
 from industry import activate, freeze, freeze_graph, projection_config, read, read_archive
-from publish import Brain, Target, canonical, connect_team, deliver, hash_of, load_config, load_package
+from publish import Brain, Target, canonical, connect_team, deliver, format_graph_code, hash_of, load_config, load_package
 
 COMMON = "common_selling_point"
 CATEGORY, EXPRESSES, HAS, KNOWLEDGE = "有通用卖点", "表达", "具有通用卖点", "对应行业知识"
@@ -54,8 +54,7 @@ def options(config, bindings, graph_setting="common_claim_graph"):
     require(set(local) <= allowed, "未知部署配置项")
     opt = {**base, **local}
     opt["graph_name"] = base["graph_name"].format_map(scope_names)
-    opt["graph_code"] = base["graph_code"].format_map(scope_names).lower()
-    require(re.fullmatch("[a-z0-9-]+", opt["graph_code"]), "图编码无效")
+    opt["graph_code"] = format_graph_code(base["graph_code"], scope_names)
     for k in ("facts", "review", "packages", "target", "industry_package", "parsed_package", "audience_package", "scene_package", "task_package", "criterion_package", "profiles", "research", "excel_scope"):
         if k in opt:
             opt[k] = bindings.parent / Path(opt[k]).expanduser()
@@ -195,7 +194,7 @@ def change_counts(before, after):
 def dependency(category, opt, fact_cfg, key):
     settings = read(opt[key + "_config"])
     scope = category["scope"]
-    settings["graph_code"] = settings["graph_code"].format(**scope, scope_suffix="").lower()
+    settings["graph_code"] = format_graph_code(settings["graph_code"], dict(scope, scope_suffix=""))
     settings["graph_name"] = settings["graph_name"].format(**scope, scope_suffix="")
     cfg = projection_config(fact_cfg, settings)
     return read_archive(scope, settings, cfg, opt[key + "_package"])

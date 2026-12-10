@@ -12,6 +12,16 @@ from review import canonical, load_config, materialize
 from test_review import ROOT, sample
 
 
+class GraphCodeTests(unittest.TestCase):
+    def test_category_identifiers_use_the_native_graph_path_convention(self):
+        template = "{category_code}-industry-knowledge"
+        self.assertEqual(publish.format_graph_code(template, {"category_code": "ELECTRIC_WATER_HEATER"}),
+                         "electric-water-heater-industry-knowledge")
+        self.assertEqual(publish.format_graph_code(template, {"category_code": "TV"}), "tv-industry-knowledge")
+        with self.assertRaisesRegex(ValueError, "Invalid graph code"):
+            publish.format_graph_code(template, {"category_code": "INVALID/CODE"})
+
+
 class FactReleaseTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -20,7 +20,7 @@ from graph import Facts, Graph, require
 from industry import activate, freeze_graph, projection_config, read, read_archive
 from inventory import product_inputs
 from parameter_edges import check_parameter_edges
-from publish import canonical, deliver, hash_of, load_package
+from publish import canonical, deliver, format_graph_code, hash_of, load_package
 from review import load_config
 
 SELLS = "sku_parsed_selling_point"
@@ -40,8 +40,7 @@ def options(config, bindings):
     require(publication in ("trial", "category"), "须指定 trial 或 category 发布范围")
     variables = dict(scope, scope_suffix="-trial" if publication == "trial" else "")
     opt = {**base, **local}
-    opt["graph_code"] = base["graph_code"].format_map(variables).lower()
-    require(re.fullmatch("[a-z0-9-]+", opt["graph_code"]), "图编码无效")
+    opt["graph_code"] = format_graph_code(base["graph_code"], variables)
     opt["graph_name"] = base["graph_name"].format_map(variables) + (" · 试跑" if publication == "trial" else "")
     data_root = bindings.parent / local.get("data_root", ".")
     opt["profiles"] = bindings.parent / local["profiles"] if "profiles" in local else data_root / profile["output"]
