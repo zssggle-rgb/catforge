@@ -1,0 +1,25 @@
+import unittest
+from unittest.mock import Mock
+
+from semantic_repair import revise, targets
+
+
+class SemanticRepairTests(unittest.TestCase):
+    def test_new_evidence_cannot_cross_item_scope(self):
+        sections = {"tasks":{"T1":["接收直播", "看直播", ["接收地面电视"], [], {"S1":"地面电视"}]}}
+        catalog = {"tasks":[{"code":"TA01","name":"观看电视直播"}]}
+        prior = {"tasks":{"T1":[{}, "原分类未完成"]}}
+        model = Mock(side_effect=[
+            {"assignments":[["T1", {"TA01":["S2"]}, "引用其他证据"]]},
+            {"assignments":[["T1", {"TA01":["S1"]}, "可接收地面电视直播"]]},
+        ])
+        result = revise(sections, catalog, prior, ["待核"], {}, model)
+        self.assertEqual(result["tasks"]["T1"][0], {"TA01":["S1"]})
+        self.assertEqual(model.call_count, 2)
+
+    def test_targets_use_feedback_and_structural_gaps(self):
+        feedback = {"business":{"flagged":[
+            {"object":"sku/A","check":"维度与直接证据","reason":"场景与原文不符"},
+            {"object":"sku/B","check":"战场归属","reason":"缺战场证据"},
+        ]}, "dimension_gaps":{"unresolved":[{"sku":"C","dimension":"tasks","item":"T2"}]}}
+        self.assertEqual(set(targets(feedback)), {"A", "C"})

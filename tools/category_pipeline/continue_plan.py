@@ -34,6 +34,9 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     work = (plan_path.parent / plan["workspace"]).resolve()
     target = read(deployment)
     graph = {k:read(parsed_bindings)[k] for k in ("facts","packages","edition","target","expected_target_name")}
+    quality_input = work / "quality-input.json"
+    recovery = read(quality_input) if quality_input.is_file() else {}
+    quality = recovery.get("feedback")
     category = read(category_options)
     cfg = read(profile_path)
     model = category["model"]
@@ -45,11 +48,14 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     write_state(claim_options, dict(model=model, graph=claim_graph, workers=cfg["scheduling"]["max_workers"],
                                     coarse=target["coarse"]))
     battle_options = work / "battle-options.json"
+    if quality:
+        graph = dict(graph, edition=graph["edition"] + "-quality-" + digest(Path(quality))[:10])
     write_state(battle_options, dict(model=model, graph=graph, **rule_options("market", category["market"], category_options),
                                      previous_battlefield=target.get("previous_battlefield")))
     competitor_options = work / "competitor-options.json"
     write_state(competitor_options, dict(graph=graph, **rule_options("competition", category["competition"], category_options),
-                                         previous_competitors=target.get("previous_competitors", {})))
+                                         previous_competitors=target.get("previous_competitors", {}),
+                                         **({"ranking_rejections":recovery["ranking_rejections"]} if quality else {})))
     audience_options = work / "dimension-graph-options.json"
     write_state(audience_options, dict(graph, predecessors=predecessors) if predecessors else graph)
     stages = {s["name"]:s for s in plan["stages"]}
@@ -67,8 +73,15 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     add("common-claims","project_claims.py",[work,profile_path,claim_options,seed],[profile_path,claim_options,seed,TOOLS/"approved_links.py",TOOLS.parent / "common_claim_graph" / "common.py"],
         ["claims-verify.json","claims-review/核对.json"],parents,{"claims-verify.json":verification})
     checks = {"semantic-verify.json":{"skus":cfg["expected_count"]}} if "expected_count" in cfg else None
-    add("semantic","semantic.py",[work,profile_path,semantic_options,seed],[profile_path,semantic_options,seed],
-        ["semantic-verify.json","semantic-catalogues.json"],["common-claims"],checks)
+    semantic_entry = "semantic_repair.py" if quality else "semantic.py"
+    semantic_extra = [Path(quality)] if quality else []
+    semantic_inputs = [profile_path, semantic_options, seed, *semantic_extra]
+    semantic_outputs = ["semantic-verify.json", "semantic-catalogues.json"]
+    if quality:
+        semantic_inputs.append(TOOLS / "semantic.py")
+        semantic_outputs.append("semantic-repair-verify.json")
+    add("semantic", semantic_entry, [work,profile_path,semantic_options,seed,*semantic_extra], semantic_inputs,
+        semantic_outputs, ["common-claims"], checks)
     parent = "semantic"
     for dim in ("audiences","scenes","tasks","criteria"):
         verify = f"{dim}-verify.json"
@@ -90,6 +103,8 @@ def configure(plan_path, profile_path, category_options, seed, deployment, parse
     score_rules = sorted(path for path in (TOOLS.parent/"sku_competition").glob("*.py")
                          if not path.name.startswith("test_"))
     score_rules.append(work/"criteria-catalogue.json")
+    if quality:
+        score_rules.append(Path(recovery["ranking_rejections"]))
     resolved_competition = read(competitor_options)
     if resolved_competition["competition"].get("require_business_review_before_publish"):
         score_rules.extend(TOOLS/name for name in ("acceptance.py", "acceptance_business.py", "stage_review.py"))

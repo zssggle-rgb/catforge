@@ -86,12 +86,31 @@ def recheck_competitor_evidence(packet, reviewed, model, cache, ask=deepseek):
     return {**reviewed, **assess(subset, model, cache, ask, clarification=clarification)}
 
 
+def recheck_sku_evidence(packet, reviewed, context, model, cache):
+    findings = {key: row["reason"] for key, row in reviewed.items() if row["status"] != "pass"}
+    if not findings:
+        return reviewed
+    subset = dict(packet, checks={key: packet["checks"][key] for key in findings},
+                  previous_findings=findings, quality_context=context)
+    clarification = ("\n复验仅核对未通过项，逐条用补充的解析原句与业务定义判断。"
+                     "战场归属核对已给定的规格、战场定义、逐款购买理由及原句。已有同市场归属统计，"
+                     "这项无需使用竞品排行或价格；辅助问题有明确选购意义和直接证据时可以归属，"
+                     "无需把这款的所有核心问题都分进战场。尺寸由事实表提供。"
+                     "通用维度的对应关系必须符合定义边界。没有合适通用项允许保留原条目并不归类。"
+                     "厂家表示目标人群不等于某项功能。若原条目本身写入品类无关的功能或词义，须保留问题。")
+    return {**reviewed, **assess(subset, model, cache, clarification=clarification)}
+
+
 def review_packets(packets, model, workers, cache):
     cache.mkdir(parents=True,exist_ok=True)
     def review(packet):
-        result = assess(packet, model, cache)
+        context = packet.get("quality_context")
+        input_packet = {key: value for key, value in packet.items() if key != "quality_context"} if context else packet
+        result = assess(input_packet, model, cache)
         if packet.get("stage") == "competitors":
             result = recheck_competitor_evidence(packet, result, model, cache)
+        elif context:
+            result = recheck_sku_evidence(input_packet, result, context, model, cache)
         return packet["id"], result
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return dict(pool.map(review,packets))

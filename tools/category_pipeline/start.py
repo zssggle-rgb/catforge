@@ -61,8 +61,23 @@ def start(deployment, until=None, request=None, resume_review=None):
         write_state(proof, dict(name=config["name"], ensure=created["action"], repeat=reused["action"], proof=verified))
     facts, _ = load_config((deployment.parent / settings["fact_config"]).resolve())
     os.environ[facts["publish"]["target_config_env"]] = str(pinned)
-    pipeline = Pipeline(prepare(deployment, pinned_target=pinned))
-    return pipeline.run(until, resume_review) if resume_review else pipeline.run(until)
+    if until or resume_review:
+        pipeline = Pipeline(prepare(deployment, pinned_target=pinned))
+        return pipeline.run(until, resume_review) if resume_review else pipeline.run(until)
+    from quality_recovery import prepare_quality
+    previous_attempt = None
+    while True:
+        correction = prepare_quality(deployment, work, pinned)
+        marker = work / "quality-input.json"
+        attempt = digest(marker) if correction else None
+        try:
+            return Pipeline(prepare(correction or deployment, pinned_target=pinned)).run()
+        except RuntimeError:
+            next_correction = prepare_quality(deployment, work, pinned)
+            next_attempt = digest(marker) if next_correction else None
+            if next_attempt in (None, attempt, previous_attempt):
+                raise
+            previous_attempt = attempt
 
 
 if __name__ == "__main__":

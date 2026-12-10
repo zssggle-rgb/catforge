@@ -80,9 +80,16 @@ def sku_packets(work, report):
     same_ids(products, [f.parent.name for f in root.glob("*/五维分析.json")],"画像")
     same_ids(products,seal,"语义归属清单")
     review=Path(read(work/"battle-review.json")["path"])
+    market_rules = read(work / "market-criteria.json")
+    field_definitions = {field["code"]: [m["name"], field["name"], field["outcome"]]
+                         for m in market_rules["base_markets"] for field in m["fields"]}
+    field_counts = Counter()
+    field_codes = defaultdict(list)
     members=defaultdict(list)
     for row in table(review/"战场成员.csv"):
         members[row["SKU"]].append({k:row[k] for k in ("价值战场","购买问题","最强角色","直接依据")})
+        field_counts[row["战场编码"]] += 1
+        field_codes[row["SKU"]].append(row["战场编码"])
     roster=table(review/"逐款归属.csv")
     same_ids(products, [r["SKU"] for r in roster], "战场逐款明细")
     same_ids(products, members, "有据战场成员")
@@ -112,10 +119,14 @@ def sku_packets(work, report):
         questions=[dict(id=q["编号"],name=q["因素名称"],need=q["购买问题"],role=q["本款角色"],
                         standards=[[s["关注点"],s["选择标准"],s["直接回应"],s["比较前提"]] for s in q["选择标准"]])
                    for q in doc["购买决策因素画像"]["购买问题"]]
+        context = dict(specification={k:product["parameters"].get(k) for k in market_rules["spec_fields"]},
+                       dimensions=sections,
+                       battlefield_definitions={code:dict(definition=field_definitions[code], skus=field_counts[code])
+                                                for code in field_codes[sku]})
         packets.append(dict(id="sku/"+sku,category=cfg["category_code"],model=doc["model"],sources=sources,
               checks={k:dict(source_groups=[list(sources)]) for k in ("产品主张","维度与直接证据","战场归属")},
               evidence=dict(claim=doc["positioning"]["statement"],items=items,questions=questions,
-                            dimensions=assignments,battlefields=members[sku])))
+                            dimensions=assignments,battlefields=members[sku]),quality_context=context))
     report["dimension_gaps"]=dict(unassigned=unassigned, dispositions=dispositions, unresolved=gaps)
     return packets
 
@@ -264,14 +275,26 @@ def review_competitor_ranking(work, folder, config, rank_binding, *, cache=None)
     return result
 
 
-def repair_competitor_ranking(work, folder, config, rank_binding, retries):
+def repair_competitor_ranking(work, folder, config, rank_binding, retries, initial_rejected=None):
     """Replay only the affected comparison evidence, then review the complete new ranking."""
     require(type(retries) is int and 0 <= retries <= 10, "竞品复验次数须在 0–10")
     if str(CODE) not in sys.path:
         sys.path.insert(0, str(CODE))
     from tools.sku_competition.competition import run as recalculate
     base, binding = folder, read(rank_binding)
-    rejected, history = {}, []
+    rejected, history = initial_rejected or {}, []
+
+    def replay(rejected):
+        output = base / "复算" / fingerprint(rejected)[:16]
+        output.mkdir(parents=True, exist_ok=True)
+        inputs = output / "输入绑定.json"
+        write_state(inputs, dict(binding, output=str(output)))
+        write_state(output / "回避的理由证据.json", rejected)
+        recalculate(config, inputs, rejected_proofs=rejected)
+        return output, inputs
+
+    if rejected:
+        folder, rank_binding = replay(rejected)
     for attempt in range(retries + 1):
         result = review_competitor_ranking(work, folder, config, rank_binding, cache=base / "质检缓存")
         history.append(dict(ranking=str(folder), result=result))
@@ -294,12 +317,7 @@ def repair_competitor_ranking(work, folder, config, rank_binding, retries):
                 pair.extend(x for x in fixes if x not in pair)
         if not changes:
             break
-        folder = base / "复算" / fingerprint(rejected)[:16]
-        folder.mkdir(parents=True, exist_ok=True)
-        rank_binding = folder / "输入绑定.json"
-        write_state(rank_binding, dict(binding, output=str(folder)))
-        write_state(folder / "回避的理由证据.json", rejected)
-        recalculate(config, rank_binding, rejected_proofs=rejected)
+        folder, rank_binding = replay(rejected)
     return folder, result
 
 

@@ -349,6 +349,7 @@ def competition(work, profile, options):
     reviews=dict(battlefields=review["path"],approved_battlefields_sha256=review["sha256"],
                  **{key:str(work/f"{key}-reviews"/edition) for key in ("audiences","scenes","tasks","criteria")})
     result={}
+    rejected = read(Path(options["ranking_rejections"])) if options.get("ranking_rejections") else {}
     for pos,brand in enumerate(brands,1):
         key=f"brand-{pos}"
         folder=work/f"rank-{key}"
@@ -370,7 +371,8 @@ def competition(work, profile, options):
         if options["competition"].get("require_business_review_before_publish"):
             from acceptance import repair_competitor_ranking
             folder, refined = repair_competitor_ranking(
-                work, folder, cfg, bindings, options["competition"].get("business_review_retries", 0))
+                work, folder, cfg, bindings, options["competition"].get("business_review_retries", 0),
+                initial_rejected=rejected.get(brand))
             current = read(folder/"运行摘要.json")
             result[brand].update({k:current[k] for k in ("anchors","candidates","statuses","below_minimum")})
             if refined["status"] != "passed":
