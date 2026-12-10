@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from claim_catalogue import REVIEW_FILES, accepted, adjudicate, approve, evidenced_terms
+from claim_catalogue import REVIEW_FILES, accepted, adjudicate, approve, consolidate_overflow, evidenced_terms
 from claim_source import freeze
 from approved_links import reviewed_assignments, workbook_brand_pairs
 from prepare_plan import coarse_runtime, prepare
@@ -13,6 +13,19 @@ from run import digest, fingerprint, Pipeline, write_state
 
 
 class ColdStartTests(unittest.TestCase):
+    def test_catalogue_overflow_retries_and_keeps_the_evidence_of_each_merge(self):
+        draft = [dict(name=s, definition="缩短程序时间", boundary="同类衣物", phrases=[s])
+                 for s in ("快速洗涤", "短时快洗", "加速洗程")]
+        merge = dict(ids=["1", "2"], name="缩短洗涤时间", definition="更快洗完衣物", boundary="可比负载")
+        invalid = dict(groups=[merge], pending=[dict(id="2", reason="待核")])
+        valid = dict(groups=[merge], pending=[dict(id="3", reason="只有单款特殊用法")])
+        replies = iter([invalid, valid])
+        final = consolidate_overflow(draft, 2, lambda *_: next(replies))
+        self.assertEqual(final[0]["phrases"], ["快速洗涤", "短时快洗"])
+        self.assertEqual(len(final), 1)
+        with self.assertRaisesRegex(ValueError, "遗漏、重复或额外编号"):
+            consolidate_overflow(draft, 2, lambda *_: invalid)
+
     def test_quote_adjudication_requires_disjoint_and_complete_decisions(self):
         group = dict(name="售后换新",definition="约定条件下换新",boundary="包修单列")
         quotes = ["支持以换代修","电机包修十年"]

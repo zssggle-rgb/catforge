@@ -1,6 +1,6 @@
 """Propose an original-claim catalogue and keep the user's approval bound to its evidence."""
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import importlib.util
@@ -16,6 +16,48 @@ from run import digest, fingerprint, write_state
 
 SKILL = CODE / "skills/catforge-common-selling-points"
 REVIEW = SKILL / "scripts/review.py"
+
+
+def consolidate_overflow(items, limit, ask):
+    """Bound a draft by reassigning all its entries, preserving phrases for later source checks."""
+    if not isinstance(items, list) or not items:
+        raise ValueError("通用卖点候选为空或格式不符")
+    if len(items) <= limit:
+        return items
+    by_id = {str(i): item for i, item in enumerate(items, 1)}
+    draft = {code: {k: item[k] for k in ("name", "definition", "boundary")} for code, item in by_id.items()}
+    target = f"{min(limit,35)}至{min(limit,45)}"
+    prompt = (f"把草稿归并成目标{target}项且不得超过指定上限。只有共同回答相同购买问题的条目才合并，"
+              "同一结果的配置、实现或技术名不单列。仅个别型号成立、无共同购买利益的项保留待核并写明原因。"
+              "每个输入编号恰好分配一次。只返回 JSON "
+              "{groups:[{ids:[原编号],name,definition,boundary,contrast_name}],"
+              "pending:[{id:原编号,reason:原因}]}。先检查输出组数与所有编号的去向。")
+    feedback = ""
+    for _ in range(3):
+        plan = ask(prompt + feedback, dict(limit=limit, draft=draft))
+        try:
+            groups, pending = plan["groups"], plan["pending"]
+            if not 1 <= len(groups) <= limit:
+                raise ValueError(f"上次有 {len(groups)} 组，允许 1 至 {limit} 组")
+            ids = [str(i) for row in groups for i in row["ids"]]
+            ids.extend(str(row["id"]) for row in pending)
+            if Counter(ids) != Counter(by_id.keys()) or any(not row["ids"] for row in groups):
+                raise ValueError("存在遗漏、重复或额外编号")
+            if any(not isinstance(row.get("reason"), str) or not row["reason"].strip() for row in pending):
+                raise ValueError("待核项缺少理由")
+            names = [row["name"].strip() for row in groups]
+            if len(set(names)) != len(names) or not all(row[k].strip() for row in groups
+                                                       for k in ("name", "definition", "boundary")):
+                raise ValueError("归并项名称重复或定义为空")
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            feedback += " 需修正：" + str(exc)
+            continue
+        return [dict(name=row["name"].strip(), definition=row["definition"].strip(),
+                     boundary=row["boundary"].strip(), contrast_name=row.get("contrast_name", ""),
+                     phrases=list(dict.fromkeys(p for i in row["ids"]
+                                                for p in by_id[str(i)].get("phrases", []) if isinstance(p, str))))
+                for row in groups]
+    raise ValueError(f"通用卖点草稿 {len(items)} 项，证据归并未通过 {limit} 项及逐项去向校验。" + feedback)
 
 
 def evidenced_terms(items, members):
@@ -109,12 +151,10 @@ def propose(work, profile, options):
                    "{categories:[{name,definition,boundary,contrast_name,phrases:[有意义的原文短语]}]}。"
                    "名称简短正规，contrast_name 引用最易混的一项。不要把不同受益对象或不同结果强行合并。")
     result = answer(instruction,dict(category=opts["category_name"],ideas=ideas))
-    if isinstance(result.get("categories"),list) and len(result["categories"])>50:
-        result = answer(instruction+"上轮超过上限。先按顾客目标归并，禁止逐条复述输入。",
-                        dict(category=opts["category_name"],items=[d["name"] for d in result["categories"]],ideas=ideas))
+    seed_categories = consolidate_overflow(result["categories"], 50, answer)
     originals = rows(coarse/"卖点归属.csv")
     texts = {r[f] for r in originals for f in ("原文标题","原文说明") if r[f]}
-    definitions = evidenced_terms(result["categories"],texts)
+    definitions = evidenced_terms(seed_categories,texts)
     members = {}
     for definition in definitions:
         term = dict(definition,match=re.compile(definition["pattern"],re.I),requires_context=None,exclude_row=None,exclude=None)
@@ -130,14 +170,8 @@ def propose(work, profile, options):
                       "名称仅表达该组每条引文都能支持的顾客结果；同一结果的不同技术不写进通用项名称。"
                       "不同结果或实现条件不得并列为同一必备条件。定义和反例边界须准确。"
                       "保留有原文的长尾利益，输出不超过50项的 JSON {categories:[{name,definition,boundary,contrast_name}]}。",
-                      dict(first=result["categories"],candidate_example_titles=examples,uncovered_titles=sample))
-    revised = revision["categories"]
-    if len(revised) > 50:
-        revised = answer("请作为品类产品经理重编精简目录，目标30至40组。每项仅用顾客能感知的一个利益命名，"
-                         "名称控制在4至10个字。去掉厂家实现方式、工艺和广告承诺。"
-                         "同一种利益的多种实现合并，操作目的不同的保留。优先保留反复出现的需求。"
-                         "输出 {categories:[{name,definition,boundary,contrast_name}]}。",
-                         dict(definitions=[c["definition"] for c in revised],uncovered=sample))["categories"]
+                      dict(first=seed_categories,candidate_example_titles=examples,uncovered_titles=sample))
+    revised = consolidate_overflow(revision["categories"], 50, answer)
     if not revised or len({c["name"] for c in revised}) != len(revised):
         raise ValueError("回看原文后通用卖点目录为空或重复")
     definitions = []
