@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from semantic_repair import revise, targets
-from profile_quality import generate_without_disputed_slots, profile_targets
+from profile_quality import generate_without_disputed_slots, include_repeated_slots, profile_targets
 
 
 class SemanticRepairTests(unittest.TestCase):
@@ -44,6 +44,14 @@ class SemanticRepairTests(unittest.TestCase):
         self.assertNotIn("对比另一型号", prompt)
         self.assertIn("重试说明", prompt)
         self.assertEqual(output["notes"], {"E4":"对比机型号不同"})
+
+    def test_repeated_specific_title_does_not_resolve_model_scope(self):
+        slots = {
+            "E1":{"title":"新款更新内容","description":"另一型号升级使用品牌全景声音响组合","kind":"selling_point"},
+            "E2":{"title":"品牌全景声音响组合","description":"支持室内环绕声","kind":"selling_point"},
+            "E3":{"title":"室内环绕声","description":"其他本款的宣传","kind":"selling_point"},
+        }
+        self.assertEqual(set(include_repeated_slots(slots,{"E1":"另一型号"})), {"E1","E2"})
 
     def test_unanswered_item_keeps_a_gap_while_valid_rows_continue(self):
         rows = {name:[name, name, [], [], {}] for name in ("T1", "T2")}

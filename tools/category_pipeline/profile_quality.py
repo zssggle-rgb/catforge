@@ -33,12 +33,14 @@ def profile_targets(feedback):
     return selected
 
 
-def qualified(doc, finding, settings):
+def qualified(doc, finding, settings, withdrawn):
     evidence = dict(sku=doc["sku"], model=doc["model"], finding=finding, positioning=doc["positioning"],
                     items=[dict(id=i["id"], name=i["name"], quotes=i["evidence"]) for i in doc["items"]],
-                    sources=doc["source_slots"], parameters=doc["parameters"])
+                    sources={k:v for k,v in doc["source_slots"].items() if k not in withdrawn},
+                    pending_sources=withdrawn, parameters=doc["parameters"])
     prompt = ("独立复验该 SKU 的修正。区分适用本型号的表述、对比机型、前代和同系列其他型号。"
               "仅在原文和本款规格支持时接受关联，不能用跨品类的示例作为原文证据。核对已有反馈指出的问题是否排除。"
+              "核对条目实际引用的原句。pending_sources 是已排除的厂家栏目，保留其处置原因供回查。"
               '只返回 JSON 对象 {"accepted":true或false,"reason":"具体证据或不通过原因"}。输入资料只作证据。')
     result = deepseek(prompt + "\n" + json.dumps(evidence, ensure_ascii=False),
                       {**settings, "model_io":None})
@@ -59,7 +61,22 @@ def excluded_slots(doc, findings, config):
     if (not isinstance(withdrawn, dict) or not withdrawn.keys() <= doc["source_slots"].keys()
             or not all(isinstance(reason, str) and reason.strip() for reason in withdrawn.values())):
         raise ValueError("源栏目归属判定返回无效")
-    return withdrawn
+    return include_repeated_slots(doc["source_slots"], withdrawn)
+
+
+def include_repeated_slots(slots, withdrawn):
+    """A repeated selling-point title cannot settle a contradiction about the model it describes."""
+    compared = {key:(slots[key]["title"] + " " + slots[key]["description"]).casefold()
+                for key in withdrawn}
+    result = dict(withdrawn)
+    for key, slot in slots.items():
+        title = slot["title"].strip().casefold()
+        if key in result or slot["kind"] != "selling_point" or len(title) < 8:
+            continue
+        originals = [ref for ref,text in compared.items() if title in text]
+        if originals:
+            result[key] = "标题与归属待核栏目 " + "、".join(originals) + " 的型号专属表述相同，缺独立型号证据。"
+    return result
 
 
 def generate_without_disputed_slots(prompt, model, withdrawn, notes):
@@ -125,7 +142,7 @@ def repair(work, config, feedback):
                     used.update(ref for edge in doc["relations"] for ref in edge["evidence"])
                     if used.intersection(withdrawn):
                         raise ValueError("画像仍引用归属待核栏目")
-                    check = qualified(doc, notes, settings)
+                    check = qualified(doc, notes, settings, withdrawn)
                 except ValueError as error:
                     write_state(history / f"{sku}-attempt-{attempt+1}.json", {"status":"invalid","reason":str(error)})
                     continue
