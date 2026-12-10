@@ -1,0 +1,90 @@
+{
+  "attribute_table": "public.cd_dim",
+  "required_parameters": ["prod_size"],
+  "catalogue_policy": {"max_primary": 25},
+  "market": {
+    "period": "26W47",
+    "channels": ["专业电商", "平台电商"],
+    "spec_fields": ["prod_size"],
+    "capacity_field": "prod_size",
+    "broad_values": ["27", "32", "40", "43", "50", "55", "60", "65", "70", "75", "77", "85", "98", "100"],
+    "capacity_gap": 0.22,
+    "price_gap": 0.32,
+    "boundary_gap": 0.22,
+    "minimum_peer_price_ratio": 0.65,
+    "median_min": 8,
+    "quartile_min": 20,
+    "round_steps": [[0, 100], [2000, 200], [5000, 500]],
+    "battlefield_limit": 20,
+    "review_coverage": true,
+    "base_markets": [
+      {"name": "43 英寸及以下彩电", "specs": [["27"], ["32"], ["40"], ["43"]], "limit": 2},
+      {"name": "50–55 英寸彩电", "specs": [["50"], ["55"]], "limit": 3},
+      {"name": "60–65 英寸彩电", "specs": [["60"], ["65"]], "limit": 4},
+      {"name": "70–77 英寸彩电", "specs": [["70"], ["75"], ["77"]], "limit": 4},
+      {"name": "85 英寸彩电", "specs": [["85"]], "limit": 4},
+      {"name": "98–100 英寸彩电", "specs": [["98"], ["100"]], "limit": 3}
+    ]
+  },
+  "competition": {
+    "version": "1.0.0-tv-test",
+    "policy": "generic",
+    "minimum_competitors": 3,
+    "require_business_review_before_publish": true,
+    "business_review_retries": 3,
+    "decision_portfolio": {
+      "weights": {"core": 3, "focus": 2, "support": 1},
+      "support_cap": 2,
+      "important_reason_role": "either",
+      "purchase_fit": {"price_step": 0.05, "spec_step": 0.05}
+    },
+    "size_ladders": [
+      [["27", "32", "40", "43"], ["50", "55"], ["60", "65"], ["70", "75", "77"], ["85"], ["98", "100"]]
+    ]
+  },
+  "model": {"model": "deepseek-flash", "timeout_seconds": 150, "max_output_tokens": 12000},
+  "sources": [
+    {
+      "id": "CHEARI-TV",
+      "title": "2025 年中国彩电市场概况",
+      "publisher": "中国家用电器研究院",
+      "period": "2025 年",
+      "url": "https://jydq.cheari.ac.cn/index.php/Show/cid/92/aid/4136"
+    },
+    {
+      "id": "CHEAA-TV",
+      "title": "彩电双十一市场总结",
+      "publisher": "中国家电网",
+      "period": "2025 年双十一",
+      "url": "https://info.cheaa.com/2025/1201/651328.shtml"
+    },
+    {
+      "id": "HISENSE-TV",
+      "title": "海信电视产品目录",
+      "publisher": "海信",
+      "period": "公开产品目录",
+      "url": "https://www.hisense.com/productcat/45.html"
+    },
+    {
+      "id": "SONY-TV",
+      "title": "索尼 BRAVIA 新一代影院电视发布",
+      "publisher": "索尼中国",
+      "period": "2024 年 4 月",
+      "url": "https://www.sony.com.cn/content/sonyportal/zh-cn/cms/newscenter/product/2024/20240419-1.html.html"
+    },
+    {
+      "id": "TCL-TV",
+      "title": "TCL 彩电产品与尺寸分类",
+      "publisher": "TCL",
+      "period": "公开产品目录",
+      "url": "https://www.tcl.com/cn/zh/tvs"
+    },
+    {
+      "id": "HDMI-VRR",
+      "title": "HDMI 可变刷新率",
+      "publisher": "HDMI Licensing Administrator",
+      "period": "HDMI 2.1 功能说明",
+      "url": "https://www.hdmi.org/spec21sub/variablerefreshrate/"
+    }
+  ]
+}
