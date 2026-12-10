@@ -14,11 +14,12 @@ PROMPT = (
     "尤其核对使用条件、作用对象和用户结果是否一致。没有适合的通用项时填空对象并说明原条目表达何意。"
     "仅表示技术、同一人群或属于同一大类的词不能作为归类依据。上次审阅是待查线索，仍逐条按输入判断。"
     "保留已有正确归属。直接引用编号原样使用本行 direct 中的键，禁止用比较前提。"
+    "max_categories 为 1 时，只选最能代表这条购买任务的一类，直接引用填空数组。"
+    "如果不同目的并列且原文无法区分主次，填空对象并说明复合任务的不同目的；不要强行拆成多个无支撑归属。"
     "同一通用类的重复表述可以归到同一类，原条目都应保留。"
     '只输出 JSON 对象，例如 {"assignments":[["R001",{"TA01":["S1"]},"原句直接回应这项任务"],'
     '["R002",{},"该场景不在现有目录中"]]}。例子只展示格式，使用本批编号、类别编码和直接引用编号。'
 )
-PREVIOUS_REPAIR_CACHE_REVISION = "541ba8e20b89620de7726b8aa94abffd4a10b3d25ea9b788abe6cdb23a6da9e6"
 
 
 def targets(feedback):
@@ -38,7 +39,8 @@ def revise(sections, catalog, previous, notes, model, ask=deepseek):
             result[dimension] = {}
             continue
         pending = {f"R{index:03}": dict(id=f"R{index:03}", identity=key, name=item[0], meaning=item[1],
-                    quotes=item[2], context=item[3], direct=item[4], previous=previous[dimension][key])
+                    quotes=item[2], context=item[3], direct=item[4], previous=previous[dimension][key],
+                    max_categories=1 if dimension == "tasks" and not item[4] else None)
                    for index, (key, item) in enumerate(records.items(), 1)}
         repaired = {}
         context = dict(dimension=DIMENSIONS.get(dimension, dimension), groups=catalog[dimension], feedback=notes)
@@ -93,6 +95,11 @@ def repair(work, profile, feedback, model, ask=deepseek):
     if feedback["run_id"] != scope["batch_version"]:
         raise ValueError("质检反馈与当前品类批次不同")
     selected = targets(feedback)
+    flagged = {row["object"].split("/", 1)[1] for row in feedback.get("business", {}).get("flagged", [])
+               if row["object"].startswith("sku/") and row["check"] == "维度与直接证据"}
+    unresolved = defaultdict(set)
+    for row in feedback.get("dimension_gaps", {}).get("unresolved", []):
+        unresolved[row["sku"]].add((row["dimension"], row["item"]))
     pending = work / "semantic-verify.json"
     previous = read(pending)
     frozen = previous["decisions"]
@@ -110,14 +117,19 @@ def repair(work, profile, feedback, model, ask=deepseek):
         if original["source"] != digest(profile_path) or digest(destination) != frozen[sku]:
             raise ValueError("修正反馈引用的归属与画像版本不符")
         sections, _ = material(read(profile_path))
-        inputs = [sku, original["source"], catalogue, notes, model]
+        current = original["result"]
+        inputs = [sku, original["source"], catalogue, notes, model, current]
         stamp = fingerprint([*inputs, digest(Path(__file__))])
         cached = cache / (stamp + ".json")
-        earlier = cache / (fingerprint([*inputs, PREVIOUS_REPAIR_CACHE_REVISION]) + ".json")
-        if cached.is_file() or earlier.is_file():
-            result = read(cached if cached.is_file() else earlier)
+        if cached.is_file():
+            result = read(cached)
         else:
-            result = revise(sections, catalogue, original["result"], notes, model, ask)
+            touched = sections if sku in flagged else {
+                dim:{key: row for key, row in rows.items() if (dim,key) in unresolved[sku]}
+                for dim, rows in sections.items()
+            }
+            changed = revise(touched, catalogue, current, notes, model, ask)
+            result = {dim:rows | changed[dim] for dim, rows in current.items()}
         validate(result, sections, catalogue)
         write_state(cached, result)
         return sku, destination, dict(original, result=result)

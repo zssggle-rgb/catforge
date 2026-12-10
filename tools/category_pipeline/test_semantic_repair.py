@@ -34,3 +34,4 @@ class SemanticRepairTests(unittest.TestCase):
         self.assertEqual(result["tasks"]["T1"][0], {"TA01":[]})
         self.assertEqual(result["tasks"]["T2"][0], {})
         self.assertTrue(result["tasks"]["T2"][1].startswith("待核。四次"))
+        self.assertIn('"max_categories":1', provider.call_args.args[0])
