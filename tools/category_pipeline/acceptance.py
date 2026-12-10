@@ -294,6 +294,7 @@ def repair_competitor_ranking(work, folder, config, rank_binding, retries):
         if not changes:
             break
         folder = base / "复算" / fingerprint(rejected)[:16]
+        folder.mkdir(parents=True, exist_ok=True)
         rank_binding = folder / "输入绑定.json"
         write_state(rank_binding, dict(binding, output=str(folder)))
         write_state(folder / "回避的理由证据.json", rejected)

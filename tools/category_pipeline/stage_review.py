@@ -135,6 +135,10 @@ def review_competition(work, checkpoint, replay):
     require(receipt.stat().st_mtime >= datetime.fromisoformat(checkpoint["started_at"]).timestamp(),
             "竞品短缺回执来自更早的一轮")
     brands = delivery["brands"]
+    pending = {brand: item["review"] for brand, item in brands.items()
+               if item["status"] == "blocked_by_purchase_reasons"}
+    if pending:
+        return dict(status="blocked", reason="竞品购买理由或修正后的数量仍未通过", checks={"rank_review": pending})
     shortfalls = competitor_shortfalls(work, brands)
     require(shortfalls, "竞品尚未生成有效的短缺明细")
     checks, targets = {}, []

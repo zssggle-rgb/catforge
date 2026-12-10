@@ -339,7 +339,8 @@ def competition(work, profile, options):
             current = read(folder/"运行摘要.json")
             result[brand].update({k:current[k] for k in ("anchors","candidates","statuses","below_minimum")})
             if refined["status"] != "passed":
-                result[brand].update(status="blocked_by_purchase_reasons", written=0, review=refined)
+                result[brand].update(status="blocked_by_purchase_reasons", written=0,
+                                     review=dict(refined, ranking=str(folder)))
                 continue
         proof={name:digest(folder/name) for name in ("运行摘要.json","本品汇总.csv","逐款竞品全榜.csv")}
         if options["competition"].get("require_business_review_before_publish"):

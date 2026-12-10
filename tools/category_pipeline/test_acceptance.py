@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from acceptance import candidate_coverage, checkpoints, competitor_shortfalls, ranking_packet, ranking_packets, run, same_ids, verify_live
+from acceptance import candidate_coverage, checkpoints, competitor_shortfalls, ranking_packet, ranking_packets, repair_competitor_ranking, run, same_ids, verify_live
 from acceptance_business import assess
 from run import Pipeline, write_state
 
@@ -158,6 +158,22 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(packet["evidence"]["b"]["价格复算"], {"同渠道": "缺候选当周同渠道价"})
         with self.assertRaisesRegex(ValueError, "规格复算"):
             ranking_packet("rank/a/0", "washer", "a", [dict(row, 规格通过="否")], [])
+
+    def test_repair_replays_only_failed_evidence_links(self):
+        with tempfile.TemporaryDirectory() as folder:
+            original = Path(folder)
+            binding = original / "input.json"
+            write_state(binding, dict(output=str(original)))
+            write_state(original / "购买理由复核.json", {"rank/a/0": {"b": dict(status="fail", unsupported=[2])}})
+            rows = [dict(本品SKU="a", 候选SKU="b", 计分理由明细=json.dumps([dict(id="keep"), dict(id="exclude")]))]
+            with patch("acceptance.review_competitor_ranking", side_effect=[dict(status="needs_review"), dict(status="passed")]), \
+                 patch("acceptance.table", return_value=rows), \
+                 patch("tools.sku_competition.competition.run") as recalculate:
+                final, result = repair_competitor_ranking(original, original, original / "config", binding, 1)
+            self.assertEqual(result["status"], "passed")
+            self.assertEqual(final.parent, original / "复算")
+            self.assertTrue((final / "输入绑定.json").is_file())
+            self.assertEqual(recalculate.call_args.kwargs["rejected_proofs"], {"a": {"b": ["exclude"]}})
 
     def test_full_report_preserves_unknown_and_failure(self):
         with tempfile.TemporaryDirectory() as folder:
