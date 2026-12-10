@@ -51,8 +51,9 @@ def revise(sections, catalog, previous, notes, model, ask=deepseek):
                     accept_rows(answer["assignments"], pending, repaired, records, names, dimension, catalog)
             if not pending:
                 break
-        if pending:
-            raise ValueError(f"复验未覆盖 {dimension} 的来源编号 {[row['identity'] for row in pending.values()]}")
+        for row in pending.values():
+            key = row["identity"]
+            repaired[key] = [{}, f"待核。四次复验仍未取得有效归属，保留原条目 {key}。"]
         result[dimension] = repaired
     validate(result, sections, catalog)
     return result
@@ -118,7 +119,10 @@ def repair(work, profile, feedback, model, ask=deepseek):
             write_state(path, corrected)
             frozen[sku] = digest(path)
         write_state(pending, previous)
-    return dict(status="verified", skus=sorted(selected), feedback=fingerprint(feedback))
+    gaps = [dict(sku=sku, dimension=dimension, item=key) for sku, _, doc in staged
+            for dimension, rows in doc["result"].items() for key, (_, reason) in rows.items()
+            if reason.startswith("待核。四次")] if selected else []
+    return dict(status="verified", skus=sorted(selected), unresolved=gaps, feedback=fingerprint(feedback))
 
 
 if __name__ == "__main__":

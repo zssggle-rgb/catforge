@@ -23,3 +23,13 @@ class SemanticRepairTests(unittest.TestCase):
             {"object":"sku/B","check":"战场归属","reason":"缺战场证据"},
         ]}, "dimension_gaps":{"unresolved":[{"sku":"C","dimension":"tasks","item":"T2"}]}}
         self.assertEqual(set(targets(feedback)), {"A", "C"})
+
+    def test_unanswered_item_keeps_a_gap_while_valid_rows_continue(self):
+        rows = {name:[name, name, [], [], {}] for name in ("T1", "T2")}
+        prior = {name:[{}, "原分类未完成"] for name in rows}
+        catalog = {"tasks":[{"code":"TA01","name":"观看电视直播"}]}
+        provider = Mock(return_value={"assignments":[["R001", {"TA01":[]}, "观看直播原句可追溯"]]})
+        result = revise({"tasks":rows}, catalog, {"tasks":prior}, [], {}, provider)
+        self.assertEqual(result["tasks"]["T1"][0], {"TA01":[]})
+        self.assertEqual(result["tasks"]["T2"][0], {})
+        self.assertTrue(result["tasks"]["T2"][1].startswith("待核。四次"))

@@ -121,6 +121,8 @@ def sku_packets(work, report):
                    for q in doc["购买决策因素画像"]["购买问题"]]
         context = dict(specification={k:product["parameters"].get(k) for k in market_rules["spec_fields"]},
                        dimensions=sections,
+                       unclassified={d:{key:why for key,(groups,why) in rows.items() if not groups}
+                                     for d,rows in sem["result"].items()},
                        battlefield_definitions={code:dict(definition=field_definitions[code], skus=field_counts[code])
                                                 for code in field_codes[sku]})
         packets.append(dict(id="sku/"+sku,category=cfg["category_code"],model=doc["model"],sources=sources,
