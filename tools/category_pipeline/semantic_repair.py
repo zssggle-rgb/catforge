@@ -18,6 +18,7 @@ PROMPT = (
     '只输出 JSON 对象，例如 {"assignments":[["R001",{"TA01":["S1"]},"原句直接回应这项任务"],'
     '["R002",{},"该场景不在现有目录中"]]}。例子只展示格式，使用本批编号、类别编码和直接引用编号。'
 )
+PREVIOUS_REPAIR_CACHE_REVISION = "541ba8e20b89620de7726b8aa94abffd4a10b3d25ea9b788abe6cdb23a6da9e6"
 
 
 def targets(feedback):
@@ -46,7 +47,11 @@ def revise(sections, catalog, previous, notes, model, ask=deepseek):
             batches = [list(pending)] if attempt < 2 else [[ref] for ref in pending]
             for batch in batches:
                 inputs = dict(context, remaining=batch, rows=[pending[ref] for ref in batch])
-                answer = ask(PROMPT + "\n" + encode(inputs), model)
+                try:
+                    answer = ask(PROMPT + "\n" + encode(inputs), model)
+                except ValueError:
+                    # Malformed JSON or a truncated response leaves these IDs for the next attempt.
+                    continue
                 if isinstance(answer.get("assignments"), list):
                     accept_rows(answer["assignments"], pending, repaired, records, names, dimension, catalog)
             if not pending:
@@ -105,13 +110,19 @@ def repair(work, profile, feedback, model, ask=deepseek):
         if original["source"] != digest(profile_path) or digest(destination) != frozen[sku]:
             raise ValueError("修正反馈引用的归属与画像版本不符")
         sections, _ = material(read(profile_path))
-        stamp = fingerprint([sku, original["source"], catalogue, notes, model, digest(Path(__file__))])
+        inputs = [sku, original["source"], catalogue, notes, model]
+        stamp = fingerprint([*inputs, digest(Path(__file__))])
         cached = cache / (stamp + ".json")
-        result = read(cached) if cached.is_file() else revise(sections, catalogue, original["result"], notes, model, ask)
+        earlier = cache / (fingerprint([*inputs, PREVIOUS_REPAIR_CACHE_REVISION]) + ".json")
+        if cached.is_file() or earlier.is_file():
+            result = read(cached if cached.is_file() else earlier)
+        else:
+            result = revise(sections, catalogue, original["result"], notes, model, ask)
         validate(result, sections, catalogue)
         write_state(cached, result)
         return sku, destination, dict(original, result=result)
 
+    staged = []
     if selected:
         with ThreadPoolExecutor(max_workers=profile["scheduling"]["max_workers"]) as pool:
             staged = list(pool.map(revise_sku, sorted(selected.items())))
@@ -121,7 +132,7 @@ def repair(work, profile, feedback, model, ask=deepseek):
         write_state(pending, previous)
     gaps = [dict(sku=sku, dimension=dimension, item=key) for sku, _, doc in staged
             for dimension, rows in doc["result"].items() for key, (_, reason) in rows.items()
-            if reason.startswith("待核。四次")] if selected else []
+            if reason.startswith("待核。四次")]
     return dict(status="verified", skus=sorted(selected), unresolved=gaps, feedback=fingerprint(feedback))
 
 
