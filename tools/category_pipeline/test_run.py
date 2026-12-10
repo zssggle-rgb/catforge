@@ -3,13 +3,45 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from continue_plan import configure, rule_options
 from project_market import check_snapshot
 from run import Pipeline, digest
+from stages import freeze
 
 
 class PipelineTests(unittest.TestCase):
+    def test_fact_package_reuses_identical_graph_and_rejects_changed_projection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            config, core, prices, output = (work / name for name in ("config", "core", "prices", "facts"))
+            files = {"manifest": "manifest.json", "nodes": "nodes.jsonl"}
+            nodes = "stable"
+
+            def project(_config, source, destination, **_options):
+                destination.mkdir()
+                rows = destination / files["nodes"]
+                rows.write_text(nodes)
+                manifest = dict(batch_key="batch", source_sha256=digest(source),
+                                output_sha256={"nodes": digest(rows)})
+                (destination / files["manifest"]).write_text(json.dumps(manifest))
+                return manifest
+
+            with patch("stages.load_config", return_value=({"outputs": files}, {})), patch("stages.materialize", project):
+                core.write_text("raw")
+                first = freeze(config, core, prices, output)
+                core.write_text("raw reordered")
+                second = freeze(config, core, prices, output)
+                self.assertNotEqual(first["source_sha256"], second["source_sha256"])
+                self.assertEqual(first["output_sha256"], second["output_sha256"])
+                nodes = "changed"
+                with self.assertRaisesRegex(ValueError, "Frozen fact projection changed"):
+                    freeze(config, core, prices, output)
+                for package in (output, work / "review"):
+                    self.assertEqual(json.loads((package / files["manifest"]).read_text()), second)
+                    self.assertEqual((package / files["nodes"]).read_text(), "stable")
+
     def test_resume_reuses_verified_outputs_and_repairs_a_changed_artifact(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
