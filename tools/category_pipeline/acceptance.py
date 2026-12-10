@@ -465,7 +465,7 @@ def failure_details(work, state):
     return details
 
 
-def run(plan_path,options_path=None,diagnostic=False):
+def run(plan_path,options_path=None,diagnostic=False,*,scope_check=None,final_check=None):
     plan=Pipeline(plan_path)
     work=plan.workspace
     options_path=options_path or work/"acceptance-options.json"
@@ -480,7 +480,7 @@ def run(plan_path,options_path=None,diagnostic=False):
         if pipeline_state.get("reviews"):
             report["stage_reviews"]=pipeline_state["reviews"]
         if not report["checkpoints"] or all(state.get(k,{}).get("status")=="verified" for k in ("scope","fact-package","research")):
-            report["scope"]=check_scope(work)
+            report["scope"]=(scope_check or check_scope)(work)
             report["checks"]["excel_to_facts"]="passed"
         if report["checkpoints"] or diagnostic:
             active={row["stage"] for row in report["checkpoints"] if row["status"] in ("failed","running")}
@@ -496,6 +496,8 @@ def run(plan_path,options_path=None,diagnostic=False):
         report["checks"]["rank_scope_and_ties"]="passed"
         verify_live(work,report)
         report["checks"]["readback"]="passed"
+        if final_check is not None:
+            final_check(work,report)
         result=review_packets(packets,opts["model"],opts["workers"],work/"acceptance-business-cache")
         same_ids([p["id"] for p in packets],result,"业务质检对象")
         review_path=work/"acceptance-business.json"
