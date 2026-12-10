@@ -1,0 +1,84 @@
+import json
+import unittest
+from dataclasses import replace
+from decimal import Decimal
+
+from tools.sku_competition import competition, similarity
+from tools.sku_competition.matching import Product, Reason
+
+
+class EvidenceSimilarityTests(unittest.TestCase):
+    def setUp(self):
+        self.config = {
+            "weights": {"reasons": 60, "specification": 20, "price": 20},
+            "minimum_reason_coverage": 0.65,
+            "minimum_spec_similarity": 0.65,
+            "reasons": [
+                {"key": "separate", "name": "独立分洗", "points": 40, "response": "分洗",
+                 "complete": "双筒独立分洗", "exclude": "需要另配"},
+                {"key": "embed", "name": "标准柜体", "points": 20, "response": "嵌入",
+                 "complete": "嵌入标准柜体"},
+            ],
+        }
+        self.rules = similarity.rules(self.config)
+        self.anchor = self.evidence_product("a", 2, "双筒独立分洗", "可嵌入标准柜体")
+
+    def evidence_product(self, sku, role, first, second, capacity="14", market="同类"):
+        row = {"SKU": sku, "型号": sku, "品牌": sku, "基础市场": market, "额定能力原值": capacity}
+        items, slots, reasons = [], {}, []
+        for index, (title, quote) in enumerate((("分洗", first), ("嵌入", second)), 1):
+            key, point = f"E{index}", f"S{index}"
+            slots[key] = dict(title=title, description=quote, evidence_id=sku + key)
+            items.append(dict(id=point, dimension="卖点", name=title, evidence=[dict(ref=key, excerpt=quote)]))
+            reasons.append(Reason(f"Q{index}", role, title, title, title, point, title, sku + key,
+                                  quote, title, frozenset(), frozenset(), frozenset([sku]), frozenset(), False))
+        product = Product(sku, row, {"试": reasons}, ["Q1"], "", "", set(), {})
+        product.similarity_evidence = similarity.profile_evidence(product, dict(items=items, source_slots=slots), self.rules)
+        return product
+
+    def test_equal_direct_evidence_scores_the_same_despite_role_and_scene_differences(self):
+        def compare(role):
+            peer = self.evidence_product("b", role, "双筒独立分洗", "可嵌入标准柜体")
+            cfg = dict(labels={}, decision_similarity=self.config, similarity_rules=self.rules)
+            market = dict(channels=["同周"], price_gap=.32, boundary_gap=.22)
+            return competition.compare(self.anchor, peer, "同基础市场", cfg, market, [],
+                                       {("a", "同周"): 100, ("b", "同周"): 125}, {}, {}, {})["row"]
+        core, auxiliary = compare(2), compare(0)
+        self.assertEqual((core["结论"], core["相似度试算"]), ("认定", "96.00"))
+        self.assertEqual(auxiliary["相似度试算"], core["相似度试算"])
+        self.assertEqual([e["points"] for e in json.loads(auxiliary["购买理由分项"])], [40, 20])
+
+    def test_partial_installation_and_missing_price(self):
+        peer = self.evidence_product("b", 0, "双筒独立分洗", "超薄可嵌入")
+        fit = similarity.assessment(self.anchor, peer, "同基础市场", self.config, self.rules,
+                                    {"本周": (None, None, "")}, {}, ["本周"])
+        self.assertTrue(fit["admitted"])
+        self.assertEqual(fit["points"]["reasons"], Decimal(50))
+        self.assertIsNone(fit["points"]["price"])
+        self.assertEqual(fit["scored_weight"], 80)
+        self.assertEqual(fit["score"], Decimal("87.50"))
+
+    def test_addon_evidence_and_capacity_gap_do_not_qualify(self):
+        addon = self.evidence_product("b", 2, "双筒独立分洗需要另配", "可嵌入标准柜体")
+        narrow = self.evidence_product("c", 2, "双筒独立分洗", "可嵌入标准柜体", capacity="4")
+        for peer, problem in ( (addon, "共同购买理由证据覆盖不足"), (narrow, "基础市场或整机规格相似度不足") ):
+            with self.subTest(peer=peer.sku):
+                fit = similarity.assessment(self.anchor, peer, "同基础市场", self.config, self.rules, {}, {}, [])
+                self.assertFalse(fit["admitted"])
+                self.assertIn(problem, fit["problems"])
+
+    def test_same_evidence_fragment_counts_once_and_score_ties_survive(self):
+        record = self.anchor.similarity_evidence["separate"][0]
+        self.anchor.similarity_evidence["embed"] = [replace(record)]
+        peer = self.evidence_product("b", 2, "双筒独立分洗", "可嵌入标准柜体")
+        fit = similarity.assessment(self.anchor, peer, "同基础市场", self.config, self.rules, {}, {}, [])
+        self.assertEqual([r["grade"] for r in fit["details"]], [1, 0])
+        rows = [{"similarity": fit}, {"similarity": fit}, {"similarity": {"score": Decimal(50)}}]
+        similarity.rank(rows)
+        self.assertEqual([r["rank"] for r in rows], [1, 1, 3])
+
+    def test_thresholds_and_weight_config_are_validated(self):
+        with self.assertRaisesRegex(ValueError, "权重"):
+            similarity.rules(dict(self.config, weights={"reasons": 60, "specification": 20, "price": 25}))
+        with self.assertRaisesRegex(ValueError, "minimum_reason_coverage"):
+            similarity.rules(dict(self.config, minimum_reason_coverage=1.1))

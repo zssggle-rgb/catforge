@@ -14,6 +14,7 @@ from tools.sku_competition.purchase_fit import measurements, purchase_fit, rank_
 from tools.sku_competition.criterion_binding import check_binding
 from tools.sku_competition.policies import explicit_same_benefit
 from tools.sku_competition.reviewed_evidence import apply_reviews
+from tools.sku_competition import similarity
 from tools.sku_competition.upstream import ReviewChain, content_hash
 from tools.value_battlefields.markets import cutpoints, require
 
@@ -53,6 +54,8 @@ def load(config_path, bindings_path):
     cfg["benefit_labels"] = {r["benefit_id"]: r.get("benefit_name", r["name"])
                              for r in cfg.get("benefit_scopes", []) if r.get("benefit_id")}
     cfg["labels"] = {g["code"]: g["name"] for g in criteria["groups"]}
+    similarity_rules = similarity.rules(cfg["decision_similarity"]) if "decision_similarity" in cfg else []
+    cfg["similarity_rules"] = similarity_rules
     chain = ReviewChain(bindings_path.parent, bindings["reviews"], cfg, market_raw, criteria)
     roster, prices, quantities, refs = chain.competition_roster(paths["facts"], market)
     rows = roster.values()
@@ -93,6 +96,8 @@ def load(config_path, bindings_path):
                 profiles[sku].by_code[offer.criterion].append(offer)
         if scoped_claims:
             attach_reviewed_benefits(profiles[sku], doc, claims[sku], scoped_claims, cfg["benefit_labels"])
+        if similarity_rules:
+            profiles[sku].similarity_evidence = similarity.profile_evidence(profiles[sku], doc, similarity_rules)
     require(content_hash(profile_digests) == chain.scope["source_sha256"], "画像与上游已审内容摘要不符")
     hashes.update({k + "_review": v for k, v in chain.hashes.items()})
     hashes["approved_profiles"] = chain.scope["source_sha256"]
@@ -199,18 +204,27 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
     chs = market["channels"]
     budgets = {c: budget(prices.get((ids[0], c)), prices.get((ids[1], c)), cuts, market) for c in chs}
     settings = cfg.get("decision_portfolio")
-    match, conflicts = matches(anchor, peer, cfg, business, cross_form=scope == CROSS_FORM, focused=focused,
-                               all_factors=bool(settings))
-    if scope == CROSS_FORM:
-        match = [m for m in match if m.left.criterion in cfg["different_form"]["criteria"]]
-    evaluation = None
-    if settings:
-        match = independent(match, anchor, settings)
-        evaluation = evaluate(match, anchor, settings)
-    eligible = match if evaluation is None or evaluation["admitted"] else []
-    status, reason, qualified = classify(anchor, peer, scope, budgets, eligible, conflicts, external, cfg)
-    if evaluation is not None and not evaluation["admitted"]:
-        reason = unique([reason, "整机替代依据不足，需有两项独立利益且至少一项为双方重要购买理由"])
+    fit = similarity.assessment(anchor, peer, scope, cfg["decision_similarity"], cfg["similarity_rules"],
+                                budgets, prices, chs) if cfg.get("similarity_rules") else None
+    if fit is not None:
+        match = fit["matches"]
+        evaluation = evaluate(match, anchor, settings) if settings else None
+        status = "认定" if fit["admitted"] else "待核"
+        qualified = fit["channels"]
+        reason = unique(fit["problems"] or [m.outcome for m in match])
+    else:
+        match, conflicts = matches(anchor, peer, cfg, business, cross_form=scope == CROSS_FORM, focused=focused,
+                                   all_factors=bool(settings))
+        if scope == CROSS_FORM:
+            match = [m for m in match if m.left.criterion in cfg["different_form"]["criteria"]]
+        evaluation = None
+        if settings:
+            match = independent(match, anchor, settings)
+            evaluation = evaluate(match, anchor, settings)
+        eligible = match if evaluation is None or evaluation["admitted"] else []
+        status, reason, qualified = classify(anchor, peer, scope, budgets, eligible, conflicts, external, cfg)
+        if evaluation is not None and not evaluation["admitted"]:
+            reason = unique([reason, "整机替代依据不足，需有两项独立利益且至少一项为双方重要购买理由"])
     # Report the scope of every admitted substitution. Several narrow responses need not
     # add up to a single competitor promise meeting the whole compound question.
     by_pair = defaultdict(list)
@@ -294,6 +308,12 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
             row[ch + label + "价格依据"] = ref_ids.get((i, ch), "")
         row[ch + "预算"] = budgets[ch][2]
         row[ch + "分"] = ""
+    if cfg.get("similarity_rules"):
+        row.update(购买理由相似分="", 规格相似分="", 价格相似分="", 相似度试算="", 可比分项权重="", 购买理由分项="")
+    if fit is not None:
+        row.update(similarity.columns(fit))
+        row["比较路径"] = "已证购买理由相似度"
+        return dict(row=row, similarity=fit)
     if evaluation is not None:
         if "purchase_fit" in settings:
             fit = purchase_fit(anchor, peer, match, evaluation, prices, chs, settings)
@@ -321,7 +341,7 @@ def export_csv(path, rows, header):
         writer.writerows(rows)
 
 
-def overview_report(brand, period, overview, portfolio=False, use_fit=False):
+def overview_report(brand, period, overview, portfolio=False, use_fit=False, similarity_weights=None):
     ordered = sorted(overview, key=lambda r: (r["基础市场"], -r["认定"], r["本品SKU"]))
     lines = [f"# {brand}竞品核对 · {period}", "",
              "按同一购买问题、适用范围和双方直接证据认定。只在有同周同渠道成交价时核对预算。",
@@ -336,6 +356,12 @@ def overview_report(brand, period, overview, portfolio=False, use_fit=False):
             "综合分为榜内两两比较的胜率。以整机利益分比较，沿用同期同渠道预算和价带距离，有效证据相同可并列。"]
     if use_fit:
         lines[4] = "在可行渠道内先比较各自能回应的核心、重点理由，再比与需求有关的规格及同渠道实际价差。只有各项都无明显劣势且有一项更接近时获胜，最后才比较配套证据。同胜率保留并列。"
+    if similarity_weights:
+        lines[2:5] = [
+            "启用证据相似度时，逐对核对购买理由的直接证据、整机规格和同周同渠道实价。",
+            "同一购买理由按完全回应、部分回应或暂无直接证据各计一次。逐对核对表保留分项及双方原文。",
+            "综合分按可比分项的权重折算至百分制。分数相同保留并列。未命中已配置购买理由的本品沿用既有比较策略。",
+        ]
     for r in ordered:
         cells = [r[k] for k in ("基础市场", "本品型号", "候选", "认定", "待核", "排除", "认定且跳过价格")]
         cells.append(r["最高分竞品（含并列）"] or "—")
@@ -398,7 +424,9 @@ def run(config, bindings, anchor_skus=None):
                     items[pos] = review
         qty = {c: quantities.get((a.sku, c), 0) for c in market["channels"]}
         use_fit = "purchase_fit" in cfg.get("decision_portfolio", {})
-        if use_fit:
+        if any("similarity" in item for item in items):
+            similarity.rank(admitted)
+        elif use_fit:
             rank_by_fit(admitted, qty)
         else:
             rank(admitted, qty)
@@ -424,11 +452,14 @@ def run(config, bindings, anchor_skus=None):
                          "最高分竞品（含并列）": unique(r["候选品牌"] + " " + r["候选型号"] for r in rows if r["名次"] == 1),
                          **{c+"本品销量": n for c, n in qty.items()}})
     out.mkdir(parents=True, exist_ok=True)
-    header = list(results[0]) if results else ["本品SKU", "候选SKU", "候选型号", "结论", "名次", "综合分"]
+    header = list(dict.fromkeys(key for row in results for key in row)) or [
+        "本品SKU", "候选SKU", "候选型号", "结论", "名次", "综合分"]
     export_csv(out / "逐款竞品全榜.csv", [r for r in results if r["结论"] == "认定"], header)
     export_csv(out / "逐对候选核验.csv", results, header)
     export_csv(out / "本品汇总.csv", overview, list(overview[0]))
-    (out / "品牌竞品概览.md").write_text(overview_report(brand, market["period"], overview, bool(cfg.get("decision_portfolio")), use_fit), encoding="utf8")
+    (out / "品牌竞品概览.md").write_text(overview_report(
+        brand, market["period"], overview, bool(cfg.get("decision_portfolio")), use_fit,
+        cfg.get("decision_similarity", {}).get("weights")), encoding="utf8")
     summary = dict(project_id=cfg["project_id"], category_code=cfg["category_code"], version=cfg["version"],
                    brand=brand, period=market["period"], snapshot=snapshot, price_bands=cuts, input_hashes=hashes,
                    revised_profiles=revised, selected_anchor_skus=sorted(anchor_skus) if anchor_skus else None,
@@ -437,6 +468,8 @@ def run(config, bindings, anchor_skus=None):
                    minimum_competitors=minimum,
                    below_minimum={r["本品SKU"]: r["认定"] for r in overview if r["认定"] < minimum},
                    review_status="算法认定，待业务审阅", excluded_brand_group=sorted(family))
+    if cfg.get("similarity_rules"):
+        summary["similarity_weights"] = cfg["decision_similarity"]["weights"]
     (out / "运行摘要.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
     return summary
 

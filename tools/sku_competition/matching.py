@@ -61,6 +61,7 @@ class Product:
 
     question_names: dict = field(default_factory=dict)
     measured_specs: dict = field(default_factory=dict)
+    similarity_evidence: dict = field(default_factory=dict)
 
     def attr(self, key):
         raw = self.attributes.get("P." + key, {}).get("raw")
