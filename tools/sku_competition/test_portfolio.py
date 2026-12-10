@@ -55,8 +55,12 @@ class TestPortfolio(unittest.TestCase):
         proofs = [proof("Q2", 0, 2), proof("Q3", 0, 0)]
         self.assertTrue(evaluate(independent(proofs, ANCHOR, settings), ANCHOR, settings)["admitted"])
         self.assertFalse(evaluate(proofs[:1], ANCHOR, settings)["admitted"])
+        near = evaluate(proofs[:1], ANCHOR, settings, similar_spec=True)
+        self.assertTrue(near["admitted"])
+        self.assertEqual(near["route"], "规格接近与重要购买理由可比")
         auxiliary = [proof("Q2", 0, 0), proof("Q3", 0, 0)]
         self.assertFalse(evaluate(auxiliary, ANCHOR, settings)["admitted"])
+        self.assertFalse(evaluate(auxiliary[:1], ANCHOR, settings, similar_spec=True)["admitted"])
 
     def test_full_score_changes_ranking_across_core_signatures(self):
         items = [dict(purchase_points=n, features={"A"}, budgets={}) for n in (3,7,5,7)]

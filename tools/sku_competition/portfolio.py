@@ -13,6 +13,9 @@ def validate(settings):
     exclusions = settings.get("criterion_quote_exclusions", {})
     if settings.get("important_reason_role", "both") not in ("both", "either"):
         raise ValueError("重要购买理由角色须配置为 both 或 either")
+    single = settings.get("single_reason_min_spec_similarity")
+    if single is not None and (type(single) not in (int, float) or not 0 < single <= 1):
+        raise ValueError("单项重要购买理由入围的规格相似度须在 (0,1] 内")
     if not isinstance(exclusions, dict) or not set(exclusions) <= patterns.keys():
         raise ValueError("原文对象排除规则须对应已配置的关注点")
     for pattern in (*patterns.values(), *exclusions.values()):
@@ -69,7 +72,7 @@ def evidence_keys(m):
                       ("right_quote", m.right.benefit_quote or m.right.quote)])
 
 
-def evaluate(proofs, anchor, settings):
+def evaluate(proofs, anchor, settings, *, similar_spec=False):
     weights = settings["weights"]
     core = sum(m.left.question in anchor.core for m in proofs)
     focus = sum(m.left.question not in anchor.core and m.left.priority == 1 for m in proofs)
@@ -80,11 +83,13 @@ def evaluate(proofs, anchor, settings):
         return (home or peer) if settings.get("important_reason_role") == "either" else (home and peer)
 
     active = any(important(m) for m in proofs)
-    admitted = len(proofs) >= 2 and active
+    admitted = active and (len(proofs) >= 2 or (similar_spec and len(proofs) == 1))
     points = core * weights["core"] + focus * weights["focus"] + min(support * weights["support"], settings["support_cap"])
     route = "依据不足"
     if admitted:
         route = "核心需求可比" if core else "其他购买理由可比"
+        if len(proofs) == 1:
+            route = "规格接近与重要购买理由可比"
     return dict(admitted=admitted, route=route, points=points, core_count=core, focus_count=focus, support_count=support)
 
 

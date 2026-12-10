@@ -240,12 +240,19 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
         evaluation = None
         if settings:
             match = independent(match, anchor, settings)
-            evaluation = evaluate(match, anchor, settings)
+            threshold = settings.get("single_reason_min_spec_similarity")
+            spec = (similarity.comparable_ratio(anchor.row.get("额定能力原值"), peer.row.get("额定能力原值"))
+                    if threshold is not None and scope == "同基础市场" else None)
+            similar_spec = spec is not None and float(spec) >= threshold
+            evaluation = evaluate(match, anchor, settings, similar_spec=similar_spec)
         eligible = match if evaluation is None or evaluation["admitted"] else []
         status, reason, qualified = classify(anchor, peer, scope, budgets, eligible, conflicts, external, cfg)
         if evaluation is not None and not evaluation["admitted"]:
             role = "至少一方" if settings.get("important_reason_role") == "either" else "双方"
-            reason = unique([reason, f"整机替代依据不足，需有两项独立利益且至少一项为{role}重要购买理由"])
+            requirement = f"需有两项独立利益且至少一项为{role}重要购买理由"
+            if threshold is not None:
+                requirement += "，或规格接近且有一项共同的重要购买理由"
+            reason = unique([reason, "整机替代依据不足，" + requirement])
     # Report the scope of every admitted substitution. Several narrow responses need not
     # add up to a single competitor promise meeting the whole compound question.
     by_pair = defaultdict(list)
