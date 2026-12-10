@@ -108,6 +108,16 @@ def comparable_ratio(left, right):
     return min(a, b) / max(a, b) if a is not None and b is not None else None
 
 
+def covers_important_questions(anchor):
+    """Activate scoped grading only when its cited selling points cover this SKU's own main reasons."""
+    reasons = [reason for group in anchor.by_code.values() for reason in group if reason.priority >= 1]
+    scored_points = {entry.reason.point for entries in anchor.similarity_evidence.values() for entry in entries}
+    important = set(anchor.core) | {r.question for r in reasons}
+    return bool(important) and important <= {
+        r.question for r in reasons if r.point in scored_points
+    }
+
+
 def assessment(anchor, peer, scope, settings, configured, budgets, prices, channels):
     """Calculate evidence, scope and market similarity independently of candidate marketing roles."""
     matches, details, seen_a, seen_b = [], [], set(), set()
@@ -116,18 +126,21 @@ def assessment(anchor, peer, scope, settings, configured, budgets, prices, chann
         evidence_a = anchor.similarity_evidence.get(rule.key, ())
         if not evidence_a:
             continue
-        possible += rule.points
         evidence_b = peer.similarity_evidence.get(rule.key, ())
         own = next((e for e in evidence_a if (e.reason.source, e.reason.quote) not in seen_a), None)
+        if own is None:
+            continue
         other = next((e for e in evidence_b if (e.reason.source, e.reason.quote) not in seen_b), None)
-        grade = min(own.grade, other.grade) if own and other else Decimal(0)
+        seen_a.add((own.reason.source, own.reason.quote))
+        grade = min(own.grade, other.grade) if other else Decimal(0)
+        maximum = rule.points * own.grade
+        possible += maximum
         earned += rule.points * grade
-        details.append(dict(reason=rule.name, grade=float(grade), max_points=rule.points,
+        details.append(dict(reason=rule.name, grade=float(grade), max_points=float(maximum),
                             points=float(rule.points * grade),
-                            anchor=own.reason.cite() if own else "",
+                            anchor=own.reason.cite(),
                             candidate=other.reason.cite() if other else ""))
         if grade:
-            seen_a.add((own.reason.source, own.reason.quote))
             seen_b.add((other.reason.source, other.reason.quote))
             matches.append(Match(own.reason, other.reason, rule.name, "", {rule.name}, {}))
 
@@ -138,27 +151,51 @@ def assessment(anchor, peer, scope, settings, configured, budgets, prices, chann
     same_market = anchor.row["基础市场"] == peer.row["基础市场"]
     size_ok = (same_market or scope in ADMISSIBLE_SCOPES) and (
         size is None or size >= Decimal(str(settings["minimum_spec_similarity"])))
-    shared = {ch: ratio for ch in channels if (ratio := comparable_ratio(
-        prices.get((anchor.sku, ch)), prices.get((peer.sku, ch)))) is not None}
-    # Compare the candidate on the configured shared channels on which it is a price alternative.
-    allowed = [ch for ch in shared if budgets[ch][0]]
-    compare_channels = allowed or list(shared)
-    price = (sum(shared[ch] for ch in compare_channels) / len(compare_channels)
-             if compare_channels else None)
-    weights = settings["weights"]
-    components = {"reasons": coverage, "specification": size, "price": price}
-    used = sum(weights[k] for k, v in components.items() if v is not None)
-    points = {k: v * weights[k] if v is not None else None for k, v in components.items()}
-    score = (sum(p for p in points.values() if p is not None) * 100 / used).quantize(Decimal("0.01"))
+    metric = score_components(anchor, peer, coverage, size, settings, budgets, prices, channels)
     problems = []
     if coverage < Decimal(str(settings["minimum_reason_coverage"])):
         problems.append("共同购买理由证据覆盖不足")
     if not size_ok:
         problems.append("基础市场或整机规格相似度不足")
-    if shared and not allowed:
-        problems.extend(ch + " " + budgets[ch][2] for ch in shared)
-    return dict(matches=matches, admitted=not problems, score=score, coverage=coverage, details=details,
-                problems=problems, channels=allowed, points=points, scored_weight=used)
+    if metric["price_observed"] and not metric["channels"]:
+        problems.extend(ch + " " + budgets[ch][2] for ch in channels if budgets[ch][0] is False)
+    return dict(metric, matches=matches, admitted=not problems, coverage=coverage, details=details,
+                problems=problems)
+
+
+def score_components(anchor, peer, coverage, size, settings, budgets, prices, channels):
+    shared = {ch: ratio for ch in channels if (ratio := comparable_ratio(
+        prices.get((anchor.sku, ch)), prices.get((peer.sku, ch)))) is not None}
+    allowed = [ch for ch in shared if budgets[ch][0]]
+    chosen = allowed or list(shared)
+    price = sum(shared[ch] for ch in chosen) / len(chosen) if chosen else None
+    weights = settings["weights"]
+    components = {"reasons": coverage, "specification": size, "price": price}
+    used = sum(weights[k] for k, value in components.items() if value is not None)
+    points = {k: value * weights[k] if value is not None else None for k, value in components.items()}
+    score = (sum(p for p in points.values() if p is not None) * 100 / used).quantize(Decimal("0.01"))
+    return dict(score=score, channels=allowed, points=points, scored_weight=used, price_observed=bool(shared))
+
+
+def from_linked_reasons(anchor, peer, matches, settings, budgets, prices, channels):
+    """Use the whole upstream portfolio if specialised grading covers only some important reasons."""
+    reasons = {}
+    evidence = {}
+    for group in anchor.by_code.values():
+        for reason in group:
+            if not reason.from_claim_review and reason.priority >= 1:
+                reasons.setdefault(reason.question, reason)
+    for match in matches:
+        evidence.setdefault(match.left.question, match)
+    details = [dict(reason=reason.name, grade=int(key in evidence), max_points=reason.priority,
+                    points=reason.priority if key in evidence else 0, anchor=reason.cite(),
+                    candidate=evidence[key].right.cite() if key in evidence else "")
+               for key, reason in reasons.items()]
+    possible = sum(item["max_points"] for item in details)
+    coverage = Decimal(sum(item["points"] for item in details)) / max(1, possible)
+    size = comparable_ratio(anchor.row.get("额定能力原值"), peer.row.get("额定能力原值"))
+    return dict(score_components(anchor, peer, coverage, size, settings, budgets, prices, channels),
+                details=details)
 
 
 def columns(fit):

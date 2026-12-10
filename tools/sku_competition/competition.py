@@ -205,7 +205,8 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
     budgets = {c: budget(prices.get((ids[0], c)), prices.get((ids[1], c)), cuts, market) for c in chs}
     settings = cfg.get("decision_portfolio")
     fit = similarity.assessment(anchor, peer, scope, cfg["decision_similarity"], cfg["similarity_rules"],
-                                budgets, prices, chs) if cfg.get("similarity_rules") else None
+                                budgets, prices, chs) if (
+        cfg.get("similarity_rules") and similarity.covers_important_questions(anchor)) else None
     if fit is not None:
         match = fit["matches"]
         evaluation = evaluate(match, anchor, settings) if settings else None
@@ -309,10 +310,13 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
         row[ch + "预算"] = budgets[ch][2]
         row[ch + "分"] = ""
     if cfg.get("similarity_rules"):
-        row.update(购买理由相似分="", 规格相似分="", 价格相似分="", 相似度试算="", 可比分项权重="", 购买理由分项="")
-    if fit is not None:
+        if fit is None:
+            fit = similarity.from_linked_reasons(anchor, peer, match, cfg["decision_similarity"], budgets, prices, chs)
+            row["相似度证据口径"] = "以本款全部核心及重点问题的已证对应计算"
+        else:
+            row["比较路径"] = "已证购买理由相似度"
+            row["相似度证据口径"] = "已配置理由覆盖本款核心及重点问题"
         row.update(similarity.columns(fit))
-        row["比较路径"] = "已证购买理由相似度"
         return dict(row=row, similarity=fit)
     if evaluation is not None:
         if "purchase_fit" in settings:
@@ -360,7 +364,7 @@ def overview_report(brand, period, overview, portfolio=False, use_fit=False, sim
         lines[2:5] = [
             "启用证据相似度时，逐对核对购买理由的直接证据、整机规格和同周同渠道实价。",
             "同一购买理由按完全回应、部分回应或暂无直接证据各计一次。逐对核对表保留分项及双方原文。",
-            "综合分按可比分项的权重折算至百分制。分数相同保留并列。未命中已配置购买理由的本品沿用既有比较策略。",
+            "综合分按可比分项的权重折算至百分制。分数相同保留并列。专项判据覆盖不足时使用本款完整的核心、重点购买理由计算。",
         ]
     for r in ordered:
         cells = [r[k] for k in ("基础市场", "本品型号", "候选", "认定", "待核", "排除", "认定且跳过价格")]

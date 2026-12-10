@@ -73,7 +73,7 @@ class EvidenceSimilarityTests(unittest.TestCase):
         self.anchor.similarity_evidence["embed"] = [replace(record)]
         peer = self.evidence_product("b", 2, "双筒独立分洗", "可嵌入标准柜体")
         fit = similarity.assessment(self.anchor, peer, "同基础市场", self.config, self.rules, {}, {}, [])
-        self.assertEqual([r["grade"] for r in fit["details"]], [1, 0])
+        self.assertEqual([r["grade"] for r in fit["details"]], [1])
         rows = [{"similarity": fit}, {"similarity": fit}, {"similarity": {"score": Decimal(50)}}]
         similarity.rank(rows)
         self.assertEqual([r["rank"] for r in rows], [1, 1, 3])
@@ -83,6 +83,21 @@ class EvidenceSimilarityTests(unittest.TestCase):
             similarity.rules(dict(self.config, weights={"reasons": 60, "specification": 20, "price": 25}))
         with self.assertRaisesRegex(ValueError, "minimum_reason_coverage"):
             similarity.rules(dict(self.config, minimum_reason_coverage=1.1))
+
+    def test_coverage_uses_all_important_questions(self):
+        self.assertTrue(similarity.covers_important_questions(self.anchor))
+        uncovered = replace(self.anchor.by_code["试"][0], question="Q3", point="S3")
+        self.anchor.core.append("Q3")
+        self.anchor.by_code["试"].append(uncovered)
+        self.assertFalse(similarity.covers_important_questions(self.anchor))
+
+    def test_matching_the_same_partial_evidence_covers_the_anchor_scope(self):
+        anchor = self.evidence_product("a", 2, "分洗", "嵌入")
+        peer = self.evidence_product("b", 2, "分洗", "嵌入")
+        fit = similarity.assessment(anchor, peer, "同基础市场", self.config, self.rules, {}, {}, [])
+        self.assertTrue(fit["admitted"])
+        self.assertEqual(fit["coverage"], Decimal(1))
+        self.assertEqual([r["max_points"] for r in fit["details"]], [20, 10])
 
     def test_washer_config_distinguishes_programs_and_optional_bundles_from_the_sold_configuration(self):
         config = Path(__file__).resolve().parents[2] / "configs/category-pipeline/washer-research.json"
