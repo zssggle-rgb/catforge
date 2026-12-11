@@ -54,6 +54,8 @@ docker compose -f docker-compose.cloud.yml exec -T api python -m app.cli.catforg
 
 Use `--batch-id latest` and `--product-category tv` unless the user specifies another batch or category. Use `--format json` for analysis routes, but use the documented `--format text --feishu-card-only` command for Feishu card entrypoints.
 
+For Feishu routing, take the sender, conversation type and message ID from the runtime metadata. Direct messages support interactive cards. Use `user:<sender_open_id>` as the main-chat destination for a direct message and the recorded chat ID for a group. Pass the destination, reply message ID, card idempotency key and card-only flag in one command. Return the CLI's short delivery status for the current turn. A send error changes the status of that attempt. Keep the card entrypoint for later requests.
+
 For local development in the repo, the same commands can be run without Docker from `apps/api-server` environment if the database configuration is available.
 
 ## Tool Priority
@@ -144,7 +146,7 @@ Use the fixed SOP route when the question clearly matches one of these intents. 
 | --- | --- | --- | --- |
 | "这个 SKU 的竞品是谁", "和谁竞争", "直接竞品" | `competitor-set` | `sku_code` or `query` | Build the competitor set. Use XiaoAo answer mode. Selection priority is same purchase pool, role-weighted value battlefield overlap, role-weighted user task overlap, role-weighted target group overlap, substitutable value anchors, replacement pressure, then sales as market validation only. |
 | "A 为什么比 B 卖得好/差", "销量差异原因" | `why-sales-diff` | `sku_code` and `candidate_sku_code` | Explain a pairwise sales difference. If only one SKU is provided, run `competitor-set` first and ask the user to confirm the comparison SKU if needed. |
-| "某 SKU 的用户卖点价值是什么", "卖点支付价值", "卖点价值有哪些" | `sellpoint-value-pm-v5` | `sku_code` or `query` | Broad SKU-level user sellpoint-value question. Always read the current published V5.1 profile with `--enable-v5`; never run the legacy live-analysis command or rebuild the profile in the conversation. In Feishu, use the full card command below and return its stdout exactly. |
+| "某 SKU 的用户卖点价值是什么", "卖点支付价值", "卖点价值有哪些" | `sellpoint-value-pm-v5` | `sku_code` or `query` | Broad SKU-level user sellpoint-value question. Use `--enable-v5` to read the published profile. The command prefers V5.2 and can read a compatible published V5.1 profile. In Feishu, use the full card command below and return its delivery status. |
 | "哪些卖点支撑用户选择", "哪些卖点是溢价卖点" | `premium-claim-drivers` | `sku_code` or `query` | Identify premium drivers, sales drivers, basic support, brand-claimed-only points, and drag factors. This SOP now uses quantified claim-value and contribution results when available. |
 | "某个卖点值多少钱", "某卖点贡献多少销量" | `claim-value-space` | claim name/code, optional dimension | Return observable price premium, weekly-sales lift, weekly-amount lift, pool sample status, and confidence. |
 | "某 SKU 卖得好靠哪些卖点" | `claim-contribution` | `sku_code` or `query` | Explain SKU excess price/sales/amount performance by Top claim contributors. |

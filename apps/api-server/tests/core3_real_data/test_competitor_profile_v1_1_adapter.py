@@ -33,7 +33,8 @@ from app.services.core3_real_data.analyst.competitor_profile_v1_1_selection impo
     CompetitorProfileV11Selector,
     PairSelectionInput,
 )
-from tests.core3_real_data.test_competitor_profile_v1_1_gate_evaluation import (
+from tests.core3_real_data.competitor_profile_v11_fixtures import (
+    _budget,
     _legacy_relations,
     _scope,
 )
@@ -50,7 +51,6 @@ from tests.core3_real_data.test_competitor_profile_v1_1_pair_analysis import (
 from tests.core3_real_data.test_competitor_profile_v1_1_repository import (
     _zero_candidate_dto,
 )
-from tests.core3_real_data.test_competitor_profile_v1_1_schemas import _budget
 
 
 def _materialize(item):

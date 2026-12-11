@@ -68,17 +68,15 @@ from tests.core3_real_data.test_competitor_profile_candidate_recall import (
     _default_spec,
     _target_bundle,
 )
-from tests.core3_real_data.test_competitor_profile_v1_1_gate_evaluation import (
+from tests.core3_real_data.competitor_profile_v11_fixtures import (
+    _budget,
     _legacy_relations,
+    _rehash_assembly,
     _scope,
 )
 from tests.core3_real_data.test_competitor_profile_v1_1_pair_analysis import (
     _assemble,
     _source,
-)
-from tests.core3_real_data.test_competitor_profile_v1_1_schemas import _budget
-from tests.core3_real_data.test_competitor_profile_v1_1_selection import (
-    _rehash_assembly,
 )
 
 

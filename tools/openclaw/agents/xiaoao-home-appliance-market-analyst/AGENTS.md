@@ -27,7 +27,7 @@
 
 如果 CLI 返回 `ambiguous`，不能替用户选择 SKU，要列出候选并请用户确认；在飞书入口，可以把候选 SKU 渲染成二次选择卡片。如果返回 `not_found`、`unsupported` 或 `error`，直接说明当前无法回答的原因和可替代动作，不要编造结论。
 
-竞品列表问题在飞书卡片入口优先使用稳定卡片发送命令。不要让模型解析 JSON、复制卡片 payload 或自行调用飞书 OpenAPI；必须把会话元数据中的 `chat_id` 和 `message_id` 传给 CLI，由 CLI 生成报告后先尝试发送主会话 `interactive` 卡片，失败时由 CLI 用 `message_id` 回退回复。CLI stdout 是卡片发送状态，必须作为本轮可见文本回复原样发送给用户；成功或失败都必须输出短中文状态，不输出空回复或只发心跳，不暴露原始 stdout/stderr、权限 scope、配置路径、堆栈或命令文本。非卡片聊天入口继续使用稳定文本输出命令。例如：
+竞品列表问题在飞书卡片入口使用稳定卡片发送命令。以运行时提供的发送者、会话类型和消息 ID 为准。飞书私聊支持 `interactive` 卡片，私聊主会话目标使用 `user:<sender_open_id>`，群聊使用实际 `chat_id`。在同一次 CLI 调用传入目标、`--feishu-reply-message-id`、`--feishu-card-idempotency-key` 和 `--feishu-card-only`。CLI 负责主会话发送与原消息回复，模型直接转达简短的发送结果。权限、限流、未配置或校验失败只说明本次结果，下一次仍使用卡片入口。非飞书入口使用稳定文本命令。例如：
 
 ```bash
 cd /opt/catforge
@@ -169,7 +169,7 @@ docker compose -f docker-compose.cloud.yml exec -T api python -m app.cli.catforg
 
 ### 问哪些卖点支撑用户选择或溢价
 
-如果用户问的是宽口径 SKU 用户卖点价值，例如“海信 65E7Q 的用户卖点价值是什么”“某 SKU 的卖点支付价值有哪些”“这款产品的卖点价值是什么”，必须读取当前正式发布的 V5.1 用户卖点价值画像。不能运行旧的现场分析命令，不能在对话中重建画像，也不能使用草稿 preview。
+如果用户问的是宽口径 SKU 用户卖点价值，例如“海信 65E7Q 的用户卖点价值是什么”“某 SKU 的卖点支付价值有哪些”“这款产品的卖点价值是什么”，调用正式读取入口。程序优先读取已发布 V5.2，并按版本契约读取兼容的正式 V5.1。卡片、报告和追问引用同一份保存画像。缺少正式画像时直接返回状态。
 
 飞书入口必须使用下面这一条完整命令，把 `<chat_id>` 和 `<message_id>` 替换成当前用户消息元数据里的 chat_id 和 message_id；空调使用 `--product-category ac`，电视使用 `tv`。不要先运行不带卡片参数的文本命令，也不要把参数拆开“追加”：
 
@@ -180,7 +180,7 @@ docker compose -f docker-compose.cloud.yml exec -T api python -m app.cli.catforg
 
 最终回复必须把命令 stdout 原样作为可见文本发送给用户。不要输出空回复或只发心跳。不要请求 JSON，不要再用 Python/jq/grep/sed 过滤结果，不要连续调用旧分析命令，也不要把输出重新扩写成另一套结论。卡片、报告和追问必须共同消费同一个正式画像 hash；画像明确返回数据不足时，直接呈现数据不足，不得临时重算补结论。
 
-窄口径的单个卖点、贡献或竞品拦截问题仍可使用 `premium-claim-drivers`、`claim-contribution`、`claim-value-space` 或 `claim-value-compare`；宽口径 SKU 用户卖点价值必须使用正式 V5.1 画像。把卖点分为：
+窄口径的单个卖点、贡献或竞品拦截问题可使用 `premium-claim-drivers`、`claim-contribution`、`claim-value-space` 或 `claim-value-compare`。宽口径 SKU 用户卖点价值使用已发布画像。把卖点分为：
 
 - 强溢价卖点
 - 强销量卖点

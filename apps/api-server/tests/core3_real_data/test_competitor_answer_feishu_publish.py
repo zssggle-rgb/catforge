@@ -427,6 +427,20 @@ def test_feishu_card_only_without_delivery_does_not_fallback_to_short_answer(cap
     assert capsys.readouterr().out.strip() == "未发送飞书看板卡片：缺少发送结果。"
 
 
+def test_feishu_card_only_explains_missing_formal_data(capsys) -> None:
+    catforge_analyst.emit_result({"status": "not_found"}, "text", feishu_card_only=True)
+
+    assert capsys.readouterr().out.strip() == "未发送飞书看板卡片：当前未找到可用的正式数据。"
+
+
+def test_feishu_card_only_does_not_expose_analysis_exception(capsys) -> None:
+    result = {"status": "error", "message_cn": "internal diagnostic", "error": "internal diagnostic"}
+
+    catforge_analyst.emit_result(result, "text", feishu_card_only=True)
+
+    assert capsys.readouterr().out.strip() == "未发送飞书看板卡片：分析暂时失败，请稍后重试。"
+
+
 def test_feishu_card_only_failure_outputs_sanitized_status(capsys) -> None:
     result = {
         "result": {

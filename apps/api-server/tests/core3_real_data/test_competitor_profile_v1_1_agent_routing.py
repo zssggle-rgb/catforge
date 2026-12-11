@@ -30,7 +30,7 @@ from tests.core3_real_data.test_competitor_profile_v1_1_adapter import (
     _market_only_dto,
     _materialize,
 )
-from tests.core3_real_data.test_competitor_profile_v1_1_gate_evaluation import (
+from app.services.core3_real_data.analyst.competitor_profile_v1_1_gate_evaluation import (
     PairGateEvaluator,
 )
 from tests.core3_real_data.test_competitor_profile_v1_1_materializer_generation import (

@@ -327,7 +327,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "message_cn": str(exc),
             "error": str(exc),
         }
-        emit_result(result, args.format)
+        emit_result(result, args.format, feishu_card_only=getattr(args, "feishu_card_only", False))
         return 1
 
     emit_result(result, args.format, feishu_card_only=getattr(args, "feishu_card_only", False))
@@ -2274,7 +2274,14 @@ def emit_result(result: dict[str, Any], output_format: str, *, feishu_card_only:
             print(delivery_text)
             return
     if feishu_card_only:
-        print("未发送飞书看板卡片：缺少发送结果。")
+        failure_message = {
+            AnalystStatus.AMBIGUOUS: "未发送飞书看板卡片：匹配到多款产品，请指定完整型号。",
+            AnalystStatus.NOT_FOUND: "未发送飞书看板卡片：当前未找到可用的正式数据。",
+            AnalystStatus.NOT_IMPLEMENTED: "未发送飞书看板卡片：当前分析暂不可用。",
+            AnalystStatus.UNSUPPORTED: "未发送飞书看板卡片：当前问题不支持生成看板。",
+            AnalystStatus.ERROR: "未发送飞书看板卡片：分析暂时失败，请稍后重试。",
+        }.get(result.get("status"), "未发送飞书看板卡片：缺少发送结果。")
+        print(failure_message)
         return
     business_text = format_business_text(result)
     if business_text:

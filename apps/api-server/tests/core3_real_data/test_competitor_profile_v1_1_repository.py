@@ -34,7 +34,7 @@ from app.services.core3_real_data.analyst.competitor_profile_v1_1_schemas import
 )
 from app.services.core3_real_data.constants import Core3CategoryCode
 from app.services.core3_real_data.repositories import Core3RepositoryContext
-from tests.core3_real_data.test_competitor_profile_v1_1_schemas import (
+from tests.core3_real_data.competitor_profile_v11_fixtures import (
     _conclusion,
     _dto_payload,
 )
