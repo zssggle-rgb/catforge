@@ -5,6 +5,7 @@ Revises: 0034_core3_m05c_comment_profiles
 Create Date: 2026-06-21
 """
 
+import sqlalchemy as sa
 from alembic import op
 
 from app.models.entities import (
@@ -22,6 +23,9 @@ depends_on = None
 
 def upgrade() -> None:
     bind = op.get_bind()
+    if bind.dialect.name == "postgresql":
+        # Alembic records this longer revision ID after upgrade() returns.
+        op.alter_column("alembic_version", "version_num", type_=sa.Text())
     for table in [
         Core3SkuValueBattlefieldProfile.__table__,
         Core3SkuValueBattlefieldScore.__table__,
