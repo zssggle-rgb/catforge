@@ -1,0 +1,41 @@
+{
+  "extends": "common.json",
+  "category": {
+    "code": "RANGE_HOOD",
+    "name": "油烟机",
+    "price_labels": [
+      "油烟机"
+    ]
+  },
+  "inputs": {
+    "sku_attributes": {
+      "table": "public.rh_dim",
+      "parameter_fields": [
+        "wifi",
+        "product_style",
+        "panel_material",
+        "wind_value",
+        "wind_section",
+        "noise",
+        "max_pressure",
+        "online_week",
+        "online_month"
+      ]
+    },
+    "sku_selling_points": {
+      "category_filter": {
+        "values": [
+          "油烟机"
+        ]
+      }
+    },
+    "weekly_retail": {
+      "table": "public.rh_online_weekly_fact",
+      "row_identity": "snapshot_content"
+    }
+  },
+  "publish": {
+    "graph_code": "range-hood-sku-facts",
+    "graph_name": "油烟机 SKU 事实图谱"
+  }
+}

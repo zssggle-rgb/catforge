@@ -1,0 +1,26 @@
+{
+  "extends": "common.json",
+  "category": {
+    "code": "AC",
+    "name": "空调",
+    "price_labels": ["空调", "空调/挂机", "空调/柜机"]
+  },
+  "inputs": {
+    "sku_attributes": {
+      "table": "public.kt_dim",
+      "parameter_fields": ["prod_tp_name", "if_sus", "temperature", "conpacity", "refrigeration_num", "is_frequency", "energy_level", "art", "online_week", "online_month", "installation_frequency_conversion", "three_series_brand", "energy_level_merge", "ai_wifi", "self_cleaning", "comfortable_wind", "fresh_ac", "purification_function", "intelligent_voice", "hot_value"]
+    },
+    "sku_selling_points": {
+      "category_filter": {
+        "values": ["空调/挂机", "空调/柜机"]
+      }
+    },
+    "weekly_retail": {
+      "table": "public.kt_online_weekly_fact"
+    }
+  },
+  "publish": {
+    "graph_code": "ac-sku-facts",
+    "graph_name": "空调 SKU 事实图谱"
+  }
+}

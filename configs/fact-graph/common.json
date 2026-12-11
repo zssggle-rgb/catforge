@@ -1,0 +1,259 @@
+{
+  "config_version": 2,
+  "project_id": "catforge",
+  "batch_version": "r1",
+  "periods": {
+    "october_price_window": {
+      "start": "2026-10-01",
+      "end_exclusive": "2026-11-01"
+    },
+    "weekly": {
+      "label": "26W47",
+      "iso_year": 2026,
+      "iso_week": 47,
+      "start": "2026-11-16",
+      "end_exclusive": "2026-11-23"
+    },
+    "manufacturer": "2026-10"
+  },
+  "connections": {
+    "retail_and_attributes": {
+      "driver": "postgresql",
+      "dsn_env": "CATFORGE_RETAIL_PG_DSN",
+      "read_only": true
+    },
+    "manufacturer": {
+      "driver": "postgresql",
+      "dsn_env": "CATFORGE_MANUFACTURER_PG_DSN",
+      "read_only": true
+    },
+    "price_monitor": {
+      "driver": "mysql",
+      "profile_path_env": "CATFORGE_PRICE_MYSQL_PROFILE",
+      "read_only": true
+    }
+  },
+  "inputs": {
+    "sku_attributes": {
+      "connection": "retail_and_attributes",
+      "sku_field": "model_code",
+      "model_field": "model_name",
+      "brand_columns": {"brand_code": "brand_code", "brand_name": "brand_name", "sub_brand_code": "sub_brand_code", "sub_brand_name": "sub_brand_name"},
+      "source_time_field": "write_time",
+      "raw_columns": "*"
+    },
+    "weekly_retail": {
+      "connection": "retail_and_attributes",
+      "period_ref": "periods.weekly",
+      "period_fields": {
+        "iso_year": "dt_year",
+        "iso_week": "dt_week"
+      },
+      "fields_ref": "field_groups.retail",
+      "channel_scope": "all_reported"
+    },
+    "market_order_prices": {
+      "connection": "price_monitor",
+      "table": "t_goods_price_monitor",
+      "name": "市场秩序价格监控",
+      "fields_ref": "field_groups.price",
+      "scope_ref": "price_scope",
+      "additional_fields": ["hx_model", "is_in_stock", "link_on_off", "goods_promotion", "shop_discounts", "plat_discounts"]
+    },
+    "competitor_prices": {
+      "connection": "price_monitor",
+      "table": "t_daily_checker_data",
+      "name": "竞品价格监控",
+      "fields_ref": "field_groups.price",
+      "scope_ref": "price_scope",
+      "additional_fields": ["search_word", "rank"]
+    },
+    "sku_selling_points": {
+      "connection": "manufacturer",
+      "table": "public.model_point_comparison",
+      "row_id": "id",
+      "sku_field": "model_code",
+      "model_field": "model_name",
+      "brand_field": "brand",
+      "category_filter": {
+        "field": "category"
+      },
+      "period_filter": {
+        "field": "data_period",
+        "value_ref": "periods.manufacturer"
+      },
+      "source_time_fields": ["created_at", "updated_at"],
+      "slot_columns": {
+        "tag": "slot{slot}_tag",
+        "title": "slot{slot}_title",
+        "description": "slot{slot}_desc"
+      },
+      "slot_groups": [
+        {
+          "slots": [
+            1
+          ],
+          "role": "核心定位",
+          "output_kind": "positioning"
+        },
+        {
+          "slots": [
+            2
+          ],
+          "role": "差异化定位",
+          "output_kind": "positioning"
+        },
+        {
+          "slots": [
+            3
+          ],
+          "role": "厂家目标人群原文",
+          "output_kind": "audience_text"
+        },
+        {
+          "slots": [
+            4,
+            5,
+            6,
+            7,
+            8
+          ],
+          "role": "商详卖点",
+          "display_ranks": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "output_kind": "selling_point"
+        },
+        {
+          "slots": [
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "role": "其他厂家卖点",
+          "output_kind": "selling_point"
+        }
+      ],
+      "name": "卖点表"
+    }
+  },
+  "field_groups": {
+    "retail": {
+      "row_id": "id",
+      "sku": "model_code",
+      "channel": "channel_type",
+      "quantity_units": "sale_num",
+      "amount_cny": "sale_amt",
+      "source_price_cny": "price",
+      "source_updated_at": "write_time"
+    },
+    "price": {
+      "row_id": "id",
+      "date": "day_dt",
+      "hour": "day_hour",
+      "category": "category",
+      "sku": "model_code",
+      "model": "model",
+      "brand": "brand",
+      "platform": "platform",
+      "shop": "shop_name",
+      "goods_id": "goods_id",
+      "platform_sku": "sku_id",
+      "page_price_cny": "page_price",
+      "low_hand_price_cny": "low_hand_price",
+      "collected_at": "insert_time"
+    }
+  },
+  "sku_scope": {
+    "key": ["category_code", "model_code"],
+    "roster_input": "sku_selling_points"
+  },
+  "price_scope": {
+    "date_windows": ["periods.october_price_window", "periods.weekly"],
+    "include_if_any": [
+      {
+        "model_code_in": "sku_scope"
+      },
+      {
+        "source_category_in_ref": "category.price_labels"
+      }
+    ],
+    "evidence_key": ["source_table", "row_id"],
+    "sku_link": "exact_model_code_with_consistent_brand_and_model",
+    "unmatched_or_conflicting": "retain_observation_without_sku_link"
+  },
+  "fact_rules": {
+    "retain_source_row_and_raw_values": true,
+    "unknown_values": [
+      null,
+      "",
+      "-"
+    ],
+    "zero_is_observed": true,
+    "retail_group_by": ["model_code", "period_kind", "period_label", "channel"],
+    "retail_average_price": "sum_amount_cny_divided_by_sum_quantity_when_positive_and_complete",
+    "missing_channel": "unknown",
+    "missing_configured_table_or_field": "fail_before_publish"
+  },
+  "snapshot": {
+    "root_env": "CATFORGE_FACT_SNAPSHOT_ROOT",
+    "directory_template": "{project_id}/{category_code}/{manufacturer_period}/{weekly_label}/{batch_version}",
+    "manifest_filename": "manifest.json",
+    "on_same_version_different_content": "reject"
+  },
+  "publish": {
+    "target_config_env": "CATFORGE_BRAIN_TARGET_CONFIG",
+    "expected_target_name": "catforge-graph-v2-test",
+    "expected_id_field": "expected_brain_id",
+    "source_id": "default",
+    "gbrain_page_type": "source",
+    "batch_key_fields": ["project_id", "category_code", "weekly_label", "manufacturer_period", "batch_version"],
+    "key_digest": "sha256_of_utf8_json_array",
+    "slug_template": "sources/{project_id}-{graph_code}-{batch_key}-{kind}-{key_digest}",
+    "shared_entity_slug_template": "sources/{project_id}-{kind}-{key_digest}",
+    "shared_entity_kinds": ["brand", "sub_brand", "category"]
+  },
+  "graph_model": "sku-fact-model.json",
+  "publication_scope": {
+    "name": "selling_point_cohort_with_prices",
+    "price_inputs": ["market_order_prices", "competitor_prices"],
+    "unlinked_price_observations": "keep_evidence_without_creating_sku",
+    "native_link_type": "mentions",
+    "native_link_source": "catforge-facts"
+  },
+  "review_scope": {
+    "name": "manufacturer_cohort",
+    "roster_input": "sku_selling_points",
+    "inputs": ["sku_attributes", "sku_selling_points", "weekly_retail"],
+    "description": "当期有商详的型号，读取同款属性和指定周度零售，仅生成供评审的本地图文件"
+  },
+  "historical_selling_point_sources": [
+    {
+      "table": "public.selling_points_data",
+      "text_field": "selling_point",
+      "order_field": "variable",
+      "time_field": "write_time",
+      "enabled": false
+    },
+    {
+      "table": "ha_app.selling_point",
+      "order_field": "point_order",
+      "text_fields": ["label", "keywords", "description"],
+      "time_field": "gmt_updated",
+      "enabled": false
+    }
+  ],
+  "outputs": {
+    "nodes": "nodes.jsonl",
+    "edges": "edges.jsonl",
+    "selling_points": "sku_selling_points.jsonl",
+    "selling_points_review": "SKU卖点表.csv",
+    "manifest": "manifest.json"
+  }
+}

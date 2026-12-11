@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "nodes": {
+    "batch": {"name":"事实批次","key":["project_id","category_code","batch_key"],"title":"{graph_name} · {batch_key}"},
+    "category": {"name":"品类","key":["project_id","category_code"],"title":"{category_name}"},
+    "brand": {"name":"品牌","key":["project_id","brand_code"],"title":"{brand_name}"},
+    "sub_brand": {"name":"子品牌","key":["project_id","brand_code","sub_brand_code"],"title":"{sub_brand_name}"},
+    "sku": {"name":"SKU","key":["project_id","category_code","model_code"],"title":"{model_code} · {model_name}"},
+    "parameter": {"name":"本款参数","key":["project_id","category_code","model_code","field"],"title":"{model_code} · {field}"},
+    "selling_point": {"name":"SKU 卖点","key":["project_id","category_code","source_table","row_id","slot"],"title":"{model_code} · {role} · {slot}"},
+    "positioning": {"name":"厂家产品定位","key":["project_id","category_code","source_table","row_id","slot"],"title":"{model_code} · {role} · {slot}"},
+    "audience_text": {"name":"厂家目标人群","key":["project_id","category_code","source_table","row_id","slot"],"title":"{model_code} · {role} · {slot}"},
+    "weekly_retail": {"name":"周度渠道成交","key":["project_id","category_code","model_code","period_label","channel"],"title":"{model_code} · {period_label} 周度成交 · {channel}"},
+    "market_order_prices": {"name":"市场秩序价格观测","key":["project_id","category_code","source_table","row_id"],"title":"市场秩序价格观测 · {date} · {row_id}"},
+    "competitor_prices": {"name":"竞品价格观测","key":["project_id","category_code","source_table","row_id"],"title":"竞品价格观测 · {date} · {row_id}"}
+  },
+  "edges": {
+    "batch_sku": {"name":"收录型号","from":"batch","to":"sku","on":"sku"},
+    "category_sku": {"name":"包含型号","from":"category","to":"sku","on":"sku"},
+    "brand_sku": {"name":"登记品牌的型号","from":"brand","to":"sku","on":"registered_brand"},
+    "brand_sub_brand": {"name":"登记子品牌","from":"brand","to":"sub_brand","on":"registered_sub_brand"},
+    "sub_brand_sku": {"name":"登记子品牌的型号","from":"sub_brand","to":"sku","on":"registered_sub_brand"},
+    "sku_parameter": {"name":"登记参数","from":"sku","to":"parameter","on":"parameter"},
+    "sku_selling_point": {"name":"有卖点","from":"sku","to":"selling_point","on":"selling_point"},
+    "sku_positioning": {"name":"产品定位","from":"sku","to":"positioning","on":"positioning"},
+    "sku_audience_text": {"name":"厂家目标人群","from":"sku","to":"audience_text","on":"audience_text"},
+    "sku_weekly_retail": {"name":"周度渠道成交","from":"sku","to":"weekly_retail","on":"weekly_retail"},
+    "sku_market_order_prices": {"name":"市场秩序价格观测","from":"sku","to":"market_order_prices","on":"matched_market_order_prices"},
+    "sku_competitor_prices": {"name":"竞品价格观测","from":"sku","to":"competitor_prices","on":"matched_competitor_prices"}
+  }
+}

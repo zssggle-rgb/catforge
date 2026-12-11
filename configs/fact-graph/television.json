@@ -1,0 +1,15 @@
+{
+  "extends": "common.json",
+  "category": {"code": "TV", "name": "彩电", "price_labels": ["彩电", "电视", "电视机"]},
+  "inputs": {
+    "sku_attributes": {
+      "table": "public.cd_dim",
+      "parameter_fields": ["prod_size", "plasma", "lcd", "led", "wlnew", "d3", "net", "smart", "oled",
+                           "smart_system", "curve", "laser_television", "online_week", "online_month",
+                           "back_light_type", "miniled", "energy_level", "smart_tv", "screen_refresh_rate"]
+    },
+    "sku_selling_points": {"category_filter": {"values": ["彩电"]}},
+    "weekly_retail": {"table": "public.cd_online_weekly_fact", "row_identity": "snapshot_content"}
+  },
+  "publish": {"graph_code": "television-sku-facts", "graph_name": "彩电 SKU 事实图谱"}
+}

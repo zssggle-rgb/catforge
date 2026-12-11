@@ -1,0 +1,12 @@
+{
+  "review": "reviews/approved-criteria",
+  "approved_review_sha256": "<sha256-of-approved-review-receipt>",
+  "edition": "approved-criteria-v1",
+  "facts": "releases/facts/<snapshot>",
+  "parsed_package": "releases/parsed/<batch>",
+  "audience_package": "releases/audiences/<batch>",
+  "scene_package": "releases/scenes/<batch>",
+  "task_package": "releases/tasks/<batch>",
+  "packages": "releases/criteria",
+  "target": "deploy/registered-test-brain.json"
+}

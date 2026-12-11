@@ -5,6 +5,52 @@ on:
   pull_request:
 
 jobs:
+  claim-grouping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==1.26.4
+      - run: python -m unittest discover -s tools/claim_groups -v
+      - run: python -m unittest discover -s skills/catforge-common-selling-points/scripts -v
+
+  category-research:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tools/category_research -v
+      - run: python3 -m unittest discover -s tools/industry_graph -v
+      - run: python3 -m unittest discover -s skills/catforge-sku-profile/scripts -v
+      - run: python3 -m unittest discover -s tools/sku_profiles -v
+      - run: python3 -m unittest discover -s tools/parsed_graph -v
+      - run: python3 -m unittest discover -s tools/common_claim_graph -v
+      - run: python3 -m unittest discover -s tools/audience_groups -v
+      - run: python3 -m unittest discover -s tools/audience_graph -v
+      - run: python3 -m unittest discover -s tools/scene_groups -v
+      - run: python3 -m unittest discover -s tools/task_groups -v
+      - run: python3 -m unittest discover -s tools/criterion_groups -v
+      - run: python3 -m unittest discover -s tools/scene_graph -v
+      - run: python3 -m unittest discover -s tools/task_graph -v
+      - run: python3 -m unittest discover -s tools/criterion_graph -v
+      - run: python3 -m unittest discover -s tools/value_battlefields -v
+      - run: python3 -m unittest discover -s tools/battlefield_graph -v
+      - run: python3 -m unittest discover -s tools/competitor_graph -v
+      - run: python3 -m unittest discover -s tools/sku_competition -v
+
+  fact-graph:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tools/fact_graph -v
+
+  team-brain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tools/team_brain -v
+
   backend:
     runs-on: ubuntu-latest
     defaults:

@@ -1,0 +1,6 @@
+{
+  "graph_code": "{category_code}-sku-competitors-{brand_key}",
+  "graph_name": "{category_name} · {brand} SKU 竞品榜",
+  "link_source": "catforge-sku-competitors",
+  "top_n": 10
+}

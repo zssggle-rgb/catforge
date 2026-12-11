@@ -1,0 +1,13 @@
+{
+  "extends": "common.json",
+  "category": {"code": "WASHER", "name": "洗衣机", "price_labels": ["洗衣机"]},
+  "inputs": {
+    "sku_attributes": {
+      "table": "public.xy_dim",
+      "parameter_fields": ["prod_class", "cyl_class", "conpacity", "is_frequency", "energy_level", "online_week", "online_month", "drying", "smart", "motortype", "power_consumption", "drying_type", "washing_type", "product_series"]
+    },
+    "sku_selling_points": {"category_filter": {"values": ["洗衣机"]}},
+    "weekly_retail": {"table": "public.xy_online_weekly_fact", "row_identity": "snapshot_content"}
+  },
+  "publish": {"graph_code": "washer-sku-facts", "graph_name": "洗衣机 SKU 事实图谱"}
+}

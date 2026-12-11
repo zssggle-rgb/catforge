@@ -1,0 +1,9 @@
+{
+  "review": "reviews/approved-audiences",
+  "approved_review_sha256": "<sha256-of-approved-review-receipt>",
+  "edition": "approved-audiences-v1",
+  "facts": "releases/facts/<snapshot>",
+  "parsed_package": "releases/parsed/<batch>",
+  "packages": "releases/audiences",
+  "target": "deploy/registered-test-brain.json"
+}
