@@ -1,0 +1,26 @@
+services:
+  api:
+    environment:
+      CATFORGE_ANALYST_REPORT_PUBLISHER: feishu_cli
+      CATFORGE_FEISHU_CLI_BIN: /opt/openclaw-node/bin/lark-cli
+      CATFORGE_FEISHU_AS: ${CATFORGE_FEISHU_AS:-bot}
+      PATH: /opt/openclaw-node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    volumes:
+      - type: bind
+        source: ${CATFORGE_FEISHU_NODE_DIR:?Set the host directory containing the Feishu CLI runtime}
+        target: /opt/openclaw-node
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CATFORGE_FEISHU_CONFIG_DIR:?Set the host Feishu CLI configuration directory}
+        target: /root/.lark-cli
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CATFORGE_FEISHU_DATA_DIR:?Set the host Feishu CLI credential data directory}
+        target: /root/.local/share/lark-cli
+        read_only: true
+        bind:
+          create_host_path: false

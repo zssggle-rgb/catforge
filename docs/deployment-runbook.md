@@ -107,7 +107,11 @@ Run the installer from the application release checkout as the OpenClaw service 
 scripts/install-xiaoao-openclaw.sh "$HOME/.openclaw"
 ```
 
-The installer refreshes the XiaoAo workspace instructions and the three skill copies used by OpenClaw. It can be run again for the same release. The application CLI reads published competitor and selling-point profiles and sends Feishu cards through the configured Feishu CLI. Check profile readability and card delivery for the target environment when releasing the application.
+The installer refreshes the XiaoAo workspace instructions and the three skill copies used by OpenClaw. It can be run again for the same release.
+
+For an application deployment that serves XiaoAo, pass `-f docker-compose.cloud.yml -f docker-compose.xiaoao.yml` to Compose. Set `CATFORGE_FEISHU_NODE_DIR` to the host runtime directory containing `bin/lark-cli` and its runtime. Set `CATFORGE_FEISHU_CONFIG_DIR` and `CATFORGE_FEISHU_DATA_DIR` to the service account's existing Feishu CLI configuration and credential data directories. The override mounts them read-only. Use the approved Feishu identity and access settings for the target environment.
+
+Check that published profiles are readable and that cards reach the intended Feishu conversation when releasing the application.
 
 ```bash
 scripts/deploy.sh dev

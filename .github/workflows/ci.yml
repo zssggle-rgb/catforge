@@ -81,6 +81,15 @@ jobs:
           uv run --extra dev alembic upgrade 0030_core3_market_pool_v2
           uv run --extra dev alembic upgrade head
           uv run --extra dev alembic current --check-heads
+      - name: Validate the XiaoAo Compose override
+        working-directory: .
+        env:
+          CATFORGE_CONTAINER_ENV_FILE: .env.example
+          CATFORGE_DATABASE_URL: postgresql+psycopg://catforge:catforge-ci@postgres/catforge
+          CATFORGE_FEISHU_NODE_DIR: /tmp/ci-feishu-node
+          CATFORGE_FEISHU_CONFIG_DIR: /tmp/ci-feishu-config
+          CATFORGE_FEISHU_DATA_DIR: /tmp/ci-feishu-data
+        run: docker compose -f docker-compose.cloud.yml -f docker-compose.xiaoao.yml config --quiet
 
   frontend:
     runs-on: ubuntu-latest
