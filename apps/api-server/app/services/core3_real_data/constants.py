@@ -370,8 +370,8 @@ CORE3_M06_RULE_VERSION = "m06_comment_downstream_signal_v1"
 CORE3_M04B_MODULE_VERSION = "m04b-claim-comment-enhancement-0.1.0"
 CORE3_M04B_SEED_VERSION = "tv_core3_mvp_seed_v0_2"
 CORE3_M04B_RULE_VERSION = "m04b_claim_comment_enhancement_v1"
-CORE3_M07_MODULE_VERSION = "m07-market-profile-0.2.0"
-CORE3_M07_RULE_VERSION = "m07_market_profile_v2"
+CORE3_M07_MODULE_VERSION = "m07-market-profile-0.1.0"
+CORE3_M07_RULE_VERSION = "m07_market_profile_v1"
 CORE3_M07_PRICE_BAND_RULE_VERSION = "m07_price_band_v1"
 CORE3_M07_POOL_RULE_VERSION = "m07_pool_v1"
 CORE3_M07_AC_PRICE_BAND_RULE_VERSION = "m07_ac_hp_price_band_v2"
@@ -2016,7 +2016,6 @@ CORE3_MODULE_ORDER: tuple[Core3ModuleCode, ...] = (
     Core3ModuleCode.M01,
     Core3ModuleCode.M02,
     Core3ModuleCode.M03,
-    Core3ModuleCode.M03B,
     Core3ModuleCode.M04A,
     Core3ModuleCode.M05,
     Core3ModuleCode.M06,
@@ -2031,7 +2030,6 @@ CORE3_MODULE_ORDER: tuple[Core3ModuleCode, ...] = (
     Core3ModuleCode.M11_5,
     Core3ModuleCode.M11_6,
     Core3ModuleCode.M11_7,
-    Core3ModuleCode.M12C,
     Core3ModuleCode.M12,
     Core3ModuleCode.M13,
     Core3ModuleCode.M14,
@@ -2043,17 +2041,14 @@ CORE3_MODULE_DAG_EDGES: tuple[tuple[Core3ModuleCode, Core3ModuleCode], ...] = (
     (Core3ModuleCode.M00, Core3ModuleCode.M01),
     (Core3ModuleCode.M01, Core3ModuleCode.M02),
     (Core3ModuleCode.M02, Core3ModuleCode.M03),
-    (Core3ModuleCode.M02, Core3ModuleCode.M03B),
     (Core3ModuleCode.M02, Core3ModuleCode.M04A),
     (Core3ModuleCode.M03, Core3ModuleCode.M04A),
-    (Core3ModuleCode.M03B, Core3ModuleCode.M04A),
     (Core3ModuleCode.M02, Core3ModuleCode.M05),
     (Core3ModuleCode.M05, Core3ModuleCode.M06),
     (Core3ModuleCode.M04A, Core3ModuleCode.M04B),
     (Core3ModuleCode.M06, Core3ModuleCode.M04B),
     (Core3ModuleCode.M02, Core3ModuleCode.M07),
     (Core3ModuleCode.M03, Core3ModuleCode.M08),
-    (Core3ModuleCode.M03B, Core3ModuleCode.M08),
     (Core3ModuleCode.M04B, Core3ModuleCode.M08),
     (Core3ModuleCode.M06, Core3ModuleCode.M08),
     (Core3ModuleCode.M07, Core3ModuleCode.M08),
@@ -2081,8 +2076,6 @@ CORE3_MODULE_DAG_EDGES: tuple[tuple[Core3ModuleCode, Core3ModuleCode], ...] = (
     (Core3ModuleCode.M07, Core3ModuleCode.M11_7),
     (Core3ModuleCode.M08, Core3ModuleCode.M11_7),
     (Core3ModuleCode.M11_6, Core3ModuleCode.M11_7),
-    (Core3ModuleCode.M11D, Core3ModuleCode.M12C),
-    (Core3ModuleCode.M12C, Core3ModuleCode.M12),
     (Core3ModuleCode.M11_7, Core3ModuleCode.M12),
     (Core3ModuleCode.M12, Core3ModuleCode.M13),
     (Core3ModuleCode.M13, Core3ModuleCode.M14),
@@ -2093,7 +2086,7 @@ CORE3_MODULE_DAG_EDGES: tuple[tuple[Core3ModuleCode, Core3ModuleCode], ...] = (
 CORE3_DATA_DOMAIN_START_MODULE: dict[Core3DataDomain, Core3ModuleCode] = {
     Core3DataDomain.SKU: Core3ModuleCode.M01,
     Core3DataDomain.MARKET: Core3ModuleCode.M01,
-    Core3DataDomain.PARAM: Core3ModuleCode.M03B,
+    Core3DataDomain.PARAM: Core3ModuleCode.M03,
     Core3DataDomain.CLAIM: Core3ModuleCode.M04A,
     Core3DataDomain.COMMENT: Core3ModuleCode.M05,
     Core3DataDomain.QUALITY: Core3ModuleCode.M01,

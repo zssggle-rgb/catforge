@@ -17,11 +17,6 @@ from app.services.core3_real_data.analyst.claim_value_pm_v4_schemas import (
 from app.services.core3_real_data.analyst.claim_value_pm_v4_service import (
     build_reason_value_bundle_links,
 )
-from app.services.core3_real_data.analyst.purchase_reason_profile_reader import (
-    FixturePurchaseReasonProfileReader,
-    PurchaseReasonProfileLookupKey,
-    default_m12d_contract_fixture_path,
-)
 
 
 def _ref(module_code: str, record_id: str) -> EvidenceRef:
@@ -433,24 +428,13 @@ def test_missing_published_purchase_reason_does_not_rebuild_one() -> None:
     assert build_reason_value_bundle_links(_context(purchase_found=False)) == []
 
 
-def test_65e7q_published_anchors_do_not_invent_post_purchase_value(
-    repo_root: Path,
-) -> None:
-    reader = FixturePurchaseReasonProfileReader.from_path(
-        repo_root / default_m12d_contract_fixture_path()
-    )
-    contract = reader.read(
-        PurchaseReasonProfileLookupKey(
-            project_id="d8d2245b-358b-4a64-95cc-9d7f2341bd26",
-            category_code="TV",
-            batch_id="m00_20260623014631_c8630747",
-            m12d_profile_version="m12d_tv_purchase_reason_profile_v0_1_draft",
-            sku_code="TV00029112",
-        )
-    )
-    assert contract.profile is not None
-    anchors = [item.model_dump(mode="json") for item in contract.profile.anchors]
-
+def test_published_anchors_do_not_invent_post_purchase_value() -> None:
+    anchors = [
+        _anchor("picture_upgrade_justifies_price", "画质配置解释加价", "picture_upgrade"),
+        _anchor("worth_paying_more_for_experience_upgrade", "贵得值的体验升级", "premium_upgrade"),
+        _anchor("same_price_core_config_gain", "同价位核心配置提升", "picture_upgrade", role="weak_expression"),
+        _anchor("family_operation_less_friction", "家庭使用更省操作", "operation_convenience", role="weak_expression"),
+    ]
     links = build_reason_value_bundle_links(
         _context(atoms=[], anchors=anchors, lineage_conflict=True)
     )

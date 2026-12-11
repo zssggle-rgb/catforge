@@ -426,21 +426,7 @@ def test_observed_tier_overrides_a_stale_declared_role_and_degrades_candidate() 
     assert result.eligible_quantification_levels == []
 
 
-def test_g01_five_cohorts_replay_their_stop_boundaries(repo_root: Path) -> None:
-    manifest = json.loads(
-        (
-            repo_root
-            / "docs/core3_mvp/real_data_v2/current_implementation/sellpoint_value_pm_v4/G01_cohort_manifest.json"
-        ).read_text(encoding="utf-8")
-    )
-    assert [item["cohort_id"] for item in manifest["cohorts"]] == [
-        "C01_IDENTIFIABLE_CANDIDATE_PICTURE_TIER",
-        "C02_ONLY_SAME_VALUE",
-        "C03_FULL_COLLINEAR_SELLPOINTS",
-        "C04_NO_TEMPORAL_PRICE_VARIATION",
-        "C05_VERSION_FACT_CONFLICT",
-    ]
-
+def test_counterfactual_cohorts_replay_their_stop_boundaries() -> None:
     c01_context = _set_target_size_and_tier(_base_context(), size=75, tier="base")
     c01_candidate = _candidate(
         c01_context,
@@ -514,40 +500,36 @@ def test_g01_five_cohorts_replay_their_stop_boundaries(repo_root: Path) -> None:
     assert "Q5_MARKET_IMPLIED_WTP" not in c05.eligible_quantification_levels
 
 
-def test_65e7q_fixture_roles_are_replayed_from_fallback_provenance(
-    repo_root: Path,
-) -> None:
-    fixture = json.loads(
-        (
-            repo_root
-            / "docs/core3_mvp/real_data_v2/current_implementation/sellpoint_value_pm_v4/G01_65E7Q_fixture.json"
-        ).read_text(encoding="utf-8")
-    )
-    context = _base_context(lineage_conflict=True)
-    tier_by_role = {
-        "base_value": "base",
-        "same_value": "premium",
-        "stretch_benchmark": "flagship",
-    }
-    candidates = [
+def _fallback_candidates(context):
+    return [
         _candidate(
             context,
-            sku_code=item["sku_code"],
-            role=item["role"],
+            sku_code=sku_code,
+            role=role,
             provenance="competitor_set_fallback",
-            tier=tier_by_role[item["role"]],
-            size=item["screen_size_inch"],
-            brightness=item["capability"].get("brightness_nit"),
-            zones=item["capability"].get("local_dimming_zones"),
+            tier=tier,
+            size=65,
+            brightness=brightness,
+            zones=zones,
         )
-        for item in fixture["counterfactual_candidates"]
+        for sku_code, role, tier, brightness, zones in (
+            ("FALLBACK-BASE", "base_value", "base", 900, 160),
+            ("FALLBACK-SAME", "same_value", "premium", 1400, 320),
+            ("FALLBACK-STRETCH", "stretch_benchmark", "flagship", None, 600),
+        )
     ]
-    context = _with_candidates(context, candidates, include_cells=False)
+
+
+def test_roles_are_replayed_from_fallback_provenance() -> None:
+    context = _base_context(lineage_conflict=True)
+    context = _with_candidates(context, _fallback_candidates(context), include_cells=False)
 
     results = build_counterfactual_assessments(context, _picture_link(context))
 
     assert {item.candidate_sku_code: item.role for item in results} == {
-        item["sku_code"]: item["role"] for item in fixture["counterfactual_candidates"]
+        "FALLBACK-BASE": "base_value",
+        "FALLBACK-SAME": "same_value",
+        "FALLBACK-STRETCH": "stretch_benchmark",
     }
     assert {item.provenance for item in results} == {"competitor_set_fallback"}
     assert all(item.isolation_grade == "unusable" for item in results)

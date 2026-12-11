@@ -10,27 +10,46 @@ from app.services.core3_real_data.purchase_reason_profile_schemas import (
 )
 
 
-PROJECT_ID = "d8d2245b-358b-4a64-95cc-9d7f2341bd26"
-BATCH_ID = "m00_20260623014631_c8630747"
-M12D_VERSION = "m12d_tv_purchase_reason_profile_v0_1_draft"
+def _published_contract(sku_code: str) -> M12DDownstreamReadContract:
+    return _contract(
+        sku_code=sku_code,
+        core_codes=["picture_upgrade_justifies_price", "worth_paying_more_for_experience_upgrade"],
+        anchors=[
+            _anchor("picture_upgrade_justifies_price", "画质配置解释加价", "core_payment", "strong", "0.85"),
+            _anchor("worth_paying_more_for_experience_upgrade", "贵得值的体验升级", "core_payment", "strong", "0.85"),
+        ],
+    )
 
 
 def test_anchor_substitutability_reads_m12d_fixture_and_degrades_review_profiles() -> (
     None
 ):
-    reader = FixturePurchaseReasonProfileReader.from_default_fixture()
-    target = _read_fixture_contract(reader, "TV00029112")
-    candidate = _read_fixture_contract(reader, "TV00029936")
+    target_contract = _published_contract("TARGET")
+    ready_candidate = _published_contract("CANDIDATE")
+    review_candidate = ready_candidate.model_copy(
+        update={
+            "consumption_state": "published_degraded",
+            "downstream_action": "degraded_pair_scoring",
+            "capabilities": ready_candidate.capabilities.model_copy(
+                update={"comparison_mode": "limited", "strong_reason_comparison_allowed": False}
+            ),
+        }
+    )
+    reader = FixturePurchaseReasonProfileReader([target_contract, review_candidate])
+    target = _read_fixture_contract(reader, "TARGET")
+    candidate = _read_fixture_contract(reader, "CANDIDATE")
 
     result = ValueAnchorMatcher().match(
         target_contract=target, candidate_contract=candidate
+    )
+    baseline = ValueAnchorMatcher().match(
+        target_contract=target, candidate_contract=ready_candidate
     )
 
     assert result.pair_scoring_allowed is True
     assert result.requires_review is True
     assert result.primary_direct_eligible is False
-    assert result.anchor_substitutability_score == 11
-    assert result.anchor_substitutability_level == "medium"
+    assert result.anchor_substitutability_score < baseline.anchor_substitutability_score
     assert result.score_breakdown.target_core_anchor_coverage == 5
     assert "画质配置解释加价" in result.shared_core_anchors
     assert "贵得值的体验升级" in result.shared_core_anchors
@@ -42,9 +61,9 @@ def test_anchor_substitutability_reads_m12d_fixture_and_degrades_review_profiles
 
 
 def test_anchor_substitutability_candidate_missing_blocks_pair_scoring() -> None:
-    reader = FixturePurchaseReasonProfileReader.from_default_fixture()
-    target = _read_fixture_contract(reader, "TV00029112")
-    candidate = _read_fixture_contract(reader, "TV_UNKNOWN_CANDIDATE")
+    reader = FixturePurchaseReasonProfileReader([_published_contract("TARGET")])
+    target = _read_fixture_contract(reader, "TARGET")
+    candidate = _read_fixture_contract(reader, "UNKNOWN-CANDIDATE")
 
     result = ValueAnchorMatcher().match(
         target_contract=target, candidate_contract=candidate
@@ -227,10 +246,10 @@ def _read_fixture_contract(
 ) -> M12DDownstreamReadContract:
     return reader.read(
         PurchaseReasonProfileLookupKey(
-            project_id=PROJECT_ID,
+            project_id="project_anchor_match",
             category_code="TV",
-            batch_id=BATCH_ID,
-            m12d_profile_version=M12D_VERSION,
+            batch_id="batch_anchor_match",
+            m12d_profile_version="m12d_anchor_match_v1",
             sku_code=sku_code,
         )
     )

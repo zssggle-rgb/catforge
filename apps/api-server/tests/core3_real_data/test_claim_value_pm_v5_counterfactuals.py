@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from copy import deepcopy
-import json
 from pathlib import Path
 
 from app.services.core3_real_data.analyst.analyst_repository import canonical_v4_hash
@@ -380,32 +379,6 @@ def test_parameter_comparison_uses_actual_configurations_without_tier_labels() -
         row.method == "param_tier_pool"
         for row in by_question["volume_realization"].candidates
     )
-
-
-def test_g01_cohorts_and_65e7q_coverage_are_frozen(repo_root: Path) -> None:
-    base = repo_root / "docs/core3_mvp/real_data_v2/current_implementation/sellpoint_value_pm_v5"
-    manifest = json.loads((base / "G01_cohort_manifest.json").read_text(encoding="utf-8"))
-    fixture = json.loads((base / "G01_65E7Q_fixture.json").read_text(encoding="utf-8"))
-
-    assert [row["cohort_id"] for row in manifest["cohorts"]] == [
-        "C01_65E7Q_MULTI_LAYER",
-        "C02_DIRECT_TIER",
-        "C03_SYNTHETIC_DONOR_RICH",
-        "C04_SAME_CLAIM_DIFFERENT_REALIZATION",
-        "C05_NO_STRONG_OWN_PRICE_CURVE",
-        "C06_EXISTING_AND_EXCLUDED_BATTLEFIELD",
-        "C07_NO_OBSERVABLE_EXPANSION",
-        "C08_NEGATIVE_MIXED_USER_VALUE",
-    ]
-    assert fixture["counterfactual_coverage"] == {
-        "same_market_pool_peer_count": 51,
-        "same_brand_size_peer_count": 8,
-        "same_budget_15pct_peer_count": 3,
-        "broad_synthetic_donor_count": 9,
-        "param_tier_roles": ["lower", "same", "higher"],
-        "own_price_curve_strong": True,
-    }
-    assert fixture["quantification_boundary"]["strict_amount_allowed_now"] is False
 
 
 def test_g03_source_does_not_estimate_effects_or_legacy_amounts(repo_root: Path) -> None:

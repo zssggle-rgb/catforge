@@ -73,7 +73,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv run --extra dev python -m pytest
       - name: Verify PostgreSQL migrations
         env:
           CATFORGE_DATABASE_URL: postgresql+psycopg://catforge:catforge-ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/catforge
@@ -90,6 +89,7 @@ jobs:
           CATFORGE_FEISHU_CONFIG_DIR: /tmp/ci-feishu-config
           CATFORGE_FEISHU_DATA_DIR: /tmp/ci-feishu-data
         run: docker compose -f docker-compose.cloud.yml -f docker-compose.xiaoao.yml config --quiet
+      - run: uv run --extra dev python -m pytest
 
   frontend:
     runs-on: ubuntu-latest

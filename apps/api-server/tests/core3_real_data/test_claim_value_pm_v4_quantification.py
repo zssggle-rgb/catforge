@@ -23,6 +23,7 @@ from tests.core3_real_data.test_claim_value_pm_v4_counterfactual import (
     BATTLEFIELD,
     _base_context,
     _candidate,
+    _fallback_candidates,
     _picture_link,
 )
 
@@ -450,34 +451,12 @@ def test_promotion_suspect_cells_do_not_enter_choice_or_wtp() -> None:
     assert result.wtp.estimate_low is None
 
 
-def test_65e7q_fixture_boundaries_never_invent_member_amounts(
-    repo_root: Path,
-) -> None:
-    fixture = json.loads(
-        (
-            repo_root
-            / "docs/core3_mvp/real_data_v2/current_implementation/sellpoint_value_pm_v4/G01_65E7Q_fixture.json"
-        ).read_text(encoding="utf-8")
-    )
+def test_fallback_fixture_boundaries_never_invent_member_amounts() -> None:
     context = _base_context(lineage_conflict=True)
-    tier_by_role = {
-        "base_value": "base",
-        "same_value": "premium",
-        "stretch_benchmark": "flagship",
-    }
-    candidates = []
-    for item in fixture["counterfactual_candidates"]:
-        candidate = _candidate(
-            context,
-            sku_code=item["sku_code"],
-            role=item["role"],
-            provenance="competitor_set_fallback",
-            tier=tier_by_role[item["role"]],
-            size=item["screen_size_inch"],
-            brightness=item["capability"].get("brightness_nit"),
-            zones=item["capability"].get("local_dimming_zones"),
-        )
-        candidates.append(candidate.model_copy(update={"comment_outcomes": []}))
+    candidates = [
+        candidate.model_copy(update={"comment_outcomes": []})
+        for candidate in _fallback_candidates(context)
+    ]
     payload = context.model_dump(mode="python")
     payload["candidate_snapshots"] = [
         item.model_dump(mode="python") for item in candidates
