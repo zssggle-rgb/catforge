@@ -7,6 +7,7 @@ from enum import StrEnum
 
 class Core3CategoryCode(StrEnum):
     TV = "TV"
+    AC = "AC"
 
 
 class Core3ModuleCode(StrEnum):
@@ -14,8 +15,11 @@ class Core3ModuleCode(StrEnum):
     M01 = "M01"
     M02 = "M02"
     M03 = "M03"
+    M03B = "M03B"
     M04A = "M04a"
+    M04C = "M04C"
     M05 = "M05"
+    M05C = "M05C"
     M06 = "M06"
     M04B = "M04b"
     M07 = "M07"
@@ -23,11 +27,16 @@ class Core3ModuleCode(StrEnum):
     M08_4 = "M08.4"
     M08_5 = "M08.5"
     M09 = "M09"
+    M09C = "M09C"
     M10 = "M10"
+    M10C = "M10C"
     M11 = "M11"
+    M11C = "M11C"
+    M11D = "M11D"
     M11_5 = "M11.5"
     M11_6 = "M11.6"
     M11_7 = "M11.7"
+    M12C = "M12C"
     M12 = "M12"
     M13 = "M13"
     M14 = "M14"
@@ -171,6 +180,7 @@ class Core3EvidenceInactiveReason(StrEnum):
     QUALITY_ISSUE_RESOLVED = "quality_issue_resolved"
     SUPERSEDED_BY_CLEAN_HASH = "superseded_by_clean_hash"
     LOW_VALUE_SKIPPED = "low_value_skipped"
+    SERVICE_FULFILLMENT_SKIPPED = "service_fulfillment_skipped"
     DUPLICATE_REPRESENTATIVE_SKIPPED = "duplicate_representative_skipped"
     COMMENT_TEMPLATE_SKIPPED = "comment_template_skipped"
     MANUAL_REJECTED = "manual_rejected"
@@ -331,22 +341,56 @@ CORE3_M03_MODULE_VERSION = "m03-param-extraction-0.1.0"
 CORE3_M03_SEED_VERSION = "tv_core3_mvp_seed_v0_2"
 CORE3_M03_PARSER_VERSION = "m03_parser_v1"
 CORE3_M03_RULE_VERSION = "m03_param_v1"
+CORE3_M03B_MODULE_VERSION = "m03b-sku-param-profile-0.2.0"
+CORE3_M03B_TAXONOMY_VERSION = "tv_param_taxonomy_manual_v0.2"
+CORE3_M03B_PARSER_VERSION = "m03b_tv_parser_v0.2"
+CORE3_M03B_RULE_VERSION = "m03b_tv_param_profile_v0.2"
+CORE3_M03B_AC_TAXONOMY_VERSION = "ac_param_taxonomy_manual_v0.2"
+CORE3_M03B_AC_PARSER_VERSION = "m03b_ac_parser_v0.2"
+CORE3_M03B_AC_RULE_VERSION = "m03b_ac_param_profile_v0.2"
 CORE3_M04A_MODULE_VERSION = "m04a-base-claim-activation-0.1.0"
 CORE3_M04A_SEED_VERSION = "tv_core3_mvp_seed_v0_2"
 CORE3_M04A_RULE_VERSION = "m04a_claim_activation_v1"
+CORE3_M04C_MODULE_VERSION = "m04c-claim-fact-profile-0.2.0"
+CORE3_M04C_TV_TAXONOMY_VERSION = "tv_claim_taxonomy_manual_v0.1"
+CORE3_M04C_TV_RULE_VERSION = "m04c_tv_claim_fact_profile_v0.2"
+CORE3_M04C_AC_TAXONOMY_VERSION = "ac_claim_taxonomy_manual_v0.1"
+CORE3_M04C_AC_RULE_VERSION = "m04c_ac_claim_fact_profile_v0.2"
 CORE3_M05_MODULE_VERSION = "m05-comment-evidence-0.1.0"
 CORE3_M05_SEED_VERSION = "tv_core3_mvp_seed_v0_2"
 CORE3_M05_RULE_VERSION = "m05_comment_evidence_v1"
+CORE3_M05C_MODULE_VERSION = "m05c-comment-fact-profile-0.2.0"
+CORE3_M05C_TV_TAXONOMY_VERSION = "tv_comment_fact_taxonomy_manual_v0.1"
+CORE3_M05C_TV_RULE_VERSION = "m05c_tv_comment_fact_profile_v0.2"
+CORE3_M05C_AC_TAXONOMY_VERSION = "ac_comment_fact_taxonomy_manual_v0.1"
+CORE3_M05C_AC_RULE_VERSION = "m05c_ac_comment_fact_profile_v0.2"
 CORE3_M06_MODULE_VERSION = "m06-comment-downstream-signal-0.1.0"
 CORE3_M06_SEED_VERSION = "tv_core3_mvp_seed_v0_2"
 CORE3_M06_RULE_VERSION = "m06_comment_downstream_signal_v1"
 CORE3_M04B_MODULE_VERSION = "m04b-claim-comment-enhancement-0.1.0"
 CORE3_M04B_SEED_VERSION = "tv_core3_mvp_seed_v0_2"
 CORE3_M04B_RULE_VERSION = "m04b_claim_comment_enhancement_v1"
-CORE3_M07_MODULE_VERSION = "m07-market-profile-0.1.0"
-CORE3_M07_RULE_VERSION = "m07_market_profile_v1"
+CORE3_M07_MODULE_VERSION = "m07-market-profile-0.2.0"
+CORE3_M07_RULE_VERSION = "m07_market_profile_v2"
 CORE3_M07_PRICE_BAND_RULE_VERSION = "m07_price_band_v1"
 CORE3_M07_POOL_RULE_VERSION = "m07_pool_v1"
+CORE3_M07_AC_PRICE_BAND_RULE_VERSION = "m07_ac_hp_price_band_v2"
+CORE3_M07_AC_POOL_RULE_VERSION = "m07_ac_hp_price_pool_v2"
+CORE3_M09C_MODULE_VERSION = "m09c-user-task-profile-0.2.0"
+CORE3_M09C_TV_TAXONOMY_VERSION = "m09c_tv_user_task_taxonomy_v0.1"
+CORE3_M09C_TV_RULE_VERSION = "m09c_tv_user_task_profile_v0.3"
+CORE3_M09C_AC_TAXONOMY_VERSION = "m09c_ac_user_task_taxonomy_v0.1"
+CORE3_M09C_AC_RULE_VERSION = "m09c_ac_user_task_profile_v0.3"
+CORE3_M10C_MODULE_VERSION = "m10c-target-group-profile-0.2.0"
+CORE3_M10C_TV_TAXONOMY_VERSION = "m10c_tv_target_group_taxonomy_v0.1"
+CORE3_M10C_TV_RULE_VERSION = "m10c_tv_target_group_profile_v0.3"
+CORE3_M10C_AC_TAXONOMY_VERSION = "m10c_ac_target_group_taxonomy_v0.1"
+CORE3_M10C_AC_RULE_VERSION = "m10c_ac_target_group_profile_v0.3"
+CORE3_M11C_MODULE_VERSION = "m11c-value-battlefield-profile-0.2.0"
+CORE3_M11C_TV_TAXONOMY_VERSION = "m11c_tv_value_battlefield_taxonomy_v0.2"
+CORE3_M11C_TV_RULE_VERSION = "m11c_tv_value_battlefield_profile_v0.4"
+CORE3_M11C_AC_TAXONOMY_VERSION = "m11c_ac_value_battlefield_taxonomy_v0.1"
+CORE3_M11C_AC_RULE_VERSION = "m11c_ac_value_battlefield_profile_v0.3"
 CORE3_M08_MODULE_VERSION = "m08-sku-signal-profile-0.1.0"
 CORE3_M08_RULE_VERSION = "m08_sku_signal_profile_v1"
 CORE3_M08_FEATURE_VERSION = "core3_mvp_real_data_v2_m08_v1"
@@ -376,6 +420,20 @@ CORE3_M11_6_MODULE_VERSION = "m11-6-sku-business-profile-0.1.0"
 CORE3_M11_6_RULE_VERSION = "core3_mvp_real_data_v2_m11_6_v2"
 CORE3_M11_7_MODULE_VERSION = "m11-7-dimension-sales-reconciliation-0.1.0"
 CORE3_M11_7_RULE_VERSION = "core3_mvp_real_data_v2_m11_7_v1"
+CORE3_M11D_MODULE_VERSION = "m11d-semantic-market-graph-allocation-0.1.0"
+CORE3_M11D_RULE_VERSION = "m11d_semantic_market_allocation_v0.1"
+CORE3_M12C_MODULE_VERSION = "m12c-claim-value-quantification-0.2.0"
+CORE3_M12C_TV_RULE_VERSION = "m12c_tv_claim_value_quantification_v0.2"
+CORE3_M12C_AC_RULE_VERSION = "m12c_ac_claim_value_quantification_v0.2"
+# Compatibility alias for TV call sites that have not yet adopted category-aware selection.
+CORE3_M12C_RULE_VERSION = CORE3_M12C_TV_RULE_VERSION
+CORE3_M12D_MODULE_VERSION = "m12d-purchase-reason-profile-0.1.0"
+CORE3_M12D_RULE_VERSION = "m12d_sku_purchase_reason_profile_v0.1"
+CORE3_M12D_SCHEMA_VERSION = "sku_purchase_reason_profile_v1"
+CORE3_M12D_INPUT_QUALITY_POLICY_VERSION = "m12d_input_quality_scope_v0.2"
+CORE3_M12D_TV_ANCHOR_TAXONOMY_VERSION = "m12d_tv_purchase_reason_anchor_taxonomy_v0.1"
+CORE3_M12D_AC_ANCHOR_TAXONOMY_VERSION = "m12d_ac_purchase_reason_anchor_taxonomy_v0.1"
+CORE3_M12D_AC_PROFILE_VERSION = "m12d_ac_purchase_reason_profile_v0_2"
 CORE3_M12_MODULE_VERSION = "m12-candidate-recall-0.1.0"
 CORE3_M12_RULE_VERSION = "core3_mvp_real_data_v2_m12_v1"
 CORE3_M13_MODULE_VERSION = "m13-component-scoring-0.1.0"
@@ -855,6 +913,124 @@ CORE3_M11_5_FORBIDDEN_OUTPUT_FIELDS: tuple[str, ...] = (
     "sales_volume_12m",
     "sales_amount_12m",
 )
+
+
+class M12DProfileStatus(StrEnum):
+    READY = "ready"
+    READY_LIMITED = "ready_limited"
+    READY_DEGRADED = "ready_degraded"
+    WEAK_EXPRESSION_ONLY = "weak_expression_only"
+    MISSING_INPUT = "missing_input"
+    REVIEW_REQUIRED = "review_required"
+    FAILED = "failed"
+
+
+class M12DReleaseStatus(StrEnum):
+    DRAFT = "draft"
+    VALIDATING = "validating"
+    PUBLISHED = "published"
+    DEPRECATED = "deprecated"
+
+
+class M12DReleaseQualityStatus(StrEnum):
+    UNASSESSED = "unassessed"
+    READY = "ready"
+    LIMITED = "limited"
+    BLOCKED = "blocked"
+
+
+class M12DAnchorRole(StrEnum):
+    CORE_PAYMENT = "core_payment"
+    SUPPORTING = "supporting"
+    WEAK_EXPRESSION = "weak_expression"
+    RISK_DRAG = "risk_drag"
+
+
+class M12DReasonEstablishmentStatus(StrEnum):
+    UNASSESSED = "unassessed"
+    ESTABLISHED = "established"
+    ESTABLISHED_LIMITED = "established_limited"
+    PROPOSITION_ONLY = "proposition_only"
+    REJECTED = "rejected"
+
+
+class M12DUserValidationStatus(StrEnum):
+    UNASSESSED = "unassessed"
+    USER_VALIDATED = "user_validated"
+    USER_SUPPORTED = "user_supported"
+    MARKET_SUPPORTED = "market_supported"
+    NOT_OBSERVED = "not_observed"
+
+
+class M12DPurchasePressureLevel(StrEnum):
+    UNASSESSED = "unassessed"
+    NONE = "none"
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class M12DPurchasePressureType(StrEnum):
+    LOCALIZED_NEGATIVE = "localized_negative"
+    MIXED_FEEDBACK = "mixed_feedback"
+    NEGATIVE_DOMINANT = "negative_dominant"
+    M12C_VALUE_HEADWIND = "m12c_value_headwind"
+    MARKET_UNCERTAINTY = "market_uncertainty"
+    OBJECTIVE_FALSIFICATION = "objective_falsification"
+    EVIDENCE_MISALIGNMENT = "evidence_misalignment"
+
+
+class M12DEvidenceStrength(StrEnum):
+    STRONG = "strong"
+    MEDIUM = "medium"
+    WEAK = "weak"
+    INSUFFICIENT = "insufficient"
+
+
+class M12DEvidenceDomain(StrEnum):
+    PARAM_FACT = "param_fact"
+    FACT_CLAIM = "fact_claim"
+    COMMENT_PERCEPTION = "comment_perception"
+    CLAIM_VALUE = "claim_value"
+    SEMANTIC_SCENE = "semantic_scene"
+    MARKET_ACCEPTANCE = "market_acceptance"
+    CLAIM_POSITION = "claim_position"
+    SERVICE_SIGNAL = "service_signal"
+    RISK_SIGNAL = "risk_signal"
+
+
+class M12DInputStatus(StrEnum):
+    READY = "ready"
+    PARTIAL = "partial"
+    MISSING = "missing"
+    CONFLICT = "conflict"
+    UNKNOWN = "unknown"
+
+
+class M12DInputAvailability(StrEnum):
+    PRESENT = "present"
+    MISSING = "missing"
+
+
+class M12DInputUsability(StrEnum):
+    USABLE = "usable"
+    LIMITED = "limited"
+    UNUSABLE = "unusable"
+
+
+class M12DIssueSeverity(StrEnum):
+    INFO = "info"
+    WARNING = "warning"
+    BLOCKING = "blocking"
+
+
+class M12DIssueScope(StrEnum):
+    ROW = "row"
+    RELATION = "relation"
+    ANCHOR = "anchor"
+    PROFILE = "profile"
+    RELEASE = "release"
 
 
 class M12RecallSource(StrEnum):
@@ -1498,6 +1674,14 @@ M07_ADJACENT_SIZE_SEGMENTS: dict[str, tuple[str, ...]] = {
     "75": ("65", "85"),
     "85": ("75", "100"),
     "100": ("85",),
+    "wall_hp_1_or_below": ("wall_hp_1_5",),
+    "wall_hp_1_5": ("wall_hp_1_or_below", "wall_hp_2"),
+    "wall_hp_2": ("wall_hp_1_5", "floor_hp_2", "floor_hp_3"),
+    "floor_hp_2": ("wall_hp_2", "floor_hp_3"),
+    "floor_hp_3": ("floor_hp_2", "floor_hp_3_plus", "wall_hp_2"),
+    "floor_hp_3_plus": ("floor_hp_3",),
+    "mobile_hp_1_or_below": ("mobile_hp_1_5",),
+    "mobile_hp_1_5": ("mobile_hp_1_or_below",),
 }
 
 M07_PRICE_BAND_ORDER: tuple[M07PriceBand, ...] = (
@@ -1832,6 +2016,7 @@ CORE3_MODULE_ORDER: tuple[Core3ModuleCode, ...] = (
     Core3ModuleCode.M01,
     Core3ModuleCode.M02,
     Core3ModuleCode.M03,
+    Core3ModuleCode.M03B,
     Core3ModuleCode.M04A,
     Core3ModuleCode.M05,
     Core3ModuleCode.M06,
@@ -1846,6 +2031,7 @@ CORE3_MODULE_ORDER: tuple[Core3ModuleCode, ...] = (
     Core3ModuleCode.M11_5,
     Core3ModuleCode.M11_6,
     Core3ModuleCode.M11_7,
+    Core3ModuleCode.M12C,
     Core3ModuleCode.M12,
     Core3ModuleCode.M13,
     Core3ModuleCode.M14,
@@ -1857,14 +2043,17 @@ CORE3_MODULE_DAG_EDGES: tuple[tuple[Core3ModuleCode, Core3ModuleCode], ...] = (
     (Core3ModuleCode.M00, Core3ModuleCode.M01),
     (Core3ModuleCode.M01, Core3ModuleCode.M02),
     (Core3ModuleCode.M02, Core3ModuleCode.M03),
+    (Core3ModuleCode.M02, Core3ModuleCode.M03B),
     (Core3ModuleCode.M02, Core3ModuleCode.M04A),
     (Core3ModuleCode.M03, Core3ModuleCode.M04A),
+    (Core3ModuleCode.M03B, Core3ModuleCode.M04A),
     (Core3ModuleCode.M02, Core3ModuleCode.M05),
     (Core3ModuleCode.M05, Core3ModuleCode.M06),
     (Core3ModuleCode.M04A, Core3ModuleCode.M04B),
     (Core3ModuleCode.M06, Core3ModuleCode.M04B),
     (Core3ModuleCode.M02, Core3ModuleCode.M07),
     (Core3ModuleCode.M03, Core3ModuleCode.M08),
+    (Core3ModuleCode.M03B, Core3ModuleCode.M08),
     (Core3ModuleCode.M04B, Core3ModuleCode.M08),
     (Core3ModuleCode.M06, Core3ModuleCode.M08),
     (Core3ModuleCode.M07, Core3ModuleCode.M08),
@@ -1892,6 +2081,8 @@ CORE3_MODULE_DAG_EDGES: tuple[tuple[Core3ModuleCode, Core3ModuleCode], ...] = (
     (Core3ModuleCode.M07, Core3ModuleCode.M11_7),
     (Core3ModuleCode.M08, Core3ModuleCode.M11_7),
     (Core3ModuleCode.M11_6, Core3ModuleCode.M11_7),
+    (Core3ModuleCode.M11D, Core3ModuleCode.M12C),
+    (Core3ModuleCode.M12C, Core3ModuleCode.M12),
     (Core3ModuleCode.M11_7, Core3ModuleCode.M12),
     (Core3ModuleCode.M12, Core3ModuleCode.M13),
     (Core3ModuleCode.M13, Core3ModuleCode.M14),
@@ -1902,7 +2093,7 @@ CORE3_MODULE_DAG_EDGES: tuple[tuple[Core3ModuleCode, Core3ModuleCode], ...] = (
 CORE3_DATA_DOMAIN_START_MODULE: dict[Core3DataDomain, Core3ModuleCode] = {
     Core3DataDomain.SKU: Core3ModuleCode.M01,
     Core3DataDomain.MARKET: Core3ModuleCode.M01,
-    Core3DataDomain.PARAM: Core3ModuleCode.M03,
+    Core3DataDomain.PARAM: Core3ModuleCode.M03B,
     Core3DataDomain.CLAIM: Core3ModuleCode.M04A,
     Core3DataDomain.COMMENT: Core3ModuleCode.M05,
     Core3DataDomain.QUALITY: Core3ModuleCode.M01,
@@ -1923,8 +2114,11 @@ CORE3_MODULE_LABEL_CN: dict[Core3ModuleCode, str] = {
     Core3ModuleCode.M01: "清洗规范化与质量诊断",
     Core3ModuleCode.M02: "Evidence 原子层",
     Core3ModuleCode.M03: "参数字段画像与标准参数抽取",
+    Core3ModuleCode.M03B: "SKU 参数事实画像与参数档位覆盖",
     Core3ModuleCode.M04A: "基础卖点激活",
+    Core3ModuleCode.M04C: "SKU 卖点事实画像与卖点档位覆盖",
     Core3ModuleCode.M05: "评论基础证据层",
+    Core3ModuleCode.M05C: "SKU 评论事实画像与评论维度覆盖",
     Core3ModuleCode.M06: "评论下游信号抽取",
     Core3ModuleCode.M04B: "评论验证增强",
     Core3ModuleCode.M07: "市场画像与可比池基线",
@@ -1932,11 +2126,16 @@ CORE3_MODULE_LABEL_CN: dict[Core3ModuleCode, str] = {
     Core3ModuleCode.M08_4: "评论原生业务维度发现",
     Core3ModuleCode.M08_5: "业务维度本体校准",
     Core3ModuleCode.M09: "用户任务模块",
+    Core3ModuleCode.M09C: "SKU 用户任务画像与任务覆盖",
     Core3ModuleCode.M10: "目标客群模块",
+    Core3ModuleCode.M10C: "SKU 目标客群画像与客群覆盖",
     Core3ModuleCode.M11: "价值战场模块",
+    Core3ModuleCode.M11C: "SKU 价值战场画像与战场图谱",
+    Core3ModuleCode.M11D: "语义市场图谱与销量分配",
     Core3ModuleCode.M11_5: "战场内卖点价值分层",
     Core3ModuleCode.M11_6: "SKU 业务画像聚合",
     Core3ModuleCode.M11_7: "销量分配对账与市场结构校验",
+    Core3ModuleCode.M12C: "卖点价值量化与贡献归因",
     Core3ModuleCode.M12: "候选池召回",
     Core3ModuleCode.M13: "竞品组件评分",
     Core3ModuleCode.M14: "三槽位核心竞品选择",
