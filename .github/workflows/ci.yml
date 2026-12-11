@@ -53,6 +53,20 @@ jobs:
 
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: catforge
+          POSTGRES_PASSWORD: catforge-ci
+          POSTGRES_DB: catforge
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U catforge -d catforge"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     defaults:
       run:
         working-directory: apps/api-server
@@ -60,6 +74,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv run --extra dev python -m pytest
+      - name: Verify PostgreSQL migrations
+        env:
+          CATFORGE_DATABASE_URL: postgresql+psycopg://catforge:catforge-ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/catforge
+        run: |
+          uv run --extra dev alembic upgrade 0030_core3_market_pool_v2
+          uv run --extra dev alembic upgrade head
+          uv run --extra dev alembic current --check-heads
 
   frontend:
     runs-on: ubuntu-latest

@@ -99,6 +99,16 @@ The check verifies SSH, Docker, Git, rsync, PostgreSQL service readiness, `/opt/
 
 ## Deploy
 
+### XiaoAo OpenClaw workspace
+
+Run the installer from the application release checkout as the OpenClaw service user, passing the existing OpenClaw directory.
+
+```bash
+scripts/install-xiaoao-openclaw.sh "$HOME/.openclaw"
+```
+
+The installer refreshes the XiaoAo workspace instructions and the three skill copies used by OpenClaw. It can be run again for the same release. The application CLI reads published competitor and selling-point profiles and sends Feishu cards through the configured Feishu CLI. Check profile readability and card delivery for the target environment when releasing the application.
+
 ```bash
 scripts/deploy.sh dev
 ```
