@@ -5,6 +5,17 @@ on:
   pull_request:
 
 jobs:
+  graph-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install openpyxl==3.1.5 numpy==1.26.4
+      - run: python3 -B -m unittest discover -s scripts/release -v
+      - run: python3 -B -m unittest discover -s tools/category_pipeline -v
+
   claim-grouping:
     runs-on: ubuntu-latest
     steps:

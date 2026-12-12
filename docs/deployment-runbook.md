@@ -1,6 +1,12 @@
 # CatForge deployment runbook
 
-## BiSheng paired QA
+## Current release
+
+Use the [BiSheng graph release procedure](graph-release.md) for Aowei A. The registered QA and release hooks deploy graph code only. Graph data publication and future page integration have separate acceptance steps.
+
+The remaining sections describe the historical application. Do not use these Compose or sync commands for graph releases.
+
+## Historical application QA
 
 BiSheng runs `scripts/qa/deploy` on the member's development machine with the candidate checkout, Git SHA, test URL and pinned SSH configuration. The script starts CatForge on that member's test VM and preserves its database and uploads across deployments. `scripts/qa/probe` checks the web page, API readiness and the revisions of the two running images. Aowei Server A is the separate online release target.
 
