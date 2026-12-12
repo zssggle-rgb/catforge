@@ -1,0 +1,4 @@
+{
+  "deploy": "scripts/release/qa-deploy",
+  "probe": "scripts/release/qa-probe"
+}
