@@ -83,11 +83,10 @@ def invoke(action, env, rollback_from=None):
         receiver.require(action == "probe", "remote graph check failed")
         return {"healthy": False, "deploy_sha": None}
     actual = receiver.revision(result["deploy_sha"])
-    if not qa or actual == env.get("FM_QA_SHA"):
-        # Verify against Git, including the original pre-BiSheng release.
-        reference = package(root, actual)
-        receiver.require(reference["tree"] == result["source_tree"]
-                         and reference["digest"] == result["graph_sha256"], "live graph differs from Git")
+    # A standalone QA probe has no FM_QA_SHA. Verify the observed revision itself.
+    reference = package(root, actual)
+    receiver.require(reference["tree"] == result["source_tree"]
+                     and reference["digest"] == result["graph_sha256"], "live graph differs from Git")
     if action in ("deploy", "rollback"):
         receiver.require(actual == expected, "wrong running release")
     if action == "preflight":

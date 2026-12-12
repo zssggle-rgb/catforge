@@ -139,7 +139,11 @@ class GraphReleaseTests(unittest.TestCase):
                                                       cwd=self.home, env=env, timeout=25))
         self.assertFalse(invoke("qa-probe")["healthy"])
         self.assertEqual(invoke("qa-deploy")["deploy_sha"], self.sha)
+        del env["FM_QA_SHA"]
         self.assertTrue(invoke("qa-probe")["healthy"])
+        folder = receiver.current(self.home / ".local/share/catforge-graph-qa")
+        (folder / "SOURCE_TREE").write_text("f" * 40)
+        self.assertFalse(invoke("qa-probe")["healthy"])
         self.assertEqual(list(self.root.iterdir()), [])
 
     def test_pinned_ssh_and_invalid_targets(self):
