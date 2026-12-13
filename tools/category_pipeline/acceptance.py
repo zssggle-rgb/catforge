@@ -202,6 +202,11 @@ def ranking_packet(packet_id, category, model, rows, channels):
                                       变动百分比=round((float(b) / float(a) - 1) * 100, 2))
         if role in ("低价替代", "加价升级"):
             require(terms, peer + " 跨价带替代缺适用渠道成对价格")
+            for channel, term in terms.items():
+                a, b = map(float, pair["同渠道价格"][channel])
+                term.update(价格比候选除以本品=round(b / a, 6), 反向价格比本品除以候选=round(a / b, 6))
+            pair["价比核对口径"] = ("按各适用渠道的反向价格比本品除以候选核对升级下限，价差百分比不是反向价格比"
+                                  if role == "加价升级" else "按各适用渠道的价格比候选除以本品核对低价替代下限")
             pair["条件价差"] = terms
         elif terms:
             pair["适用渠道预算核对"] = {

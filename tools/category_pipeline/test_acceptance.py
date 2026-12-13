@@ -199,7 +199,16 @@ class AcceptanceTests(unittest.TestCase):
         packet = ranking_packet("rank/a/0", "TEST", "a", [row], ["平台"])
         detail = packet["evidence"]["b"]
         self.assertEqual(detail["审查目标"], "加价升级")
-        self.assertEqual(detail["条件价差"]["平台"], dict(价差元=38, 变动百分比=38))
+        self.assertEqual(detail["条件价差"]["平台"], dict(价差元=38, 变动百分比=38,
+                                                         价格比候选除以本品=1.38, 反向价格比本品除以候选=0.724638))
+        two = dict(row, 适用渠道="专业；平台", 专业本品价="462.45", 专业候选价="649.00",
+                   平台本品价="462.15", 平台候选价="688.63", 专业预算="高于可比预算")
+        pair = ranking_packet("rank/a/0", "TEST", "a", [two], ["专业", "平台"])["evidence"]["b"]
+        self.assertIn("反向价格比", pair["价比核对口径"])
+        self.assertTrue(all(x["反向价格比本品除以候选"] > .65 for x in pair["条件价差"].values()))
+        low = dict(row, 短缺复核="同市场跨价带低价替代", 平台候选价="56", 平台预算="低于本品可比价位")
+        pair = ranking_packet("rank/a/0", "TEST", "a", [low], ["平台"])["evidence"]["b"]
+        self.assertEqual(pair["条件价差"]["平台"]["价格比候选除以本品"], .56)
         with self.assertRaises(ValueError):
             ranking_packet("rank/a/0", "TEST", "a", [dict(row, 平台候选价="")], ["平台"])
 
