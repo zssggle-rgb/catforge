@@ -69,6 +69,19 @@ class TestCoverage(unittest.TestCase):
         self.assertIsNone(declared_volume(doc, "volume"))
         self.assertIsNone(declared_volume(doc, "missing"))
 
+    def test_secondary_volume_cannot_mask_a_conflicting_primary_title(self):
+        doc = dict(parameters={"P.volume": dict(raw="807", evidence_id="attr")},
+                   source_slots={"other": dict(slot=5, title="807L大容量内胆", evidence_id="s5"),
+                                 "main": dict(slot=1, title="829升商用冰柜", evidence_id="s1")})
+        issue = declared_volume(doc, "volume")
+        self.assertEqual((issue["raw"], issue["manufacturer_litres"]), ("807", 829))
+        self.assertEqual(issue["primary_sources"], ["s1"])
+        self.assertEqual(set(issue["titles"]), {"s1", "s5"})
+        doc["parameters"]["P.volume"]["raw"] = "829"
+        self.assertIsNone(declared_volume(doc, "volume"))
+        del doc["source_slots"]["main"]
+        self.assertIsNone(declared_volume(doc, "volume"))
+
     def test_alternative_forms_still_need_the_same_task(self):
         self.a.row["原始规格"] = "立式冷冻柜"
         self.b.row["原始规格"] = "大冷冻柜"
