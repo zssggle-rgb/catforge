@@ -24,8 +24,10 @@ def test_real_mcp_replay():
             result = reply.structuredContent
             validate(result, tool.outputSchema)
             assert result["source"] == "sample" and result["first_compare"] == ["A"]
+            receipt = {"method": "tools/call", "params": request, "structuredContent": result}
+            example = Path(__file__).resolve().parents[1] / "examples/gtm-sample.json"
+            assert receipt == json.loads(example.read_text())
             if output := os.environ.get("SAMPLE_RECEIPT"):
-                receipt = {"method": "tools/call", "params": request, "structuredContent": result}
                 Path(output).write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n")
             for args in ({"competitor": "X", "top_n": 11}, {"competitor": "X", "own_skus": ["X"]},
                          {"competitor": "X", "version": "old"}, {"competitor": "X", "project_id": "other"},
