@@ -65,9 +65,9 @@ def bundle(tmp_path, scope, grant):
         bindings, deps, anchors, points, standards = {}, {}, {}, {}, {}
         nodes, edges = [], []
 
-        def node(kind, key, **data):
-            uid = kind + "-" + canonical_hash(tags + key)
-            nodes.append(dict(id=uid, key=tags + key, data=data, kind=kind, title=kind))
+        def node(kind, identity, **data):
+            uid = kind + "-" + canonical_hash(tags + identity)
+            nodes.append(dict(id=uid, key=tags + identity, data=data, kind=kind, title=kind))
             return uid
 
         def link(a, b, name, **kw):
