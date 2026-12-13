@@ -195,14 +195,19 @@ def ranking_packet(packet_id, category, model, rows, channels):
             pair["同渠道价格"] = {c: [row[c+"本品价"], row[c+"候选价"]] for c in channels}
         role = comparison_role(row)
         pair["审查目标"] = role
+        terms = {}
+        for channel, (a, b) in pair.get("同渠道价格", {}).items():
+            if channel in row.get("适用渠道", "") and a and b and float(a) > 0 and float(b) > 0:
+                terms[channel] = dict(价差元=round(float(b) - float(a), 2),
+                                      变动百分比=round((float(b) / float(a) - 1) * 100, 2))
         if role in ("低价替代", "加价升级"):
-            terms = {}
-            for channel, (a, b) in pair.get("同渠道价格", {}).items():
-                if channel in row.get("适用渠道", "") and a and b and float(a) > 0 and float(b) > 0:
-                    terms[channel] = dict(价差元=round(float(b) - float(a), 2),
-                                          变动百分比=round((float(b) / float(a) - 1) * 100, 2))
             require(terms, peer + " 跨价带替代缺适用渠道成对价格")
             pair["条件价差"] = terms
+        elif terms:
+            pair["适用渠道预算核对"] = {
+                c: dict(delta, 预算结论=pair["价格复算"][c],
+                        在常规预算内=pair["价格复算"][c] in ("加价在可比范围", "不高于本品预算"))
+                for c, delta in terms.items()}
         evidence[peer] = pair
     return dict(id=packet_id, category=category, model=model, stage="competitors",
                 checks=checks, sources=sources, evidence=evidence)

@@ -187,6 +187,9 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(pair["适用渠道"], "平台")
         self.assertEqual(pair["同渠道价格"], {"专业": ["1530", "1812"], "平台": ["1529", "1741"]})
         self.assertEqual(pair["价格复算"], {"专业": "高于可比预算", "平台": "加价在可比范围"})
+        self.assertEqual(set(pair["适用渠道预算核对"]), {"平台"})
+        self.assertEqual(pair["适用渠道预算核对"]["平台"],
+                         dict(价差元=212.0, 变动百分比=13.87, 预算结论="加价在可比范围", 在常规预算内=True))
         self.assertNotIn("短缺复核", pair)
 
     def test_upgrade_review_receives_signed_channel_difference(self):
