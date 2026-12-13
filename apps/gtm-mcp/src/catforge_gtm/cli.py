@@ -1,0 +1,43 @@
+"""Local-only service entry point. Authentication and data selection are server-owned."""
+
+import argparse
+import os
+from pathlib import Path
+
+import uvicorn
+from mcp import types
+
+from .analysis import Report, analyze
+from .catalog import Query
+from .release import Snapshot, load_release
+from .sample import sample
+from .transport import create_app
+
+TOOL = types.Tool(
+    name="analyze_new_competitor_impact",
+    description="查询任意竞品 SKU 与责任清单中我品的双向原榜名次、购买依据和产品布局覆盖。适用新品及在售款。",
+    inputSchema=Query.model_json_schema(), outputSchema=Report.model_json_schema(),
+    annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
+)
+
+
+def application(snapshot: Snapshot, token: str):
+    return create_app(token, TOOL, lambda args: analyze(snapshot, Query.model_validate(args)))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--sample", action="store_true")
+    source.add_argument("--release", type=Path)
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    token = os.environ.get("CATFORGE_GTM_TOKEN")
+    if not token:
+        parser.error("请设置 CATFORGE_GTM_TOKEN")
+    try:
+        snapshot = sample() if args.sample else load_release(args.release)
+        app = application(snapshot, token)
+    except (ValueError, OSError, TypeError, KeyError):
+        parser.error("无法载入已授权数据，请核对发布清单、凭据和图包")
+    uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)

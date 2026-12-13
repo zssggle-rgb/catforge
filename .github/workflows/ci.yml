@@ -17,6 +17,13 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -e '.[test]'
       - run: python -m pytest -q --cov=catforge_gtm --cov-report=term-missing --cov-fail-under=80
+        env:
+          SAMPLE_RECEIPT: ${{ runner.temp }}/gtm-sample.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gtm-sample
+          path: ${{ runner.temp }}/gtm-sample.json
+          if-no-files-found: error
 
   graph-release:
     runs-on: ubuntu-latest
