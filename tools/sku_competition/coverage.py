@@ -39,10 +39,14 @@ def declared_volume(doc, field):
         values = re.findall(r"(?<![\d.+])([1-9]\d{0,3})\s*(?:升|[Ll](?![A-Za-z]))", title)
         if len(values) == 1 and slot.get("evidence_id") and not re.search("冷冻室|冷藏室|抽屉|变温室|增容|[+＋]", title):
             observations[slot["evidence_id"]] = (slot["slot"], int(values[0]), title)
-    values = {v for _, v, _ in observations.values()}
-    if len(values) == 1 and raw not in values and any(k == 1 for k, _, _ in observations.values()):
+    # Secondary copy may describe a compartment or delivered hot water. Preserve it
+    # for review, but it cannot corroborate or override the primary product title.
+    primary = {v for slot, v, _ in observations.values() if slot == 1}
+    if len(primary) == 1 and raw not in primary:
         return dict(field=field, raw=attr["raw"], source=attr["evidence_id"],
-                    manufacturer_litres=next(iter(values)), titles={k: t for k, (_, _, t) in observations.items()})
+                    manufacturer_litres=next(iter(primary)),
+                    primary_sources=sorted(k for k, (slot, _, _) in observations.items() if slot == 1),
+                    titles={k: t for k, (_, _, t) in observations.items()})
     return None
 
 
