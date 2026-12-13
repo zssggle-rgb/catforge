@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 from openpyxl import Workbook
 
-from pool_job import carried_rejections, check_counts, partition, prepare_category, process_brand, repair_limit, roster, run_pool
+from pool_job import (carried_rejections, check_counts, partition, prepare_category, process_brand, repair_limit,
+                      review_choices, roster, run_pool)
 from run import digest, fingerprint, write_state
 from scope import read_rosters
 from stages import CODE
@@ -52,6 +53,32 @@ class PoolJobTests(unittest.TestCase):
                              workbook_sha256=digest(book), output="out", categories={"TEST": self.item})
         write_state(self.deployment, self.settings)
         write_state(self.request, dict(action="review_model_pool", run_id="run", deployment_sha256=digest(self.deployment)))
+
+    def test_choices_cannot_change_direct_coverage_or_bypass_holds_and_scope(self):
+        shard = self.work
+        write_state(shard / "excel-scope.json", dict(candidates=["b", "c"]))
+        choices = {"a": [dict(anchor=dict(sku="a"), peer=dict(sku=p)) for p in ("b", "c")]}
+        summary = dict(category_code="TEST", version="1", period="W", project_id="unit", snapshot="snap",
+                       choice_candidates_sha256=fingerprint(choices))
+        path = shard / "选购方案候选.json"
+        write_state(path, choices)
+        rows = [dict(sku="a", unblocked=0)]
+        args = shard, shard, summary, rows
+        self.assertIsNone(review_choices(*args, False, set()))
+        self.assertEqual(rows[0]["choice_count"], 2)
+        with patch("pool_job.review_packets", return_value={"a": {"b": {"status": "pass"}}}) as review:
+            stamp = review_choices(*args, True, {("a", "c")})
+            self.assertEqual(stamp, digest(shard / "选购方案复核.json"))
+            self.assertEqual(set(review.call_args.args[0][0]["checks"]), {"b"})
+            self.assertEqual((rows[0]["choice_pass"], rows[0]["unblocked"]), (1, 0))
+            with self.assertRaises(ValueError):
+                review_choices(*args, True, set())
+        write_state(shard / "excel-scope.json", dict(candidates=["c"]))
+        with self.assertRaises(ValueError):
+            review_choices(*args, True, set())
+        write_state(path, {})
+        with self.assertRaises(ValueError):
+            review_choices(*args, True, set())
 
     def test_one_shot_order_is_bound_to_the_registered_deployment(self):
         expected = digest(self.deployment)

@@ -6,11 +6,30 @@ import unittest
 from unittest.mock import Mock, patch
 
 from acceptance import candidate_coverage, checkpoints, competitor_shortfalls, ranking_packet, ranking_packets, repair_competitor_ranking, run, same_ids, verify_live
-from acceptance_business import assess, recheck_competitor_evidence, rejected_evidence_indices
+from acceptance_business import assess, recheck_competitor_evidence, rejected_evidence_indices, review_packets
 from run import Pipeline, write_state
 
 
 class AcceptanceTests(unittest.TestCase):
+    def test_choice_review_hides_disputed_amounts_and_retains_originals(self):
+        source = dict(model="XX-300", spec="小冷冻柜", size=None, market="大冷冻柜",
+                      positioning=dict(title="300L风冷无霜", description="10+12kg洗烘套装", evidence_id="P.300L"),
+                      tasks={"t": dict(quote="120升储物")}, priorities=[dict(question="大容量吗")])
+        packet = dict(id="A", stage="shopping_choices", checks={"B": dict(source_groups=[["a"], ["b"]])},
+                      evidence={"B": dict(route="容量待核的用途比较")}, sources={"a": source, "b": source})
+        with tempfile.TemporaryDirectory() as folder, patch("acceptance_business.assess") as review:
+            review.return_value = {"B": dict(status="pass", reason="均为300升", refs=["a", "b"])}
+            result = review_packets([packet], {}, 1, Path(folder))
+            self.assertEqual(result["A"]["B"]["status"], "unknown")
+            sent = review.call_args.args[0]["sources"]["a"]
+            self.assertNotIn("model", sent)
+            self.assertEqual(sent["positioning"]["evidence_id"], "P.300L")
+            self.assertNotIn("300", sent["positioning"]["title"])
+            self.assertNotIn("kg", sent["positioning"]["description"])
+            self.assertNotIn("120升", sent["tasks"]["t"]["quote"])
+            self.assertNotIn("大容量", sent["priorities"][0]["question"])
+            self.assertEqual(source["positioning"]["title"], "300L风冷无霜")
+
     def test_shortfall_diagnostics_include_all_routes_and_empty_candidate_sets(self):
         with tempfile.TemporaryDirectory() as folder:
             work=Path(folder)

@@ -64,13 +64,14 @@ class Product:
     similarity_evidence: dict = field(default_factory=dict)
     offer_conflicts: tuple = ()
     declared_set: str = ""
+    positioning: dict = field(default_factory=dict)
 
     def attr(self, key):
         raw = self.attributes.get("P." + key, {}).get("raw")
         return "未知" if raw is None or raw == "" or raw == "-" else str(raw)
 
 
-def product(row, doc, evidence, tasks, scenes, audiences, cfg):
+def product(row, doc, evidence, tasks, scenes, audiences, cfg, *, pool_recheck=False):
     policy = category_policy(cfg)
     task_codes, task_points, scene_codes, audience_codes = (defaultdict(set) for _ in range(4))
     for t in tasks:
@@ -108,16 +109,28 @@ def product(row, doc, evidence, tasks, scenes, audiences, cfg):
     names.update({q["编号"]: q["因素名称"] for q in questions if q.get("因素名称")})
     result = Product(row["SKU"], row, by_code, core, proposal, driver_text, support, doc["parameters"],
                      question_names=names)
+    primary = [s for s in doc.get("source_slots", {}).values()
+               if s.get("slot") == 1 and s.get("title") and s.get("evidence_id")]
+    if len(primary) == 1:
+        result.positioning = {k: primary[0].get(k) for k in ("title", "description", "evidence_id")}
     if rules := cfg.get("offer_scope"):
         result.offer_conflicts = offer_conflicts(result, doc["source_slots"], rules)
-        if cfg["category_code"] == "WASHER" and result.offer_conflicts and result.attr("drying") == "无":
-            for slot in doc["source_slots"].values():
-                title = slot.get("title") or ""
-                if (slot["slot"] == 1 and slot.get("evidence_id") and re.search("洗[烘干]套装", title)
-                        and not re.search("另购|选配|可搭配|不含|非套装", title)):
-                    result.declared_set = f'{title}〔{slot["evidence_id"]}〕'
+    if cfg.get("category_code") == "WASHER" and (pool_recheck or (result.offer_conflicts and result.attr("drying") == "无")):
+        _bind_kit(result)
     label_benefits(result, cfg)
     return result
+
+
+def _bind_kit(product):
+    """The dryer feature of one unit cannot identify a two-unit offer."""
+    source = product.positioning
+    title = source.get("title", "")
+    if (not re.search("洗[烘干]套装", title) or
+            re.search("另购|选配|可搭配|不含|非(?:洗[烘干])?套装|不支持|可另配", title)):
+        return
+    product.declared_set = f'{title}〔{source["evidence_id"]}〕'
+    if not product.offer_conflicts:
+        product.offer_conflicts = (f'厂家明确套装，成交单元待核〔{source["evidence_id"]}〕',)
 
 
 def offer_conflicts(product, source_slots, rules):
