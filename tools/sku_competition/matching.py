@@ -65,6 +65,7 @@ class Product:
     offer_conflicts: tuple = ()
     declared_set: str = ""
     positioning: dict = field(default_factory=dict)
+    cited_slots: dict[str, str] = field(default_factory=dict)
 
     def attr(self, key):
         raw = self.attributes.get("P." + key, {}).get("raw")
@@ -113,6 +114,9 @@ def product(row, doc, evidence, tasks, scenes, audiences, cfg, *, pool_recheck=F
                if s.get("slot") == 1 and s.get("title") and s.get("evidence_id")]
     if len(primary) == 1:
         result.positioning = {k: primary[0].get(k) for k in ("title", "description", "evidence_id")}
+    if pool_recheck:
+        result.cited_slots = {s["evidence_id"]: s["description"] for s in doc.get("source_slots", {}).values()
+                              if s.get("evidence_id") and s.get("description")}
     if rules := cfg.get("offer_scope"):
         result.offer_conflicts = offer_conflicts(result, doc["source_slots"], rules)
     if cfg.get("category_code") == "WASHER" and (pool_recheck or (result.offer_conflicts and result.attr("drying") == "无")):

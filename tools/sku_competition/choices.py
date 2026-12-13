@@ -25,13 +25,18 @@ def _citations(product):
                 yield reason
 
 
+def _slot(product, reason):
+    # A compressed claim may omit an additional use in the cited manufacturer slot.
+    return getattr(product, "cited_slots", {}).get(reason.source, "")
+
+
 def _needs(product, rules):
     text = " ".join(product.positioning.get(k) or "" for k in ("title", "description"))
     signals = {name: 3 for name, pattern in rules.items() if re.search(pattern, text)}
     for r in _citations(product):
         if r.priority:
             for name, pattern in rules.items():
-                if re.search(pattern, r.quote):
+                if re.search(pattern, r.quote + " " + _slot(product, r)):
                     signals[name] = max(signals.get(name, 0), r.priority)
     return signals
 
@@ -50,7 +55,7 @@ def _side(product, codes, tasks, omit_size, patterns):
     # Show the product's own priorities even if the two designs use disjoint task codes.
     priorities = {}
     def quality(r):
-        return (-sum(bool(re.search(p, r.quote)) for p in patterns), -r.priority)
+        return (-sum(bool(re.search(p, r.quote + " " + _slot(product, r))) for p in patterns), -r.priority)
     for reason in sorted((r for r in _citations(product) if r.priority), key=quality):
         priorities.setdefault(reason.source, reason)
     top = list(priorities.values())[:2]
@@ -58,7 +63,8 @@ def _side(product, codes, tasks, omit_size, patterns):
                 market=product.row["基础市场"], spec=product.row["原始规格"],
                 size=None if omit_size else product.row.get("额定能力原值"),
                 positioning=product.positioning,
-                priorities=[dict(question=r.text, quote=r.quote, evidence_id=r.source) for r in top],
+                priorities=[dict(question=r.text, quote=r.quote, evidence_id=r.source,
+                                 description=_slot(product, r)) for r in top],
                 tasks={k: dict(question=tasks[k].text, quote=tasks[k].quote,
                                evidence_id=tasks[k].source) for k in codes})
 
@@ -81,45 +87,53 @@ def _area(product):
         return product.comparison_range
     # Accept only an explicit, unambiguous range. Do not infer floor area from cooling power.
     areas = {}
-    for reason in _citations(product):
-        for lo, hi in re.findall(r"(?<![\d.])(\d+)\s*[-~～至–]\s*(\d+)\s*(?:㎡|m²|平方米)", reason.quote):
+    evidence = [(r.source, r.quote) for r in _citations(product)]
+    evidence.extend(getattr(product, "cited_slots", {}).items())
+    for source, text in evidence:
+        for lo, hi in re.findall(r"(?<![\d.])(\d+)\s*[-~～至–]\s*(\d+)\s*(?:㎡|m²|平方米|平米)", text):
             if 0 < int(lo) <= int(hi):
-                areas[int(lo), int(hi)] = reason.source
+                areas[int(lo), int(hi)] = source
     if len(areas) != 1:
         return ()
     (low, high), source = next(iter(areas.items()))
     return low, high, source
 
 
-def _room_condition(a, b):
+def _room_condition(a, b, matched_spec=False):
     left, right = _area(a), _area(b)
-    if not left or not right:
-        return ""
-    low, high = max(left[0], right[0]), min(left[1], right[1])
-    if low > high:
-        return ""
     commercial = "商用|商铺|办公室|商店|店铺|酒店"
     for first, other in ((a, b), (b, a)):
         if re.search(commercial, first.positioning["title"]) and not (
                 re.search(commercial, other.positioning["title"])
-                or any(re.search(commercial, r.quote) for r in _citations(other))):
+                or any(re.search(commercial, r.quote) for r in _citations(other))
+                or any(re.search(commercial, t) for t in getattr(other, "cited_slots", {}).values())):
             return ""
+    if not left or not right:
+        if matched_spec and not any(re.search(commercial, p.positioning["title"]) for p in (a, b)):
+            return "仅比较同规格下的舒适或使用方案，推荐面积待核，不得推断同一房间适配或同等冷暖能力"
+        return ""
+    low, high = max(left[0], right[0]), min(left[1], right[1])
+    if low > high:
+        return ""
     return f"仅比较推荐面积交集 {low:g}–{high:g} ㎡，制热另核。依据 {left[2]} 和 {right[2]}"
 
 
-def shortlist(anchor, peers, groups, needs, market, cuts, prices, refs, disputed, excluded, limit=6, *, room=False):
+def shortlist(anchor, peers, groups, needs, market, cuts, prices, refs, disputed, excluded, limit=6, *,
+              room=False, ranked=None):
     """Retrieve by offer, task or budget across the entire eligible pool. Never pad to a quota."""
     if not anchor.positioning:
         return []
     left = _tasks(anchor)
     focus = _needs(anchor, needs)
     queues = defaultdict(list)
+    preferred = {}
     for peer in peers:
         if peer.sku in excluded or not peer.positioning:
             continue
         specs = {p.row["原始规格"] for p in (anchor, peer)}
         same_market = anchor.row["基础市场"] == peer.row["基础市场"]
-        if not same_market and not any(specs.issubset(group) for group in groups):
+        position = (ranked or {}).get(peer.sku)
+        if not same_market and not position and not any(specs.issubset(group) for group in groups):
             continue
         bundle = bool(anchor.declared_set and peer.declared_set)
         if (anchor.offer_conflicts or peer.offer_conflicts or anchor.declared_set or peer.declared_set) and not bundle:
@@ -135,7 +149,7 @@ def shortlist(anchor, peers, groups, needs, market, cuts, prices, refs, disputed
         conflict = anchor.sku in disputed or peer.sku in disputed
         limits = []
         if room:
-            condition = _room_condition(anchor, peer)
+            condition = _room_condition(anchor, peer, position and same_market and len(specs) == 1)
             if not condition:
                 continue
             limits.append(condition)
@@ -146,12 +160,12 @@ def shortlist(anchor, peers, groups, needs, market, cuts, prices, refs, disputed
             if not shared and not aims and not (same_market and affordable):
                 continue
             route = "容量待核的用途比较"
-            limits.append("容量来源冲突，屏蔽两端量值，不依赖升数、储量、安装尺寸或容量分档认定")
+            limits.append("容量来源冲突，屏蔽两端量值，不依赖升数、公斤数、储量、安装尺寸或容量分档认定")
         elif aims:
             route = "同场景替代"
         elif affordable:
             route = "同预算选购" if len(specs) == 1 else "同预算不同方案"
-        elif shared:
+        elif shared or position:
             route = "跨预算任务替代" if quotes else "缺价任务替代"
         else:
             continue
@@ -171,9 +185,18 @@ def shortlist(anchor, peers, groups, needs, market, cuts, prices, refs, disputed
         price = max((min(x, y) / max(x, y) for x, y in values if max(x, y) > 0), default=0)
         overlap = sum(min(focus[name], signals[name]) for name in aims)
         quality = (-overlap, not affordable, -bool(codes), -(size + price), -len(shared), peer.sku)
-        queues[route].append((quality, item))
+        if position and not conflict and not bundle:
+            preferred[peer.sku] = (position, item)
+        direction = ""
+        if ranked is not None and quotes and not affordable:
+            direction = "加价" if all(x < y for x, y in values) else "低价" if all(x > y for x, y in values) else "分渠道"
+        queues[route, direction].append((quality, item))
 
     # Interleave routes so a crowded price band cannot hide a different solution.
     ordered = [(i, score, item) for queue in queues.values()
                for i, (score, item) in enumerate(sorted(queue, key=lambda row: row[0]))]
-    return [item for _, _, item in sorted(ordered, key=lambda row: row[:2])[:limit]]
+    # Keep up to three existing rivals, then alternate between other ways to solve the task.
+    selected = {sku: preferred[sku][1] for sku in sorted(preferred, key=lambda s: (preferred[s][0], s))[:3]}
+    for _, _, item in sorted(ordered, key=lambda row: row[:2]):
+        selected.setdefault(item["peer"]["sku"], item)
+    return list(selected.values())[:limit]

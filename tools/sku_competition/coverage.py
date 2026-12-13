@@ -36,6 +36,23 @@ def form_candidate(anchor, peer, category):
     return ""
 
 
+def washer_discrepancy(doc, field):
+    """A numeric mismatch warrants review. Never infer units for the untyped raw field."""
+    attr = doc["parameters"].get("P." + field, {})
+    raw = positive(attr.get("raw"))
+    primary = [s for s in doc["source_slots"].values() if s.get("slot") == 1]
+    if not raw or not attr.get("evidence_id") or len(primary) != 1:
+        return None
+    title, source = primary[0].get("title") or "", primary[0].get("evidence_id")
+    if not source or re.search(r"[+＋/／]|套装|组合|多筒|[双二三四]筒|烘干机|干衣机|烘干容量", title):
+        return None
+    values = re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:公斤|千克|kg(?![a-z]))", title, re.I)
+    if len(values) == 1 and positive(values[0]) and raw != Decimal(values[0]):
+        return dict(field=field, raw=attr["raw"], source=attr["evidence_id"], manufacturer_kg=values[0],
+                    primary_sources=[source], titles={source: title})
+    return None
+
+
 def declared_volume(doc, field):
     """Flag conflicting source numbers. Never silently change a frozen graph measurement."""
     attr = doc["parameters"].get("P." + field, {})
