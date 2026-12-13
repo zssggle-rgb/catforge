@@ -1,0 +1,175 @@
+"""Read immutable factory archives only. Never import the factory or connect to its database."""
+
+import csv
+import hashlib
+import io
+import json
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+
+from pydantic import Field
+
+from .catalog import Digest, Grant, Record, Scope, Text, canonical_hash, read_facts, require, verified_lines
+from .ranking import Board, Rankings
+
+
+class Audit(Record):
+    directory: Path
+    pairs_sha256: Digest
+    # Optional, independently published candidate scope, never inferred from observed pairs.
+    pools: dict[Text, frozenset[Text]] | None = None
+
+
+class Binding(Record):
+    brand: Text
+    graph: Text
+    current: Path
+    package: Path
+    manifest_sha256: Digest
+    audit: Audit | None = None
+
+
+class Release(Record):
+    scope: Scope
+    grant: Grant
+    facts: Path
+    rankings: list[Binding] = Field(min_length=1)
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    scope: Scope
+    version: str
+    rankings: Rankings
+    watched: tuple[tuple[Path, str], ...] = ()
+    sample: bool = False
+
+    def check_current(self):
+        for path, digest in self.watched:
+            require(hashlib.sha256(path.read_bytes()).hexdigest() == digest, "入口已切换，请重新加载")
+
+
+def checked(path: Path, expected: str) -> bytes:
+    data = path.read_bytes()
+    require(hashlib.sha256(data).hexdigest() == expected, "文件摘要错误")
+    return data
+
+
+def table(data: bytes):
+    reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline=""))
+    require(reader.fieldnames and len(set(reader.fieldnames)) == len(reader.fieldnames), "逐对表头无效")
+    for row in reader:
+        require(None not in row and None not in row.values(), "逐对表列数错误")
+        yield row
+
+
+def verify_audit(directory: Path, audit: Audit, manifest: dict, fact_nodes: str, published: dict) -> dict:
+    hashes = manifest["source_sha256"]
+    summary = json.loads(checked(directory / "运行摘要.json", hashes["运行摘要.json"]))
+    require(all(summary[k] == v for k, v in manifest["scope"].items())
+            and summary["version"] == manifest["algorithm"]
+            and summary["input_hashes"]["fact_nodes"] == fact_nodes, "逐对表版本错误")
+    overview = list(table(checked(directory / "本品汇总.csv", hashes["本品汇总.csv"])))
+    anchors = {r["本品SKU"]: r for r in overview}
+    require(anchors.keys() == published.keys() and len(anchors) == len(overview) == summary["anchors"],
+            "逐对名单错误")
+    if audit.pools is not None:
+        require(audit.pools.keys() == anchors.keys(), "候选范围缺少本品")
+    full = table(checked(directory / "逐款竞品全榜.csv", hashes["逐款竞品全榜.csv"]))
+    results = {sku: [] for sku in anchors}
+    statuses = Counter()
+    for row in table(checked(directory / "逐对候选核验.csv", audit.pairs_sha256)):
+        sku = row["本品SKU"]
+        require(sku in anchors and row["本品型号"] == anchors[sku]["本品型号"], "逐对型号错误")
+        if row["结论"] == "认定":
+            require(row == next(full, None), "逐对表与全榜不符")
+        results[sku].append(row)
+        statuses[row["结论"]] += 1
+    require(next(full, None) is None and statuses == Counter(summary["statuses"])
+            and statuses.total() == summary["candidates"], "逐对表与摘要不符")
+    for sku, rows in results.items():
+        counts = Counter(row["结论"] for row in rows)
+        require(len(rows) == int(anchors[sku]["候选"])
+                and all(counts[k] == int(anchors[sku][k]) for k in ("认定", "待核", "排除")),
+                "逐款状态数量错误")
+        top = [r for r in rows if r["结论"] == "认定" and int(r["名次"]) <= manifest["top_n"]]
+        require(sorted(top, key=lambda r: r["候选SKU"]) == sorted(published[sku], key=lambda r: r["候选SKU"]),
+                "逐对表与入图榜单不符")
+    return results
+
+
+def read_graph(path: Path, manifest: dict, rankings: Rankings) -> dict:
+    hashes = manifest["output_sha256"]
+    audit = json.loads(checked(path / "review.json", hashes["review.json"]))
+    anchors = audit["anchors"]
+    products = rankings.catalog.products
+    require(anchors and len(anchors) == manifest["counts"]["anchors"]
+            and all(products[sku].node == node and products[sku].brand == manifest["scope"]["brand"]
+                    for sku, node in anchors.items()), "品牌或本品身份不符")
+    rows = {sku: [] for sku in anchors}
+    counts, ties = {}, defaultdict(list)
+    owners = {uid: sku for sku, uid in anchors.items()}
+    for edge in verified_lines(path / "edges.jsonl", hashes["edges.jsonl"]):
+        for item in edge["evidence"]:
+            if item["relation"] == "有竞品榜":
+                sku = owners[edge["from"]]
+                require(sku not in counts and edge["to"] == audit["lists"][sku]
+                        and item["top_n"] == manifest["top_n"], "竞品榜入口错误")
+                counts[sku] = item["published"]
+            if item["relation"] != "入选本款竞品榜":
+                continue
+            row = item["detail"]
+            sku, peer = row["本品SKU"], row["候选SKU"]
+            require(anchors[sku] == edge["from"] and products[peer].node == audit["skus"][peer] == edge["to"]
+                    and item["period"] == manifest["scope"]["period"] and item["algorithm"] == manifest["algorithm"]
+                    and item["rank"] == int(row["名次"]) <= manifest["top_n"] and row["结论"] == "认定",
+                    "竞品边与原榜不符")
+            rows[sku].append(row)
+            ties[sku, item["rank"]].append(item["tied"])
+    require(counts == {k: len(v) for k, v in rows.items()} and sum(counts.values()) == manifest["counts"]["pairs"]
+            and all(set(group) == {len(group)} for group in ties.values()), "竞品数量或并列错误")
+    return rows
+
+
+def load_release(file: Path) -> Snapshot:
+    root = file.parent
+    watched = []
+
+    def watch(path):
+        raw = path.read_bytes()
+        watched.append((path, hashlib.sha256(raw).hexdigest()))
+        return raw
+
+    release = Release.model_validate_json(watch(file))
+    scope = release.scope
+    catalog = read_facts(root / release.facts, scope, release.grant)
+    rankings = Rankings(catalog)
+    facts = json.loads(watch(root / release.facts / "manifest.json"))
+    require(canonical_hash(facts) == scope.fact_manifest_hash, "事实版本已切换")
+    for binding in release.rankings:
+        path = root / binding.package
+        current = json.loads(watch(root / binding.current))
+        manifest = json.loads(watch(path / "manifest.json"))
+        require(current["manifest_sha256"] == binding.manifest_sha256 == canonical_hash(manifest)
+                and current["graph"] == manifest["graph"] == binding.graph
+                and current["version"] == manifest["version"] and current["batch"] == manifest["batch_key"]
+                and manifest["fact_manifest_hash"] == scope.fact_manifest_hash
+                and manifest["algorithm"] == scope.algorithm
+                and manifest["scope"] == dict(project_id=scope.project_id, category_code=scope.category_code,
+                                              period=scope.period, snapshot=scope.snapshot, brand=binding.brand)
+                and manifest["approved_review_sha256"] == canonical_hash(manifest["source_sha256"]),
+                "竞品包与当前入口或指定范围不符")
+        audit = binding.audit
+        board = Board(graph=binding.graph, version=current["version"], batch=current["batch"],
+                      manifest_sha256=binding.manifest_sha256, top_n=manifest["top_n"],
+                      pairs_sha256=audit.pairs_sha256 if audit else None)
+        rows = read_graph(path, manifest, rankings)
+        if audit:
+            rows = verify_audit(root / audit.directory, audit, manifest, facts["output_sha256"]["nodes"], rows)
+        for sku, group in rows.items():
+            pool = audit.pools[sku] if audit and audit.pools is not None else None
+            rankings.add(sku, board, group, pool)
+    snapshot = Snapshot(scope, watched[0][1], rankings, tuple(watched))
+    snapshot.check_current()
+    return snapshot
