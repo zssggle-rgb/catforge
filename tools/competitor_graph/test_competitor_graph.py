@@ -19,6 +19,25 @@ class RankingTests(unittest.TestCase):
                           本品直接依据="A 的卖点", 候选直接依据=peer+" 的卖点", 价格比较="跳过")
                      for peer, rank, score in (("B", 1, "92"), ("D", 2, "71"), ("C", 2, "71"), ("E", 4, "71"))]
 
+    def test_pool_release_requires_exact_business_decisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scope = dict(category_code="TEST", project_id="p")
+            summary = dict(self.summary, **scope, coverage_rechecks={})
+            decisions = root / "购买理由复核.json"
+            decisions.write_text(json.dumps({"rank/A/0": {k:dict(status="pass") for k in "BCDE"}}))
+            report = root / "发布前复核.json"
+            reviewed = dict(status="passed", source_hashes={}, business_sha256=cg.hashlib.sha256(decisions.read_bytes()).hexdigest())
+            report.write_text(json.dumps(reviewed))
+            opt = dict(review=root, brand="甲", approved_review_sha256=cg.hash_of({}), top_n=10)
+            with patch.object(cg, "inputs", return_value=(summary, self.overview, self.rows, {})):
+                cg.source_rows(dict(scope=scope), opt)
+                for change in (dict(status="pending_business_review"), dict(offer_unit_pending=["A"]),
+                               dict(measurement_pending=["A"]), dict(business_sha256="wrong")):
+                    report.write_text(json.dumps(dict(reviewed, **change)))
+                    with self.assertRaises(ValueError):
+                        cg.source_rows(dict(scope=scope), opt)
+
     def test_cutoff_keeps_entire_rank_and_does_not_infer_tie_from_rounded_score(self):
         rows = select(self.summary, self.overview, self.rows, 2)["A"]
         self.assertEqual([(i["detail"]["候选SKU"], i["rank"], i["tied"]) for i in rows],

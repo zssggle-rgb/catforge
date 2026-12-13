@@ -25,7 +25,21 @@ def source_rows(category, opt):
     require(hash_of(hashes) == opt["approved_review_sha256"], "榜单输入摘要与指定版本不符")
     require(all(summary[k] == category["scope"][k] for k in ("category_code", "project_id"))
             and summary["brand"] == opt["brand"], "榜单属于其他项目、品类或品牌")
-    return summary, overview, select(summary, overview, ranking, opt["top_n"]), hashes
+    selected = select(summary, overview, ranking, opt["top_n"])
+    if "coverage_rechecks" in summary:
+        require(opt["top_n"] == 10, "全池发布须按已复核的前十含并列")
+        reviewed = read(opt["review"] / "发布前复核.json")
+        decisions = (opt["review"] / "购买理由复核.json").read_bytes()
+        require(reviewed["status"] == "passed" and reviewed["source_hashes"] == hashes
+                and not reviewed.get("offer_unit_pending") and not reviewed.get("measurement_pending")
+                and reviewed.get("business_sha256") == hashlib.sha256(decisions).hexdigest(),
+                "机型池全榜缺少对应版本的业务验收")
+        expected = {(sku, peer["detail"]["候选SKU"]) for sku, rows in selected.items() for peer in rows}
+        checks = [(key.split("/")[1], peer, item["status"]) for key, group in json.loads(decisions).items()
+                  for peer, item in group.items()]
+        require(len(checks) == len(expected) and {(a,b) for a,b,status in checks if status=="pass"} == expected,
+                "机型池业务验收未逐对通过")
+    return summary, overview, selected, hashes
 
 
 def prepare(category, opt, source):
@@ -47,6 +61,12 @@ def prepare(category, opt, source):
         require(not home & pool and home | pool == facts.skus.keys(), "Excel 名单与发布事实不一致")
         require({p["detail"]["候选SKU"] for items in selected.values() for p in items} <= pool, "榜单含机型池外候选")
         brand_skus &= home
+        if "coverage_rechecks" in summary:
+            excluded = set(workbook["excluded"])
+            require(excluded <= home and hash_of(sorted(facts.skus.keys() - excluded)) == workbook["pool_sha256"],
+                    "发布机型池排除范围变化")
+            brand_skus -= excluded
+            require(brand_skus == set(workbook["eligible_anchors"]), "机型池品牌名单不符")
     require(brand_skus == set(selected), "本品榜未覆盖事实快照的完整品牌名单")
     g = Graph(scope, opt["graph_name"], facts, opt["edition"], relation_name="SKU竞品榜关联")
     anchors, ids, lists = {}, {}, {}

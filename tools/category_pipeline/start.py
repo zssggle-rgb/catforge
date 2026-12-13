@@ -1,5 +1,6 @@
 """Provision a category's configured GBrain and run the standard resumable pipeline."""
 import argparse
+import json
 import os
 from pathlib import Path
 
@@ -11,6 +12,15 @@ from review import load_config
 
 def start(deployment, until=None, request=None, resume_review=None):
     settings = read(deployment)
+    if settings.get("action") == "review_model_pool":
+        from pool_job import run_pool
+        if until or resume_review:
+            raise ValueError("全机型池任务须使用独立批次")
+        result = run_pool(deployment, request)
+        print(json.dumps({k: result[k] for k in ("run_id", "status", "subjects", "below_minimum", "zero")}))
+        if result["status"] == "blocked":
+            raise SystemExit(2)
+        return result
     work = (deployment.parent / settings["workspace"]).resolve()
     work.mkdir(parents=True, exist_ok=True)
     template = (deployment.parent / settings["target"]).resolve()

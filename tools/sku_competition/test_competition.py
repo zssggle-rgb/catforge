@@ -110,6 +110,29 @@ class TestBrandRun(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 job.run(self.cfg, self.bind, anchor_skus=invalid)
 
+    def test_full_pool_rechecks_only_short_anchors_with_permitted_evidence(self):
+        config = dict(self.config, decision_portfolio=dict(weights=dict(core=3, focus=2, support=1), support_cap=2))
+        self.write(self.cfg, config)
+        scope = dict(anchors=["a", "d", "h"], candidates=["b", "c"], excluded=["h"],
+                     eligible_anchors=["a"], pool_sha256=job.content_hash(["a", "b", "c", "d"]))
+        self.write(self.root / "scope.json", scope)
+        binding = dict(json.loads(self.bind.read_bytes()), excel_scope="scope.json", pool_recheck=True)
+        self.write(self.bind, binding)
+        summary = job.run(self.cfg, self.bind)
+        self.assertEqual(summary["anchors"], 1)
+        check = summary["coverage_rechecks"]["a"]
+        self.assertEqual((check["before"], check["after"], set(check["added"])), (0, 1, {"b"}))
+        self.assertEqual(summary["below_minimum"], {"a": 1})
+        rows = job.read_csv(self.root / "results" / "逐款竞品全榜.csv")
+        key = json.loads(rows[0]["计分理由明细"])[0]["id"]
+        replay = job.run(self.cfg, self.bind, rejected_proofs={"a": {"b": [key]}})
+        self.assertEqual(replay["below_minimum"], {"a": 0})
+        for change in (dict(eligible_anchors=["h"]), dict(pool_sha256="stale"),
+                       dict(anchors=["a", "h"], candidates=["b", "c", "d"])):
+            self.write(self.root / "scope.json", dict(scope, **change))
+            with self.assertRaises(ValueError):
+                job.run(self.cfg, self.bind)
+
     def test_independent_focus_ranks_only_the_same_core_tier(self):
         def run(signatures):
             items = [dict(features={"A"}, budgets={}, core_signature=signature, secondary_features=focus)

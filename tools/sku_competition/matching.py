@@ -63,6 +63,7 @@ class Product:
     measured_specs: dict = field(default_factory=dict)
     similarity_evidence: dict = field(default_factory=dict)
     offer_conflicts: tuple = ()
+    declared_set: str = ""
 
     def attr(self, key):
         raw = self.attributes.get("P." + key, {}).get("raw")
@@ -109,6 +110,12 @@ def product(row, doc, evidence, tasks, scenes, audiences, cfg):
                      question_names=names)
     if rules := cfg.get("offer_scope"):
         result.offer_conflicts = offer_conflicts(result, doc["source_slots"], rules)
+        if cfg["category_code"] == "WASHER" and result.offer_conflicts and result.attr("drying") == "无":
+            for slot in doc["source_slots"].values():
+                title = slot.get("title") or ""
+                if (slot["slot"] == 1 and slot.get("evidence_id") and re.search("洗[烘干]套装", title)
+                        and not re.search("另购|选配|可搭配|不含|非套装", title)):
+                    result.declared_set = f'{title}〔{slot["evidence_id"]}〕'
     label_benefits(result, cfg)
     return result
 
