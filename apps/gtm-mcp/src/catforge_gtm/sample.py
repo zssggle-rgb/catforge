@@ -5,6 +5,7 @@ import json
 from .catalog import Catalog, Fact, Grant, Product, Scope, canonical_hash
 from .ranking import Board, Rankings
 from .release import Snapshot
+from .semantic import Index
 
 
 def sample() -> Snapshot:
@@ -51,4 +52,4 @@ def sample() -> Snapshot:
                   snapshot="sample-v1", fact_manifest_hash=canonical_hash([p.model_dump() for p in products.values()]),
                   period="sample-W1", algorithm="sample")
     version = canonical_hash([scope.model_dump(), [b.model_dump() for b in rankings.boards.values()]])
-    return Snapshot(scope, version, rankings, sample=True)
+    return Snapshot(scope, version, rankings.catalog, rankings, Index(), sample=True)

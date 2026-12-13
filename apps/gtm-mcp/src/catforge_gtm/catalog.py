@@ -17,20 +17,23 @@ class Record(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
 
-class Scope(Record):
+class ProductScope(Record):
     instance: Text
     source_id: Text
     project_id: Text
     category_code: Text
     snapshot: Text
     fact_manifest_hash: Digest
+
+
+class Scope(ProductScope):
     period: Text
     algorithm: Text
 
 
 class Grant(Record):
     own: frozenset[Text] = Field(min_length=1)
-    competitors: frozenset[Text] = Field(min_length=1)
+    competitors: frozenset[Text] = frozenset()
     evidence: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
@@ -61,6 +64,16 @@ class Fact(Record):
     label: str | None = None
     value: str | float | int | bool | None = None
     period: str | None = None
+
+
+class Material(Fact):
+    """Extended column metadata. The T4 Fact schema stays unchanged."""
+
+    kind: Literal["positioning", "selling_point", "parameter", "audience_text"]
+    role: str | None = None
+    display_rank: int | None = None
+    tag: str | None = None
+    source_time: str | None = None
 
 
 class Product(Record):
@@ -103,24 +116,39 @@ def normalized(value: str) -> str:
     return unicodedata.normalize("NFKC", value).casefold()
 
 
+class Selector(Record):
+    role: Literal["own", "competitor"]
+    value: Text = Field(max_length=256)
+    lookup: Literal["sku", "model"] = "sku"
+
+
 class Catalog:
-    def __init__(self, grant: Grant, products: dict[str, Product]):
+    def __init__(self, grant: Grant, products: dict[str, Product], materials=None):
         require(grant.own <= products.keys(), "责任清单不完整")
         self.grant = grant
         self.products = products
+        self.materials: dict[str, tuple[Material, ...]] = materials or {}
+
+    def matching(self, selector: Selector) -> list[str]:
+        allowed = self.grant.own if selector.role == "own" else self.grant.competitors
+        if selector.lookup == "sku":
+            return [selector.value] if selector.value in allowed and selector.value in self.products else []
+        return sorted(sku for sku in allowed & self.products.keys()
+                      if normalized(self.products[sku].model) == normalized(selector.value))
+
+    def resolve_sku(self, selector: Selector) -> str:
+        matches = self.matching(selector)
+        require(bool(matches), "当前授权快照中未找到该型号")
+        require(len(matches) == 1, "完整型号有歧义，请使用 SKU 编码")
+        return matches[0]
 
     def resolve(self, query: Query) -> tuple[list[str], list[Product]]:
         own = self.grant.own if query.own_skus is None else set(query.own_skus)
         if not own <= self.grant.own:
             raise PermissionError
         require(len(own) <= MAX_OWN, "责任清单过大，请分批指定型号")
-        matches = []
-        for sku in self.grant.competitors & self.products.keys():
-            product = self.products[sku]
-            if (sku == query.competitor if query.lookup == "sku"
-                    else normalized(product.model) == normalized(query.competitor)):
-                matches.append(product)
-        return sorted(own), matches
+        selector = Selector(role="competitor", value=query.competitor, lookup=query.lookup)
+        return sorted(own), [self.products[sku] for sku in self.matching(selector)]
 
     def view(self, sku: str) -> Product:
         if sku not in self.grant.own and sku not in self.grant.competitors:
@@ -131,7 +159,7 @@ class Catalog:
         return product.model_copy(update={"row_ids": (), "facts": (), "source": None})
 
 
-def read_facts(directory: Path, scope: Scope, grant: Grant) -> Catalog:
+def read_facts(directory: Path, scope: ProductScope, grant: Grant) -> Catalog:
     manifest = json.loads((directory / "manifest.json").read_bytes())
     require(canonical_hash(manifest) == scope.fact_manifest_hash
             and manifest["scope"] == "selling_point_cohort_with_prices" and not manifest["omitted_inputs"]
@@ -141,7 +169,7 @@ def read_facts(directory: Path, scope: Scope, grant: Grant) -> Catalog:
     requested = grant.own | grant.competitors
     for node in verified_lines(directory / "nodes.jsonl", manifest["output_sha256"]["nodes"]):
         kind = node["kind"]
-        if kind not in ("sku", "positioning", "selling_point", "parameter"):
+        if kind not in ("sku", "positioning", "selling_point", "parameter", "audience_text"):
             continue
         data, key, uid = node["data"], node["key"], node["id"]
         sku = data["model_code"]
@@ -159,8 +187,10 @@ def read_facts(directory: Path, scope: Scope, grant: Grant) -> Catalog:
             parameter = kind == "parameter"
             identity = [sku, data["field"]] if parameter else [data["source_table"], data["row_id"], data["slot"]]
             require(key[2:] == identity and uid not in details, "产品证据身份错误或重复")
-            details[uid] = (sku, Fact(
+            details[uid] = (sku, Material(
                 kind=kind, evidence_id=uid,
+                role=known(data.get("role")), display_rank=data.get("display_rank"), tag=known(data.get("tag")),
+                source_time=known(data.get("source_time", node["evidence"].get("source_time"))),
                 source=node["evidence"]["table"] if parameter else data["source_table"],
                 raw_row_id=sku if parameter else str(data["row_id"]), slot=data.get("slot"),
                 label=known(data.get("field" if parameter else "title")),
@@ -178,5 +208,6 @@ def read_facts(directory: Path, scope: Scope, grant: Grant) -> Catalog:
             linked.add(uid)
     require(linked == details.keys(), "缺少产品证据关系")
     for sku, facts in links.items():
-        products[sku] = products[sku].model_copy(update={"facts": tuple(facts)})
-    return Catalog(grant, products)
+        old = tuple(Fact(**f.model_dump(include=set(Fact.model_fields))) for f in facts if f.kind != "audience_text")
+        products[sku] = products[sku].model_copy(update={"facts": old})
+    return Catalog(grant, products, {sku: tuple(facts) for sku, facts in links.items()})
