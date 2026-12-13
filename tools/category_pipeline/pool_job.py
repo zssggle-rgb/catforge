@@ -8,6 +8,7 @@ from typing import NotRequired, TypedDict
 
 from acceptance import (comparison_role, competitor_shortfalls, read, repair_competitor_ranking, require,
                         review_competitor_ranking, same_ids, table)
+from acceptance_business import review_packets
 from run import digest, fingerprint, write_state
 from scope import normalized, read_rosters
 from stages import CODE
@@ -170,6 +171,52 @@ def check_counts(rows, summary):
     return counts
 
 
+def review_choices(shard, folder, summary, rows, review, denied):
+    """Review only uncovered products. Never promote these edges to the direct graph."""
+    stamp = summary.get("choice_candidates_sha256")
+    choices = read(folder / "选购方案候选.json") if stamp else {}
+    require(not stamp or fingerprint(choices) == stamp, "选购方案与最终计算摘要不符")
+    packets = []
+    scope = read(shard / "excel-scope.json")
+    peers = set(scope["candidates"])
+    for row in rows:
+        sku = row["sku"]
+        row.update(choice_count=0, choice_pass=0, choice_fail=0, choice_unknown=0)
+        if row["unblocked"] or not choices.get(sku):
+            continue
+        sources, evidence, checks = {}, {}, {}
+        for edge in choices[sku]:
+            peer = edge["peer"]["sku"]
+            require(edge["anchor"]["sku"] == sku and peer in peers and peer not in checks,
+                    "选购方案两端与机型池分区不符或重复")
+            if (sku, peer) in denied:
+                continue
+            left, right = "本/" + peer, "候/" + peer
+            sources[left], sources[right] = edge["anchor"], edge["peer"]
+            checks[peer] = dict(source_groups=[[left], [right]])
+            evidence[peer] = {k: v for k, v in edge.items() if k not in ("anchor", "peer")}
+        row["choice_count"] = len(checks)
+        if checks:
+            packets.append(dict(id=sku, stage="shopping_choices", category=summary["category_code"],
+                                period=summary["period"], checks=checks, sources=sources, evidence=evidence))
+    if not packets or not review:
+        return None
+    options = read(shard / "acceptance-options.json")
+    decisions = review_packets(packets, options["model"], options["workers"], folder / "选购方案质检缓存")
+    same_ids([p["id"] for p in packets], decisions, "选购方案主体")
+    for packet in packets:
+        same_ids(packet["checks"], decisions[packet["id"]], "选购方案逐对复核")
+    for row in rows:
+        statuses = [d["status"] for d in decisions.get(row["sku"], {}).values()]
+        for status in ("pass", "fail", "unknown"):
+            row["choice_" + status] = statuses.count(status)
+    path = folder / "选购方案复核.json"
+    write_state(path, dict(project_id=summary["project_id"], category_code=summary["category_code"],
+                           version=summary["version"], snapshot=summary["snapshot"], period=summary["period"],
+                           candidates_sha256=stamp, review_status="独立方案复核，未发布", decisions=decisions))
+    return digest(path)
+
+
 def process_brand(job):
     rank, config, expected, review = job
     if str(CODE) not in sys.path:
@@ -215,6 +262,7 @@ def process_brand(job):
     rows = []
     decisions = read(folder / "购买理由复核.json") if review else {}
     issues = read(shard / "excel-scope.json")["measurement_conflicts"]
+    denied = set()
     rankings = {sku: {} for sku in counts}
     for pair in table(folder / "逐款竞品全榜.csv"):
         rankings[pair["本品SKU"]][pair["候选SKU"]] = comparison_role(pair)
@@ -224,6 +272,7 @@ def process_brand(job):
         statuses = {peer: v["status"] for key, group in decisions.items()
                     if key.split("/")[1] == sku for peer, v in group.items()}
         decisions_for_sku = list(statuses.values())
+        denied.update((sku, peer) for peer, status in statuses.items() if status != "pass")
         unit_pending = sku in result.get("offer_unit_pending", ())
         # Unreviewed peers remain estimates. Report actual passes separately.
         eligible = set() if unit_pending or sku in issues else rankings[sku].keys() - issues.keys()
@@ -242,7 +291,9 @@ def process_brand(job):
                          business_pass=decisions_for_sku.count("pass"), business_fail=decisions_for_sku.count("fail"),
                          business_unknown=decisions_for_sku.count("unknown"), unit_pending=unit_pending,
                          below_minimum=sku in summary["below_minimum"], brand_status=result["status"]))
+    choices_sha = review_choices(shard, folder, summary, rows, review, denied)
     report = dict(brand=brand, status=result["status"], counts=counts, below_minimum=summary["below_minimum"],
+                  choice_review_sha256=choices_sha,
                   prior_rejections_sha256=first["input_hashes"].get("rejected_proofs"),
                   next_rejections=carried,
                   ranking=str(folder), review=result, snapshot=summary["snapshot"], period=summary["period"],
@@ -298,6 +349,8 @@ def run_pool(deployment, request):
     blocked = unblocked_short or any(row["brand_status"] != expected_status for row in entries)
     status = "blocked" if blocked else expected_status
     report.update(status=status, subjects=len(entries), below_minimum=short,
+                  zero_with_choices=sum(row["choice_pass"] > 0 for row in entries),
+                  zero_without_choices=sum(not row["unblocked"] and not row["choice_pass"] for row in entries),
                   unblocked_below_minimum=unblocked_short, unblocked_zero=sum(row["unblocked"] == 0 for row in entries),
                   zero=sum(row["recognized"] == 0 for row in entries), sku_sha256=digest(root / "pool-skus.csv"))
     write_state(path, report)

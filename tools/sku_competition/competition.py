@@ -8,6 +8,8 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from tools.sku_competition.choices import shortlist
+
 from tools.sku_competition.matching import ADMISSIBLE_SCOPES, CROSS_FORM, budget, classify, comparison_scope, matches, product, rank, scoring_facts, size_scope, unique
 from tools.sku_competition.offers import additional_offers, attach_reviewed_benefits, reviewed_claims
 from tools.sku_competition.portfolio import evaluate, independent, validate
@@ -506,6 +508,11 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None, review_hold
         require(selected <= {p.sku for p in anchors}, "定向 SKU 不属于已核对的本品名单")
         anchors = [p for p in anchors if p.sku in selected]
     rechecks = {}
+    choices = {}
+    if pool_rule:
+        groups, needs = (json.loads(Path(__file__).with_name(name).read_bytes()).get(cfg["category_code"], default)
+                         for name, default in (("choice_groups.json", []), ("choice_needs.json", {})))
+        hashes["choice_rules"] = content_hash([groups, needs])
     if review_holds:
         require(batch.get("pool_recheck") and set(review_holds) <= {p.sku for p in anchors}
                 and all(set(ids) <= {p.sku for p in peers} for ids in review_holds.values()),
@@ -585,6 +592,12 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None, review_hold
         items.sort(key=lambda i: ({"认定": 0, "待核": 1, "排除": 2}[i["row"]["结论"]],
                                   i.get("rank", 0), i["row"]["候选SKU"]))
         rows = [i["row"] for i in items]
+        if pool_rule:
+            excluded = set((review_holds or {}).get(a.sku, ()))
+            eligible = {item["row"]["候选SKU"] for item in admitted} - disputed - excluded
+            if len(eligible) < minimum or a.sku in disputed or a.offer_conflicts:
+                choices[a.sku] = shortlist(a, peers, groups, needs, market, cuts[a.row["基础市场"]],
+                                           prices, refs, disputed, excluded | set(rejected_proofs.get(a.sku, {})))
         results.extend(rows)
         counts = Counter(r["结论"] for r in rows)
         overview.append({"本品SKU": a.sku, "本品型号": a.row["型号"], "基础市场": a.row["基础市场"],
@@ -617,6 +630,9 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None, review_hold
         summary["coverage_rechecks"] = rechecks
         summary["review_holds"] = review_holds or {}
         summary["offer_unit_pending"] = sorted(p.sku for p in anchors if p.offer_conflicts)
+        if choices:
+            summary["choice_candidates_sha256"] = content_hash(choices)
+            (out / "选购方案候选.json").write_text(json.dumps(choices, ensure_ascii=False), encoding="utf8")
     if cfg.get("similarity_rules"):
         summary["similarity_weights"] = cfg["decision_similarity"]["weights"]
     (out / "运行摘要.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf8")

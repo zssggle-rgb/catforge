@@ -64,6 +64,7 @@ class Product:
     similarity_evidence: dict = field(default_factory=dict)
     offer_conflicts: tuple = ()
     declared_set: str = ""
+    positioning: dict = field(default_factory=dict)
 
     def attr(self, key):
         raw = self.attributes.get("P." + key, {}).get("raw")
@@ -108,6 +109,10 @@ def product(row, doc, evidence, tasks, scenes, audiences, cfg):
     names.update({q["编号"]: q["因素名称"] for q in questions if q.get("因素名称")})
     result = Product(row["SKU"], row, by_code, core, proposal, driver_text, support, doc["parameters"],
                      question_names=names)
+    primary = [s for s in doc.get("source_slots", {}).values()
+               if s.get("slot") == 1 and s.get("title") and s.get("evidence_id")]
+    if len(primary) == 1:
+        result.positioning = {k: primary[0].get(k) for k in ("title", "description", "evidence_id")}
     if rules := cfg.get("offer_scope"):
         result.offer_conflicts = offer_conflicts(result, doc["source_slots"], rules)
         if cfg["category_code"] == "WASHER" and result.offer_conflicts and result.attr("drying") == "无":
