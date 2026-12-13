@@ -35,6 +35,43 @@ scripts/release/probe
 3. 通过原子替换 `deploy/current` 切换程序。已启动的批次继续使用启动时解析的版本。不得改写已有批次和已冻结的计划。切换后探测失败会恢复旧链接。成功回执位于 `deploy/graph-history`，记录新旧版本、摘要和时间。
 4. 若执行机断线，先回读 probe、当前链接及回执。若需人工退回上一套代码，由负责人核准后使用当前受信工具路径，将 `FM_RELEASE_WORKSPACE` 和 `FM_RELEASE_SHA` 指向上一提交的检出目录及完整 SHA，执行 `scripts/release/rollback --from-sha <当前完整SHA>`，再执行 probe。回滚会校验前后版本和摘要。图谱数据回退应按对应实例与批次另行审批。
 
+## OpenClaw 自主分步调度
+
+图谱网关的普通会话可以读写批次文件。命令任务由网关负责人登记。需要会话根据回执选择后续动作时，使用[调度脚本](../scripts/release/graph_session.py)。它独立于品类发布包，不修改全局工具权限或当前程序链接。
+
+1. 负责人审核本批可执行的 Python 脚本、输入范围、目标、依赖和退出码。把调度器放在受信位置，创建本批专用的空回执目录，限制为服务账号可访问。清单和命令行均不得包含密钥。
+2. 为清单填入实际绝对路径、会话键和脚本文件的 SHA-256。脚本以批次目录为工作目录，经当前解释器的 `-I -B -` 从标准输入运行，不能依赖 `__file__`。摘要只固定脚本本身，引用的代码、配置和版本仍须由脚本核对。以下为两个只读动作的清单模板。
+
+```json
+{
+  "batch": "example",
+  "session": "agent:main:graph-example",
+  "gateway": "/path/to/openclaw",
+  "receipts": "/path/to/batch/receipts",
+  "goal": "先核对范围，通过后抽查名单。记录实际覆盖与缺口。",
+  "actions": {
+    "scope": {
+      "script": "/path/to/check.py", "sha256": "<check.py SHA-256>",
+      "args": ["--scope"], "requires": [], "uses": 1, "timeout": 300
+    },
+    "sample": {
+      "script": "/path/to/check.py", "sha256": "<check.py SHA-256>",
+      "args": ["--sample"], "requires": ["scope"], "uses": 1, "timeout": 900
+    }
+  }
+}
+```
+
+3. 核实清单内容并计算其文件 SHA-256。用网关的一次性命令任务登记以下参数，工作目录设为本批目录，关闭外部投递。外层超时应覆盖各动作的运行时间和每轮决策时间，含最后一次结束决策，每轮最多 660 秒。
+
+```sh
+python3 -I -B /path/to/graph_session.py /path/to/registry.json "$REGISTRY_SHA256"
+```
+
+会话每轮只能选择一次已登记且前置动作最近成功的动作，或选择 `stop`。动作最多 32 项，每项允许 1 到 3 次，每次上限 86400 秒。只有可安全重试的动作才能多次开放。脚本超时会终止该进程组并记 124。摘要失配、非法选择或网关异常会中止任务。
+
+查看回执目录下的 `session.json`、动作日志和业务验收报告。停止时未执行动作或有动作最后一次失败，调度器退出 2。退出 0 仅表示已选动作最终均成功，仍需按清单核实是否漏选，并检查实际发布版本、双向读回和质量门槛。中断后先核对已产生的效果，再用新回执目录登记剩余动作，避免重复发布。
+
 ## 维护
 
 新增建图模块时同步核对 [发布范围](../scripts/release/receiver.py) 和启动依赖。CI 在临时目录验证旧版过渡、重复发布、异常恢复、回滚、内容篡改及 QA 隔离。所有测试都应避开正式目标。
