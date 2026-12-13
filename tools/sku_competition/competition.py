@@ -9,7 +9,6 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from tools.sku_competition.choices import shortlist
-
 from tools.sku_competition.matching import ADMISSIBLE_SCOPES, CROSS_FORM, budget, classify, comparison_scope, matches, product, rank, scoring_facts, size_scope, unique
 from tools.sku_competition.offers import additional_offers, attach_reviewed_benefits, reviewed_claims
 from tools.sku_competition.portfolio import evaluate, independent, validate
@@ -93,7 +92,8 @@ def load(config_path, bindings_path):
         require((doc["sku"], doc["brand"], doc["model"], doc["category_code"], doc["project_id"]) ==
                 (sku, row["品牌"], row["型号"], cfg["category_code"], cfg["project_id"]), sku + " 画像身份不符")
         require(doc["fact_snapshot"] == snapshot, sku + " 画像事实快照不符")
-        profiles[sku] = product(row, doc, *(e[sku] for e in evidence), cfg)
+        profiles[sku] = product(row, doc, *(e[sku] for e in evidence), cfg,
+                                pool_recheck=bindings.get("pool_recheck") is True)
         if specs:
             profiles[sku].measured_specs = measurements(doc, specs)
         if claim_mapping:

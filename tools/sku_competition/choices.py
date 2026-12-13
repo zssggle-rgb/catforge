@@ -37,10 +37,19 @@ def _tasks(product):
 
 
 def _side(product, codes, tasks, omit_size):
+    # Show the product's own priorities even if the two designs use disjoint task codes.
+    priorities = {}
+    for group in product.by_code.values():
+        for reason in group:
+            if (reason.priority and reason.source and reason.quote
+                    and not reason.benefit_conflict and not reason.from_claim_review):
+                priorities.setdefault(reason.source, reason)
+    top = sorted(priorities.values(), key=lambda r: -r.priority)[:2]
     return dict(sku=product.sku, brand=product.row["品牌"], model=product.row["型号"],
                 market=product.row["基础市场"], spec=product.row["原始规格"],
                 size=None if omit_size else product.row.get("额定能力原值"),
                 positioning=product.positioning,
+                priorities=[dict(question=r.text, quote=r.quote, evidence_id=r.source) for r in top],
                 tasks={k: dict(question=tasks[k].text, quote=tasks[k].quote,
                                evidence_id=tasks[k].source) for k in codes})
 
@@ -73,7 +82,7 @@ def shortlist(anchor, peers, groups, needs, market, cuts, prices, refs, disputed
         if not same_market and not any(specs.issubset(group) for group in groups):
             continue
         bundle = bool(anchor.declared_set and peer.declared_set)
-        if (anchor.offer_conflicts or peer.offer_conflicts) and not bundle:
+        if (anchor.offer_conflicts or peer.offer_conflicts or anchor.declared_set or peer.declared_set) and not bundle:
             continue
         right = _tasks(peer)
         aims = sorted(focus & _needs(peer, needs))

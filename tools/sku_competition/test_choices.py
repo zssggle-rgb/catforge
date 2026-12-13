@@ -2,6 +2,7 @@ from types import SimpleNamespace as Item
 import unittest
 
 from tools.sku_competition.choices import shortlist
+from tools.sku_competition.matching import product as make_product
 
 
 def product(sku, form="波轮", title="迷你内衣洗衣机", size=2):
@@ -58,6 +59,31 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(item["prices"], {})
         self.assertIsNone(item["peer"]["size"])
         self.assertIn("套装", item["route"])
+
+    def test_primary_bundle_definition_even_when_main_unit_has_drying(self):
+        def build(title, pool=True):
+            doc = {"产品定义画像": {"产品分组": []}, "购买决策因素画像": {"购买问题": []},
+                   "parameters": {"P.drying": {"raw": "有"}},
+                   "source_slots": {"E1": dict(slot=1, title=title, evidence_id="unit")}}
+            return make_product({"SKU": "kit"}, doc, [], [], [], [], {"category_code": "WASHER"},
+                                pool_recheck=pool)
+        for title in ("四筒洗烘套装", "洗干套装"):
+            kit = build(title)
+            self.assertTrue(kit.offer_conflicts)
+            self.assertIn("unit", kit.declared_set)
+            self.assertFalse(build(title, False).declared_set)
+        for title in ("可选配洗烘套装", "非洗烘套装", "洗烘一体机"):
+            self.assertFalse(build(title).declared_set)
+        self.a.declared_set = "洗烘套装"
+        self.assertEqual(self.check(), [])
+
+    def test_product_priority_does_not_require_a_common_task(self):
+        self.a.by_code = {"a": [Item(source="src", quote="原文", text="问题", priority=2, tasks=set(),
+                                     benefit_conflict="", from_claim_review=False)]}
+        edge = self.check()[0]
+        self.assertEqual(edge["anchor"]["priorities"][0]["quote"], "原文")
+        self.assertEqual(edge["peer"]["priorities"], [])
+        self.assertEqual(edge["shared_tasks"], [])
 
     def test_distinct_routes_before_duplicates(self):
         c = product("c", title="大容量")
