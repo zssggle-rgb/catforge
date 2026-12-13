@@ -187,7 +187,30 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(pair["适用渠道"], "平台")
         self.assertEqual(pair["同渠道价格"], {"专业": ["1530", "1812"], "平台": ["1529", "1741"]})
         self.assertEqual(pair["价格复算"], {"专业": "高于可比预算", "平台": "加价在可比范围"})
+        self.assertEqual(set(pair["适用渠道预算核对"]), {"平台"})
+        self.assertEqual(pair["适用渠道预算核对"]["平台"],
+                         dict(价差元=212.0, 变动百分比=13.87, 预算结论="加价在可比范围", 在常规预算内=True))
         self.assertNotIn("短缺复核", pair)
+
+    def test_upgrade_review_receives_signed_channel_difference(self):
+        row = dict(候选SKU="b", 本品厂家引文="分区控温", 候选厂家引文="独立控温", 本品直接依据="S1",
+                   候选直接依据="S2", 规格通过="是", 适用渠道="平台", 短缺复核="同市场跨价带升级替代",
+                   平台本品价="100", 平台候选价="138", 平台预算="高于可比预算")
+        packet = ranking_packet("rank/a/0", "TEST", "a", [row], ["平台"])
+        detail = packet["evidence"]["b"]
+        self.assertEqual(detail["审查目标"], "加价升级")
+        self.assertEqual(detail["条件价差"]["平台"], dict(价差元=38, 变动百分比=38,
+                                                         价格比候选除以本品=1.38, 反向价格比本品除以候选=0.724638))
+        two = dict(row, 适用渠道="专业；平台", 专业本品价="462.45", 专业候选价="649.00",
+                   平台本品价="462.15", 平台候选价="688.63", 专业预算="高于可比预算")
+        pair = ranking_packet("rank/a/0", "TEST", "a", [two], ["专业", "平台"])["evidence"]["b"]
+        self.assertIn("反向价格比", pair["价比核对口径"])
+        self.assertTrue(all(x["反向价格比本品除以候选"] > .65 for x in pair["条件价差"].values()))
+        low = dict(row, 短缺复核="同市场跨价带低价替代", 平台候选价="56", 平台预算="低于本品可比价位")
+        pair = ranking_packet("rank/a/0", "TEST", "a", [low], ["平台"])["evidence"]["b"]
+        self.assertEqual(pair["条件价差"]["平台"]["价格比候选除以本品"], .56)
+        with self.assertRaises(ValueError):
+            ranking_packet("rank/a/0", "TEST", "a", [dict(row, 平台候选价="")], ["平台"])
 
     def test_pair_rejection_alone_cannot_blacklist_reasons(self):
         fail = dict(status="fail", reason="跨档升级，不能作为同预算比较", unsupported=[1, 2, 3])

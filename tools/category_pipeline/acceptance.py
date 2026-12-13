@@ -1,6 +1,7 @@
 """Read-only end-to-end acceptance for one configured category build."""
 import argparse
 import csv
+import gzip
 import json
 import os
 import subprocess
@@ -25,8 +26,19 @@ def read(path):
 
 
 def table(path):
+    if path.suffix == ".gz":
+        with gzip.open(path, "rt", encoding="utf-8-sig", newline="") as stream:
+            return list(csv.DictReader(stream))
     with path.open(encoding="utf-8-sig",newline="") as stream:
         return list(csv.DictReader(stream))
+
+
+def candidate_table(folder):
+    raw = folder / "逐对候选核验.csv"
+    compact = raw.with_suffix(".csv.gz")
+    if compact.is_file() and raw.is_file():
+        raise ValueError("同一批次存在两份逐对候选表")
+    return compact if compact.is_file() else raw
 
 
 def require(ok, message):
@@ -142,6 +154,20 @@ def sku_packets(work, report):
     return packets
 
 
+def comparison_role(row):
+    route = row.get("短缺复核", "")
+    price = row.get("价格比较", "")
+    if "升级" in route:
+        return "加价升级"
+    if "低价" in route or "较低价替代" in price:
+        return "低价替代"
+    if price.startswith("跳过"):
+        return "缺价仅比较功能"
+    if any(word in route for word in ("套装", "异形态", "规格取舍", "相邻屏幕")):
+        return "规格或销售条件替代"
+    return "常规预算比较"
+
+
 def ranking_packet(packet_id, category, model, rows, channels):
     checks, sources, evidence = {}, {}, {}
     for row in rows:
@@ -167,6 +193,26 @@ def ranking_packet(packet_id, category, model, rows, channels):
             pair["取舍条件"] = row.get("规格可比条件及依据", "")
         if row.get("短缺复核") or (channels and all(c+"本品价" in row and c+"候选价" in row for c in channels)):
             pair["同渠道价格"] = {c: [row[c+"本品价"], row[c+"候选价"]] for c in channels}
+        role = comparison_role(row)
+        pair["审查目标"] = role
+        terms = {}
+        for channel, (a, b) in pair.get("同渠道价格", {}).items():
+            if channel in row.get("适用渠道", "") and a and b and float(a) > 0 and float(b) > 0:
+                terms[channel] = dict(价差元=round(float(b) - float(a), 2),
+                                      变动百分比=round((float(b) / float(a) - 1) * 100, 2))
+        if role in ("低价替代", "加价升级"):
+            require(terms, peer + " 跨价带替代缺适用渠道成对价格")
+            for channel, term in terms.items():
+                a, b = map(float, pair["同渠道价格"][channel])
+                term.update(价格比候选除以本品=round(b / a, 6), 反向价格比本品除以候选=round(a / b, 6))
+            pair["价比核对口径"] = ("按各适用渠道的反向价格比本品除以候选核对升级下限，价差百分比不是反向价格比"
+                                  if role == "加价升级" else "按各适用渠道的价格比候选除以本品核对低价替代下限")
+            pair["条件价差"] = terms
+        elif terms:
+            pair["适用渠道预算核对"] = {
+                c: dict(delta, 预算结论=pair["价格复算"][c],
+                        在常规预算内=pair["价格复算"][c] in ("加价在可比范围", "不高于本品预算"))
+                for c, delta in terms.items()}
         evidence[peer] = pair
     return dict(id=packet_id, category=category, model=model, stage="competitors",
                 checks=checks, sources=sources, evidence=evidence)
@@ -226,7 +272,7 @@ def candidate_coverage(work,binding,scope,overview,ranking, *, config=None, rank
         rank_binding=work/f"rank-{tag}-bind.json"
     (_,_,cfg,market,products,_prices,_quantities,_refs,_references,_cuts,sizes,
      *_audit)=load_competition(config or work/"competition-config.json",rank_binding)
-    rows=table((folder or Path(read(binding)["review"]))/"逐对候选核验.csv")
+    rows=table(candidate_table(folder or Path(read(binding)["review"])))
     widened = read(folder / "运行摘要.json").get("coverage_rechecks", {}) if "eligible_anchors" in scope else {}
     seen=defaultdict(list)
     for r in rows:
@@ -497,7 +543,7 @@ def competitor_shortfalls(work, brands):
         counts = {r["本品SKU"]: int(r["认定"]) for r in overview}
         require(len(counts) == len(overview) == brands[brand]["anchors"], "本品诊断清单不完整")
         pairs = defaultdict(list)
-        audit = folder/"逐对候选核验.csv"
+        audit = candidate_table(folder)
         for row in table(audit):
             if row["本品SKU"] in deficits:
                 pairs[row["本品SKU"]].append(row)

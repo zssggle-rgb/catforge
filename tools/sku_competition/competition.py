@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import gzip
 import hashlib
 import json
 from collections import Counter, defaultdict
@@ -15,7 +16,7 @@ from tools.sku_competition.criterion_binding import check_binding
 from tools.sku_competition.policies import category_policy, explicit_same_benefit
 from tools.sku_competition.reviewed_evidence import apply_reviews
 from tools.sku_competition import similarity
-from tools.sku_competition.coverage import CHANGE_FORM, form_candidate, recheck_size, reconsider
+from tools.sku_competition.coverage import CHANGE_FORM, category_alternative, form_candidate, recheck_size, reconsider
 from tools.sku_competition.upstream import ReviewChain, content_hash
 from tools.value_battlefields.markets import cutpoints, require
 
@@ -44,7 +45,7 @@ def load(config_path, bindings_path):
     require("reviews" in bindings and not ({"roster","reasons","tasks","scenes","audiences"} & bindings.keys()),
             "请绑定获批战场及上游审阅包 reviews，散装 CSV 无法验证版本")
     paths = {k: bindings_path.parent / v for k, v in bindings.items()
-             if k not in ("brand", "reviews", "pool_recheck") and v}
+             if k not in ("brand", "reviews", "pool_recheck", "compact_audits") and v}
     market_path = config_path.parent / cfg["market_config"]
     market_raw = market_path.read_bytes()
     market = json.loads(market_raw)
@@ -220,7 +221,7 @@ def discount_channels(ids, prices, budgets, floor):
 
 
 def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references, checks, scope_note="", focused=False,
-            blocked_proofs=(), *, recheck=False):
+            blocked_proofs=(), *, recheck=False, pool_rule=None):
     ids = anchor.sku, peer.sku
     external = references.get(ids, [])
     business = any(kind == "业务对照" for kind, _ in external)
@@ -282,6 +283,15 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
             if threshold is not None:
                 requirement += "，或规格接近且有一项共同的重要购买理由"
             reason = unique([reason, "整机替代依据不足，" + requirement])
+    if recheck and pool_rule and status == "待核" and evaluation is not None:
+        valid = not conflicts if fit is None else fit["evidence_ok"] and fit["size_ok"]
+        if valid and len(match) >= 2 and len(independent(match, anchor, settings)) == len(match):
+            alternative = category_alternative(anchor, peer, scope, match, budgets, prices, pool_rule)
+            if alternative:
+                status, qualified = "认定", list(alternative.channels)
+                evaluation.update(admitted=True, route=alternative.basis)
+                reason = unique(m.left.name + " ↔ " + m.right.name for m in match)
+                scope_note = unique([scope_note, alternative.basis, alternative.condition])
     # Report the scope of every admitted substitution. Several narrow responses need not
     # add up to a single competitor promise meeting the whole compound question.
     by_pair = defaultdict(list)
@@ -384,7 +394,7 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
             fit = similarity.from_linked_reasons(anchor, peer, match, cfg["decision_similarity"], budgets, prices, chs)
             row["相似度证据口径"] = "以本款全部核心及重点问题的已证对应计算"
         else:
-            row["比较路径"] = "已证购买理由相似度"
+            row["比较路径"] = alternative.basis if alternative else "已证购买理由相似度"
             row["相似度证据口径"] = "已配置理由覆盖本款核心及重点问题"
         row.update(similarity.columns(fit))
         return dict(row=row, similarity=fit)
@@ -411,7 +421,9 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
 
 
 def export_csv(path, rows, header):
-    with path.open("w", encoding="utf-8-sig", newline="") as f:
+    output = (gzip.open(path, "wt", encoding="utf-8-sig", newline="", compresslevel=2)
+              if path.suffix == ".gz" else path.open("w", encoding="utf-8-sig", newline=""))
+    with output as f:
         writer = csv.DictWriter(f, fieldnames=header)
         writer.writeheader()
         writer.writerows(rows)
@@ -455,10 +467,15 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None, review_hold
     family = {brand}.union(*(group for group in cfg["brand_groups"] if brand in group))
     results, overview = [], []
     disputed = set()
+    pool_rule = None
     peers = [p for p in products.values() if p.row["品牌"] not in family]
     batch = json.loads(bindings.read_bytes())
     if "pool_recheck" in batch:
         require(batch["pool_recheck"] is True and "excel_scope" in batch, "短缺复核必须绑定全机型池")
+        rules = json.loads(Path(__file__).with_name("pool_alternatives.json").read_bytes())
+        pool_rule = rules.get(cfg["category_code"])
+        if pool_rule:
+            hashes["pool_alternative"] = content_hash(pool_rule)
     rejected_proofs = rejected_proofs or {}
     if rejected_proofs:
         require(set(rejected_proofs) <= {p.sku for p in anchors}
@@ -504,7 +521,8 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None, review_hold
         def compare_peer(peer, focused=False, recheck=False):
             b, scope, note = peer
             return compare(a, b, scope, cfg, market, cuts[a.row["基础市场"]], prices, refs, references, checks, note,
-                           focused, rejected_proofs.get(a.sku, {}).get(b.sku, ()), recheck=recheck)
+                           focused, rejected_proofs.get(a.sku, {}).get(b.sku, ()), recheck=recheck,
+                           pool_rule=pool_rule if recheck and not disputed.intersection((a.sku, b.sku)) else None)
 
         items = [compare_peer(peer) for peer in scoped]
         admitted = [i for i in items if i["row"]["结论"] == "认定"]
@@ -581,7 +599,8 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None, review_hold
     header = list(dict.fromkeys(key for row in results for key in row)) or [
         "本品SKU", "候选SKU", "候选型号", "结论", "名次", "综合分"]
     export_csv(out / "逐款竞品全榜.csv", [r for r in results if r["结论"] == "认定"], header)
-    export_csv(out / "逐对候选核验.csv", results, header)
+    compact = batch.get("pool_recheck") and batch.get("compact_audits") is True
+    export_csv(out / ("逐对候选核验.csv.gz" if compact else "逐对候选核验.csv"), results, header)
     export_csv(out / "本品汇总.csv", overview, list(overview[0]))
     (out / "品牌竞品概览.md").write_text(overview_report(
         brand, market["period"], overview, bool(cfg.get("decision_portfolio")), use_fit,

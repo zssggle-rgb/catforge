@@ -6,7 +6,7 @@ import re
 import sys
 from typing import NotRequired, TypedDict
 
-from acceptance import (competitor_shortfalls, read, repair_competitor_ranking, require,
+from acceptance import (comparison_role, competitor_shortfalls, read, repair_competitor_ranking, require,
                         review_competitor_ranking, same_ids, table)
 from run import digest, fingerprint, write_state
 from scope import normalized, read_rosters
@@ -80,7 +80,7 @@ def roster(products, records):
     return pool
 
 
-def prepare_category(code, item: Category, workbook, book_sha, root, review):
+def prepare_category(code, item: Category, workbook, book_sha, root, review, *, compact_audits=False):
     if str(CODE) not in sys.path:
         sys.path.insert(0, str(CODE))
     from tools.sku_competition.coverage import declared_volume
@@ -155,7 +155,7 @@ def prepare_category(code, item: Category, workbook, book_sha, root, review):
             write_state(shard / "acceptance-options.json", policy)
         rank = shard / "rank-brand-1-bind.json"
         write_state(rank, dict(template, brand=brand, output=str(shard / "rank"),
-                               excel_scope=str(scope_file), pool_recheck=True))
+                               excel_scope=str(scope_file), pool_recheck=True, compact_audits=compact_audits))
         jobs.append((rank, config, item["config_sha256"], review))
     return jobs, pool, missing
 
@@ -215,9 +215,9 @@ def process_brand(job):
     rows = []
     decisions = read(folder / "购买理由复核.json") if review else {}
     issues = read(shard / "excel-scope.json")["measurement_conflicts"]
-    rankings = {sku: set() for sku in counts}
+    rankings = {sku: {} for sku in counts}
     for pair in table(folder / "逐款竞品全榜.csv"):
-        rankings[pair["本品SKU"]].add(pair["候选SKU"])
+        rankings[pair["本品SKU"]][pair["候选SKU"]] = comparison_role(pair)
     for row in overview:
         sku = row["本品SKU"]
         initial = first["coverage_rechecks"].get(sku, {}).get("before", original[sku])
@@ -226,8 +226,9 @@ def process_brand(job):
         decisions_for_sku = list(statuses.values())
         unit_pending = sku in result.get("offer_unit_pending", ())
         # Unreviewed peers remain estimates. Report actual passes separately.
-        eligible = set() if unit_pending or sku in issues else rankings[sku] - issues.keys()
-        unblocked = sum(p not in statuses or statuses[p] == "pass" for p in eligible)
+        eligible = set() if unit_pending or sku in issues else rankings[sku].keys() - issues.keys()
+        available = [rankings[sku][p] for p in eligible if p not in statuses or statuses[p] == "pass"]
+        unblocked = len(available)
         stages = result["audits"]["by_sku"][sku]
         rows.append(dict(category=shard.parent.name, brand=brand, sku=sku, model=row["本品型号"],
                          candidates=int(row["候选"]), before=initial, recognized=counts[sku],
@@ -235,6 +236,9 @@ def process_brand(job):
                          measurement_pending=sku in issues,
                          unblocked=unblocked, unblocked_below_minimum=unblocked < summary["minimum_competitors"],
                          unblocked_unreviewed=sum(p not in statuses for p in eligible),
+                         regular_budget=available.count("常规预算比较"), trade_up=available.count("加价升级"),
+                         lower_price=available.count("低价替代"), missing_price=available.count("缺价仅比较功能"),
+                         other_conditions=available.count("规格或销售条件替代"),
                          business_pass=decisions_for_sku.count("pass"), business_fail=decisions_for_sku.count("fail"),
                          business_unknown=decisions_for_sku.count("unknown"), unit_pending=unit_pending,
                          below_minimum=sku in summary["below_minimum"], brand_status=result["status"]))
@@ -268,7 +272,8 @@ def run_pool(deployment, request):
     write_state(path, report)
     jobs, expected = [], []
     for code, item in categories.items():
-        batch, pool, missing = prepare_category(code, item, workbook, book_sha, root, review)
+        batch, pool, missing = prepare_category(code, item, workbook, book_sha, root, review,
+                                               compact_audits=settings.get("compact_audits") is True)
         report["categories"][code] = dict(matched=len(pool), unmatched=len(missing), brands={}, next_rejections={})
         expected.extend((code, sku) for sku in pool)
         jobs.extend(batch)

@@ -1,7 +1,8 @@
 from types import SimpleNamespace as Item
 import unittest
 
-from tools.sku_competition.coverage import CHANGE_FORM, declared_volume, form_candidate, recheck_size, reconsider
+from tools.sku_competition.coverage import (CHANGE_FORM, category_alternative, declared_volume,
+                                            form_candidate, recheck_size, reconsider)
 
 
 class TestCoverage(unittest.TestCase):
@@ -25,6 +26,37 @@ class TestCoverage(unittest.TestCase):
 
     def check(self, **kw):
         return reconsider(**dict(self.args, **kw))
+
+    def test_pool_alternative_separates_price_directions_and_needs_real_quotes(self):
+        self.a.row["原始规格"] = self.b.row["原始规格"] = "单门"
+        self.match.left.tasks = self.match.right.tasks = {"收纳"}
+        proofs = [self.match, Item(left=Item(question="q2", priority=1), right=Item(priority=1))]
+        rule = dict(near=.9, saving=.5)
+
+        def check(price=50, config=rule, scope="同基础市场", allowed=False):
+            return category_alternative(self.a, self.b, scope, proofs, {"c": (allowed, 0, "")},
+                                        {("a", "c"): 100, ("b", "c"): price}, config)
+
+        self.assertIn("低价", check().basis)
+        self.assertIsNone(check(49.99))
+        self.assertIsNone(check(None))
+        self.assertIsNone(check(150))
+        self.assertIsNone(check(50, dict(near=1, saving=.5)))
+        self.assertIn("升级", check(150, dict(near=.9, upgrade_inverse=.65)).basis)
+        self.assertIsNone(check(155, dict(near=.9, upgrade_inverse=.65)))
+        self.assertIsNone(check(50, allowed=True))
+        self.assertIsNone(check(100, dict(capacity_ratio=1.32), "同市场，覆盖能力待核"))
+        self.assertIn("规格", check(100, dict(capacity_ratio=1.32), "同市场，覆盖能力待核", True).basis)
+        self.assertIsNone(check(100, dict(capacity_ratio=1.1), "同市场，覆盖能力待核", True))
+        self.b.row["原始规格"] = "两门"
+        self.assertIsNone(check())
+        self.assertIn("规格", check(100, dict(adjacent_screen_ratio=1.15), "相邻规格，适用范围待核", True).basis)
+        self.b.row["原始规格"] = "单门"
+        self.b.offer_conflicts = ("套装",)
+        self.assertIsNone(check())
+        self.b.offer_conflicts = ()
+        proofs.pop()
+        self.assertIsNone(check())
 
     def test_evidence_and_scope(self):
         self.assertEqual(self.check().channels, ("c",))

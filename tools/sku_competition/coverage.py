@@ -67,6 +67,49 @@ class Alternative:
     condition: str = ""
 
 
+def category_alternative(anchor, peer, scope, matches, budgets, prices, rule):
+    """Allow one trade-off at a time, with two independent proofs and paired prices."""
+    if not rule or anchor.offer_conflicts or peer.offer_conflicts or len(matches) < 2:
+        return None
+    if not any(m.left.question in anchor.core or m.left.priority >= 1 or m.right.priority >= 1 for m in matches):
+        return None
+    a, b = (positive(p.row.get("额定能力原值")) for p in (anchor, peer))
+    if not a or not b:
+        return None
+    same = anchor.row.get("原始规格") and anchor.row["原始规格"] == peer.row.get("原始规格")
+    paired = {}
+    for channel in budgets:
+        left, right = (positive(prices.get((p.sku, channel))) for p in (anchor, peer))
+        if left and right:
+            paired[channel] = right / left
+    if not paired:
+        return None
+    if scope in ("同市场，覆盖能力待核", "相邻规格，适用范围待核"):
+        limit = (positive(rule.get("adjacent_screen_ratio")) if scope.startswith("相邻规格")
+                 else same and positive(rule.get("capacity_ratio")))
+        allowed = tuple(c for c in paired if budgets[c][0] is True)
+        if (allowed and limit and max(a, b) <= min(a, b) * limit
+                and any(m.left.tasks & m.right.tasks for m in matches)):
+            return Alternative("共同任务下的规格取舍", allowed,
+                               condition=f"仅比较共同任务，需接受规格量值从 {a} 到 {b}，不推断容量或性能相同")
+        return None
+    if not same or scope != "同基础市场" or min(a, b) < max(a, b) * Decimal(str(rule["near"])):
+        return None
+    if any(budgets[c][0] is True for c in paired):
+        return None
+    floor = positive(rule.get("saving"))
+    inverse = positive(rule.get("upgrade_inverse"))
+    saving = tuple(c for c, r in paired.items() if floor and floor <= r < 1 and budgets[c][0] is False)
+    upgrade = tuple(c for c, r in paired.items() if inverse and 1 < r <= 1 / inverse and budgets[c][0] is False)
+    if saving:
+        return Alternative("同规格段跨价带低价替代", saving, f"低价替代，价格比至少 {floor}",
+                           "需接受配置或定位差异，只按有原文的共同利益比较")
+    if upgrade and any(m.left.tasks & m.right.tasks for m in matches):
+        return Alternative("同规格段跨价带升级替代", upgrade, f"需接受加价，反向价格比至少 {inverse}",
+                           "限共同任务及有成对报价的渠道，不能当作同预算")
+    return None
+
+
 def reconsider(anchor, peer, scope, matches, budgets, prices, market, category, *, discount_floor=None):
     """Use only independent, permitted, two-sided proofs returned by the normal matcher."""
     if not matches:

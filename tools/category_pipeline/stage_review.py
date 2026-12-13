@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from acceptance import candidate_coverage, competitor_shortfalls, read, require, same_ids, table, verify_live
+from acceptance import candidate_coverage, candidate_table, competitor_shortfalls, read, require, same_ids, table, verify_live
 from run import Pipeline, digest, write_state
 from stages import CODE
 from audit import read_verified_sku
@@ -106,7 +106,7 @@ def verify_prices(work, folder, selected):
     require(price_bands == release["price_bands"], "竞品价带与本批源事实复算结果不同")
     checked = 0
     conflicts = []
-    for row in table(folder / "逐对候选核验.csv"):
+    for row in table(candidate_table(folder)):
         home, candidate = row["本品SKU"], row["候选SKU"]
         if home not in selected:
             continue
