@@ -28,6 +28,11 @@ class Category(TypedDict):
     prior_rejections: NotRequired[dict[str, str]]
 
 
+def repair_limit(config):
+    """Legacy category files predate business review. Respect an explicit zero."""
+    return config.get("business_review_retries", 3)
+
+
 def carried_rejections(item, code, products, pool):
     """Union frozen evidence IDs, never import old ranks or unbound prose decisions."""
     by_brand = {}
@@ -186,12 +191,19 @@ def process_brand(job):
                                            | first["coverage_rechecks"].keys())
             write_state(policy_path, policy)
         folder, result = repair_competitor_ranking(shard, folder, config, rank,
-                                                   read(config).get("business_review_retries", 0),
+                                                   repair_limit(read(config)),
                                                    initial_rejected=rejected)
     else:
         result = review_competitor_ranking(shard, folder, config, rank, audit_only=True)
     summary = read(folder / "运行摘要.json")
     require(summary["input_hashes"]["config"] == expected == digest(config), "复验配置已变化")
+    carried = {}
+    if summary["input_hashes"].get("rejected_proofs"):
+        evidence = folder / "回避的理由证据.json"
+        if folder == Path(binding["output"]):
+            write_state(evidence, read(path))
+        require(fingerprint(read(evidence)) == summary["input_hashes"]["rejected_proofs"], "复验回避依据不同步")
+        carried[str(evidence)] = digest(evidence)
     overview = table(folder / "本品汇总.csv")
     counts = check_counts(overview, summary)
     if summary["below_minimum"]:
@@ -219,6 +231,7 @@ def process_brand(job):
                          below_minimum=sku in summary["below_minimum"], brand_status=result["status"]))
     report = dict(brand=brand, status=result["status"], counts=counts, below_minimum=summary["below_minimum"],
                   prior_rejections_sha256=first["input_hashes"].get("rejected_proofs"),
+                  next_rejections=carried,
                   ranking=str(folder), review=result, snapshot=summary["snapshot"], period=summary["period"],
                   checked_pairs=summary["candidates"], rechecks=summary["coverage_rechecks"])
     write_state(shard / "result.json", report)
@@ -247,7 +260,7 @@ def run_pool(deployment, request):
     jobs, expected = [], []
     for code, item in categories.items():
         batch, pool, missing = prepare_category(code, item, workbook, book_sha, root, review)
-        report["categories"][code] = dict(matched=len(pool), unmatched=len(missing), brands={})
+        report["categories"][code] = dict(matched=len(pool), unmatched=len(missing), brands={}, next_rejections={})
         expected.extend((code, sku) for sku in pool)
         jobs.extend(batch)
     require(digest(workbook) == book_sha, "分片期间工作簿已变化")
@@ -257,6 +270,7 @@ def run_pool(deployment, request):
             code = rows[0]["category"]
             require(result["snapshot"] == categories[code]["snapshot"], "排名与事实快照不符")
             report["categories"][code]["brands"][result["brand"]] = result
+            report["categories"][code]["next_rejections"].update(result["next_rejections"])
             entries.extend(rows)
             write_state(path, report)
     same_ids(expected, [(row["category"], row["sku"]) for row in entries], "全机型池逐款覆盖")

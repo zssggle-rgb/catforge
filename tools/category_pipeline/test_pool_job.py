@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from openpyxl import Workbook
 
-from pool_job import carried_rejections, check_counts, partition, prepare_category, process_brand, roster, run_pool
+from pool_job import carried_rejections, check_counts, partition, prepare_category, process_brand, repair_limit, roster, run_pool
 from run import digest, fingerprint, write_state
 from scope import read_rosters
 from stages import CODE
@@ -123,6 +123,21 @@ class PoolJobTests(unittest.TestCase):
                 rows, result = process_brand(job)
                 self.assertNotEqual(result["status"], "passed")
                 self.assertEqual(result["review"]["review_skus"], [r["sku"] for r in rows])
+
+    def test_old_config_retries_only_for_new_rejections(self):
+        self.assertEqual(repair_limit({}), 3)
+        self.assertEqual(repair_limit({"business_review_retries": 0}), 0)
+        self.assertEqual(repair_limit({"business_review_retries": 8}), 8)
+        jobs, _, _ = prepare_category("TEST", self.item, self.sheet, digest(self.sheet), self.work, "shortfalls")
+        job = next(j for j in jobs if read(j[0])["brand"] == "本")
+        with patch("acceptance.review_packets", side_effect=lambda packets, *_: {
+                p["id"]: {k: {"status": "fail", "unsupported": [1]} for k in p["checks"]} for p in packets}):
+            _, result = process_brand(job)
+        self.assertEqual(result["counts"], {"a": 0})
+        self.assertEqual(len(result["next_rejections"]), 1)
+        self.assertEqual(len(read(job[0].parent / "rank/竞品复验记录.json")), 2)
+        item = dict(self.item, prior_rejections=result["next_rejections"])
+        self.assertIn("本", carried_rejections(item, "TEST", read(self.work / "inventory.json")["products"], set("abcd")))
 
     def test_malformed_pool_or_claimed_coverage(self):
         with self.assertRaises(ValueError):
