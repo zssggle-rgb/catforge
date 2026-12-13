@@ -160,7 +160,8 @@ def assessment(anchor, peer, scope, settings, configured, budgets, prices, chann
     if metric["price_observed"] and not metric["channels"]:
         problems.extend(ch + " " + budgets[ch][2] for ch in channels if budgets[ch][0] is False)
     return dict(metric, matches=matches, admitted=not problems, coverage=coverage, details=details,
-                problems=problems)
+                evidence_ok=coverage >= Decimal(str(settings["minimum_reason_coverage"])),
+                size_ok=size_ok, problems=problems)
 
 
 def score_components(anchor, peer, coverage, size, settings, budgets, prices, channels):

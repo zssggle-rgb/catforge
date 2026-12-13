@@ -103,6 +103,16 @@ class PoolJobTests(unittest.TestCase):
         self.assertTrue(rows[0]["unit_pending"])
         self.assertEqual((rows[0]["recognized"], rows[0]["unblocked"]), (0, 0))
 
+    def test_compressed_candidate_tables_preserve_price_and_count_audits(self):
+        write_state(self.deployment, dict(self.settings, compact_audits=True))
+        write_state(self.request, dict(action="review_model_pool", run_id="run", deployment_sha256=digest(self.deployment)))
+        result = run_pool(self.deployment, self.request)
+        self.assertEqual(result["subjects"], 4)
+        self.assertEqual(len(list((self.work / "out/TEST").glob("*/rank/逐对候选核验.csv.gz"))), 3)
+        for row in table(self.work / "out/pool-skus.csv"):
+            self.assertEqual(int(row["unblocked"]), sum(int(row[k]) for k in (
+                "trade_up", "lower_price", "regular_budget", "missing_price", "other_conditions")))
+
     def test_review_runs_even_when_count_is_blocked(self):
         jobs, _, _ = prepare_category("TEST", self.item, self.sheet, digest(self.sheet), self.work, True)
         with patch("acceptance.review_packets", side_effect=lambda packets, *_: {

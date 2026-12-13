@@ -189,6 +189,17 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(pair["价格复算"], {"专业": "高于可比预算", "平台": "加价在可比范围"})
         self.assertNotIn("短缺复核", pair)
 
+    def test_upgrade_review_receives_signed_channel_difference(self):
+        row = dict(候选SKU="b", 本品厂家引文="分区控温", 候选厂家引文="独立控温", 本品直接依据="S1",
+                   候选直接依据="S2", 规格通过="是", 适用渠道="平台", 短缺复核="同市场跨价带升级替代",
+                   平台本品价="100", 平台候选价="138", 平台预算="高于可比预算")
+        packet = ranking_packet("rank/a/0", "TEST", "a", [row], ["平台"])
+        detail = packet["evidence"]["b"]
+        self.assertEqual(detail["审查目标"], "加价升级")
+        self.assertEqual(detail["条件价差"]["平台"], dict(价差元=38, 变动百分比=38))
+        with self.assertRaises(ValueError):
+            ranking_packet("rank/a/0", "TEST", "a", [dict(row, 平台候选价="")], ["平台"])
+
     def test_pair_rejection_alone_cannot_blacklist_reasons(self):
         fail = dict(status="fail", reason="跨档升级，不能作为同预算比较", unsupported=[1, 2, 3])
         errors = [dict(index=i, issue="object", reason="洗涤与漂洗作用对象不同") for i in (1, 2, 3)]
