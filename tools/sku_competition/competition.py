@@ -445,7 +445,7 @@ def overview_report(brand, period, overview, portfolio=False, use_fit=False, sim
     return "\n".join(lines) + "\n"
 
 
-def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
+def run(config, bindings, anchor_skus=None, *, rejected_proofs=None, review_holds=None):
     (brand, out, cfg, market, products, prices, quantities, refs, references, cuts, size_map,
      snapshot, hashes, checks, revised) = load(config, bindings)
     anchors = [p for p in products.values() if p.row["品牌"] == brand]
@@ -489,6 +489,11 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
         require(selected <= {p.sku for p in anchors}, "定向 SKU 不属于已核对的本品名单")
         anchors = [p for p in anchors if p.sku in selected]
     rechecks = {}
+    if review_holds:
+        require(batch.get("pool_recheck") and set(review_holds) <= {p.sku for p in anchors}
+                and all(set(ids) <= {p.sku for p in peers} for ids in review_holds.values()),
+                "复核待定项超出机型池")
+        hashes["review_holds"] = content_hash(review_holds)
     for a in anchors:
         allow_cross_form = not any(size_scope(a.row, b.row, size_map, market) == "同基础市场" for b in peers)
         scoped = []
@@ -505,7 +510,8 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
         admitted = [i for i in items if i["row"]["结论"] == "认定"]
         usable = None
         if batch.get("pool_recheck") and cfg.get("decision_portfolio"):
-            usable = recheck_size(a.sku, {i["row"]["候选SKU"] for i in admitted}, disputed, minimum)
+            held = set((review_holds or {}).get(a.sku, ()))
+            usable = recheck_size(a.sku, {i["row"]["候选SKU"] for i in admitted}, disputed | held, minimum)
         if usable is not None:
             before = len(admitted)
             existing = {p.sku for p, _, _ in scoped}
@@ -590,6 +596,7 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
                    review_status="算法认定，待业务审阅", excluded_brand_group=sorted(family))
     if batch.get("pool_recheck"):
         summary["coverage_rechecks"] = rechecks
+        summary["review_holds"] = review_holds or {}
         summary["offer_unit_pending"] = sorted(p.sku for p in anchors if p.offer_conflicts)
     if cfg.get("similarity_rules"):
         summary["similarity_weights"] = cfg["decision_similarity"]["weights"]

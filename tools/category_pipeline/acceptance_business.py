@@ -24,6 +24,9 @@ COMPETITOR_PROMPT = """独立复核已经计算的竞品购买理由。逐对看
 以适用渠道为比较范围。只在一个渠道符合预算时，仅在该渠道判断能否争同一单，不能因另一渠道超预算否决，也不能将结论外推到另一渠道。
 若适用渠道与价格复算或取舍条件矛盾，须指出冲突。渠道可比本身不能代替共同购买理由。
 标注短缺复核的候选须单独判断跨价带取舍与比较条件。不能因数量短缺而通过，不能把跨档升级当成同预算。
+若明确标注为跨价带升级或低价替代，按附带的适用渠道和取舍条件审查。需要确认双方原文支持相同购买任务、
+有同渠道实价且取舍成立。仅在接受该取舍时作为有条件替代，不能仅因已披露的溢价否决升级路径。
+若渠道错误、缺少该路径必需的价格或原文不支持取舍，判 fail 或 unknown 并说明原因。
 涉及套装时同时检查两端销售对象，不能从主机参数推断整套成交单元。成交单元无法核实时保留 unknown。
 容量、筒数、安装方式有差异仍可比较共同功能。记录两边各自的指标不代表型号同规格，也不代表指标可以直接比高低。
 洗净和自动投放等共同能力适用于同类衣物时可以做定性比较；部件专属指标不能当作整机指标，
@@ -97,7 +100,8 @@ def assess(packet, model, cache, ask=deepseek, *, clarification="", prompt_overr
 
 def recheck_competitor_evidence(packet, reviewed, model, cache, ask=deepseek):
     unresolved = {key: result["reason"] for key, result in reviewed.items()
-                  if result["status"] == "unknown" or (result["status"] == "fail" and not result.get("unsupported"))}
+                  if result["status"] == "unknown" or (result["status"] == "fail" and not rejected_evidence_indices(
+                      result, len(packet["evidence"][key].get("共同理由及原文", ()))))}
     if not unresolved:
         return reviewed
     checks = {key: packet["checks"][key] for key in unresolved}

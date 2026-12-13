@@ -164,6 +164,7 @@ def ranking_packet(packet_id, category, model, rows, channels):
         pair["价格复算"] = {c: row[c + "预算"] for c in channels}
         if row.get("短缺复核"):
             pair["短缺复核"] = row["短缺复核"]
+            pair["取舍条件"] = row.get("规格可比条件及依据", "")
         if row.get("短缺复核") or (channels and all(c+"本品价" in row and c+"候选价" in row for c in channels)):
             pair["同渠道价格"] = {c: [row[c+"本品价"], row[c+"候选价"]] for c in channels}
         evidence[peer] = pair
@@ -357,14 +358,15 @@ def repair_competitor_ranking(work, folder, config, rank_binding, retries, initi
     from tools.sku_competition.competition import run as recalculate
     base, binding = folder, read(rank_binding)
     rejected, history = initial_rejected or {}, []
+    holds = {}
 
     def replay(rejected):
-        output = base / "复算" / fingerprint(rejected)[:16]
+        output = base / "复算" / fingerprint([rejected, holds])[:16]
         output.mkdir(parents=True, exist_ok=True)
         inputs = output / "输入绑定.json"
         write_state(inputs, dict(binding, output=str(output)))
         write_state(output / "回避的理由证据.json", rejected)
-        recalculate(config, inputs, rejected_proofs=rejected)
+        recalculate(config, inputs, rejected_proofs=rejected, review_holds=holds)
         return output, inputs
 
     if rejected and (not (folder / "运行摘要.json").exists()
@@ -377,19 +379,35 @@ def repair_competitor_ranking(work, folder, config, rank_binding, retries, initi
         if result["status"] != "needs_review" or attempt == retries:
             break
         reviews = read(folder / "购买理由复核.json")
+        ranking = table(folder / "逐款竞品全榜.csv")
         proofs = {(row["本品SKU"], row["候选SKU"]): json.loads(row["计分理由明细"])
-                  for row in table(folder / "逐款竞品全榜.csv") if row.get("计分理由明细")}
+                  for row in ranking if row.get("计分理由明细")}
+        pending = defaultdict(set)
         changes = 0
         for key, group in reviews.items():
             sku = key.split("/")[1]
             for peer, decision in group.items():
                 indices = rejected_evidence_indices(decision, len(proofs.get((sku, peer), ())))
                 if not indices:
+                    if decision["status"] != "pass":
+                        pending[sku].add(peer)
                     continue
                 pair = rejected.setdefault(sku, {}).setdefault(peer, [])
                 fixes = [proofs[sku, peer][index - 1]["id"] for index in indices]
                 changes += len(set(fixes) - set(pair))
                 pair.extend(x for x in fixes if x not in pair)
+        if binding.get("pool_recheck") and pending:
+            # A whole-pair hold may trigger another search. Never make it a permanent proof rejection.
+            summary = read(folder / "运行摘要.json")
+            disputed = set(result.get("measurement_pending", ()))
+            for sku, peers in pending.items():
+                if (sku in summary["coverage_rechecks"] or sku in disputed
+                        or sku in result.get("offer_unit_pending", ()) or sku in holds):
+                    continue
+                original = {r["候选SKU"] for r in ranking if r["本品SKU"] == sku}
+                if len(original - peers - disputed) < summary["minimum_competitors"]:
+                    holds[sku] = sorted(peers)
+                    changes += 1
         if not changes:
             break
         folder, rank_binding = replay(rejected)

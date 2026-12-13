@@ -8,7 +8,7 @@ from pool_job import carried_rejections, check_counts, partition, prepare_catego
 from run import digest, fingerprint, write_state
 from scope import read_rosters
 from stages import CODE
-from start import start
+from start import await_pool_order, start
 from acceptance import read, table
 
 
@@ -52,6 +52,19 @@ class PoolJobTests(unittest.TestCase):
                              workbook_sha256=digest(book), output="out", categories={"TEST": self.item})
         write_state(self.deployment, self.settings)
         write_state(self.request, dict(action="review_model_pool", run_id="run", deployment_sha256=digest(self.deployment)))
+
+    def test_one_shot_order_is_bound_to_the_registered_deployment(self):
+        expected = digest(self.deployment)
+        with self.assertRaises(ValueError):
+            await_pool_order(self.deployment, self.request, "another")
+        with self.assertRaises(TimeoutError):
+            await_pool_order(self.deployment, self.work / "absent", expected, timeout=0)
+        with patch("pool_job.run_pool", return_value={"status": "blocked"}) as run:
+            self.assertEqual(await_pool_order(self.deployment, self.request, expected)["status"], "blocked")
+            run.assert_called_once_with(self.deployment, self.request)
+        write_state(self.request, dict(action="review_model_pool", run_id="other", deployment_sha256=expected))
+        with self.assertRaises(ValueError):
+            await_pool_order(self.deployment, self.request, expected)
 
     def test_all_brands_and_old_home_outside_pool_and_zero_candidates(self):
         result = run_pool(self.deployment, self.request)

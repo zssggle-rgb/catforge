@@ -210,6 +210,27 @@ class AcceptanceTests(unittest.TestCase):
             recalculate.assert_not_called()
             self.assertEqual((final, result["status"]), (original, "needs_review"))
 
+    def test_pool_rechecks_after_pair_hold_once_without_deleting_proofs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            original = Path(folder)
+            binding = original / "input.json"
+            write_state(binding, dict(output=str(original), pool_recheck=True))
+            review = {"rank/a/0": {"b": dict(status="fail", unsupported=[])}}
+            rows = [dict(本品SKU="a", 候选SKU=k) for k in "bcd"]
+
+            def review_again(work, output, *args, **kwargs):
+                write_state(output / "购买理由复核.json", review)
+                write_state(output / "运行摘要.json", dict(coverage_rechecks={}, minimum_competitors=3))
+                return dict(status="needs_review")
+
+            with patch("acceptance.review_competitor_ranking", side_effect=review_again), \
+                 patch("acceptance.table", return_value=rows), \
+                 patch("tools.sku_competition.competition.run") as recalculate:
+                final, result = repair_competitor_ranking(original, original, original / "config", binding, 3)
+            self.assertEqual((final.parent, result["status"]), (original / "复算", "needs_review"))
+            self.assertEqual(recalculate.call_count, 1)
+            self.assertEqual(recalculate.call_args.kwargs, dict(rejected_proofs={}, review_holds={"a": ["b"]}))
+
     def test_repair_replays_only_failed_evidence_links(self):
         with tempfile.TemporaryDirectory() as folder:
             original = Path(folder)
