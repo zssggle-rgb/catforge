@@ -25,6 +25,7 @@ class Binding(Record):
     brand: Text
     graph: Text
     current: Path
+    verify: Path
     package: Path
     manifest_sha256: Digest
     audit: Audit | None = None
@@ -34,6 +35,7 @@ class Release(Record):
     scope: Scope
     grant: Grant
     facts: Path
+    facts_verify: Path
     rankings: list[Binding] = Field(min_length=1)
 
 
@@ -132,6 +134,13 @@ def read_graph(path: Path, manifest: dict, rankings: Rankings) -> dict:
     return rows
 
 
+def check_receipt(receipt: dict, scope: Scope, digest: str):
+    require(receipt["status"] == "verified" and receipt["manifest_sha256"] == digest
+            and receipt["brain_id"] == scope.instance and receipt["source"] == scope.source_id
+            and receipt["pages_missing_before"] == receipt["links_missing_before"] == 0
+            and not receipt.get("differences"), "图谱验收回执与实例、来源或版本不符")
+
+
 def load_release(file: Path) -> Snapshot:
     root = file.parent
     watched = []
@@ -143,6 +152,7 @@ def load_release(file: Path) -> Snapshot:
 
     release = Release.model_validate_json(watch(file))
     scope = release.scope
+    check_receipt(json.loads(watch(root / release.facts_verify)), scope, scope.fact_manifest_hash)
     catalog = read_facts(root / release.facts, scope, release.grant)
     rankings = Rankings(catalog)
     facts = json.loads(watch(root / release.facts / "manifest.json"))
@@ -151,7 +161,13 @@ def load_release(file: Path) -> Snapshot:
         path = root / binding.package
         current = json.loads(watch(root / binding.current))
         manifest = json.loads(watch(path / "manifest.json"))
-        require(current["manifest_sha256"] == binding.manifest_sha256 == canonical_hash(manifest)
+        receipt = json.loads(watch(root / binding.verify))
+        check_receipt(receipt, scope, binding.manifest_sha256)
+        require(receipt.get("is_current") is True and receipt["entry"] == current.get("entry")
+                and manifest["schema_version"] == 1
+                and manifest["batch_key"] == canonical_hash(
+                    [scope.project_id, scope.category_code, binding.graph, manifest["version"]])
+                and current["manifest_sha256"] == binding.manifest_sha256 == canonical_hash(manifest)
                 and current["graph"] == manifest["graph"] == binding.graph
                 and current["version"] == manifest["version"] and current["batch"] == manifest["batch_key"]
                 and manifest["fact_manifest_hash"] == scope.fact_manifest_hash

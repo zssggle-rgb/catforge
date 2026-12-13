@@ -30,7 +30,7 @@ class Reason(Record):
     @property
     def supported(self):
         return all(known(value) for side in (self.anchor, self.candidate)
-                   for value in (side.source, side.quote, side.standard))
+                   for value in (side.name, side.point, side.source, side.quote, side.standard))
 
 
 class Evidence(Record):
@@ -92,7 +92,12 @@ class Rankings:
             if not grant.evidence:
                 pair = pair.model_copy(update={"evidence": None})
             if pair.outcome == "认定":
-                status = "matched" if pair.rank <= top_n else "outside_top_n"
+                if pair.rank > top_n:
+                    status = "outside_top_n"
+                elif pair.rank > board.top_n:
+                    status = "truncated"
+                else:
+                    status = "matched"
             else:
                 status = {"排除": "excluded", "待核": "pending"}[pair.outcome]
             return Direction(status=status, board=board, pair=pair)

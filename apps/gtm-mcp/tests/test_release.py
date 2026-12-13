@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import hashlib
 import json
@@ -8,7 +9,9 @@ import competitor_graph as cg
 from conftest import CONFIG
 from ranking import inputs
 
+from catforge_gtm.cli import TOOL, application
 from catforge_gtm.release import load_release
+from test_transport import client
 
 
 def save(path, value):
@@ -53,12 +56,18 @@ def release(tmp_path, scope, grant):
     built = cg.execute("build", tmp_path / "profile.json", tmp_path / "binding.json")
     package = built.pop("package")
     digest = cg.hash_of(built)
-    save(tmp_path / "current.json", dict(graph=built["graph"], batch=built["batch_key"],
+    receipt = dict(status="verified", brain_id=scope.instance, source=scope.source_id,
+                   pages_missing_before=0, links_missing_before=0)
+    save(tmp_path / "facts-verify.json", dict(receipt, manifest_sha256=scope.fact_manifest_hash))
+    save(tmp_path / "board-verify.json", dict(receipt, manifest_sha256=digest, is_current=True, entry="test"))
+    save(tmp_path / "current.json", dict(graph=built["graph"], batch=built["batch_key"], entry="test",
                                          version=built["version"], manifest_sha256=digest))
     board = dict(brand="A", graph=built["graph"], package=package, current="current.json", manifest_sha256=digest,
+                 verify="board-verify.json",
                  audit=dict(directory="review", pairs_sha256=hashlib.sha256(pairs.read_bytes()).hexdigest()))
     file = tmp_path / "release.json"
-    save(file, dict(scope=scope.model_dump(), grant=grant.model_dump(mode="json"), facts="facts", rankings=[board]))
+    save(file, dict(scope=scope.model_dump(), grant=grant.model_dump(mode="json"), facts="facts",
+                    facts_verify="facts-verify.json", rankings=[board]))
     return file
 
 
@@ -66,7 +75,7 @@ def test_real_factory_archives(release):
     rankings = load_release(release).rankings
     assert rankings.direction("A", "X", 2).status == "outside_top_n"
     match = rankings.direction("A", "X", 10)
-    assert match.status == "matched" and match.pair.rank == 4
+    assert match.status == "truncated" and match.pair.rank == 4
     assert match.pair.evidence.anchor_claim == "薄嵌" and not match.pair.evidence.reasons
     assert rankings.direction("A", "Y", 10).status == "pending"
     assert rankings.direction("A", "Z", 10).status == "excluded"
@@ -86,7 +95,33 @@ def test_real_factory_archives(release):
         assert hit.status == "matched" and hit.pair.rank == hit.pair.tied == 2
 
 
-@pytest.mark.parametrize("change", ["version", "current", "tampered", "mismatch", "duplicate", "scope"])
+def test_release_to_mcp_and_current_change(release):
+    data = cg.read(release)
+    data["grant"]["competitors"].append("D")
+    save(release, data)
+
+    async def run():
+        async with client(application(load_release(release), "fixture")) as session:
+            hit = await session.call_tool(TOOL.name, {"competitor": "D"})
+            result = hit.structuredContent
+            assert result["source"] == "published" and result["coverage"]["distinct_hits"] == 1
+            assert result["comparisons"][0]["own_to_competitor"]["pair"]["tied"] == 2
+            assert "旧版固定文案" not in str(result) and "C 的引文" not in str(result)
+            assert not result["first_compare"] and not result["needs_calculation"]
+            ambiguous = await session.call_tool(TOOL.name, {"competitor": "共用型-1", "lookup": "model"})
+            assert ambiguous.structuredContent["status"] == "ambiguous"
+            cut = await session.call_tool(TOOL.name, {"competitor": "X"})
+            assert cut.structuredContent["coverage"]["distinct_hits"] == 0
+            save(release.parent / "current.json", {})
+            stale = await session.call_tool(TOOL.name, {"competitor": "D"})
+            assert stale.isError and not stale.structuredContent
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("change", [
+    "version", "current", "tampered", "mismatch", "duplicate", "scope", "instance", "source_id", "replaced",
+])
 def test_fail_closed(release, change):
     snapshot = load_release(release)
     data = cg.read(release)
@@ -95,6 +130,11 @@ def test_fail_closed(release, change):
         save(release.parent / "current.json", {"manifest_sha256": "stale"})
         with pytest.raises(ValueError):
             snapshot.check_current()
+    elif change in ("instance", "source_id"):
+        data["scope"][change] = "unexpected"
+    elif change == "replaced":
+        path = release.parent / binding["verify"]
+        save(path, dict(cg.read(path), is_current=False))
     elif change == "version":
         data["scope"]["period"] = "other"
     elif change == "scope":

@@ -40,10 +40,14 @@ class Grant(Record):
         return self
 
 
+MAX_OWN = 500
+
+
 class Query(Record):
     competitor: Text = Field(max_length=256, description="授权范围内的竞品编码或完整型号，保留后缀")
     lookup: Literal["sku", "model"] = "sku"
-    own_skus: list[Text] | None = Field(default=None, min_length=1, max_length=500)
+    own_skus: list[Text] | None = Field(default=None, min_length=1, max_length=MAX_OWN,
+                                        description="仅允许缩小责任清单，超过 500 款需分批指定")
     top_n: int = Field(default=10, ge=1, le=10, strict=True, description="两方原榜前 N 名，含并列")
     version: Text | None = Field(default=None, description="可选。追问时用上次返回的版本锁定数据")
 
@@ -109,6 +113,7 @@ class Catalog:
         own = self.grant.own if query.own_skus is None else set(query.own_skus)
         if not own <= self.grant.own:
             raise PermissionError
+        require(len(own) <= MAX_OWN, "责任清单过大，请分批指定型号")
         matches = []
         for sku in self.grant.competitors & self.products.keys():
             product = self.products[sku]

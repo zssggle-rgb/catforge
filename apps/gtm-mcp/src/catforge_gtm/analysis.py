@@ -41,6 +41,11 @@ class Coverage(Record):
     without_question_evidence: int
 
 
+class MissingPair(Record):
+    anchor: str
+    candidate: str
+
+
 class Report(Record):
     source: Literal["sample", "published"]
     version: str
@@ -52,6 +57,7 @@ class Report(Record):
     comparisons: list[Comparison] = []
     purchase_questions: list[Question] = []
     first_compare: list[str] = []
+    needs_calculation: list[MissingPair] = []
     summary: str
     limits: str = "仅说明产品竞争关系。未上榜不能推断无竞争，名次不能推断动态威胁或经营优先级。"
 
@@ -113,6 +119,7 @@ def analyze(snapshot: Snapshot, query: Query) -> Report:
     meta = dict(version=snapshot.version, scope=snapshot.scope, top_n=query.top_n,
                 source="sample" if snapshot.sample else "published")
     if len(matches) != 1:
+        snapshot.check_current()
         return Report(**meta, status="ambiguous" if matches else "unavailable",
                       summary="完整型号对应多款，请改用 SKU 编码。" if matches else "当前授权快照中未找到该型号。")
     target = matches[0].sku
@@ -136,15 +143,22 @@ def analyze(snapshot: Snapshot, query: Query) -> Report:
         without_question_evidence=sum(r.confidence == "ranking_only" for r in rows),
     )
     first = sorted({sku for q in questions for sku in q.shared_core_skus if sku in mutual})
+    missing = []
+    for row in rows:
+        if row.competitor_to_own.status == "missing_pair":
+            missing.append(MissingPair(anchor=target, candidate=row.own.sku))
+        if row.own_to_competitor.status == "missing_pair":
+            missing.append(MissingPair(anchor=row.own.sku, candidate=target))
     summary = (f"在所选 {len(own)} 款我品中，按双方原榜前 {query.top_n} 名含并列，"
-               f"至少一方上榜 {coverage.distinct_hits} 款，互相上榜 {len(mutual)} 款。")
+               f"已确认至少一方上榜 {coverage.distinct_hits} 款，互相上榜 {len(mutual)} 款。")
     if coverage.incomplete:
         summary += f"有 {coverage.incomplete} 款缺少完整方向数据。"
     if first:
-        reasons = "、".join(dict.fromkeys(q.name for q in questions if mutual.intersection(q.shared_core_skus)))
-        summary += f"先对标{'、'.join(catalog.view(s).model for s in first)}，双方互相上榜且都把「{reasons}」列为核心。"
+        for sku in first:
+            reasons = "、".join(dict.fromkeys(q.name for q in questions if sku in q.shared_core_skus))
+            summary += f"先对标{catalog.view(sku).model}（{sku}），双方互相上榜且都把「{reasons}」列为核心。"
     else:
         summary += "未确认互相上榜且双方核心购买理由相交的型号，暂不指定优先对标款。"
     snapshot.check_current()
     return Report(**meta, status="ok", competitor=catalog.view(target), comparisons=rows, coverage=coverage,
-                  purchase_questions=questions, first_compare=first, summary=summary)
+                  purchase_questions=questions, first_compare=first, needs_calculation=missing, summary=summary)

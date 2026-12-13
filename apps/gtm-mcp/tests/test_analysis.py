@@ -66,3 +66,32 @@ def test_explicit_pool_only():
     assert data.rankings.direction("A", "X", 10).status == "outside_pool"
     data.rankings.pools["A"] = frozenset({"X"})
     assert data.rankings.direction("A", "X", 10).status == "missing_pair"
+    missing, = analyze(data, Query(competitor="X")).needs_calculation
+    assert (missing.anchor, missing.candidate) == ("A", "X")
+
+
+def test_each_model_has_its_own_reason():
+    data = sample()
+    for key in (("B", "X"), ("X", "B")):
+        pair = data.rankings.pairs[key]
+        evidence = pair.evidence
+        reason, = evidence.reasons
+        side = {"name": "静音", "question": "Q2", "priority": 2, "standard": "夜间噪音", "quote": "夜间静音"}
+        changed = reason.model_copy(update={"anchor": reason.anchor.model_copy(update=side),
+                                            "candidate": reason.candidate.model_copy(update=side),
+                                            "reason": "低噪声"})
+        data.rankings.pairs[key] = pair.model_copy(update={
+            "rank": 2, "evidence": evidence.model_copy(update={"reasons": (changed,)})})
+    report = analyze(data, Query(competitor="X"))
+    assert report.first_compare == ["A", "B"]
+    assert "（A），双方互相上榜且都把「齐平嵌入」" in report.summary
+    assert "（B），双方互相上榜且都把「静音」" in report.summary
+
+
+def test_implicit_scope_is_bounded():
+    data = sample()
+    catalog = data.rankings.catalog
+    catalog.grant = catalog.grant.model_copy(update={"own": {"A"} | {str(i) for i in range(500)}})
+    with pytest.raises(ValueError, match="分批"):
+        analyze(data, Query(competitor="X"))
+    assert analyze(data, Query(competitor="X", own_skus=["A"])).coverage.own_count == 1
