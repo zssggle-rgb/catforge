@@ -30,6 +30,8 @@ def await_pool_order(deployment, request, expected, timeout=600):
 def pool_result(result):
     print(json.dumps({k: result[k] for k in ("run_id", "status", "subjects", "below_minimum", "zero",
                                              "unblocked_below_minimum", "unblocked_zero") if k in result}))
+    if graph := result.get("purchase_graph"):
+        print(json.dumps({k: graph[k] for k in ("subjects", "edges", "below_three", "zero", "coverage_met")}))
     if result["status"] == "blocked":
         raise SystemExit(2)
     return result

@@ -1,3 +1,4 @@
+import hashlib
 import sys
 import unittest
 from unittest.mock import patch
@@ -5,7 +6,7 @@ from unittest.mock import patch
 from openpyxl import Workbook
 
 from pool_job import (carried_rejections, check_counts, partition, prepare_category, process_brand, repair_limit,
-                      review_choices, roster, run_pool)
+                      reuse_review_cache, review_choices, roster, run_pool)
 from run import digest, fingerprint, write_state
 from scope import read_rosters
 from stages import CODE
@@ -92,6 +93,28 @@ class PoolJobTests(unittest.TestCase):
         write_state(self.request, dict(action="review_model_pool", run_id="other", deployment_sha256=expected))
         with self.assertRaises(ValueError):
             await_pool_order(self.deployment, self.request, expected)
+
+    def test_cache_requires_the_same_pool_and_registered_file_digest(self):
+        a, b = self.work / "before", self.work / "after"
+        folder = "TEST/" + "a"*24
+        for root in (a, b):
+            (root / folder).mkdir(parents=True)
+            write_state(root / "TEST/pool.json", dict(snapshot="s", skus=["x"]))
+        write_state(a / "pool-report.json", dict(status="blocked", mode="decisions", workbook_sha256="w",
+                                                 categories={"TEST": {}}, run_id="original"))
+        name = folder + "/rank/复算/" + "c"*16 + "/选购方案质检缓存/" + "b"*64 + ".json"
+        (a / name).parent.mkdir(parents=True)
+        write_state(a / name, dict(checks={}))
+        src = dict(directory=str(a), sha256="wrong")
+        with self.assertRaisesRegex(ValueError, "摘要"):
+            reuse_review_cache(src, b, "w", ["TEST"])
+        self.assertFalse((b / name).exists())
+        src["sha256"] = hashlib.sha256(f"{digest(a / name)}  {name}\n".encode()).hexdigest()
+        self.assertEqual(reuse_review_cache(src, b, "w", ["TEST"])["files"], 1)
+        self.assertEqual(digest(a / name), digest(b / name))
+        write_state(b / "TEST/pool.json", dict(snapshot="new", skus=["x"]))
+        with self.assertRaisesRegex(ValueError, "快照"):
+            reuse_review_cache(src, b, "w", ["TEST"])
 
     def test_supplement_sends_only_unseen_peers_after_a_short_first_review(self):
         folder = self.work

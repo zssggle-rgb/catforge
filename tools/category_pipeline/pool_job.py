@@ -1,6 +1,7 @@
 """Compute and review a workbook cohort against frozen, verified category inputs."""
 from concurrent.futures import ProcessPoolExecutor
 import csv
+import hashlib
 from pathlib import Path
 import re
 import sys
@@ -9,6 +10,7 @@ from typing import NotRequired, TypedDict
 from acceptance import (comparison_role, competitor_shortfalls, read, repair_competitor_ranking, require,
                         review_competitor_ranking, same_ids, table)
 from acceptance_business import review_packets
+from decision_supplement import supplement
 from purchase_graph import build_relations, decision_input
 from run import digest, fingerprint, write_state
 from scope import normalized, read_rosters
@@ -189,7 +191,7 @@ def _window(packet, start):
                 sources={k: v for k, v in packet["sources"].items() if k in refs})
 
 
-def review_choices(shard, folder, summary, rows, review, denied):
+def review_choices(shard, folder, summary, rows, review, denied, *, config=None):
     """Review independent purchase decisions without promoting them into the original ranking."""
     stamp = summary.get("choice_candidates_sha256")
     choices = read(folder / "选购方案候选.json") if stamp else {}
@@ -223,33 +225,42 @@ def review_choices(shard, folder, summary, rows, review, denied):
             packets.append(dict(id=sku, stage="purchase_decisions" if all_decisions else "shopping_choices",
                                 category=summary["category_code"],
                                 period=summary["period"], checks=checks, sources=sources, evidence=evidence))
-    if not packets or not review:
+    if not review or (not packets and not (all_decisions and config)):
         return None
     options = read(shard / "acceptance-options.json")
     first = [_window(p, 0) for p in packets] if all_decisions else packets
-    decisions = _choice_round(first, options, folder)
+    decisions = _choice_round(first, options, folder) if first else {}
     extra = {}
     if all_decisions:
         more = [_window(p, 6) for p in packets if len(p["checks"]) > 6 and
-                sum(v["status"] == "pass" for v in decisions[p["id"]].values()) < 3]
+                sum(v["status"] == "pass" for v in decisions[p["id"]].values()) < summary.get("minimum_competitors", 3)]
         if more:
             extra = _choice_round(more, options, folder)
             for sku, other in extra.items():
                 require(not decisions[sku].keys() & other.keys(), "补查对手重复")
                 decisions[sku].update(other)
+    audit = {}
+    if all_decisions and config:
+        audit = supplement(shard, config, summary, scope, decisions, extra,
+                           lambda batch: _choice_round(batch, options, folder))
     for row in rows:
-        statuses = [d["status"] for d in decisions.get(row["sku"], {}).values()]
+        group = decisions.get(row["sku"], {})
+        statuses = [d["status"] for d in group.values()]
         row["choice_count"] = len(statuses)
         other = extra.get(row["sku"], {})
         row["choice_extra"] = len(other)
-        row["extra_pass"] = sum(v["status"] == "pass" for v in other.values())
+        row["extra_pass"] = sum(group[k]["status"] == "pass" for k in other)
+        if all_decisions:
+            nested = audit.get(row["sku"], {}).get("checks", {})
+            row["task_checks"] = len(nested)
+            row["task_pass"] = sum(d["status"] == "pass" for d in nested.values())
         for status in ("pass", "fail", "unknown"):
             row["choice_" + status] = statuses.count(status)
     path = folder / "选购方案复核.json"
     write_state(path, dict(project_id=summary["project_id"], category_code=summary["category_code"],
                            version=summary["version"], snapshot=summary["snapshot"], period=summary["period"],
                            candidates_sha256=stamp, review_status="独立方案复核，未发布", decisions=decisions,
-                           extra_peers={sku: list(group) for sku, group in extra.items()}))
+                           extra_peers={sku: list(group) for sku, group in extra.items()}, supplement=audit))
     return digest(path)
 
 
@@ -327,7 +338,7 @@ def process_brand(job):
                          business_pass=decisions_for_sku.count("pass"), business_fail=decisions_for_sku.count("fail"),
                          business_unknown=decisions_for_sku.count("unknown"), unit_pending=unit_pending,
                          below_minimum=sku in summary["below_minimum"], brand_status=result["status"]))
-    choices_sha = review_choices(shard, folder, summary, rows, review, denied)
+    choices_sha = review_choices(shard, folder, summary, rows, review, denied, config=config)
     report = dict(brand=brand, status=result["status"], counts=counts, below_minimum=summary["below_minimum"],
                   choice_review_sha256=choices_sha,
                   prior_rejections_sha256=first["input_hashes"].get("rejected_proofs"),
@@ -336,6 +347,38 @@ def process_brand(job):
                   checked_pairs=summary["candidates"], rechecks=summary["coverage_rechecks"])
     write_state(shard / "result.json", report)
     return rows, report
+
+
+def reuse_review_cache(source, root, book_sha, categories):
+    """Copy only the registered review responses. assess still requires identical prompt, model and inputs."""
+    prior = Path(source["directory"])
+    require(prior.is_absolute() and prior.resolve() != root.resolve(), "须指定独立的上轮复核目录")
+    report = read(prior / "pool-report.json")
+    require(report["status"] != "incomplete" and report["workbook_sha256"] == book_sha
+            and report["mode"] == "decisions" and set(report["categories"]) == set(categories),
+            "上轮复核未结束或工作簿、模式、品类不同")
+    for category in categories:
+        require(read(prior / category / "pool.json") == read(root / category / "pool.json"),
+                "复核缓存的机型池或快照已变化")
+    signature = hashlib.sha256()
+    files = {}
+    for path in sorted(prior.glob("*/*/rank/**/*质检缓存/*.json"), key=lambda p: p.as_posix()):
+        name = path.relative_to(prior).as_posix()
+        category, shard, *_ = name.split("/")
+        require(re.fullmatch(r"[A-Z][A-Z0-9_]*/[0-9a-f]{24}/rank/(复算/[0-9a-f]{16}/)?"
+                             r"(选购方案)?质检缓存/[0-9a-f]{64}\.json", name)
+                and path.resolve().is_relative_to(prior.resolve()) and category in categories
+                and (root / category / shard).is_dir(), "复核缓存路径异常")
+        raw = path.read_bytes()
+        signature.update(f"{hashlib.sha256(raw).hexdigest()}  {name}\n".encode())
+        files[name] = raw
+    require(files and signature.hexdigest() == source["sha256"], "上轮复核缓存摘要不符")
+    for name, raw in files.items():
+        dest = root / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with dest.open("xb") as stream:
+            stream.write(raw)
+    return dict(run_id=report["run_id"], sha256=source["sha256"], files=len(files))
 
 
 def run_pool(deployment, request):
@@ -365,6 +408,9 @@ def run_pool(deployment, request):
         expected.extend((code, sku) for sku in pool)
         jobs.extend(batch)
     require(digest(workbook) == book_sha, "分片期间工作簿已变化")
+    if settings.get("prior_cache"):
+        require(review == "decisions", "仅选购复核可复用登记缓存")
+        report["prior_cache"] = reuse_review_cache(settings["prior_cache"], root, book_sha, categories)
     entries = []
     with ProcessPoolExecutor(max_workers=workers) as executor:
         for rows, result in executor.map(process_brand, jobs):
