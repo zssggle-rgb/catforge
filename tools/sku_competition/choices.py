@@ -18,33 +18,42 @@ class Choice(TypedDict):
     needs: list[str]
 
 
+def _citations(product):
+    for group in product.by_code.values():
+        for reason in group:
+            if reason.source and reason.quote and not reason.benefit_conflict and not reason.from_claim_review:
+                yield reason
+
+
 def _needs(product, rules):
     text = " ".join(product.positioning.get(k) or "" for k in ("title", "description"))
-    return {name for name, pattern in rules.items() if re.search(pattern, text)}
+    signals = {name: 3 for name, pattern in rules.items() if re.search(pattern, text)}
+    for r in _citations(product):
+        if r.priority:
+            for name, pattern in rules.items():
+                if re.search(pattern, r.quote):
+                    signals[name] = max(signals.get(name, 0), r.priority)
+    return signals
 
 
 def _tasks(product):
     # A task can have different technical responses. Keep the cited point on each side.
     by_task = {}
-    for group in product.by_code.values():
-        for reason in group:
-            if not reason.source or not reason.quote or reason.benefit_conflict or reason.from_claim_review:
-                continue
-            for code in reason.tasks:
-                if code and (code not in by_task or by_task[code].priority < reason.priority):
-                    by_task[code] = reason
+    for reason in _citations(product):
+        for code in reason.tasks:
+            if code and (code not in by_task or by_task[code].priority < reason.priority):
+                by_task[code] = reason
     return by_task
 
 
-def _side(product, codes, tasks, omit_size):
+def _side(product, codes, tasks, omit_size, patterns):
     # Show the product's own priorities even if the two designs use disjoint task codes.
     priorities = {}
-    for group in product.by_code.values():
-        for reason in group:
-            if (reason.priority and reason.source and reason.quote
-                    and not reason.benefit_conflict and not reason.from_claim_review):
-                priorities.setdefault(reason.source, reason)
-    top = sorted(priorities.values(), key=lambda r: -r.priority)[:2]
+    def quality(r):
+        return (-sum(bool(re.search(p, r.quote)) for p in patterns), -r.priority)
+    for reason in sorted((r for r in _citations(product) if r.priority), key=quality):
+        priorities.setdefault(reason.source, reason)
+    top = list(priorities.values())[:2]
     return dict(sku=product.sku, brand=product.row["品牌"], model=product.row["型号"],
                 market=product.row["基础市场"], spec=product.row["原始规格"],
                 size=None if omit_size else product.row.get("额定能力原值"),
@@ -67,7 +76,38 @@ def _quotes(a, b, prices, refs, market, cuts):
     return pairs
 
 
-def shortlist(anchor, peers, groups, needs, market, cuts, prices, refs, disputed, excluded, limit=6):
+def _area(product):
+    if product.comparison_range:
+        return product.comparison_range
+    # Accept only an explicit, unambiguous range. Do not infer floor area from cooling power.
+    areas = {}
+    for reason in _citations(product):
+        for lo, hi in re.findall(r"(?<![\d.])(\d+)\s*[-~～至–]\s*(\d+)\s*(?:㎡|m²|平方米)", reason.quote):
+            if 0 < int(lo) <= int(hi):
+                areas[int(lo), int(hi)] = reason.source
+    if len(areas) != 1:
+        return ()
+    (low, high), source = next(iter(areas.items()))
+    return low, high, source
+
+
+def _room_condition(a, b):
+    left, right = _area(a), _area(b)
+    if not left or not right:
+        return ""
+    low, high = max(left[0], right[0]), min(left[1], right[1])
+    if low > high:
+        return ""
+    commercial = "商用|商铺|办公室|商店|店铺|酒店"
+    for first, other in ((a, b), (b, a)):
+        if re.search(commercial, first.positioning["title"]) and not (
+                re.search(commercial, other.positioning["title"])
+                or any(re.search(commercial, r.quote) for r in _citations(other))):
+            return ""
+    return f"仅比较推荐面积交集 {low:g}–{high:g} ㎡，制热另核。依据 {left[2]} 和 {right[2]}"
+
+
+def shortlist(anchor, peers, groups, needs, market, cuts, prices, refs, disputed, excluded, limit=6, *, room=False):
     """Retrieve by offer, task or budget across the entire eligible pool. Never pad to a quota."""
     if not anchor.positioning:
         return []
@@ -85,7 +125,8 @@ def shortlist(anchor, peers, groups, needs, market, cuts, prices, refs, disputed
         if (anchor.offer_conflicts or peer.offer_conflicts or anchor.declared_set or peer.declared_set) and not bundle:
             continue
         right = _tasks(peer)
-        aims = sorted(focus & _needs(peer, needs))
+        signals = _needs(peer, needs)
+        aims = sorted(focus.keys() & signals.keys())
         shared = sorted(left.keys() & right.keys(),
                         key=lambda k: (-min(left[k].priority, right[k].priority),
                                        -left[k].priority, -right[k].priority, k))
@@ -93,6 +134,11 @@ def shortlist(anchor, peers, groups, needs, market, cuts, prices, refs, disputed
         affordable = any(q["in_budget"] for q in quotes.values())
         conflict = anchor.sku in disputed or peer.sku in disputed
         limits = []
+        if room:
+            condition = _room_condition(anchor, peer)
+            if not condition:
+                continue
+            limits.append(condition)
         if bundle:
             route = "洗烘套装方案"
             limits.append("仅比较双方明示套装的洗护方案，未核成交单元，不作整套价格、容量或主机替代判断")
@@ -114,15 +160,17 @@ def shortlist(anchor, peers, groups, needs, market, cuts, prices, refs, disputed
         if not bundle and not affordable:
             limits.append("仅在接受所列价差时比较" if quotes else "缺成对价格，仅判断用途")
         codes = shared[:2]
-        item = Choice(anchor=_side(anchor, codes, left, bundle or conflict),
-                      peer=_side(peer, codes, right, bundle or conflict), route=route,
+        patterns = [needs[name] for name in aims]
+        item = Choice(anchor=_side(anchor, codes, left, bundle or conflict, patterns),
+                      peer=_side(peer, codes, right, bundle or conflict, patterns), route=route,
                       limits=limits, prices=quotes, shared_tasks=codes, needs=aims)
         # Price and size order the review queue, never decide admission.
         a, b = (positive(item[k]["size"]) for k in ("anchor", "peer"))
         size = min(a, b) / max(a, b) if a and b else 0
         values = [(Decimal(q["anchor"]), Decimal(q["peer"])) for q in quotes.values()]
         price = max((min(x, y) / max(x, y) for x, y in values if max(x, y) > 0), default=0)
-        quality = (-len(aims), not affordable, -bool(codes), -(size + price), -len(shared), peer.sku)
+        overlap = sum(min(focus[name], signals[name]) for name in aims)
+        quality = (-overlap, not affordable, -bool(codes), -(size + price), -len(shared), peer.sku)
         queues[route].append((quality, item))
 
     # Interleave routes so a crowded price band cannot hide a different solution.

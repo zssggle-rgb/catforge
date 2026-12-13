@@ -597,7 +597,8 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None, review_hold
             eligible = {item["row"]["候选SKU"] for item in admitted} - disputed - excluded
             if len(eligible) < minimum or a.sku in disputed or a.offer_conflicts:
                 choices[a.sku] = shortlist(a, peers, groups, needs, market, cuts[a.row["基础市场"]],
-                                           prices, refs, disputed, excluded | set(rejected_proofs.get(a.sku, {})))
+                                           prices, refs, disputed, excluded | set(rejected_proofs.get(a.sku, {})),
+                                           room=cfg["category_code"] == "AC")
         results.extend(rows)
         counts = Counter(r["结论"] for r in rows)
         overview.append({"本品SKU": a.sku, "本品型号": a.row["型号"], "基础市场": a.row["基础市场"],

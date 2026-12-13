@@ -93,3 +93,29 @@ class ChoiceTests(unittest.TestCase):
         result = self.check(peers=[self.b, product("d"), c], refs=refs, limit=2)
         self.assertEqual({x["route"] for x in result}, {"同预算选购", "同场景替代"})
         self.assertEqual(self.check(peers=[]), [])
+
+    def test_matching_quoted_need_beats_arbitrary_sku_order_without_prices(self):
+        third = product("z")
+        for p in (self.a, self.b, third):
+            p.declared_set = "洗烘套装"
+            p.by_code = {"wash": [Item(priority=2, source=p.sku, quote="养宠除毛" if p != self.b else "烘干",
+                                       text="同一问题", tasks=set(), benefit_conflict="", from_claim_review=False)]}
+        result = self.check(peers=[self.b, third], needs={"宠物": "养宠|除毛"}, limit=1)
+        self.assertEqual(result[0]["peer"]["sku"], "z")
+        self.assertEqual(result[0]["needs"], ["宠物"])
+        self.assertEqual(result[0]["peer"]["priorities"][0]["quote"], "养宠除毛")
+
+    def test_room_must_be_the_same_for_both_products(self):
+        self.a.comparison_range, self.b.comparison_range = (53, 88, "A"), ()
+        self.a.positioning["title"] = "商用柜机"
+        reason = Item(priority=2, source="B", quote="家用39-58m²", text="送风", tasks=set(),
+                      benefit_conflict="", from_claim_review=False)
+        self.b.by_code = {"air": [reason]}
+        self.assertEqual(self.check(room=True), [])
+        reason.quote = "商铺39-58m²"
+        self.assertIn("53–58", self.check(room=True)[0]["limits"][0])
+        for phrase in ("商铺适用", "商铺25~52㎡", "商铺39-58m²或35至46平方米"):
+            reason.quote = phrase
+            self.assertEqual(self.check(room=True), [])
+        self.b.comparison_range = (30, 50, "B")
+        self.assertEqual(self.check(room=True), [])
