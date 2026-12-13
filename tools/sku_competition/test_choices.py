@@ -119,3 +119,29 @@ class ChoiceTests(unittest.TestCase):
             self.assertEqual(self.check(room=True), [])
         self.b.comparison_range = (30, 50, "B")
         self.assertEqual(self.check(room=True), [])
+
+    def test_retrieve_a_secondary_use_from_the_exact_cited_slot(self):
+        p = self.a
+        p.positioning["title"] = "分区洗烘机"
+        p.cited_slots = {"manufacturer": "内衣袜小筒和独立洗鞋筒", "other": "京东服务"}
+        p.by_code = {"wash": [Item(priority=2, source="manufacturer", quote="专筒洗鞋",
+                                   text="分洗", tasks=set(), benefit_conflict="", from_claim_review=False)]}
+        edge = self.check()[0]
+        self.assertIn("专洗", edge["needs"])
+        self.assertEqual(edge["anchor"]["priorities"][0]["description"], p.cited_slots["manufacturer"])
+
+    def test_preserve_ranked_peers_without_crowding_out_different_routes(self):
+        extra = [product(s) for s in "cdef"]
+        result = self.check(peers=[self.b, *extra], ranked={"f": 1, "e": 2, "d": 3, "c": 4}, limit=4)
+        self.assertEqual([x["peer"]["sku"] for x in result], ["f", "e", "d", "b"])
+        self.assertFalse(self.check(ranked={"b": 1}, excluded={"b"}))
+
+    def test_ranked_same_spec_without_area_is_limited_to_use(self):
+        self.a.comparison_range = self.b.comparison_range = ()
+        self.b.row.update(self.a.row)
+        self.b.row["品牌"] = "乙"
+        edge = self.check(ranked={"b": 1}, room=True)[0]
+        self.assertIn("推荐面积待核", edge["limits"][0])
+        self.a.comparison_range = (50, 60, "A")
+        self.b.comparison_range = (70, 80, "B")
+        self.assertEqual(self.check(ranked={"b": 1}, room=True), [])

@@ -11,6 +11,19 @@ from run import Pipeline, write_state
 
 
 class AcceptanceTests(unittest.TestCase):
+    def test_shopping_decisions_require_the_task_and_both_sides_of_the_trade(self):
+        packet = dict(id="A", stage="purchase_decisions", sources={"a": {}, "b": {}},
+                      checks={"B": dict(source_groups=[["a"], ["b"]])})
+        valid = dict(task="分区洗", required="衣袜分洗", preference="专筒洗鞋",
+                     gain="自动投放", tradeoff="放弃专筒洗鞋", kind="方案")
+        for decision, status in ((valid, "pass"), (dict(valid, gain=""), "unknown"),
+                                 (dict(valid, kind="同品牌"), "unknown"), ({}, "unknown")):
+            result = dict(checks={"B": dict(status="pass", reason="均有衣袜分洗证据",
+                                          refs=["a", "b"], decision=decision)})
+            with tempfile.TemporaryDirectory() as folder:
+                got = assess(packet, {}, Path(folder), ask=lambda *_: result)
+                self.assertEqual(got["B"]["status"], status)
+
     def test_choice_review_hides_disputed_amounts_and_retains_originals(self):
         source = dict(model="XX-300", spec="小冷冻柜", size=None, market="大冷冻柜",
                       positioning=dict(title="300L风冷无霜", description="10+12kg洗烘套装", evidence_id="P.300L"),

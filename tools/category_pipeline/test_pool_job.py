@@ -93,6 +93,37 @@ class PoolJobTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             await_pool_order(self.deployment, self.request, expected)
 
+    def test_decision_mode_reviews_even_covered_subjects_and_keeps_empty_ones(self):
+        from tools.sku_competition import competition
+        from purchase_graph import build_relations
+        load = competition.load
+        def with_evidence(*args, **kwargs):
+            loaded = load(*args, **kwargs)
+            for sku, product in loaded[4].items():
+                if sku != "c":
+                    product.positioning = dict(title="衣袜分洗", evidence_id="slot/" + sku)
+            return loaded
+
+        def decisions(packets, *_):
+            return {p["id"]: {k: dict(status="pass", refs=["本/" + k, "候/" + k], reason="同类分区洗护",
+                    decision=dict(kind="直接", task="分洗", required="衣袜分洗", preference="洗鞋",
+                                  gain="更快", tradeoff="放弃洗鞋")) for k in p["checks"]} for p in packets}
+
+        jobs, _, _ = prepare_category("TEST", self.item, self.sheet, digest(self.sheet), self.work, "decisions")
+        rows, brands = [], {}
+        with patch.object(competition, "load", side_effect=with_evidence), \
+                patch("acceptance.review_packets", side_effect=decisions), \
+                patch("pool_job.review_packets", side_effect=decisions):
+            for job in jobs:
+                items, report = process_brand(job)
+                rows.extend(items)
+                brands[report["brand"]] = report
+        batch = dict(categories={"TEST": dict(brands=brands)})
+        build_relations(self.work, batch, rows)
+        self.assertEqual(batch["purchase_graph"]["subjects"], 4)
+        self.assertTrue(any(r["unblocked"] and r["choice_pass"] for r in rows))
+        self.assertEqual(next(r["choice_pass"] for r in rows if r["sku"] == "c"), 0)
+
     def test_all_brands_and_old_home_outside_pool_and_zero_candidates(self):
         result = run_pool(self.deployment, self.request)
         self.assertEqual((result["subjects"], result["below_minimum"], result["status"]), (4, 4, "blocked"))

@@ -469,6 +469,7 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None, review_hold
     family = {brand}.union(*(group for group in cfg["brand_groups"] if brand in group))
     results, overview = [], []
     disputed = set()
+    all_decisions = False
     pool_rule = None
     peers = [p for p in products.values() if p.row["品牌"] not in family]
     batch = json.loads(bindings.read_bytes())
@@ -493,6 +494,7 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None, review_hold
         require(not home & pool and home | pool == products.keys(), "Excel 本品与外牌范围须完整对应本批事实")
         if batch.get("pool_recheck"):
             disputed = set(scope.get("measurement_conflicts", {}))
+            all_decisions = scope.get("purchase_decisions") is True
             excluded = set(scope["excluded"])
             require(excluded <= home and content_hash(sorted(products.keys() - excluded)) == scope["pool_sha256"],
                     "机型池排除项或清单摘要不符")
@@ -509,7 +511,7 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None, review_hold
         anchors = [p for p in anchors if p.sku in selected]
     rechecks = {}
     choices = {}
-    if pool_rule:
+    if pool_rule or all_decisions:
         groups, needs = (json.loads(Path(__file__).with_name(name).read_bytes()).get(cfg["category_code"], default)
                          for name, default in (("choice_groups.json", []), ("choice_needs.json", {})))
         hashes["choice_rules"] = content_hash([groups, needs])
@@ -592,12 +594,14 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None, review_hold
         items.sort(key=lambda i: ({"认定": 0, "待核": 1, "排除": 2}[i["row"]["结论"]],
                                   i.get("rank", 0), i["row"]["候选SKU"]))
         rows = [i["row"] for i in items]
-        if pool_rule:
+        if pool_rule or all_decisions:
             excluded = set((review_holds or {}).get(a.sku, ()))
             eligible = {item["row"]["候选SKU"] for item in admitted} - disputed - excluded
-            if len(eligible) < minimum or a.sku in disputed or a.offer_conflicts:
+            if all_decisions or len(eligible) < minimum or a.sku in disputed or a.offer_conflicts:
+                ranked = {i["row"]["候选SKU"]: i["rank"] for i in admitted if i["row"]["候选SKU"] in eligible}
                 choices[a.sku] = shortlist(a, peers, groups, needs, market, cuts[a.row["基础市场"]],
                                            prices, refs, disputed, excluded | set(rejected_proofs.get(a.sku, {})),
+                                           ranked=ranked if all_decisions else None,
                                            room=cfg["category_code"] == "AC")
         results.extend(rows)
         counts = Counter(r["结论"] for r in rows)
