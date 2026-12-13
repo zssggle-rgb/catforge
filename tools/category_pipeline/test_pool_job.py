@@ -56,6 +56,10 @@ class PoolJobTests(unittest.TestCase):
     def test_all_brands_and_old_home_outside_pool_and_zero_candidates(self):
         result = run_pool(self.deployment, self.request)
         self.assertEqual((result["subjects"], result["below_minimum"], result["status"]), (4, 4, "blocked"))
+        self.assertEqual(result["unblocked_below_minimum"], 4)
+        for row in table(self.work / "out/pool-skus.csv"):
+            self.assertEqual(row["unblocked"], row["unblocked_unreviewed"])
+            self.assertEqual(row["business_pass"], "0")
         self.assertFalse(result["published"])
         cat = result["categories"]["TEST"]
         self.assertEqual((len(cat["brands"]), cat["unmatched"]), (3, 1))
@@ -68,6 +72,23 @@ class PoolJobTests(unittest.TestCase):
                 self.assertNotEqual(row["本品SKU"], row["候选SKU"])
         with self.assertRaises(FileExistsError):
             run_pool(self.deployment, self.request)
+
+    def test_offer_conflict_is_visible_without_any_supplement(self):
+        from tools.sku_competition import competition
+        jobs, _, _ = prepare_category("TEST", self.item, self.sheet, digest(self.sheet), self.work, False)
+        job = next(j for j in jobs if read(j[0])["brand"] == "本")
+        load = competition.load
+
+        def with_conflict(*args, **kwargs):
+            loaded = load(*args, **kwargs)
+            loaded[4]["a"].offer_conflicts = ("套装与单机冲突",)
+            return loaded
+
+        with patch.object(competition, "load", side_effect=with_conflict):
+            rows, report = process_brand(job)
+        self.assertEqual(report["review"]["offer_unit_pending"], ["a"])
+        self.assertTrue(rows[0]["unit_pending"])
+        self.assertEqual((rows[0]["recognized"], rows[0]["unblocked"]), (0, 0))
 
     def test_review_runs_even_when_count_is_blocked(self):
         jobs, _, _ = prepare_category("TEST", self.item, self.sheet, digest(self.sheet), self.work, True)
@@ -131,7 +152,8 @@ class PoolJobTests(unittest.TestCase):
         jobs, _, _ = prepare_category("TEST", self.item, self.sheet, digest(self.sheet), self.work, "shortfalls")
         job = next(j for j in jobs if read(j[0])["brand"] == "本")
         with patch("acceptance.review_packets", side_effect=lambda packets, *_: {
-                p["id"]: {k: {"status": "fail", "unsupported": [1]} for k in p["checks"]} for p in packets}):
+                p["id"]: {k: dict(status="fail", unsupported=[1], proof_errors=[
+                    dict(index=1, issue="source", reason="引文不支持该理由")]) for k in p["checks"]} for p in packets}):
             _, result = process_brand(job)
         self.assertEqual(result["counts"], {"a": 0})
         self.assertEqual(len(result["next_rejections"]), 1)

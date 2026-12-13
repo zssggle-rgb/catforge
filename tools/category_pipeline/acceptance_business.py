@@ -30,9 +30,30 @@ COMPETITOR_PROMPT = """独立复核已经计算的竞品购买理由。逐对看
 清洁筒壁不能作为衣物除菌，羊毛洗护不能作为洗鞋，不同选购问题不可混配。
 若某项使用了错误的销售组合或无法支持共同购买理由，应判 fail，并在 unsupported 列出具体不成立的理由序号。
 序号按输入共同理由及原文数组从 1 开始。不要把有直接证据的独立理由加入 unsupported。
+仅因预算、渠道、规格或比较路径否决时，保留 fail，unsupported 和 proof_errors 均填空数组。
+每个 unsupported 序号须在 proof_errors 给出一项，格式为 {"index":1,"issue":"object","reason":"双方原句的具体冲突"}。
+issue 限 object（作用对象）、benefit（购买利益）、scope（作用环节或部件）、source（引文错误）。
+上述证据错误与价格问题并存时，仅列出单独看原文也不成立的理由。不得以预算为依据删除功能证据。
 证据无法核对时判 unknown。所有已列共同理由成立且整体可以争同一单时判 pass。保持原排名。
-只返回 JSON 对象，包含 checks 字段，其键是各候选 ID。每项用 status、reason、refs、unsupported。
+只返回 JSON 对象，包含 checks 字段，其键是各候选 ID。每项用 status、reason、refs、unsupported、proof_errors。
 refs 使用对应 sources 中本品和候选的键。能定位到理由时才输出理由序号，无具体理由或通过填空数组。"""
+
+
+def rejected_evidence_indices(decision, total):
+    """An ineligible pair alone cannot invalidate individual reasons in future runs."""
+    indices = decision.get("unsupported")
+    errors = decision.get("proof_errors")
+    if (decision.get("status") != "fail" or not isinstance(indices, list) or not indices
+            or not isinstance(errors, list) or len(errors) != len(indices)
+            or any(type(i) is not int or not 1 <= i <= total for i in indices)
+            or len(set(indices)) != len(indices)):
+        return []
+    for error in errors:
+        if (not isinstance(error, dict) or type(error.get("index")) is not int
+                or error.get("issue") not in ("object", "benefit", "scope", "source")
+                or not isinstance(error.get("reason"), str) or not error["reason"].strip()):
+            return []
+    return indices if {e["index"] for e in errors} == set(indices) else []
 
 
 def assess(packet, model, cache, ask=deepseek, *, clarification="", prompt_override=None):

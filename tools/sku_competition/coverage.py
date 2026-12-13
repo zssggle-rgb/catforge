@@ -8,6 +8,15 @@ from tools.sku_competition.purchase_fit import positive
 CHANGE_FORM = "异形态同用途待核"
 
 
+def recheck_size(sku, peers, disputed, minimum):
+    """Return the usable count for a second look, or None when no search is needed."""
+    if sku in disputed:
+        # Preserve the existing raw shortfall audit. Widening cannot fix the anchor's own facts.
+        return 0 if len(peers) < minimum else None
+    usable = len(peers - disputed)
+    return usable if usable < minimum else None
+
+
 def form_candidate(anchor, peer, category):
     """Widen the search, never admission. Keep commercial, mixed and specialty units separate."""
     if anchor.offer_conflicts or peer.offer_conflicts:

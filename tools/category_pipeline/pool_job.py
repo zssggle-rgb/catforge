@@ -215,17 +215,26 @@ def process_brand(job):
     rows = []
     decisions = read(folder / "购买理由复核.json") if review else {}
     issues = read(shard / "excel-scope.json")["measurement_conflicts"]
+    rankings = {sku: set() for sku in counts}
+    for pair in table(folder / "逐款竞品全榜.csv"):
+        rankings[pair["本品SKU"]].add(pair["候选SKU"])
     for row in overview:
         sku = row["本品SKU"]
         initial = first["coverage_rechecks"].get(sku, {}).get("before", original[sku])
-        decisions_for_sku = [v["status"] for key, group in decisions.items()
-                             if key.split("/")[1] == sku for v in group.values()]
-        unit_pending = any("套装" in basis for basis in summary["coverage_rechecks"].get(sku, {}).get("added", {}).values())
+        statuses = {peer: v["status"] for key, group in decisions.items()
+                    if key.split("/")[1] == sku for peer, v in group.items()}
+        decisions_for_sku = list(statuses.values())
+        unit_pending = sku in result.get("offer_unit_pending", ())
+        # Unreviewed peers remain estimates. Report actual passes separately.
+        eligible = set() if unit_pending or sku in issues else rankings[sku] - issues.keys()
+        unblocked = sum(p not in statuses or statuses[p] == "pass" for p in eligible)
         stages = result["audits"]["by_sku"][sku]
         rows.append(dict(category=shard.parent.name, brand=brand, sku=sku, model=row["本品型号"],
                          candidates=int(row["候选"]), before=initial, recognized=counts[sku],
                          spec_ok=stages["spec_ok"], price_not_blocked=stages["price_not_blocked"],
                          measurement_pending=sku in issues,
+                         unblocked=unblocked, unblocked_below_minimum=unblocked < summary["minimum_competitors"],
+                         unblocked_unreviewed=sum(p not in statuses for p in eligible),
                          business_pass=decisions_for_sku.count("pass"), business_fail=decisions_for_sku.count("fail"),
                          business_unknown=decisions_for_sku.count("unknown"), unit_pending=unit_pending,
                          below_minimum=sku in summary["below_minimum"], brand_status=result["status"]))
@@ -280,9 +289,11 @@ def run_pool(deployment, request):
         writer.writerows(entries)
     short = sum(row["below_minimum"] for row in entries)
     expected_status = "passed" if review == "review" else "pending_business_review"
-    blocked = short or any(row["brand_status"] != expected_status for row in entries)
+    unblocked_short = sum(row["unblocked_below_minimum"] for row in entries)
+    blocked = unblocked_short or any(row["brand_status"] != expected_status for row in entries)
     status = "blocked" if blocked else expected_status
     report.update(status=status, subjects=len(entries), below_minimum=short,
+                  unblocked_below_minimum=unblocked_short, unblocked_zero=sum(row["unblocked"] == 0 for row in entries),
                   zero=sum(row["recognized"] == 0 for row in entries), sku_sha256=digest(root / "pool-skus.csv"))
     write_state(path, report)
     return report

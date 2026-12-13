@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from acceptance import candidate_coverage, checkpoints, competitor_shortfalls, ranking_packet, ranking_packets, repair_competitor_ranking, run, same_ids, verify_live
-from acceptance_business import assess, recheck_competitor_evidence
+from acceptance_business import assess, recheck_competitor_evidence, rejected_evidence_indices
 from run import Pipeline, write_state
 
 
@@ -189,12 +189,35 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(pair["价格复算"], {"专业": "高于可比预算", "平台": "加价在可比范围"})
         self.assertNotIn("短缺复核", pair)
 
+    def test_pair_rejection_alone_cannot_blacklist_reasons(self):
+        fail = dict(status="fail", reason="跨档升级，不能作为同预算比较", unsupported=[1, 2, 3])
+        errors = [dict(index=i, issue="object", reason="洗涤与漂洗作用对象不同") for i in (1, 2, 3)]
+        for malformed in (None, [], errors[:2], errors[:2] + errors[:1],
+                          [dict(e, issue="budget") for e in errors], [dict(e, reason=" ") for e in errors]):
+            self.assertEqual(rejected_evidence_indices(dict(fail, proof_errors=malformed), 3), [])
+        self.assertEqual(rejected_evidence_indices(dict(fail, proof_errors=errors), 2), [])
+        self.assertEqual(rejected_evidence_indices(dict(fail, proof_errors=errors, status="unknown"), 3), [])
+        with tempfile.TemporaryDirectory() as folder:
+            original = Path(folder)
+            binding = original / "input.json"
+            write_state(binding, dict(output=str(original)))
+            write_state(original / "购买理由复核.json", {"rank/a/0": {"b": fail}})
+            rows = [dict(本品SKU="a", 候选SKU="b", 计分理由明细=json.dumps([dict(id=i) for i in "xyz"]))]
+            with patch("acceptance.review_competitor_ranking", return_value=dict(status="needs_review")), \
+                 patch("acceptance.table", return_value=rows), \
+                 patch("tools.sku_competition.competition.run") as recalculate:
+                final, result = repair_competitor_ranking(original, original, original / "config", binding, 1)
+            recalculate.assert_not_called()
+            self.assertEqual((final, result["status"]), (original, "needs_review"))
+
     def test_repair_replays_only_failed_evidence_links(self):
         with tempfile.TemporaryDirectory() as folder:
             original = Path(folder)
             binding = original / "input.json"
             write_state(binding, dict(output=str(original)))
-            write_state(original / "购买理由复核.json", {"rank/a/0": {"b": dict(status="fail", unsupported=[2])}})
+            decision = dict(status="fail", unsupported=[2],
+                            proof_errors=[dict(index=2, issue="object", reason="筒壁与衣物作用对象不同")])
+            write_state(original / "购买理由复核.json", {"rank/a/0": {"b": decision}})
             rows = [dict(本品SKU="a", 候选SKU="b", 计分理由明细=json.dumps([dict(id="keep"), dict(id="exclude")]))]
             with patch("acceptance.review_competitor_ranking", side_effect=[dict(status="needs_review"), dict(status="passed")]), \
                  patch("acceptance.table", return_value=rows), \
