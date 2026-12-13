@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import NotRequired, TypedDict
 
 from acceptance import read, require, same_ids
-from acceptance_business import PurchaseDecision
+from acceptance_business import MASKED_ROUTES, PurchaseDecision
 from run import digest, fingerprint
 
 
@@ -50,7 +50,7 @@ def _relation(summary, edge, verdict, *, supplemental=False) -> Relation:
     quote = evidence["quote"]
     role = verdict["decision"]["kind"]
     # Price direction is mechanical, while willingness to switch needs independent evidence.
-    limited = (edge["route"] in ("洗烘套装方案", "容量待核的用途比较")
+    limited = (edge["route"] in MASKED_ROUTES
                or any("推荐面积待核" in note for note in edge["limits"]))
     if role == "直接":
         if supplemental or limited or not quote or not quote["in_budget"]:

@@ -228,11 +228,14 @@ def recheck_sku_evidence(packet, reviewed, context, model, cache):
 _SIZE = re.compile(r"(?<![A-Za-z])(?:\d+(?:\.\d+)?\s*[+＋/]\s*)?\d+(?:\.\d+)?\s*(?:公斤|千克|升|kg|l(?![a-z]))|[大小超巨海]+容量", re.I)
 
 
+MASKED_ROUTES = ("洗烘套装方案", "容量待核的用途比较", "分区洗烘方案")
+
+
 def _choice_packet(packet):
     """Keep verbatim evidence in the audit. Hide disputed amounts in the model request as well."""
     sources = packet["sources"].copy()
     for key, edge in packet["evidence"].items():
-        if edge["route"] not in ("洗烘套装方案", "容量待核的用途比较"):
+        if edge["route"] not in MASKED_ROUTES:
             continue
         for group in packet["checks"][key]["source_groups"]:
             for ref in group:
@@ -253,11 +256,20 @@ def review_packets(packets, model, workers, cache):
         input_packet = {key: value for key, value in packet.items() if key != "quality_context"} if context else packet
         if packet.get("stage") in ("shopping_choices", "purchase_decisions"):
             prompt = DECISION_PROMPT if packet["stage"] == "purchase_decisions" else CHOICE_PROMPT
-            result = assess(_choice_packet(input_packet), model, cache,
-                            prompt_override=TASK_PROMPT if packet.get("alternative_task") else prompt)
+            if packet.get("alternative_task"):
+                prompt = TASK_PROMPT
+                if any(e["route"] == "商铺双机分区方案" for e in packet["evidence"].values()):
+                    prompt += "\n商铺双机分区方案单独核对两区域的实际前提，不适用单机面积交集，不许假定使用效果等同。"
+            result = assess(_choice_packet(input_packet), model, cache, prompt_override=prompt)
             for key, decision in result.items():
                 route = packet["evidence"][key]["route"]
-                if (decision["status"] == "pass" and route in ("洗烘套装方案", "容量待核的用途比较")
+                if decision["status"] == "pass" and route == "小件专洗方案":
+                    claim = decision["reason"] + " ".join(decision["decision"].values())
+                    if re.search(r"(双方|两款|均为|同为)[^，。；]{0,8}壁挂", claim) and not all(
+                            "壁挂" in json.dumps(packet["sources"][prefix + key], ensure_ascii=False)
+                            for prefix in ("本/", "候/")):
+                        result[key] = dict(status="unknown", reason="双方壁挂条件证据不全，须重查", refs=decision["refs"])
+                if (decision["status"] == "pass" and route in MASKED_ROUTES
                         and _SIZE.search(json.dumps([decision["reason"], decision.get("decision")], ensure_ascii=False))):
                     result[key] = dict(status="unknown", reason="复核引用了待核的容量信息，须重查", refs=decision["refs"])
         else:

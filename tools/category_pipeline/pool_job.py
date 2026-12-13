@@ -1,6 +1,7 @@
 """Compute and review a workbook cohort against frozen, verified category inputs."""
 from concurrent.futures import ProcessPoolExecutor
 import csv
+import hashlib
 from pathlib import Path
 import re
 import sys
@@ -348,6 +349,38 @@ def process_brand(job):
     return rows, report
 
 
+def reuse_review_cache(source, root, book_sha, categories):
+    """Copy only the registered review responses. assess still requires identical prompt, model and inputs."""
+    prior = Path(source["directory"])
+    require(prior.is_absolute() and prior.resolve() != root.resolve(), "须指定独立的上轮复核目录")
+    report = read(prior / "pool-report.json")
+    require(report["status"] != "incomplete" and report["workbook_sha256"] == book_sha
+            and report["mode"] == "decisions" and set(report["categories"]) == set(categories),
+            "上轮复核未结束或工作簿、模式、品类不同")
+    for category in categories:
+        require(read(prior / category / "pool.json") == read(root / category / "pool.json"),
+                "复核缓存的机型池或快照已变化")
+    signature = hashlib.sha256()
+    files = {}
+    for path in sorted(prior.glob("*/*/rank/**/*质检缓存/*.json"), key=lambda p: p.as_posix()):
+        name = path.relative_to(prior).as_posix()
+        category, shard, *_ = name.split("/")
+        require(re.fullmatch(r"[A-Z][A-Z0-9_]*/[0-9a-f]{24}/rank/(复算/[0-9a-f]{16}/)?"
+                             r"(选购方案)?质检缓存/[0-9a-f]{64}\.json", name)
+                and path.resolve().is_relative_to(prior.resolve()) and category in categories
+                and (root / category / shard).is_dir(), "复核缓存路径异常")
+        raw = path.read_bytes()
+        signature.update(f"{hashlib.sha256(raw).hexdigest()}  {name}\n".encode())
+        files[name] = raw
+    require(files and signature.hexdigest() == source["sha256"], "上轮复核缓存摘要不符")
+    for name, raw in files.items():
+        dest = root / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with dest.open("xb") as stream:
+            stream.write(raw)
+    return dict(run_id=report["run_id"], sha256=source["sha256"], files=len(files))
+
+
 def run_pool(deployment, request):
     settings = read(deployment)
     require(request and read(request) == dict(action="review_model_pool", run_id=settings["run_id"],
@@ -375,6 +408,9 @@ def run_pool(deployment, request):
         expected.extend((code, sku) for sku in pool)
         jobs.extend(batch)
     require(digest(workbook) == book_sha, "分片期间工作簿已变化")
+    if settings.get("prior_cache"):
+        require(review == "decisions", "仅选购复核可复用登记缓存")
+        report["prior_cache"] = reuse_review_cache(settings["prior_cache"], root, book_sha, categories)
     entries = []
     with ProcessPoolExecutor(max_workers=workers) as executor:
         for rows, result in executor.map(process_brand, jobs):
