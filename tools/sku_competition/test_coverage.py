@@ -1,10 +1,20 @@
 from types import SimpleNamespace as Item
 import unittest
 
-from tools.sku_competition.coverage import CHANGE_FORM, declared_volume, form_candidate, reconsider
+from tools.sku_competition.coverage import CHANGE_FORM, declared_volume, form_candidate, recheck_size, reconsider
 
 
 class TestCoverage(unittest.TestCase):
+    def test_recheck_uses_remaining_distinct_peers(self):
+        peers = {"b", "c", "d"}
+        self.assertIsNone(recheck_size("a", peers, {"e"}, 3))
+        self.assertEqual(recheck_size("a", peers, {"d"}, 3), 2)
+        self.assertEqual(recheck_size("a", peers | {"e"}, {"b", "c"}, 3), 2)
+        self.assertEqual(recheck_size("a", peers, peers, 3), 0)
+        self.assertEqual(recheck_size("a", peers, set(), 4), 3)
+        self.assertIsNone(recheck_size("a", peers, {"a"}, 3))
+        self.assertEqual(recheck_size("a", {"b"}, {"a"}, 3), 0)
+
     def setUp(self):
         self.a = Item(sku="a", row={"额定能力原值": "90"}, core=["core"], offer_conflicts=())
         self.b = Item(sku="b", row={"额定能力原值": "100"}, offer_conflicts=())

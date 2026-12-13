@@ -8,7 +8,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from acceptance_business import review_packets
+from acceptance_business import rejected_evidence_indices, review_packets
 from run import Pipeline, digest, fingerprint, write_state
 from scope import normalized, read_rosters, resolve, source_rows
 from semantic import material, validate
@@ -164,6 +164,7 @@ def ranking_packet(packet_id, category, model, rows, channels):
         pair["价格复算"] = {c: row[c + "预算"] for c in channels}
         if row.get("短缺复核"):
             pair["短缺复核"] = row["短缺复核"]
+            pair["取舍条件"] = row.get("规格可比条件及依据", "")
         if row.get("短缺复核") or (channels and all(c+"本品价" in row and c+"候选价" in row for c in channels)):
             pair["同渠道价格"] = {c: [row[c+"本品价"], row[c+"候选价"]] for c in channels}
         evidence[peer] = pair
@@ -315,36 +316,34 @@ def review_competitor_ranking(work, folder, config, rank_binding, *, cache=None,
     if audit_only:
         result.update(status="blocked" if summary["below_minimum"] else "pending_business_review",
                       business_reviewed=False, top_count=sum(len(p["checks"]) for p in packets))
-        write_state(report_path, result)
-        return result
-    options = read(work / "acceptance-options.json")
-    if full_pool and "review_skus" in options:
-        targets = set(options["review_skus"])
-        require(targets <= anchor_ids, "定向复核清单超出本品牌范围")
-        packets = [p for p in packets if p["id"].split("/")[1] in targets]
-        result["review_skus"] = sorted(targets)
-    reviewed = review_packets(packets, options["model"], options["workers"], cache or folder / "质检缓存")
-    same_ids([p["id"] for p in packets], reviewed, "前十购买理由复核")
-    for packet in packets:
-        same_ids(packet["checks"], reviewed[packet["id"]], "逐对购买理由复核")
-    counts = Counter(row["status"] for group in reviewed.values() for row in group.values())
-    business_path = folder / "购买理由复核.json"
-    write_state(business_path, reviewed)
-    result.update(status="passed" if not (counts["fail"] or counts["unknown"]) else "needs_review",
-                  top_count=sum(counts.values()), business_counts=counts, business_sha256=digest(business_path))
-    if summary["below_minimum"] and result["status"] == "passed":
-        result["status"] = "blocked"
+    else:
+        options = read(work / "acceptance-options.json")
+        if full_pool and "review_skus" in options:
+            targets = set(options["review_skus"])
+            require(targets <= anchor_ids, "定向复核清单超出本品牌范围")
+            packets = [p for p in packets if p["id"].split("/")[1] in targets]
+            result["review_skus"] = sorted(targets)
+        reviewed = review_packets(packets, options["model"], options["workers"], cache or folder / "质检缓存")
+        same_ids([p["id"] for p in packets], reviewed, "前十购买理由复核")
+        for packet in packets:
+            same_ids(packet["checks"], reviewed[packet["id"]], "逐对购买理由复核")
+        counts = Counter(row["status"] for group in reviewed.values() for row in group.values())
+        business_path = folder / "购买理由复核.json"
+        write_state(business_path, reviewed)
+        result.update(status="passed" if not (counts["fail"] or counts["unknown"]) else "needs_review",
+                      top_count=sum(counts.values()), business_counts=counts, business_sha256=digest(business_path))
+        if summary["below_minimum"] and result["status"] == "passed":
+            result["status"] = "blocked"
     if full_pool:
-        unresolved = sorted({row["本品SKU"] for row in ranking if "成交单元须独立核实" in row.get("价格比较", "")})
+        unresolved = sorted(set(summary.get("offer_unit_pending", ())) |
+                            {row["本品SKU"] for row in ranking if "成交单元须独立核实" in row.get("价格比较", "")})
         disputed = set(scope.get("measurement_conflicts", {})) & (anchor_ids | {row["候选SKU"] for row in ranking})
         if disputed:
             result["measurement_pending"] = sorted(disputed)
-            if result["status"] == "passed":
-                result["status"] = "blocked"
         if unresolved:
             result["offer_unit_pending"] = unresolved
-            if result["status"] == "passed":
-                result["status"] = "blocked"
+        if (disputed or unresolved) and result["status"] in ("passed", "pending_business_review"):
+            result["status"] = "blocked"
         if "review_skus" in result and result["status"] == "passed":
             result["status"] = "pending_business_review"
     write_state(report_path, result)
@@ -359,14 +358,15 @@ def repair_competitor_ranking(work, folder, config, rank_binding, retries, initi
     from tools.sku_competition.competition import run as recalculate
     base, binding = folder, read(rank_binding)
     rejected, history = initial_rejected or {}, []
+    holds = {}
 
     def replay(rejected):
-        output = base / "复算" / fingerprint(rejected)[:16]
+        output = base / "复算" / fingerprint([rejected, holds])[:16]
         output.mkdir(parents=True, exist_ok=True)
         inputs = output / "输入绑定.json"
         write_state(inputs, dict(binding, output=str(output)))
         write_state(output / "回避的理由证据.json", rejected)
-        recalculate(config, inputs, rejected_proofs=rejected)
+        recalculate(config, inputs, rejected_proofs=rejected, review_holds=holds)
         return output, inputs
 
     if rejected and (not (folder / "运行摘要.json").exists()
@@ -379,19 +379,35 @@ def repair_competitor_ranking(work, folder, config, rank_binding, retries, initi
         if result["status"] != "needs_review" or attempt == retries:
             break
         reviews = read(folder / "购买理由复核.json")
+        ranking = table(folder / "逐款竞品全榜.csv")
         proofs = {(row["本品SKU"], row["候选SKU"]): json.loads(row["计分理由明细"])
-                  for row in table(folder / "逐款竞品全榜.csv") if row.get("计分理由明细")}
+                  for row in ranking if row.get("计分理由明细")}
+        pending = defaultdict(set)
         changes = 0
         for key, group in reviews.items():
             sku = key.split("/")[1]
             for peer, decision in group.items():
-                indices = decision.get("unsupported", [])
-                if decision["status"] != "fail" or not indices:
+                indices = rejected_evidence_indices(decision, len(proofs.get((sku, peer), ())))
+                if not indices:
+                    if decision["status"] != "pass":
+                        pending[sku].add(peer)
                     continue
                 pair = rejected.setdefault(sku, {}).setdefault(peer, [])
                 fixes = [proofs[sku, peer][index - 1]["id"] for index in indices]
                 changes += len(set(fixes) - set(pair))
                 pair.extend(x for x in fixes if x not in pair)
+        if binding.get("pool_recheck") and pending:
+            # A whole-pair hold may trigger another search. Never make it a permanent proof rejection.
+            summary = read(folder / "运行摘要.json")
+            disputed = set(result.get("measurement_pending", ()))
+            for sku, peers in pending.items():
+                if (sku in summary["coverage_rechecks"] or sku in disputed
+                        or sku in result.get("offer_unit_pending", ()) or sku in holds):
+                    continue
+                original = {r["候选SKU"] for r in ranking if r["本品SKU"] == sku}
+                if len(original - peers - disputed) < summary["minimum_competitors"]:
+                    holds[sku] = sorted(peers)
+                    changes += 1
         if not changes:
             break
         folder, rank_binding = replay(rejected)

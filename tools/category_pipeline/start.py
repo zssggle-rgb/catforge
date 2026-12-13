@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import time
 from pathlib import Path
 
 from prepare_plan import prepare, read
@@ -10,17 +11,37 @@ from graph_stage import run_graph_json as run_json
 from review import load_config
 
 
+def await_pool_order(deployment, request, expected, timeout=600):
+    """A one-shot gateway job permits only one pre-registered pool deployment."""
+    if not request or read(deployment).get("action") != "review_model_pool" or digest(deployment) != expected:
+        raise ValueError("等待任务单须指定已登记的机型池部署和摘要")
+    deadline = time.monotonic() + timeout
+    while not request.is_file():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("等待 OpenClaw 机型池任务单超时")
+        time.sleep(1)
+    if request.is_symlink() or digest(deployment) != expected:
+        raise ValueError("任务单路径或登记部署发生变化")
+    # Run the pool-only entry point. The request cannot choose an executable or a deployment.
+    from pool_job import run_pool
+    return run_pool(deployment, request)
+
+
+def pool_result(result):
+    print(json.dumps({k: result[k] for k in ("run_id", "status", "subjects", "below_minimum", "zero",
+                                             "unblocked_below_minimum", "unblocked_zero") if k in result}))
+    if result["status"] == "blocked":
+        raise SystemExit(2)
+    return result
+
+
 def start(deployment, until=None, request=None, resume_review=None):
     settings = read(deployment)
     if settings.get("action") == "review_model_pool":
         from pool_job import run_pool
         if until or resume_review:
             raise ValueError("全机型池任务须使用独立批次")
-        result = run_pool(deployment, request)
-        print(json.dumps({k: result[k] for k in ("run_id", "status", "subjects", "below_minimum", "zero")}))
-        if result["status"] == "blocked":
-            raise SystemExit(2)
-        return result
+        return pool_result(run_pool(deployment, request))
     work = (deployment.parent / settings["workspace"]).resolve()
     work.mkdir(parents=True, exist_ok=True)
     template = (deployment.parent / settings["target"]).resolve()
@@ -95,6 +116,12 @@ if __name__ == "__main__":
     parser.add_argument("deployment", type=Path)
     parser.add_argument("--until")
     parser.add_argument("--request", type=Path)
+    parser.add_argument("--await-pool-order", metavar="DEPLOYMENT_SHA256")
     parser.add_argument("--resume-review")
     args = parser.parse_args()
-    start(args.deployment.resolve(), args.until, args.request, args.resume_review)
+    if args.await_pool_order:
+        if args.until or args.resume_review:
+            parser.error("等待机型池任务单时不可指定其他阶段")
+        pool_result(await_pool_order(args.deployment.resolve(), args.request, args.await_pool_order))
+    else:
+        start(args.deployment.resolve(), args.until, args.request, args.resume_review)

@@ -15,7 +15,7 @@ from tools.sku_competition.criterion_binding import check_binding
 from tools.sku_competition.policies import category_policy, explicit_same_benefit
 from tools.sku_competition.reviewed_evidence import apply_reviews
 from tools.sku_competition import similarity
-from tools.sku_competition.coverage import CHANGE_FORM, form_candidate, reconsider
+from tools.sku_competition.coverage import CHANGE_FORM, form_candidate, recheck_size, reconsider
 from tools.sku_competition.upstream import ReviewChain, content_hash
 from tools.value_battlefields.markets import cutpoints, require
 
@@ -445,7 +445,7 @@ def overview_report(brand, period, overview, portfolio=False, use_fit=False, sim
     return "\n".join(lines) + "\n"
 
 
-def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
+def run(config, bindings, anchor_skus=None, *, rejected_proofs=None, review_holds=None):
     (brand, out, cfg, market, products, prices, quantities, refs, references, cuts, size_map,
      snapshot, hashes, checks, revised) = load(config, bindings)
     anchors = [p for p in products.values() if p.row["品牌"] == brand]
@@ -454,6 +454,7 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
     require(type(minimum) is int and minimum >= 3, "每款最低竞品数须至少为 3")
     family = {brand}.union(*(group for group in cfg["brand_groups"] if brand in group))
     results, overview = [], []
+    disputed = set()
     peers = [p for p in products.values() if p.row["品牌"] not in family]
     batch = json.loads(bindings.read_bytes())
     if "pool_recheck" in batch:
@@ -472,6 +473,7 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
         home, pool = set(scope["anchors"]), set(scope["candidates"])
         require(not home & pool and home | pool == products.keys(), "Excel 本品与外牌范围须完整对应本批事实")
         if batch.get("pool_recheck"):
+            disputed = set(scope.get("measurement_conflicts", {}))
             excluded = set(scope["excluded"])
             require(excluded <= home and content_hash(sorted(products.keys() - excluded)) == scope["pool_sha256"],
                     "机型池排除项或清单摘要不符")
@@ -487,6 +489,11 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
         require(selected <= {p.sku for p in anchors}, "定向 SKU 不属于已核对的本品名单")
         anchors = [p for p in anchors if p.sku in selected]
     rechecks = {}
+    if review_holds:
+        require(batch.get("pool_recheck") and set(review_holds) <= {p.sku for p in anchors}
+                and all(set(ids) <= {p.sku for p in peers} for ids in review_holds.values()),
+                "复核待定项超出机型池")
+        hashes["review_holds"] = content_hash(review_holds)
     for a in anchors:
         allow_cross_form = not any(size_scope(a.row, b.row, size_map, market) == "同基础市场" for b in peers)
         scoped = []
@@ -501,7 +508,11 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
 
         items = [compare_peer(peer) for peer in scoped]
         admitted = [i for i in items if i["row"]["结论"] == "认定"]
-        if batch.get("pool_recheck") and len(admitted) < minimum and cfg.get("decision_portfolio"):
+        usable = None
+        if batch.get("pool_recheck") and cfg.get("decision_portfolio"):
+            held = set((review_holds or {}).get(a.sku, ()))
+            usable = recheck_size(a.sku, {i["row"]["候选SKU"] for i in admitted}, disputed | held, minimum)
+        if usable is not None:
             before = len(admitted)
             existing = {p.sku for p, _, _ in scoped}
             for b in peers:
@@ -520,7 +531,7 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
                     if checked["row"].get("短缺复核"):
                         items[pos] = checked
                         admitted.append(checked)
-            rechecks[a.sku] = dict(before=before, after=len(admitted),
+            rechecks[a.sku] = dict(before=before, usable_before=usable, after=len(admitted),
                                     added={i["row"]["候选SKU"]: i["row"]["短缺复核"]
                                            for i in admitted if i["row"].get("短缺复核")})
         if not cfg.get("decision_portfolio") and len(admitted) < minimum and cfg.get("allow_focused_recheck"):
@@ -585,6 +596,8 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
                    review_status="算法认定，待业务审阅", excluded_brand_group=sorted(family))
     if batch.get("pool_recheck"):
         summary["coverage_rechecks"] = rechecks
+        summary["review_holds"] = review_holds or {}
+        summary["offer_unit_pending"] = sorted(p.sku for p in anchors if p.offer_conflicts)
     if cfg.get("similarity_rules"):
         summary["similarity_weights"] = cfg["decision_similarity"]["weights"]
     (out / "运行摘要.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
