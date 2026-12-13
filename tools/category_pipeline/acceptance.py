@@ -162,6 +162,9 @@ def ranking_packet(packet_id, category, model, rows, channels):
         if "规格通过" in row:
             require(row["规格通过"] == "是", peer + " 规格复算未通过")
         pair["价格复算"] = {c: row[c + "预算"] for c in channels}
+        if row.get("短缺复核"):
+            pair["短缺复核"] = row["短缺复核"]
+            pair["同渠道价格"] = {c: [row[c+"本品价"], row[c+"候选价"]] for c in channels}
         evidence[peer] = pair
     return dict(id=packet_id, category=category, model=model, stage="competitors",
                 checks=checks, sources=sources, evidence=evidence)
@@ -215,16 +218,21 @@ def candidate_coverage(work,binding,scope,overview,ranking, *, config=None, rank
         sys.path.insert(0,str(CODE))
     from tools.sku_competition.competition import load as load_competition
     from tools.sku_competition.matching import comparison_scope, size_scope
+    from tools.sku_competition.coverage import form_candidate
     if rank_binding is None:
         tag=binding.name.removeprefix("competitor-").removesuffix("-bind.json")
         rank_binding=work/f"rank-{tag}-bind.json"
     (_,_,cfg,market,products,_prices,_quantities,_refs,_references,_cuts,sizes,
      *_audit)=load_competition(config or work/"competition-config.json",rank_binding)
     rows=table((folder or Path(read(binding)["review"]))/"逐对候选核验.csv")
+    widened = read(folder / "运行摘要.json").get("coverage_rechecks", {}) if "eligible_anchors" in scope else {}
     seen=defaultdict(list)
     for r in rows:
         require(r["结论"] in ("认定","排除","待核") and r["认定或未认定原因"].strip(),"候选核验缺去向或原因")
         seen[r["本品SKU"]].append(r["候选SKU"])
+    if "eligible_anchors" in scope:
+        for row in overview:
+            require(len(seen[row["本品SKU"]]) == int(row["候选"]), "候选数与逐对核验不符")
     same_ids([r["本品SKU"] for r in overview],seen,"逐对核验的本品")
     expected_accepted={(r["本品SKU"],r["候选SKU"]) for r in rows if r["结论"]=="认定"}
     same_ids(expected_accepted,[(r["本品SKU"],r["候选SKU"]) for r in ranking],"已认定进入全榜的型号对")
@@ -232,14 +240,32 @@ def candidate_coverage(work,binding,scope,overview,ranking, *, config=None, rank
         home=products[sku]
         pool=[products[k] for k in scope["candidates"]]
         allow_cross=not any(size_scope(home.row,p.row,sizes,market)=="同基础市场" for p in pool)
-        expected=[p.sku for p in pool if comparison_scope(home,p,sizes,market,cfg,allow_cross)[0]]
+        expected=[p.sku for p in pool if comparison_scope(home,p,sizes,market,cfg,allow_cross)[0]
+                  or (sku in widened and form_candidate(home, p, cfg["category_code"]))]
         same_ids(expected,seen[sku],sku+" 规格范围内逐对核验")
     all_pairs=len(overview)*len(scope["candidates"])
-    return dict(all_pairs=all_pairs,range_excluded=all_pairs-len(rows),reviewed=len(rows),
-                outcomes=Counter(r["结论"] for r in rows))
+    result = dict(all_pairs=all_pairs,range_excluded=all_pairs-len(rows),reviewed=len(rows),
+                  outcomes=Counter(r["结论"] for r in rows))
+    if "eligible_anchors" in scope:
+        stages = {sku: dict(spec_ok=0, price_not_blocked=0, accepted=0) for sku in seen}
+        for row in rows:
+            counts = stages[row["本品SKU"]]
+            budgets = [row[ch + "预算"] for ch in market["channels"]]
+            available = any(v in ("加价在可比范围", "不高于本品预算") for v in budgets)
+            skipped = all(v.startswith("缺") for v in budgets)
+            exception = "较低价替代" in row["价格比较"] or "跨价带" in row.get("短缺复核", "")
+            if row["规格通过"] == "是":
+                counts["spec_ok"] += 1
+                counts["price_not_blocked"] += int(available or skipped or exception)
+            if row["结论"] == "认定":
+                require(row["规格通过"] == "是" and (available or skipped or exception), "入围依据与规格价格核验不符")
+                counts["accepted"] += 1
+        require(all(stages[r["本品SKU"]]["accepted"] == int(r["认定"]) for r in overview), "逐款认定与汇总不符")
+        result["by_sku"] = stages
+    return result
 
 
-def review_competitor_ranking(work, folder, config, rank_binding, *, cache=None):
+def review_competitor_ranking(work, folder, config, rank_binding, *, cache=None, audit_only=False):
     """Review a frozen competitor ranking before publishing it to the test graph."""
     from stage_review import verify_prices
     if str(CODE) not in sys.path:
@@ -249,9 +275,14 @@ def review_competitor_ranking(work, folder, config, rank_binding, *, cache=None)
     summary, overview, ranking, hashes = inputs(folder)
     scope = read(work / "excel-scope.json")
     market = read(work / "market-criteria.json")
-    options = read(work / "acceptance-options.json")
     anchor_ids = {row["本品SKU"] for row in overview}
     require(anchor_ids <= set(scope["anchors"]), "榜单含未授权本品")
+    full_pool = "eligible_anchors" in scope
+    if full_pool:
+        same_ids(scope["eligible_anchors"], [row["本品SKU"] for row in overview], "机型池品牌主体")
+        require(read(rank_binding).get("pool_recheck") and digest(config) == summary["input_hashes"]["config"]
+                and digest(work / "excel-scope.json") == summary["input_hashes"]["excel_scope"],
+                "机型池配置或范围已变更")
     audits = candidate_coverage(work, None, scope, overview, ranking, config=config, rank_binding=rank_binding, folder=folder)
     prices = verify_prices(work, folder, anchor_ids)
     require(not prices["conflicts"], "竞品价格复算与来源不符")
@@ -260,10 +291,17 @@ def review_competitor_ranking(work, folder, config, rank_binding, *, cache=None)
                   minimum_observed=min(int(row["认定"]) for row in overview), below_minimum=summary["below_minimum"])
     report_path = folder / "发布前复核.json"
     write_state(report_path, result)
-    if summary["below_minimum"]:
+    if summary["below_minimum"] and not full_pool:
         return result
 
-    selected = select(summary, overview, ranking, 10)
+    if summary["below_minimum"]:
+        # Review available evidence even for blocked brands. Never relax the publisher's select().
+        selected = defaultdict(list)
+        for row in ranking:
+            if int(row["名次"]) <= 10:
+                selected[row["本品SKU"]].append({"detail": row})
+    else:
+        selected = select(summary, overview, ranking, 10)
     prod = {row["本品SKU"]: row["本品型号"] for row in overview}
     pool = set(scope["candidates"])
     packets = []
@@ -273,6 +311,17 @@ def review_competitor_ranking(work, folder, config, rank_binding, *, cache=None)
         for start in range(0, len(top), 5):
             packets.append(ranking_packet(f"rank/{sku}/{start}", summary["category_code"], prod[sku],
                                           top[start:start+5], market["channels"]))
+    if audit_only:
+        result.update(status="blocked" if summary["below_minimum"] else "pending_business_review",
+                      business_reviewed=False, top_count=sum(len(p["checks"]) for p in packets))
+        write_state(report_path, result)
+        return result
+    options = read(work / "acceptance-options.json")
+    if full_pool and "review_skus" in options:
+        targets = set(options["review_skus"])
+        require(targets <= anchor_ids, "定向复核清单超出本品牌范围")
+        packets = [p for p in packets if p["id"].split("/")[1] in targets]
+        result["review_skus"] = sorted(targets)
     reviewed = review_packets(packets, options["model"], options["workers"], cache or folder / "质检缓存")
     same_ids([p["id"] for p in packets], reviewed, "前十购买理由复核")
     for packet in packets:
@@ -282,6 +331,21 @@ def review_competitor_ranking(work, folder, config, rank_binding, *, cache=None)
     write_state(business_path, reviewed)
     result.update(status="passed" if not (counts["fail"] or counts["unknown"]) else "needs_review",
                   top_count=sum(counts.values()), business_counts=counts, business_sha256=digest(business_path))
+    if summary["below_minimum"] and result["status"] == "passed":
+        result["status"] = "blocked"
+    if full_pool:
+        unresolved = sorted({row["本品SKU"] for row in ranking if "成交单元须独立核实" in row.get("价格比较", "")})
+        disputed = set(scope.get("measurement_conflicts", {})) & (anchor_ids | {row["候选SKU"] for row in ranking})
+        if disputed:
+            result["measurement_pending"] = sorted(disputed)
+            if result["status"] == "passed":
+                result["status"] = "blocked"
+        if unresolved:
+            result["offer_unit_pending"] = unresolved
+            if result["status"] == "passed":
+                result["status"] = "blocked"
+        if "review_skus" in result and result["status"] == "passed":
+            result["status"] = "pending_business_review"
     write_state(report_path, result)
     return result
 
@@ -304,7 +368,8 @@ def repair_competitor_ranking(work, folder, config, rank_binding, retries, initi
         recalculate(config, inputs, rejected_proofs=rejected)
         return output, inputs
 
-    if rejected:
+    if rejected and (not (folder / "运行摘要.json").exists()
+                     or read(folder / "运行摘要.json")["input_hashes"].get("rejected_proofs") != fingerprint(rejected)):
         folder, rank_binding = replay(rejected)
     for attempt in range(retries + 1):
         result = review_competitor_ranking(work, folder, config, rank_binding, cache=base / "质检缓存")
@@ -429,9 +494,9 @@ def competitor_shortfalls(work, brands):
             require(len(examined) == len({r["候选SKU"] for r in examined}) == int(row["候选"])
                     and statuses == Counter({k: int(row[k]) for k in ("认定","待核","排除")})
                     and statuses["认定"] == deficits[sku], "竞品短缺诊断无法对齐逐对清单 "+sku)
-            groups = Counter((r["比较路径"],r["结论"],r["认定或未认定原因"]) for r in examined)
+            groups = Counter((r.get("比较路径", "购买问题"),r["结论"],r["认定或未认定原因"]) for r in examined)
             missing[sku] = dict(model=row["本品型号"], market=row["基础市场"], candidates=len(examined),
-                statuses=statuses, routes=Counter(r["比较路径"] for r in examined),
+                statuses=statuses, routes=Counter(r.get("比较路径", "购买问题") for r in examined),
                 reasons=[dict(route=route, status=status, reason=reason, count=count)
                          for (route,status,reason),count in groups.most_common()])
         same_ids(deficits, missing, "竞品短缺逐款诊断")

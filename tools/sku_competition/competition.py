@@ -15,6 +15,7 @@ from tools.sku_competition.criterion_binding import check_binding
 from tools.sku_competition.policies import category_policy, explicit_same_benefit
 from tools.sku_competition.reviewed_evidence import apply_reviews
 from tools.sku_competition import similarity
+from tools.sku_competition.coverage import CHANGE_FORM, form_candidate, reconsider
 from tools.sku_competition.upstream import ReviewChain, content_hash
 from tools.value_battlefields.markets import cutpoints, require
 
@@ -42,7 +43,8 @@ def load(config_path, bindings_path):
     bindings = json.loads(bindings_path.read_bytes())
     require("reviews" in bindings and not ({"roster","reasons","tasks","scenes","audiences"} & bindings.keys()),
             "请绑定获批战场及上游审阅包 reviews，散装 CSV 无法验证版本")
-    paths = {k: bindings_path.parent / v for k, v in bindings.items() if k not in ("brand", "reviews") and v}
+    paths = {k: bindings_path.parent / v for k, v in bindings.items()
+             if k not in ("brand", "reviews", "pool_recheck") and v}
     market_path = config_path.parent / cfg["market_config"]
     market_raw = market_path.read_bytes()
     market = json.loads(market_raw)
@@ -218,7 +220,7 @@ def discount_channels(ids, prices, budgets, floor):
 
 
 def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references, checks, scope_note="", focused=False,
-            blocked_proofs=()):
+            blocked_proofs=(), *, recheck=False):
     ids = anchor.sku, peer.sku
     external = references.get(ids, [])
     business = any(kind == "业务对照" for kind, _ in external)
@@ -227,6 +229,7 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
     settings = cfg.get("decision_portfolio")
     policy = category_policy(cfg)
     lower_price = []
+    alternative = None
     def permitted(left, right):
         return proof_key(left, right) not in blocked_proofs
 
@@ -264,6 +267,15 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
                 status, qualified = "认定", lower_price
                 evaluation["route"] = "有多项共同购买理由的较低价替代"
                 reason = unique(m.left.name + " ↔ " + m.right.name for m in eligible)
+        if recheck and status == "待核" and evaluation is not None and not conflicts:
+            alternative = reconsider(anchor, peer, scope, match, budgets, prices, market, cfg["category_code"],
+                                     discount_floor=settings.get("strong_reason_discount_floor"))
+            if alternative:
+                status, qualified = "认定", list(alternative.channels)
+                evaluation.update(admitted=True, route=alternative.basis)
+                reason = unique(m.left.name + " ↔ " + m.right.name for m in match)
+                scope_note = unique([scope_note, alternative.basis, alternative.condition,
+                                     f'规格量值 {anchor.row["额定能力原值"]} 与 {peer.row["额定能力原值"]}'])
         if evaluation is not None and not evaluation["admitted"]:
             role = "至少一方" if settings.get("important_reason_role") == "either" else "双方"
             requirement = f"需有两项独立利益且至少一项为{role}重要购买理由"
@@ -352,7 +364,13 @@ def compare(anchor, peer, scope, cfg, market, cuts, prices, ref_ids, references,
              anchor=reason_proof(m.left), candidate=reason_proof(m.right))
         for m in match
     ], ensure_ascii=False, separators=(",", ":"))
-    row["规格通过"] = "是" if scope in ADMISSIBLE_SCOPES else "否"
+    row["规格通过"] = "是" if scope in ADMISSIBLE_SCOPES or alternative else "否"
+    if alternative:
+        row["短缺复核"] = alternative.basis
+        if scope not in ADMISSIBLE_SCOPES:
+            row["规格关系"] = alternative.basis
+        if alternative.price_note:
+            row["价格比较"] += "；" + alternative.price_note
     if lower_price:
         row["价格比较"] += "；" + unique(lower_price) + "价格低于常规价带，以接近规格和多项共同理由列为较低价替代"
     for ch in chs:
@@ -438,6 +456,8 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
     results, overview = [], []
     peers = [p for p in products.values() if p.row["品牌"] not in family]
     batch = json.loads(bindings.read_bytes())
+    if "pool_recheck" in batch:
+        require(batch["pool_recheck"] is True and "excel_scope" in batch, "短缺复核必须绑定全机型池")
     rejected_proofs = rejected_proofs or {}
     if rejected_proofs:
         require(set(rejected_proofs) <= {p.sku for p in anchors}
@@ -451,6 +471,13 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
         scope = json.loads(raw)
         home, pool = set(scope["anchors"]), set(scope["candidates"])
         require(not home & pool and home | pool == products.keys(), "Excel 本品与外牌范围须完整对应本批事实")
+        if batch.get("pool_recheck"):
+            excluded = set(scope["excluded"])
+            require(excluded <= home and content_hash(sorted(products.keys() - excluded)) == scope["pool_sha256"],
+                    "机型池排除项或清单摘要不符")
+            require(pool == {p.sku for p in peers} - excluded, "机型池外牌或集团范围不符")
+            home = {p.sku for p in anchors} - excluded
+            require(home == set(scope["eligible_anchors"]), "机型池品牌主体与事实分区不一致")
         anchors = [p for p in anchors if p.sku in home]
         peers = [p for p in peers if p.sku in pool]
         require(anchors and peers, "Excel 本品名单或品牌组过滤后的候选为空")
@@ -459,6 +486,7 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
         require(selected and len(selected) == len(anchor_skus), "定向本品 SKU 为空或重复")
         require(selected <= {p.sku for p in anchors}, "定向 SKU 不属于已核对的本品名单")
         anchors = [p for p in anchors if p.sku in selected]
+    rechecks = {}
     for a in anchors:
         allow_cross_form = not any(size_scope(a.row, b.row, size_map, market) == "同基础市场" for b in peers)
         scoped = []
@@ -466,13 +494,35 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
             scope, note = comparison_scope(a, b, size_map, market, cfg, allow_cross_form)
             if scope:
                 scoped.append((b, scope, note))
-        def compare_peer(peer, focused=False):
+        def compare_peer(peer, focused=False, recheck=False):
             b, scope, note = peer
             return compare(a, b, scope, cfg, market, cuts[a.row["基础市场"]], prices, refs, references, checks, note,
-                           focused, rejected_proofs.get(a.sku, {}).get(b.sku, ()))
+                           focused, rejected_proofs.get(a.sku, {}).get(b.sku, ()), recheck=recheck)
 
         items = [compare_peer(peer) for peer in scoped]
         admitted = [i for i in items if i["row"]["结论"] == "认定"]
+        if batch.get("pool_recheck") and len(admitted) < minimum and cfg.get("decision_portfolio"):
+            before = len(admitted)
+            existing = {p.sku for p, _, _ in scoped}
+            for b in peers:
+                if b.sku in existing:
+                    continue
+                condition = form_candidate(a, b, cfg["category_code"])
+                if condition:
+                    scoped.append((b, CHANGE_FORM, condition))
+                    items.append(compare_peer(scoped[-1]))
+            for pos, item in enumerate(items):
+                if item["row"]["结论"] == "待核" and item["row"].get("计分理由明细", "[]") != "[]":
+                    peer, relation, note = scoped[pos]
+                    if relation == "相邻规格，适用范围待核" and (condition := form_candidate(a, peer, cfg["category_code"])):
+                        relation, note = CHANGE_FORM, condition
+                    checked = compare_peer((peer, relation, note), recheck=True)
+                    if checked["row"].get("短缺复核"):
+                        items[pos] = checked
+                        admitted.append(checked)
+            rechecks[a.sku] = dict(before=before, after=len(admitted),
+                                    added={i["row"]["候选SKU"]: i["row"]["短缺复核"]
+                                           for i in admitted if i["row"].get("短缺复核")})
         if not cfg.get("decision_portfolio") and len(admitted) < minimum and cfg.get("allow_focused_recheck"):
             items = [compare_peer(peer, focused=True) for peer in scoped]
             admitted = [i for i in items if i["row"]["结论"] == "认定"]
@@ -533,6 +583,8 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None):
                    minimum_competitors=minimum,
                    below_minimum={r["本品SKU"]: r["认定"] for r in overview if r["认定"] < minimum},
                    review_status="算法认定，待业务审阅", excluded_brand_group=sorted(family))
+    if batch.get("pool_recheck"):
+        summary["coverage_rechecks"] = rechecks
     if cfg.get("similarity_rules"):
         summary["similarity_weights"] = cfg["decision_similarity"]["weights"]
     (out / "运行摘要.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf8")

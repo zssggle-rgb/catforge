@@ -1,5 +1,45 @@
 # CatForge 品类图谱分段执行
 
+## 全机型池竞品任务
+
+使用已审阅的事实与战场快照。网关登记部署文件和入口 `deploy/run-category <deployment.json> --request <order.json>`。开发环境等价入口为 `python3 tools/category_pipeline/start.py <deployment.json> --request <order.json>`。部署文件由负责人登记，OpenClaw 只提交匹配的任务单。示例中的路径和摘要需换成该批次实际值。
+
+```json
+{
+  "action": "review_model_pool",
+  "run_id": "weekly-01",
+  "mode": "review",
+  "workers": 2,
+  "workbook": "<工作簿绝对路径>",
+  "workbook_sha256": "<工作簿文件摘要>",
+  "output": "weekly-01",
+  "categories": {
+    "TV": {
+      "work": "<已审品类工作目录>",
+      "config": "<competition-config.json 绝对路径>",
+      "config_sha256": "<配置文件摘要>",
+      "binding": "<任一已审品牌的 rank-brand-1-bind.json 绝对路径>",
+      "binding_sha256": "<绑定文件摘要>",
+      "snapshot": "<事实批次键>",
+      "project_id": "<项目>",
+      "brain_id": "<实例 ID>",
+      "battle_sha256": "<battle-verify.json 的 manifest_sha256>",
+      "prior_shortfalls": [],
+      "prior_rejections": {}
+    }
+  }
+}
+```
+
+任务单仅含 `{"action":"review_model_pool","run_id":"weekly-01","deployment_sha256":"<登记部署文件的 SHA-256>"}`。新一轮请用独立输出目录，禁止覆盖旧批次。按品类增加 categories 条目。每项可指定 acceptance_options 绝对路径，默认使用品类工作目录下的 acceptance-options.json。并发进程各自沿用该文件的业务复核并发设置。
+
+1. 将工作簿机型池与冻结事实按品类、编码、品牌和完整型号核对。未匹配项仅在 pool.json 中列出。使用全部已匹配款轮流作主体，外牌池排除自身品牌及同组品牌。旧榜的主体也须重算。目录与战场回执只证明指定快照，发布前仍须核对线上前序版本。
+2. 每款先按原规则计算。短缺时才复核有直接依据的近规格替代。升级方向采用原市场最低价格比的反向界限，低价方向沿用配置低价替代下限。这两种跨档路径要求至少两项独立购买利益、双方重要且至少一方核心的共同依据，保留原预算结论。不同洗衣结构、家用冷冻柜形态及冰箱门体限规格比至少 90%、两项独立利益、共同重要任务及可比价格或缺价跳过。明示套装只与明示套装比较，禁止推算拆分价。成交单元或容量原文冲突未核实时阻断发布。
+3. audit 只做范围、证据结构、同周同渠道价格和覆盖核对。shortfalls 额外复核短缺款与 prior_shortfalls 指定的历史问题款。只有 review 对完整品牌前十含并列逐对复核。把同快照的历史 回避的理由证据.json 文件绝对路径及对应 SHA-256 放入 prior_rejections 映射，程序按原运行摘要核验后合并，不复制旧名次。发生新否决时按证据编号重算和重审。短缺品牌仍需检查其他机型。
+4. 查看 pool-report.json、pool-skus.csv、各品牌 result.json 和最后一次排名的 diagnostic/feedback.json。状态 incomplete 代表中断，blocked 对应退出码 2，pending_business_review 只代表阶段完成。只有 passed 才代表全池验收通过。任务不会发布图谱。正式入图仍走原品牌发布流程，发布器校验本次榜单与业务回执并逐对检查通过状态。
+
+旧品类配置未指定 business_review_retries 时，全池任务最多进行 3 轮纠错。显式为 0 时关闭自动纠错。没有新证据可剔除则立即结束。下一批仍使用相同快照时，将上轮报告各品类的 next_rejections 原样登记到对应项的 prior_rejections。新快照须重新核对证据，不跨版本照搬否决记录。
+
 每类图谱生成后由独立的 `stage_review.py` 复核封存版本和测试脑回读。画像和语义归属阶段核对逐款原文证据、参数关系及版本。调度器保存复核报告，根据已登记的错误调用修复程序，独立复验后继续下游。不同阶段可限定复验次数，同一失败重复出现时保存断点和诊断。同一批最后执行总验收。
 
 竞品短缺反馈包含品牌和受影响的本品 SKU、候选清单摘要和同周同渠道价格复算结果。原竞品程序基于原事实与全部外牌候选定向重算。复验核对候选清单、原始价格证据和认定数量。仍未达到门槛时记录复验失败，测试脑不会发布该批竞品。已封存的既有断点可用 `start.py <部署配置> --resume-review competitors` 只复验竞品和随后适用的总验收。文件保存在批次目录的 `stage-reviews/`，总报告记录所引用的阶段复核报告。

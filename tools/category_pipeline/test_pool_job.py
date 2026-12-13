@@ -1,0 +1,148 @@
+import sys
+import unittest
+from unittest.mock import patch
+
+from openpyxl import Workbook
+
+from pool_job import carried_rejections, check_counts, partition, prepare_category, process_brand, repair_limit, roster, run_pool
+from run import digest, fingerprint, write_state
+from scope import read_rosters
+from stages import CODE
+from start import start
+from acceptance import read, table
+
+
+class PoolJobTests(unittest.TestCase):
+    def setUp(self):
+        if str(CODE) not in sys.path:
+            sys.path.insert(0, str(CODE))
+        from tools.sku_competition import test_competition
+        fixtures = test_competition.TestBrandRun()
+        fixtures.setUp()
+        self.addCleanup(fixtures.doCleanups)
+        self.work = w = fixtures.root
+        self.sheet = book = w / "models.xlsx"
+        wb = Workbook()
+        wb.active.title = "本品机型"
+        wb.create_sheet("机型池")
+        products = {r["SKU"]: dict(brand=r["品牌"], model=r["型号"]) for r in table(w / "roster.csv")}
+        for sheet in wb:
+            sheet.append(["品类", "机型编码", "品牌", "标准机型"])
+            for sku, product in products.items():
+                if (sheet.title == "机型池" and sku != "h") or (sheet.title == "本品机型" and sku in ("a", "h")):
+                    sheet.append(["测试", sku, product["brand"], product["model"]])
+        wb["机型池"].append(["测试", "missing", "另一品牌", "unknown"])
+        wb.save(book)
+        wb.close()
+        write_state(w / "inventory.json", dict(snapshot="snap", products=products))
+        write_state(w / "excel-scope.json", dict(category="测试", workbook_sha256=digest(book),
+                    source_rows=read_rosters(book, "测试", "本品机型", "机型池")))
+        scope = dict(category_code="TEST", project_id="unit", snapshot="snap")
+        manifest = dict(scope=scope, approved_review_sha256=read(fixtures.bind)["reviews"]["approved_battlefields_sha256"])
+        write_state(w / "manifest.json", manifest)
+        write_state(w / "battle-verify.json", dict(brain_id="brain", status="verified", is_current=True,
+                    manifest_sha256=fingerprint(manifest), package=str(w)))
+        write_state(w / "acceptance-options.json", dict(model={}, workers=1))
+        self.item = dict(work=str(w), config=str(fixtures.cfg), config_sha256=digest(fixtures.cfg),
+                         binding=str(fixtures.bind), binding_sha256=digest(fixtures.bind),
+                         project_id="unit", snapshot="snap", brain_id="brain", battle_sha256=fingerprint(manifest))
+        self.deployment = w / "deployment.json"
+        self.request = w / "order.json"
+        self.settings = dict(action="review_model_pool", run_id="run", mode="audit", workbook=str(book),
+                             workbook_sha256=digest(book), output="out", categories={"TEST": self.item})
+        write_state(self.deployment, self.settings)
+        write_state(self.request, dict(action="review_model_pool", run_id="run", deployment_sha256=digest(self.deployment)))
+
+    def test_all_brands_and_old_home_outside_pool_and_zero_candidates(self):
+        result = run_pool(self.deployment, self.request)
+        self.assertEqual((result["subjects"], result["below_minimum"], result["status"]), (4, 4, "blocked"))
+        self.assertFalse(result["published"])
+        cat = result["categories"]["TEST"]
+        self.assertEqual((len(cat["brands"]), cat["unmatched"]), (3, 1))
+        self.assertEqual(set(read(self.work / "out/TEST/pool.json")["skus"]), set("abcd"))
+        self.assertEqual({row["sku"] for row in table(self.work / "out/pool-skus.csv")}, set("abcd"))
+        for shard in (self.work / "out/TEST").glob("*/rank"):
+            self.assertTrue((shard / "diagnostic/feedback.json").is_file())
+            for row in table(shard / "逐对候选核验.csv"):
+                self.assertIn(row["候选SKU"], "abcd")
+                self.assertNotEqual(row["本品SKU"], row["候选SKU"])
+        with self.assertRaises(FileExistsError):
+            run_pool(self.deployment, self.request)
+
+    def test_review_runs_even_when_count_is_blocked(self):
+        jobs, _, _ = prepare_category("TEST", self.item, self.sheet, digest(self.sheet), self.work, True)
+        with patch("acceptance.review_packets", side_effect=lambda packets, *_: {
+                p["id"]: {key: {"status": "pass"} for key in p["checks"]} for p in packets}) as review:
+            for job in jobs:
+                rows, result = process_brand(job)
+                self.assertEqual(result["status"], "blocked")
+            self.assertEqual(review.call_count, len(jobs))
+            self.assertTrue(any(call.args[0] for call in review.call_args_list))
+
+    def test_identity_and_deployment_guards(self):
+        for field in ("binding_sha256", "project_id", "snapshot", "brain_id", "battle_sha256"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                prepare_category("TEST", dict(self.item, **{field: "wrong"}), self.sheet, digest(self.sheet), self.work, False)
+        with self.assertRaises(ValueError):
+            start(self.deployment, until="battle", request=self.request)
+        with self.assertRaises(ValueError):
+            start(self.deployment)
+        with patch("pool_job.run_pool", return_value=dict(status="blocked", run_id="run", subjects=4,
+                                                         below_minimum=1, zero=0)), self.assertRaises(SystemExit) as result:
+            start(self.deployment, request=self.request)
+        self.assertEqual(result.exception.code, 2)
+        write_state(self.deployment, dict(self.settings, mode="review"))
+        with self.assertRaises(ValueError):
+            run_pool(self.deployment, self.request)
+
+    def test_rejection_receipts_are_scoped_and_cumulative(self):
+        files = {}
+        for i, ids in enumerate((["a"*64], ["a"*64, "b"*64])):
+            path = self.work / f"previous-{i}" / "feedback.json"
+            path.parent.mkdir()
+            rejected = {"a": {"b": ids}}
+            write_state(path, rejected)
+            write_state(path.parent / "运行摘要.json", dict(snapshot="snap", project_id="unit", brand="本",
+                        category_code="TEST", input_hashes=dict(rejected_proofs=fingerprint(rejected))))
+            files[str(path)] = digest(path)
+        products = read(self.work / "inventory.json")["products"]
+        item = dict(self.item, prior_rejections=files)
+        self.assertEqual(carried_rejections(item, "TEST", products, {"a", "b"}), {"本": rejected})
+        self.assertEqual(carried_rejections(item, "TEST", products, {"a"}), {})
+        with self.assertRaises(ValueError):
+            carried_rejections(item, "OTHER", products, {"a", "b"})
+        write_state(path, {})
+        with self.assertRaises(ValueError):
+            carried_rejections(item, "TEST", products, {"a", "b"})
+
+    def test_targeted_review_does_not_approve_the_brand(self):
+        jobs, _, _ = prepare_category("TEST", self.item, self.sheet, digest(self.sheet), self.work, "shortfalls")
+        with patch("acceptance.review_packets", side_effect=lambda packets, *_: {
+                p["id"]: {k: {"status": "pass"} for k in p["checks"]} for p in packets}):
+            for job in jobs:
+                rows, result = process_brand(job)
+                self.assertNotEqual(result["status"], "passed")
+                self.assertEqual(result["review"]["review_skus"], [r["sku"] for r in rows])
+
+    def test_old_config_retries_only_for_new_rejections(self):
+        self.assertEqual(repair_limit({}), 3)
+        self.assertEqual(repair_limit({"business_review_retries": 0}), 0)
+        self.assertEqual(repair_limit({"business_review_retries": 8}), 8)
+        jobs, _, _ = prepare_category("TEST", self.item, self.sheet, digest(self.sheet), self.work, "shortfalls")
+        job = next(j for j in jobs if read(j[0])["brand"] == "本")
+        with patch("acceptance.review_packets", side_effect=lambda packets, *_: {
+                p["id"]: {k: {"status": "fail", "unsupported": [1]} for k in p["checks"]} for p in packets}):
+            _, result = process_brand(job)
+        self.assertEqual(result["counts"], {"a": 0})
+        self.assertEqual(len(result["next_rejections"]), 1)
+        self.assertEqual(len(read(job[0].parent / "rank/竞品复验记录.json")), 2)
+        item = dict(self.item, prior_rejections=result["next_rejections"])
+        self.assertIn("本", carried_rejections(item, "TEST", read(self.work / "inventory.json")["products"], set("abcd")))
+
+    def test_malformed_pool_or_claimed_coverage(self):
+        with self.assertRaises(ValueError):
+            roster({"x": dict(model="M", brand="A")}, {"x": dict(model="M", brand="B")})
+        with self.assertRaises(ValueError):
+            partition({"x": dict(brand="A")}, {"x"}, [["A"]], "A")
+        with self.assertRaises(ValueError):
+            check_counts([{"本品SKU": "x", "认定": "1"}], dict(minimum_competitors=3, anchors=1, below_minimum={}))
