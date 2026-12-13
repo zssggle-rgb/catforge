@@ -94,6 +94,18 @@ required 写实际共同的必选条件，preference 写可以放弃的附加要
 严格覆盖所有 checks。refs 只用该对 sources 的键。仅 pass 必填 decision 的六个字段，逐项短语，不填空话或未知。原因限80字，字段尽量在20字内。"""
 
 
+TASK_PROMPT = DECISION_PROMPT + """
+本次从双方厂家原文独立核对另一种购买情境，只能给方案或场景结论。不要沿用原榜的卖点优先级。
+先分别提取双方明确的任务证据。needs 是检索线索，逐项检查到找到可成立的具体共同用途为止。
+例如需要卧室无线投屏时，能否更换可移动屏取决于是否必须跨房移动；同一家庭固定观看时可以比较两者明确支持的投屏。
+新购小件专洗若壁挂仅是偏好，可在同一处同时具备两种安装条件时比较；不能把原位替换说成可行。
+冷藏饮料、商铺储存冻货分别寻找原文，不把多用途设备的冷藏与冷冻混同。须有相容使用场所。
+若明确标记商铺双机分区方案，只在同一商铺同一次采购，且已具备两个机位时比较一台与两台对手的送风取舍。
+此时任务或必要条件须明确商铺，说明对手需两台、机位和总预算待核，不推断等效，不套用单机面积交集。
+所有 pass 在 decision 同级另给 proof 对象 {"anchor":"本款一条具体原文的evidence_id","peer":"对手一条具体原文的evidence_id"}。
+只能引用各自 positioning 或 priorities 的原始编号。证据不足就保留未知或否决。"""
+
+
 def _validate_decision(value):
     if not isinstance(value, dict) or set(value) != set(PurchaseDecision.__annotations__):
         raise ValueError("购买决策维度不完整")
@@ -139,6 +151,19 @@ def assess(packet, model, cache, ask=deepseek, *, clarification="", prompt_overr
                 raise ValueError("质检结论缺对应原句")
             if packet.get("stage") == "purchase_decisions" and row["status"] == "pass":
                 _validate_decision(row.get("decision"))
+                if packet.get("alternative_task"):
+                    proof = row.get("proof")
+                    if not isinstance(proof, dict) or set(proof) != {"anchor", "peer"}:
+                        raise ValueError("缺少具体任务双端出处")
+                    for side, prefix in (("anchor", "本/"), ("peer", "候/")):
+                        source = packet["sources"][prefix + key]
+                        if not proof[side] or proof[side] not in {v["evidence_id"] for v in
+                                [source["positioning"], *source["priorities"]]}:
+                            raise ValueError("任务引用并非该款原文")
+                    if packet["evidence"][key]["route"] == "商铺双机分区方案":
+                        text = row["reason"] + " ".join(row["decision"].values())
+                        if not re.search("商铺|店铺|门店", text) or not re.search("[两2双]台|双机", text):
+                            raise ValueError("分区方案缺少共同场所或台数")
             if packet.get("stage") == "competitors":
                 rejected = row.get("unsupported", [])
                 total = len(packet["evidence"][key].get("共同理由及原文", ()))
@@ -228,7 +253,8 @@ def review_packets(packets, model, workers, cache):
         input_packet = {key: value for key, value in packet.items() if key != "quality_context"} if context else packet
         if packet.get("stage") in ("shopping_choices", "purchase_decisions"):
             prompt = DECISION_PROMPT if packet["stage"] == "purchase_decisions" else CHOICE_PROMPT
-            result = assess(_choice_packet(input_packet), model, cache, prompt_override=prompt)
+            result = assess(_choice_packet(input_packet), model, cache,
+                            prompt_override=TASK_PROMPT if packet.get("alternative_task") else prompt)
             for key, decision in result.items():
                 route = packet["evidence"][key]["route"]
                 if (decision["status"] == "pass" and route in ("洗烘套装方案", "容量待核的用途比较")

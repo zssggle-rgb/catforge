@@ -9,6 +9,7 @@ from typing import NotRequired, TypedDict
 from acceptance import (comparison_role, competitor_shortfalls, read, repair_competitor_ranking, require,
                         review_competitor_ranking, same_ids, table)
 from acceptance_business import review_packets
+from decision_supplement import supplement
 from purchase_graph import build_relations, decision_input
 from run import digest, fingerprint, write_state
 from scope import normalized, read_rosters
@@ -189,7 +190,7 @@ def _window(packet, start):
                 sources={k: v for k, v in packet["sources"].items() if k in refs})
 
 
-def review_choices(shard, folder, summary, rows, review, denied):
+def review_choices(shard, folder, summary, rows, review, denied, *, config=None):
     """Review independent purchase decisions without promoting them into the original ranking."""
     stamp = summary.get("choice_candidates_sha256")
     choices = read(folder / "选购方案候选.json") if stamp else {}
@@ -223,33 +224,42 @@ def review_choices(shard, folder, summary, rows, review, denied):
             packets.append(dict(id=sku, stage="purchase_decisions" if all_decisions else "shopping_choices",
                                 category=summary["category_code"],
                                 period=summary["period"], checks=checks, sources=sources, evidence=evidence))
-    if not packets or not review:
+    if not review or (not packets and not (all_decisions and config)):
         return None
     options = read(shard / "acceptance-options.json")
     first = [_window(p, 0) for p in packets] if all_decisions else packets
-    decisions = _choice_round(first, options, folder)
+    decisions = _choice_round(first, options, folder) if first else {}
     extra = {}
     if all_decisions:
         more = [_window(p, 6) for p in packets if len(p["checks"]) > 6 and
-                sum(v["status"] == "pass" for v in decisions[p["id"]].values()) < 3]
+                sum(v["status"] == "pass" for v in decisions[p["id"]].values()) < summary.get("minimum_competitors", 3)]
         if more:
             extra = _choice_round(more, options, folder)
             for sku, other in extra.items():
                 require(not decisions[sku].keys() & other.keys(), "补查对手重复")
                 decisions[sku].update(other)
+    audit = {}
+    if all_decisions and config:
+        audit = supplement(shard, config, summary, scope, decisions, extra,
+                           lambda batch: _choice_round(batch, options, folder))
     for row in rows:
-        statuses = [d["status"] for d in decisions.get(row["sku"], {}).values()]
+        group = decisions.get(row["sku"], {})
+        statuses = [d["status"] for d in group.values()]
         row["choice_count"] = len(statuses)
         other = extra.get(row["sku"], {})
         row["choice_extra"] = len(other)
-        row["extra_pass"] = sum(v["status"] == "pass" for v in other.values())
+        row["extra_pass"] = sum(group[k]["status"] == "pass" for k in other)
+        if all_decisions:
+            nested = audit.get(row["sku"], {}).get("checks", {})
+            row["task_checks"] = len(nested)
+            row["task_pass"] = sum(d["status"] == "pass" for d in nested.values())
         for status in ("pass", "fail", "unknown"):
             row["choice_" + status] = statuses.count(status)
     path = folder / "选购方案复核.json"
     write_state(path, dict(project_id=summary["project_id"], category_code=summary["category_code"],
                            version=summary["version"], snapshot=summary["snapshot"], period=summary["period"],
                            candidates_sha256=stamp, review_status="独立方案复核，未发布", decisions=decisions,
-                           extra_peers={sku: list(group) for sku, group in extra.items()}))
+                           extra_peers={sku: list(group) for sku, group in extra.items()}, supplement=audit))
     return digest(path)
 
 
@@ -327,7 +337,7 @@ def process_brand(job):
                          business_pass=decisions_for_sku.count("pass"), business_fail=decisions_for_sku.count("fail"),
                          business_unknown=decisions_for_sku.count("unknown"), unit_pending=unit_pending,
                          below_minimum=sku in summary["below_minimum"], brand_status=result["status"]))
-    choices_sha = review_choices(shard, folder, summary, rows, review, denied)
+    choices_sha = review_choices(shard, folder, summary, rows, review, denied, config=config)
     report = dict(brand=brand, status=result["status"], counts=counts, below_minimum=summary["below_minimum"],
                   choice_review_sha256=choices_sha,
                   prior_rejections_sha256=first["input_hashes"].get("rejected_proofs"),

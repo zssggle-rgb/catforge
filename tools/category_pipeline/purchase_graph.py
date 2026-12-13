@@ -3,7 +3,7 @@ from collections import Counter
 from decimal import Decimal
 import json
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from acceptance import read, require, same_ids
 from acceptance_business import PurchaseDecision
@@ -28,6 +28,7 @@ class Relation(TypedDict):
     sources: dict
     confidence: str
     review_status: str
+    task_proof: NotRequired[dict[str, str]]
 
 
 def decision_input(edge):
@@ -40,7 +41,7 @@ def decision_input(edge):
                 quote=edge["prices"].get(channel), needs=edge["needs"], shared_tasks=edge["shared_tasks"])
 
 
-def _relation(summary, edge, verdict) -> Relation:
+def _relation(summary, edge, verdict, *, supplemental=False) -> Relation:
     left, right = edge["anchor"], edge["peer"]
     require(left["sku"] != right["sku"] and left["brand"] != right["brand"]
             and set(verdict["refs"]) == {"本/" + right["sku"], "候/" + right["sku"]},
@@ -52,7 +53,7 @@ def _relation(summary, edge, verdict) -> Relation:
     limited = (edge["route"] in ("洗烘套装方案", "容量待核的用途比较")
                or any("推荐面积待核" in note for note in edge["limits"]))
     if role == "直接":
-        if limited or not quote or not quote["in_budget"]:
+        if supplemental or limited or not quote or not quote["in_budget"]:
             role = "场景"
         elif not left["spec"] or left["spec"] != right["spec"] or left["market"] != right["market"]:
             role = "方案"
@@ -60,12 +61,41 @@ def _relation(summary, edge, verdict) -> Relation:
     if quote and not quote["in_budget"]:
         types.append("升级竞品" if Decimal(quote["difference"]) > 0 else "降级竞品")
     meta = {k: summary[k] for k in ("project_id", "category_code", "version", "snapshot", "period")}
-    return Relation(**meta, anchor=left["sku"], peer=right["sku"], types=types,
+    relation = Relation(**meta, anchor=left["sku"], peer=right["sku"], types=types,
                     decision=dict(verdict["decision"], kind=role), reason=verdict["reason"],
                     channel=evidence["channel"], quote=quote, limits=edge["limits"], route=edge["route"],
                     sources={"anchor": left, "peer": right},
                     confidence="限定用途" if limited or not quote else "有条件推断",
                     review_status="独立模型复核通过，待业务确认")
+    if supplemental:
+        proof = verdict.get("proof", {})
+        for side in ("anchor", "peer"):
+            source = edge[side]
+            require(proof.get(side) and proof[side] in {v["evidence_id"] for v in
+                    [source["positioning"], *source["priorities"]]}, "任务补查缺少双端厂家原句")
+        relation["task_proof"] = proof
+    return relation
+
+
+def _merge_supplement(sku, peers, checks, record):
+    offers = record["offers"]
+    added = {e["peer"]["sku"]: e for e in offers}
+    require(len(added) == len(offers) and added.keys() == record["checks"].keys()
+            and added.keys() <= checks.keys() and record["previous"].keys() <= added.keys(),
+            "补查候选与复核不符")
+    active = set()
+    for peer, edge in added.items():
+        previous = record["previous"].get(peer)
+        verdict = record["checks"][peer]
+        require(edge["anchor"]["sku"] == sku and (not previous or
+                (peer in peers and previous["status"] != "pass")), "补查主体不符或覆盖已通过对手")
+        if previous and verdict["status"] != "pass":
+            require(checks[peer] == previous, "未通过补查不能替换原判")
+        else:
+            require(checks[peer] == verdict, "补查判定不符")
+            peers[peer] = edge
+            active.add(peer)
+    return active
 
 
 def build_relations(root, report, rows):
@@ -85,6 +115,7 @@ def build_relations(root, report, rows):
                         and summary["snapshot"] == result["snapshot"], "选购候选版本不符")
                 same_ids(result["counts"], choices, "选购关系主体")
                 decisions = {}
+                supplements = {}
                 if result["choice_review_sha256"]:
                     review = folder / "选购方案复核.json"
                     require(digest(review) == result["choice_review_sha256"], "选购复核摘要不符")
@@ -93,6 +124,8 @@ def build_relations(root, report, rows):
                         receipt[k] == summary[k] for k in ("category_code", "project_id", "snapshot", "period", "version")
                     ), "选购复核与候选批次不符")
                     decisions = receipt["decisions"]
+                    supplements = receipt.get("supplement", {})
+                    require(supplements.keys() <= decisions.keys(), "补查主体越界")
                 require(decisions.keys() <= choices.keys(), "选购复核主体越界")
                 for sku, offered in choices.items():
                     key = (code, sku)
@@ -101,7 +134,9 @@ def build_relations(root, report, rows):
                     row = subjects[key]
                     peers = {edge["peer"]["sku"]: edge for edge in offered}
                     checks = decisions.get(sku, {})
-                    require(len(peers) == len(offered) and checks.keys() <= peers.keys()
+                    require(len(peers) == len(offered), "重复候选")
+                    active = _merge_supplement(sku, peers, checks, supplements[sku]) if sku in supplements else set()
+                    require(checks.keys() <= peers.keys()
                             and len(checks) == row["choice_count"], "选购关系对手或复核数不符")
                     counts = Counter()
                     for peer, verdict in checks.items():
@@ -109,7 +144,7 @@ def build_relations(root, report, rows):
                                 "选购关系超出品类机型池")
                         if verdict["status"] != "pass":
                             continue
-                        relation = _relation(summary, peers[peer], verdict)
+                        relation = _relation(summary, peers[peer], verdict, supplemental=peer in active)
                         counts.update(relation["types"])
                         stream.write(json.dumps(relation, ensure_ascii=False, separators=(",", ":")) + "\n")
                     for name, kind in (("direct", "直接"), ("scenario", "场景"), ("solution", "方案"),
@@ -121,6 +156,9 @@ def build_relations(root, report, rows):
     same_ids(subjects, seen, "选购全池覆盖")
     report["purchase_graph"] = dict(sha256=digest(path), subjects=len(seen), types=dict(totals),
                                     edges=sum(r["choice_pass"] for r in rows),
+                                    task_checks=sum(r.get("task_checks", 0) for r in rows),
+                                    task_passes=sum(r.get("task_pass", 0) for r in rows),
+                                    coverage_met=bool(rows) and all(r["choice_pass"] >= 3 for r in rows),
                                     additional_subjects=sum(bool(r.get("choice_extra")) for r in rows),
                                     additional_checks=sum(r.get("choice_extra", 0) for r in rows),
                                     additional_passes=sum(r.get("extra_pass", 0) for r in rows),
