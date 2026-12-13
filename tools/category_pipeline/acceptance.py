@@ -152,7 +152,7 @@ def ranking_packet(packet_id, category, model, rows, channels):
                 peer + " 缺双端证据")
         checks[peer] = dict(source_groups=[[left], [right]])
         pair = {key: row[key] for key in ("候选型号", "本品购买问题", "候选购买问题", "逐题已证取舍",
-                "规格关系", "规格可比条件及依据", "本品规格量值", "候选规格量值", "价格比较", "比较路径") if key in row}
+                "规格关系", "规格可比条件及依据", "本品规格量值", "候选规格量值", "价格比较", "比较路径", "适用渠道") if key in row}
         if row.get("计分理由明细"):
             details = json.loads(row["计分理由明细"])
             require(details and all(d[side]["source"] and d[side]["quote"]
@@ -164,6 +164,7 @@ def ranking_packet(packet_id, category, model, rows, channels):
         pair["价格复算"] = {c: row[c + "预算"] for c in channels}
         if row.get("短缺复核"):
             pair["短缺复核"] = row["短缺复核"]
+        if row.get("短缺复核") or (channels and all(c+"本品价" in row and c+"候选价" in row for c in channels)):
             pair["同渠道价格"] = {c: [row[c+"本品价"], row[c+"候选价"]] for c in channels}
         evidence[peer] = pair
     return dict(id=packet_id, category=category, model=model, stage="competitors",

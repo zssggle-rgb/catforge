@@ -177,6 +177,18 @@ class AcceptanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "规格复算"):
             ranking_packet("rank/a/0", "washer", "a", [dict(row, 规格通过="否")], [])
 
+    def test_ranking_packet_preserves_scope_when_one_channel_exceeds_budget(self):
+        row = dict(候选SKU="b", 本品厂家引文="分区控温", 候选厂家引文="独立控温", 本品直接依据="S1",
+                   候选直接依据="S2", 规格通过="是", 适用渠道="平台",
+                   专业本品价="1530", 专业候选价="1812", 专业预算="高于可比预算",
+                   平台本品价="1529", 平台候选价="1741", 平台预算="加价在可比范围")
+        packet = ranking_packet("rank/a/0", "REFRIGERATOR", "a", [row], ["专业", "平台"])
+        pair = packet["evidence"]["b"]
+        self.assertEqual(pair["适用渠道"], "平台")
+        self.assertEqual(pair["同渠道价格"], {"专业": ["1530", "1812"], "平台": ["1529", "1741"]})
+        self.assertEqual(pair["价格复算"], {"专业": "高于可比预算", "平台": "加价在可比范围"})
+        self.assertNotIn("短缺复核", pair)
+
     def test_repair_replays_only_failed_evidence_links(self):
         with tempfile.TemporaryDirectory() as folder:
             original = Path(folder)
