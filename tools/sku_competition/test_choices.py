@@ -120,6 +120,13 @@ class ChoiceTests(unittest.TestCase):
         self.b.comparison_range = (30, 50, "B")
         self.assertEqual(self.check(room=True), [])
 
+    def test_original_audience_slot_supplies_commercial_area_in_pingmi(self):
+        self.a.comparison_range = self.b.comparison_range = ()
+        self.a.positioning["title"] = "商用壁挂"
+        self.a.cited_slots = {"A": "办公室20-30平米用户"}
+        self.b.cited_slots = {"B": "商铺25-35平方米"}
+        self.assertIn("25–30", self.check(room=True)[0]["limits"][0])
+
     def test_retrieve_a_secondary_use_from_the_exact_cited_slot(self):
         p = self.a
         p.positioning["title"] = "分区洗烘机"

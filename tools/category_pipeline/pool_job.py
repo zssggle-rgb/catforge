@@ -85,7 +85,7 @@ def roster(products, records):
 def prepare_category(code, item: Category, workbook, book_sha, root, review, *, compact_audits=False):
     if str(CODE) not in sys.path:
         sys.path.insert(0, str(CODE))
-    from tools.sku_competition.coverage import declared_volume
+    from tools.sku_competition.coverage import declared_volume, washer_discrepancy
     work, config, binding = (Path(item[k]) for k in ("work", "config", "binding"))
     require(all(p.is_absolute() for p in (work, config, binding)), "机型池输入须使用已登记的绝对路径")
     require(digest(config) == item["config_sha256"] and digest(binding) == item["binding_sha256"],
@@ -127,10 +127,11 @@ def prepare_category(code, item: Category, workbook, book_sha, root, review, *, 
     dictionary = work / "field-dictionary.json"
     meaning = read(dictionary)["fields"].get(field) if dictionary.is_file() else None
     conflicts = {}
-    if code in {"FREEZER", "REFRIGERATOR", "ELECTRIC_WATER_HEATER"}:
+    if code in {"FREEZER", "REFRIGERATOR", "ELECTRIC_WATER_HEATER", "WASHER"}:
+        discrepancy = washer_discrepancy if code == "WASHER" else declared_volume
         for sku in sorted(pool):
             doc = read(Path(template["profiles"]) / sku / "五维分析.json")
-            if issue := declared_volume(doc, field):
+            if issue := discrepancy(doc, field):
                 conflicts[sku] = issue
     write_state(directory / "pool.json", dict(category_code=code, project_id=item["project_id"],
                 snapshot=item["snapshot"], workbook_sha256=book_sha, skus=sorted(pool), unmatched=missing,
@@ -172,6 +173,22 @@ def check_counts(rows, summary):
     return counts
 
 
+def _choice_round(packets, options, folder):
+    decisions = review_packets(packets, options["model"], options["workers"], folder / "选购方案质检缓存")
+    same_ids([p["id"] for p in packets], decisions, "选购方案主体")
+    for packet in packets:
+        same_ids(packet["checks"], decisions[packet["id"]], "选购方案逐对复核")
+    return decisions
+
+
+def _window(packet, start):
+    keys = list(packet["checks"])[start:start+6]
+    refs = {ref for k in keys for group in packet["checks"][k]["source_groups"] for ref in group}
+    return dict(packet, checks={k: packet["checks"][k] for k in keys},
+                evidence={k: packet["evidence"][k] for k in keys},
+                sources={k: v for k, v in packet["sources"].items() if k in refs})
+
+
 def review_choices(shard, folder, summary, rows, review, denied):
     """Review independent purchase decisions without promoting them into the original ranking."""
     stamp = summary.get("choice_candidates_sha256")
@@ -186,7 +203,7 @@ def review_choices(shard, folder, summary, rows, review, denied):
     peers = set(scope["candidates"])
     for row in rows:
         sku = row["sku"]
-        row.update(choice_count=0, choice_pass=0, choice_fail=0, choice_unknown=0)
+        row.update(choice_count=0, choice_pass=0, choice_fail=0, choice_unknown=0, choice_extra=0, extra_pass=0)
         if (not all_decisions and row["unblocked"]) or not choices.get(sku):
             continue
         sources, evidence, checks = {}, {}, {}
@@ -209,18 +226,30 @@ def review_choices(shard, folder, summary, rows, review, denied):
     if not packets or not review:
         return None
     options = read(shard / "acceptance-options.json")
-    decisions = review_packets(packets, options["model"], options["workers"], folder / "选购方案质检缓存")
-    same_ids([p["id"] for p in packets], decisions, "选购方案主体")
-    for packet in packets:
-        same_ids(packet["checks"], decisions[packet["id"]], "选购方案逐对复核")
+    first = [_window(p, 0) for p in packets] if all_decisions else packets
+    decisions = _choice_round(first, options, folder)
+    extra = {}
+    if all_decisions:
+        more = [_window(p, 6) for p in packets if len(p["checks"]) > 6 and
+                sum(v["status"] == "pass" for v in decisions[p["id"]].values()) < 3]
+        if more:
+            extra = _choice_round(more, options, folder)
+            for sku, other in extra.items():
+                require(not decisions[sku].keys() & other.keys(), "补查对手重复")
+                decisions[sku].update(other)
     for row in rows:
         statuses = [d["status"] for d in decisions.get(row["sku"], {}).values()]
+        row["choice_count"] = len(statuses)
+        other = extra.get(row["sku"], {})
+        row["choice_extra"] = len(other)
+        row["extra_pass"] = sum(v["status"] == "pass" for v in other.values())
         for status in ("pass", "fail", "unknown"):
             row["choice_" + status] = statuses.count(status)
     path = folder / "选购方案复核.json"
     write_state(path, dict(project_id=summary["project_id"], category_code=summary["category_code"],
                            version=summary["version"], snapshot=summary["snapshot"], period=summary["period"],
-                           candidates_sha256=stamp, review_status="独立方案复核，未发布", decisions=decisions))
+                           candidates_sha256=stamp, review_status="独立方案复核，未发布", decisions=decisions,
+                           extra_peers={sku: list(group) for sku, group in extra.items()}))
     return digest(path)
 
 

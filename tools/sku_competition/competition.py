@@ -601,6 +601,7 @@ def run(config, bindings, anchor_skus=None, *, rejected_proofs=None, review_hold
                 ranked = {i["row"]["候选SKU"]: i["rank"] for i in admitted if i["row"]["候选SKU"] in eligible}
                 choices[a.sku] = shortlist(a, peers, groups, needs, market, cuts[a.row["基础市场"]],
                                            prices, refs, disputed, excluded | set(rejected_proofs.get(a.sku, {})),
+                                           limit=12 if all_decisions else 6,
                                            ranked=ranked if all_decisions else None,
                                            room=cfg["category_code"] == "AC")
         results.extend(rows)

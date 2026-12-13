@@ -87,10 +87,12 @@ def _area(product):
         return product.comparison_range
     # Accept only an explicit, unambiguous range. Do not infer floor area from cooling power.
     areas = {}
-    for reason in _citations(product):
-        for lo, hi in re.findall(r"(?<![\d.])(\d+)\s*[-~～至–]\s*(\d+)\s*(?:㎡|m²|平方米)", reason.quote):
+    evidence = [(r.source, r.quote) for r in _citations(product)]
+    evidence.extend(getattr(product, "cited_slots", {}).items())
+    for source, text in evidence:
+        for lo, hi in re.findall(r"(?<![\d.])(\d+)\s*[-~～至–]\s*(\d+)\s*(?:㎡|m²|平方米|平米)", text):
             if 0 < int(lo) <= int(hi):
-                areas[int(lo), int(hi)] = reason.source
+                areas[int(lo), int(hi)] = source
     if len(areas) != 1:
         return ()
     (low, high), source = next(iter(areas.items()))
@@ -103,7 +105,8 @@ def _room_condition(a, b, matched_spec=False):
     for first, other in ((a, b), (b, a)):
         if re.search(commercial, first.positioning["title"]) and not (
                 re.search(commercial, other.positioning["title"])
-                or any(re.search(commercial, r.quote) for r in _citations(other))):
+                or any(re.search(commercial, r.quote) for r in _citations(other))
+                or any(re.search(commercial, t) for t in getattr(other, "cited_slots", {}).values())):
             return ""
     if not left or not right:
         if matched_spec and not any(re.search(commercial, p.positioning["title"]) for p in (a, b)):
@@ -157,7 +160,7 @@ def shortlist(anchor, peers, groups, needs, market, cuts, prices, refs, disputed
             if not shared and not aims and not (same_market and affordable):
                 continue
             route = "容量待核的用途比较"
-            limits.append("容量来源冲突，屏蔽两端量值，不依赖升数、储量、安装尺寸或容量分档认定")
+            limits.append("容量来源冲突，屏蔽两端量值，不依赖升数、公斤数、储量、安装尺寸或容量分档认定")
         elif aims:
             route = "同场景替代"
         elif affordable:

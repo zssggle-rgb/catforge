@@ -2,10 +2,22 @@ from types import SimpleNamespace as Item
 import unittest
 
 from tools.sku_competition.coverage import (CHANGE_FORM, category_alternative, declared_volume,
-                                            form_candidate, recheck_size, reconsider)
+                                            form_candidate, recheck_size, reconsider, washer_discrepancy)
 
 
 class TestCoverage(unittest.TestCase):
+    def test_washer_quantity_is_only_a_signal_for_review(self):
+        slot = dict(slot=1, title="8KG波轮机", evidence_id="a")
+        doc = dict(parameters={"P.mass": dict(raw="3.00", evidence_id="p")}, source_slots={"a": slot})
+        self.assertEqual(washer_discrepancy(doc, "mass")["raw"], "3.00")
+        slot["title"] = "迷你3.5公斤洗衣机"
+        self.assertEqual(washer_discrepancy(doc, "mass")["manufacturer_kg"], "3.5")
+        for title in ("3千克洗衣机", "10+8kg洗烘套装", "双筒8kg", "烘干机10kg", "10KG洗6KG烘", "不明"):
+            slot["title"] = title
+            self.assertIsNone(washer_discrepancy(doc, "mass"))
+        slot.update(title="10kg", slot=2)
+        self.assertIsNone(washer_discrepancy(doc, "mass"))
+
     def test_recheck_uses_remaining_distinct_peers(self):
         peers = {"b", "c", "d"}
         self.assertIsNone(recheck_size("a", peers, {"e"}, 3))

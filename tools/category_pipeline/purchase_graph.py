@@ -121,6 +121,9 @@ def build_relations(root, report, rows):
     same_ids(subjects, seen, "选购全池覆盖")
     report["purchase_graph"] = dict(sha256=digest(path), subjects=len(seen), types=dict(totals),
                                     edges=sum(r["choice_pass"] for r in rows),
+                                    additional_subjects=sum(bool(r.get("choice_extra")) for r in rows),
+                                    additional_checks=sum(r.get("choice_extra", 0) for r in rows),
+                                    additional_passes=sum(r.get("extra_pass", 0) for r in rows),
                                     reviewed=sum(r["choice_count"] for r in rows),
                                     without_candidates=sum(not r["choice_count"] for r in rows),
                                     zero=sum(not r["choice_pass"] for r in rows),

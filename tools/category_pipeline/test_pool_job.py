@@ -93,6 +93,33 @@ class PoolJobTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             await_pool_order(self.deployment, self.request, expected)
 
+    def test_supplement_sends_only_unseen_peers_after_a_short_first_review(self):
+        folder = self.work
+        peers = list("bcdefghi")
+        write_state(folder / "excel-scope.json", dict(candidates=peers, purchase_decisions=True))
+        write_state(folder / "acceptance-options.json", dict(model={}, workers=1))
+        offered = {"a": [dict(anchor=dict(sku="a"), peer=dict(sku=k), prices={}, route="方案",
+                              limits=[], needs=[], shared_tasks=[]) for k in peers]}
+        write_state(folder / "选购方案候选.json", offered)
+        summary = dict(project_id="p", version="1", snapshot="s", category_code="test", period="W",
+                       choice_candidates_sha256=fingerprint(offered))
+        for passes, expected in ((2, 8), (3, 6)):
+            sent = []
+            def review(packets, *_):
+                packet, = packets
+                self.assertEqual(set(packet["evidence"]), set(packet["checks"]))
+                self.assertEqual(len(packet["sources"]), 2 * len(packet["checks"]))
+                sent.extend(packet["checks"])
+                return {"a": {k: dict(status="pass" if k in peers[:passes] + ["i"] else "fail")
+                              for k in packet["checks"]}}
+            rows = [dict(sku="a", unblocked=5)]
+            with patch("pool_job.review_packets", side_effect=review):
+                review_choices(folder, folder, summary, rows, "decisions", set())
+            self.assertEqual(sent, peers[:expected])
+            self.assertEqual(rows[0]["choice_count"], expected)
+            self.assertEqual(rows[0]["choice_pass"], 3)
+            self.assertEqual(rows[0]["extra_pass"], 3 - passes)
+
     def test_decision_mode_reviews_even_covered_subjects_and_keeps_empty_ones(self):
         from tools.sku_competition import competition
         from purchase_graph import build_relations
