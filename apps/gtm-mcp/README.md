@@ -80,7 +80,7 @@
 | 模块 | 职责 |
 |---|---|
 | T1 · `transport.py`、`cli.py` | MCP 发现、鉴权、校验与结构化响应 |
-| T2 · `catalog.py` | 授权清单、完整型号和事实图证据 |
+| T2 · `catalog.py`、`semantic.py`、`knowledge.py` | 授权、事实与语义图版本、[T7/T8 产品知识读取及复跑](product-knowledge.md) |
 | T3 · `release.py`、`ranking.py` | 当前版本验证、按方向查榜、逐对追溯 |
 | T4 · `analysis.py` | 独立分析入口 `analyze(snapshot, query)`，可供后续工作流复用 |
 

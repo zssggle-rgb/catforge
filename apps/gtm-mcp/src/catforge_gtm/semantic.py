@@ -9,7 +9,7 @@ from typing import Literal, get_args
 
 from pydantic import Field, JsonValue
 
-from .catalog import Catalog, Digest, ProductScope, Record, Text, canonical_hash, known, require, verified_lines
+from .catalog import Catalog, Digest, Material, ProductScope, Record, Text, canonical_hash, known, require, verified_lines
 
 Domain = Literal["parsed", "claim", "audience", "scene", "task", "criterion", "industry", "battlefield"]
 
@@ -68,7 +68,7 @@ class Question(Record):
     role: Text
     factor: Text
     text: Text
-    market: Text
+    market: str | None
     assignment: Text
     role_evidence: tuple[dict[str, str], ...]
     paths: tuple[Standard, ...]
@@ -120,10 +120,21 @@ def question(node: str, sku: str, number: str, data: dict) -> Question:
         ))
     require({p.position for p in paths} == set(range(1, int(row["选择标准数"]) + 1)), "题内标准缺失")
     return Question(node=node, number=number, role=row["角色"], factor=row["因素名称"], text=row["购买问题"],
-                    market=row["基础市场"], assignment=row["去向"], role_evidence=data["role_evidence"], paths=paths)
+                    market=known(row["基础市场"]), assignment=row["去向"], role_evidence=data["role_evidence"], paths=paths)
 
 
 # Do not export common-node global counts, other products' examples or factory review files.
+KINDS = {
+    "parsed": {"sku_parsed_selling_point"},
+    "claim": {"common_selling_point"},
+    "audience": {"common_audience"},
+    "scene": {"sku_parsed_scene", "common_scene"},
+    "task": {"sku_parsed_task", "common_task"},
+    "criterion": {"sku_purchase_standard", "common_criterion"},
+    "industry": {"assertion", "attribute_definition"},
+    "battlefield": {"base_market", "value_battlefield", "sku_product_group", "sku_battlefield_question",
+                    "sku_candidate_value_driver", "market_price_comparison"},
+}
 SHARED = {"common_selling_point", "common_audience", "common_scene", "common_task", "common_criterion",
           "base_market", "value_battlefield"}
 LOCAL = {"sku_parsed_selling_point", "sku_parsed_scene", "sku_parsed_task", "sku_purchase_standard",
@@ -158,6 +169,18 @@ def pick(row, fields):
     return {k: known(row[k]) for k in fields if k in row}
 
 
+def verify_excerpt(material: Material, ev: dict):
+    table = material.source.rsplit(".", 1)[-1]
+    address = f"{material.raw_row_id}:{material.slot}"
+    quote = ev["excerpt"] if ev["relation"] == "提炼自" else ev["quote"]
+    require(material.slot is not None and ev["evidence_id"] in (f"{table}:{address}", f"{material.source}:{address}")
+            and ev.get("source_table", material.source) == material.source
+            and str(ev.get("row_id", material.raw_row_id)) == material.raw_row_id
+            and ev.get("slot", material.slot) == material.slot and ev.get("ref", f"E{material.slot}") == f"E{material.slot}"
+            and quote and any(quote in (v or "") for v in (material.label, material.value, material.tag) if isinstance(v, str)),
+            "厂家引文与事实栏目不符")
+
+
 def load_package(root, binding, scope, watch, check_receipt):
     d = root / binding.package
     manifest = json.loads(watch(d / "manifest.json"))
@@ -182,6 +205,11 @@ def load_index(root, bindings, dictionary, scope: ProductScope, catalog: Catalog
     index, manifests = Index(), {}
     for domain, binding in bindings.items():
         manifests[domain], index.versions[domain] = load_package(root, binding, scope, watch, check_receipt)
+        require(KINDS[domain].intersection(manifests[domain]["nodes"]), "产品知识绑定域与图类型不符")
+    if "audience" in manifests and "parsed" in manifests:
+        audience = manifests["audience"]
+        require(audience.get("parsed_manifest") == manifests["parsed"]
+                and audience.get("parsed_entry") == index.versions["parsed"].entry, "客群图引用了不同版本的解析卖点")
     for manifest in manifests.values():
         for key, dep in manifest.get("upstream", {}).items():
             version = index.versions.get(key)
@@ -208,13 +236,14 @@ class Reader:
     def __init__(self, catalog, index, scope):
         self.catalog, self.index, self.scope = catalog, index, scope
         allowed = (catalog.grant.own | catalog.grant.competitors) & catalog.products.keys()
-        self.owners, self.shared, self.keys = {}, {}, {}
+        self.owners, self.shared, self.keys, self.materials = {}, {}, {}, {}
         if catalog.grant.evidence:
             for sku in allowed:
                 self.owners[catalog.products[sku].node] = sku
                 self.index.profiles[sku] = Profile()
                 for material in catalog.materials.get(sku, ()):
                     self.owners[material.evidence_id] = sku
+                    self.materials[material.evidence_id] = material
 
     def add(self, domain, directory, manifest):
         hashes = manifest["output_sha256"]
@@ -229,8 +258,12 @@ class Reader:
                 uid = item["sku_node"] if domain == "parsed" else item
                 require(uid == self.catalog.products[sku].node, "语义包 SKU 与事实节点不符")
                 profile.covered.add(domain)
+        counts = Counter()
         for node in verified_lines(directory / "nodes.jsonl", hashes["nodes.jsonl"]):
+            counts[node["kind"]] += 1
+            require(node["kind"] == "batch" or node["kind"] in KINDS[domain], "产品知识图节点类型不符")
             self.add_node(domain, node)
+        require(counts == Counter(manifest["nodes"]), "节点数量与清单不符")
         for edge in verified_lines(directory / "edges.jsonl", hashes["edges.jsonl"]):
             for evidence in edge["evidence"]:
                 if evidence["relation"] in LINKS[domain]:
@@ -285,13 +318,17 @@ class Reader:
                 profile.definitions[uid] = self.shared[uid]
             else:
                 require(self.owners.get(uid) == sku, "语义关系越界或端点缺失")
+        if name in ("提炼自", "表达", "厂家原文定位客群"):
+            verify_excerpt(self.materials[target if name == "提炼自" else source], evidence)
         detail = evidence.get("detail", {})
         require(evidence.get("sku", sku) == detail.get("SKU", sku) == sku
                 and all(self.owners.get(v) == sku for v in evidence.get("source_ids", ()))
                 and evidence.get("fact_id", target) == target, "语义依据与本款不符")
         if name in ("所属基础市场", "参与价值战场"):
             code = detail.get("战场编码") if name == "参与价值战场" else None
-            require(self.shared[target].code == (code or detail["基础市场"]), "战场归属错误")
+            market = self.shared[target]
+            require((market.kind == "value_battlefield" and code == market.code) if code else
+                    (market.kind == "base_market" and market.attributes["name"] == detail["基础市场"]), "战场归属错误")
             profile.memberships.append(Membership(
                 sku=sku, node=target, market=self.shared[target].attributes["基础市场"] if code else detail["基础市场"],
                 field=code, name=detail["价值战场"] if code else None, role=detail.get("最强角色") if code else None,
@@ -314,7 +351,7 @@ class Reader:
             anchor = self.catalog.products[sku].node
             linked = Counter(r.target for r in profile.relations if r.name == "本款购买问题" and r.source == anchor)
             require(linked == Counter(q.node for q in profile.questions), "本款问题挂接不完整")
-            standards, direct, facts = set(), {}, defaultdict(set)
+            standards, direct, facts = set(), {}, defaultdict(dict)
             for r in profile.relations:
                 ev = r.evidence
                 if r.name == "采用本款选择标准":
@@ -322,12 +359,19 @@ class Reader:
                 if r.name == "直接回应购买问题":
                     direct[r.source, ev["position"], ev["criterion"], ev["point"]] = r.target
                 if r.name == "提炼自":
-                    facts[r.source].add(ev["evidence_id"])
+                    facts[r.source][ev["ref"], ev["excerpt"]] = ev["evidence_id"]
+            for node in profile.definitions.values():
+                if node.kind == "sku_parsed_selling_point":
+                    expected = {(e["ref"], e["excerpt"]) for e in node.attributes["evidence"]}
+                    require(expected and expected == facts[node.node].keys(), "解析卖点缺少原文关系")
             for q in profile.questions:
                 for p in q.paths:
                     key = (q.node, p.position, p.criterion)
                     require(key in standards, "问题缺少本题标准")
                     if p.point:
                         point = direct.get((*key, p.point))
-                        require(point and profile.definitions[point].attributes["name"] == p.response
-                                and p.evidence_ids and set(p.evidence_ids) <= facts[point], "直接回应或原文依据缺失")
+                        require(bool(point), "缺少直接回应")
+                        claim = profile.definitions[point].attributes
+                        quotes = [e["excerpt"] for e in claim["evidence"]]
+                        require(claim["name"] == p.response and " ｜ ".join(quotes) == p.quote
+                                and set(p.evidence_ids) == set(facts[point].values()), "直接回应或原文依据缺失")

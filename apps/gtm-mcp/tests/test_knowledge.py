@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections import Counter
 
 import pytest
 
@@ -39,7 +40,8 @@ def package(root, scope, domain, nodes, edges, extra=None):
     hashes["review.json"] = save(directory / "review.json", {"skus": skus})
     manifest = dict(graph=graph, schema_version=1, version="v1", batch_key=batch, review_status="approved",
                     scope=scope.model_dump(include={"project_id", "category_code", "snapshot"}),
-                    output_sha256=hashes, fact_manifest_hash=scope.fact_manifest_hash, **(extra or {}))
+                    nodes=dict(Counter(n["kind"] for n in nodes)), output_sha256=hashes,
+                    fact_manifest_hash=scope.fact_manifest_hash, **(extra or {}))
     save(directory / "manifest.json", manifest)
     digest = canonical_hash(manifest)
     save(directory / "current.json", dict(graph=graph, batch=batch, entry=entry, version="v1",
@@ -62,7 +64,7 @@ def bundle(tmp_path, scope, grant):
         save(tmp_path / "verified.json", receipt(scope, scope.fact_manifest_hash))
         tags = [scope.project_id, scope.category_code]
         sources = [json.loads(row) for row in (tmp_path / "facts/nodes.jsonl").read_text().splitlines()]
-        bindings, deps, anchors, points, standards = {}, {}, {}, {}, {}
+        bindings, deps, anchors, points, standards, refs = {}, {}, {}, {}, {}, {}
         nodes, edges = [], []
 
         def node(kind, identity, **data):
@@ -77,14 +79,25 @@ def bundle(tmp_path, scope, grant):
             anchors[sku] = "sku-" + canonical_hash(tags + [sku])
             raw = next(n for n in sources if n["kind"] == "selling_point"
                        and n["data"]["model_code"] == sku and n["data"]["slot"] == 4)
-            pt = node("sku_parsed_selling_point", [scope.snapshot, sku, "r", "S1"], id="S1", sku=sku, name="节能")
+            pt = node("sku_parsed_selling_point", [scope.snapshot, sku, "r", "S1"], id="S1", sku=sku, name="节能",
+                      evidence=[dict(ref="E4", excerpt="节能")])
             points[sku] = pt
             link(anchors[sku], pt, "有解析卖点", sku=sku, item="S1")
-            link(pt, raw["id"], "提炼自", evidence_id="original-" + sku, fact_id=raw["id"])
+            refs[sku] = f'{raw["data"]["source_table"].split(".")[-1]}:{raw["data"]["row_id"]}:4'
+            link(pt, raw["id"], "提炼自", evidence_id=refs[sku], fact_id=raw["id"], ref="E4",
+                 excerpt="错误引文" if fault == "excerpt" else "节能", slot=9 if fault == "slot" else 4)
         stamp = save(tmp_path / "dict.json", dict(project_id=scope.project_id, category_code=scope.category_code,
                                                  version="v1", fields={"energy_level": {"label": "能效等级"}}))
         bindings["parsed"], deps["parsed"] = package(
             tmp_path, scope, "parsed", nodes, edges, {"field_dictionary": {"version": "v1", "sha256": stamp}})
+        nodes, edges = [], []
+        audience = node("common_audience", ["AU1"], code="AU1", definition="家庭")
+        link(anchors["A"], audience, "面向目标客群", sku="A", code="AU1")
+        link(points["A"], audience, "直接支撑客群购买理由", sku="A")
+        bindings["audience"], _ = package(
+            tmp_path, scope, "audience", nodes, edges,
+            dict(parsed_manifest=deps["parsed"]["manifest"],
+                 parsed_entry="wrong" if fault == "audience" else deps["parsed"]["entry"]))
         nodes, edges = [], []
         for sku in "AX":
             key = [sku, "Q1", "C1", 1]
@@ -93,7 +106,7 @@ def bundle(tmp_path, scope, grant):
             link(anchors[sku], standard, "有本款选择标准", key=key)
         bindings["criterion"], deps["criterion"] = package(tmp_path, scope, "criterion", nodes, edges)
         nodes, edges = [], []
-        base = node("base_market", ["厨房"], name="厨房")
+        base = node("base_market", ["K01"], name="厨房")
         field = node("value_battlefield", ["M1"], detail={"基础市场": "厨房", "成员SKU数": "999"})
         for sku in "AX":
             row = {"SKU": sku, "问题编号": "Q1", "因素名称": "节能" if sku == "A" else "用电成本",
@@ -101,7 +114,9 @@ def bundle(tmp_path, scope, grant):
                    "去向": "未归入本市场目录" if sku == "A" else "有据归属"}
             path = dict(row, 题内序号="1", 关注点编号="C1", 选择标准="耗电", 通用关注点="CR1",
                         卖点编号="S1", 直接卖点="节能", 比较前提="", 支持范围="声明", 厂家引文="节能",
-                        原文依据="original-" + sku, 战场编码="" if sku == "A" else "M1", 条件归属="")
+                        原文依据=refs[sku], 战场编码="" if sku == "A" else "M1", 条件归属="")
+            if fault == "path":
+                path["厂家引文"] = "其他栏目的声明"
             q = node("sku_battlefield_question", [sku, "Q1"], detail=row, role_evidence=[], paths=[path])
             if not (fault == "orphan" and sku == "A"):
                 link(anchors[sku], q, "本款购买问题", sku=sku, question="Q1")
@@ -143,7 +158,7 @@ def test_consumers_keep_local_meaning_and_single_side_evidence(tmp_path, bundle)
     assert list(reverse.products) == ["X", "A"]
     assert a.questions[0].assignment == "未归入本市场目录" and a.questions[0].factor == "节能"
     assert pair.products["X"].questions[0].factor == "用电成本"
-    assert pair.products["X"].questions[0].paths[0].evidence_ids == ("original-X",)
+    assert pair.products["X"].questions[0].paths[0].evidence_ids[0].endswith(":3:4")
     assert a.parameters["energy_level"].label == "能效等级"
     assert any(f.display_rank == 1 for f in a.materials) and any(f.kind == "audience_text" for f in a.materials)
     assert "battlefield_missing" in family.products["B"].gaps and not family.products["B"].questions
@@ -206,7 +221,17 @@ def test_lookup_and_switch(tmp_path, bundle):
         read_t7(snap, OWN)
 
 
-@pytest.mark.parametrize("fault", ["orphan", "cross", "mixed", "digest", "stale", "dict", "unbound"])
+def test_partial_audience(tmp_path, bundle):
+    data = bundle()
+    data.pop("field_dictionary")
+    data["knowledge"] = {"audience": data["knowledge"]["audience"]}
+    a = read_t7(load(tmp_path, data), OWN).products["A"]
+    assert "audience" in a.covered and "audience_support_unavailable" in a.gaps
+    assert [r.name for r in a.relations] == ["面向目标客群"]
+
+
+@pytest.mark.parametrize("fault", ["orphan", "cross", "mixed", "digest", "stale", "dict", "unbound",
+                                   "audience", "slot", "path", "excerpt", "domain"])
 def test_fail_closed(tmp_path, bundle, fault):
     data = bundle(fault)
     if fault == "digest":
@@ -218,5 +243,7 @@ def test_fail_closed(tmp_path, bundle, fault):
         save(tmp_path / "dict.json", {})
     if fault == "unbound":
         del data["knowledge"]["criterion"]
+    if fault == "domain":
+        data["knowledge"]["claim"] = data["knowledge"].pop("audience")
     with pytest.raises(ValueError):
         load(tmp_path, data)

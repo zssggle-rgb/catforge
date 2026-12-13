@@ -74,6 +74,8 @@ def _read(snapshot: Snapshot, sku: str, sections: frozenset[Section]) -> Knowled
                 gaps.append(domain + "_missing")
         if "battlefield" in profile.covered and not profile.questions:
             gaps.append("questions_missing")
+        if "audience" in profile.covered and "parsed" not in profile.covered:
+            gaps.append("audience_support_unavailable")
     return Knowledge(
         identity=identity, materials=materials, parameters=parameters, gaps=gaps, covered=sorted(profile.covered),
         questions=sorted(profile.questions, key=lambda q: (len(q.number), q.number)),
