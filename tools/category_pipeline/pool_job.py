@@ -15,7 +15,7 @@ from purchase_graph import build_relations, decision_input
 from run import digest, fingerprint, write_state
 from scope import normalized, read_rosters
 from stages import CODE
-from storage import Inventory, artifacts, capacity, impact, pool_inputs, regular
+from storage import Inventory, artifacts, capacity, impact, lease, pool_inputs, regular
 
 
 class Category(TypedDict):
@@ -389,6 +389,13 @@ def run_pool(deployment, request):
     settings = read(deployment)
     require(request and read(request) == dict(action="review_model_pool", run_id=settings["run_id"],
                                               deployment_sha256=digest(deployment)), "机型池任务与登记版本不符")
+    if settings.get("manage_storage") is True:
+        with lease(settings["lease"]):
+            return _calculate(deployment, settings)
+    return _calculate(deployment, settings)
+
+
+def _calculate(deployment, settings):
     workbook = Path(settings["workbook"])
     book_sha = settings["workbook_sha256"]
     require(digest(workbook) == book_sha, "机型池工作簿已变化")

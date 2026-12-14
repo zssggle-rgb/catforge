@@ -14,7 +14,7 @@ from review import load_config
 def await_pool_order(deployment, request, expected, timeout=600):
     """A one-shot gateway job permits only one pre-registered pool deployment."""
     action = read(deployment).get("action")
-    actions = ("review_model_pool", "publish_purchase_graph", "manage_graph_retention")
+    actions = ("review_model_pool", "publish_purchase_graph", "manage_graph_retention", "manage_pool_details")
     if not request or action not in actions or digest(deployment) != expected:
         raise ValueError("等待任务单须指定已登记的机型池部署和摘要")
     deadline = time.monotonic() + timeout
@@ -25,7 +25,7 @@ def await_pool_order(deployment, request, expected, timeout=600):
     if request.is_symlink() or digest(deployment) != expected:
         raise ValueError("任务单路径或登记部署发生变化")
     # Only the operator-pinned deployment chooses the action and its scope.
-    if action == "manage_graph_retention":
+    if action in ("manage_graph_retention", "manage_pool_details"):
         from graph_retention import run_retention
         return run_retention(deployment, request, expected)
     if action == "publish_purchase_graph":
@@ -50,7 +50,7 @@ def pool_result(result):
 
 def start(deployment, until=None, request=None, resume_review=None):
     settings = read(deployment)
-    if settings.get("action") in ("publish_purchase_graph", "manage_graph_retention"):
+    if settings.get("action") in ("publish_purchase_graph", "manage_graph_retention", "manage_pool_details"):
         raise ValueError("发布须使用已登记摘要和 OpenClaw 任务单")
     if settings.get("action") == "review_model_pool":
         from pool_job import run_pool

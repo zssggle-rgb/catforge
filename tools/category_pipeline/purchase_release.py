@@ -16,6 +16,7 @@ from purchase_evidence import Approval, reviewed
 from purchase_graph import Relation
 from run import write_state
 from stages import CODE
+from storage import lease
 
 CHOICE = "同次选购竞品"
 UPSTREAM = ("industry", "parsed", "claims", "audiences", "scenes", "tasks", "criteria", "battle")
@@ -156,6 +157,14 @@ def run_release(deployment, request, *, verify_only=False, expected=None):
             and read(request) == dict(action=settings["action"], run_id=settings["run_id"],
                                        deployment_sha256=stamp), "选购发布任务单不符")
     require((CODE / "SOURCE_COMMIT").read_text().strip() == settings["program"], "登记发布程序版本已改变")
+    calculation = read(Path(settings["calculation"]))
+    if calculation.get("manage_storage") is True:
+        with lease(calculation["lease"]):
+            return _deliver(settings, verify_only)
+    return _deliver(settings, verify_only)
+
+
+def _deliver(settings, verify_only):
     output = Path(settings["output"])
     require(output.is_absolute() and output.resolve() != Path(settings["results"]).resolve(), "须使用独立发布目录")
     output.mkdir(parents=True, exist_ok=True)

@@ -13,6 +13,8 @@ from openpyxl import Workbook
 import graph_delivery as delivery
 import purchase_release as pub
 from purchase_evidence import reviewed, validate_category
+from pool_retention import retire_details
+from storage import Inventory, artifacts
 from purchase_graph import build_relations
 from run import digest, fingerprint, write_state
 from scope import read_rosters
@@ -24,7 +26,7 @@ class PurchaseReleaseTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = root = Path(tmp.name)
+        self.root = root = Path(tmp.name).resolve()
         self.config = conf = CODE / "configs/fact-graph/refrigerator.json"
         fc = delivery.load_config(conf)[0]
         self.code = code = fc["category"]["code"]
@@ -94,6 +96,45 @@ class PurchaseReleaseTests(unittest.TestCase):
         write_state(self.deployment, self.settings)
         write_state(self.request, dict(action="publish_purchase_graph", run_id="r1",
                                        deployment_sha256=digest(self.deployment)))
+
+    def test_retire_only_independent_pool_details_after_successful_replay(self):
+        root = self.root / "out"
+        calc = Path(self.settings["calculation"])
+        self.calc.update(manage_storage=True, lease=str(self.root / "lease"))
+        write_state(calc, self.calc)
+        folder = root / self.code / fingerprint("A")[:24] / "rank"
+        detail = folder / "逐对候选核验.csv"
+        detail.write_text("regenerable")
+        proof = folder / "运行摘要.json"
+        report = json.loads((root / "pool-report.json").read_bytes())
+        registry = root / "pool-storage.json"
+        inputs = {self.code: "frozen"}
+        write_state(registry, vars(Inventory(inputs, *artifacts(root))))
+        report.update(storage_sha256=digest(registry), deployment_sha256=digest(calc))
+        write_state(root / "pool-report.json", report)
+        self.settings["approval"]["report_sha256"] = digest(root / "pool-report.json")
+        write_state(self.deployment, self.settings)
+        accepted = self.root / "accepted.json"
+        write_state(accepted, {"status": "verified"})
+        settings = dict(publication=dict(path=str(self.deployment), sha256=digest(self.deployment)),
+                        acceptance=dict(path=str(accepted), sha256=digest(accepted)),
+                        lease=self.calc["lease"], run_id=self.calc["run_id"])
+        with patch("pool_retention.pool_inputs", return_value=inputs), patch("pool_retention.verify_live") as live:
+            preview = retire_details(settings)
+            self.assertEqual(preview["files"], 1)
+            self.assertTrue(detail.is_file())
+            settings.update(plan_sha256=preview["plan_sha256"], approval=dict(
+                decision="approved", reference="fixture", readers_drained=True, independent_pool=True))
+            live.side_effect = ValueError("missing")
+            with self.assertRaisesRegex(ValueError, "missing"):
+                retire_details(settings)
+            self.assertTrue(detail.is_file())
+            live.side_effect = None
+            self.assertEqual(retire_details(settings)["status"], "verified")
+            self.assertTrue(retire_details(settings)["reused"])
+            self.assertTrue(proof.is_file())
+            self.assertFalse(detail.exists())
+            self.assertEqual(len(reviewed(self.settings)[1][self.code]), 12)
 
     def test_full_replay_and_archived_evidence(self):
         out = self.root / "out"

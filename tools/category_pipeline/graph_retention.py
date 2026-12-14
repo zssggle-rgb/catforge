@@ -1,6 +1,4 @@
 """Pinned, post-acceptance maintenance for one category and one graph at a time."""
-import contextlib
-import fcntl
 import hashlib
 import json
 from pathlib import Path
@@ -12,7 +10,7 @@ from common import read, require
 from retire import Batch, retirement_sql
 from run import digest, fingerprint, write_state
 from stages import CODE
-from storage import capacity, database_usage, regular
+from storage import capacity, database_usage, lease, regular
 
 FILES = {"review.json", "edges.jsonl", "nodes.jsonl", "fact-references.jsonl"}
 
@@ -107,11 +105,8 @@ def proof(brain, package, cfg, options):
                  row_hash(path / "nodes.jsonl"), row_hash(path / "edges.jsonl"))
 
 
-@contextlib.contextmanager
 def exclusive(path):
-    with regular(path).open("rb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
+    return lease(path, exclusive=True)
 
 
 def remove_exact(path, files, *, resume=False):
@@ -210,10 +205,15 @@ def maintain(brain, settings, journal):
 def run_retention(deployment, request, expected):
     raw = deployment.read_bytes()
     settings = json.loads(raw)
-    require(hashlib.sha256(raw).hexdigest() == expected and settings["action"] == "manage_graph_retention"
+    require(hashlib.sha256(raw).hexdigest() == expected
+            and settings["action"] in ("manage_graph_retention", "manage_pool_details")
             and not request.is_symlink() and read(request) == dict(action=settings["action"],
               run_id=settings["run_id"], deployment_sha256=expected), "回收任务单与登记部署不符")
     require(settings["program"] == (CODE / "SOURCE_COMMIT").read_text().strip(), "回收程序版本已变化")
+    if settings["action"] == "manage_pool_details":
+        from pool_retention import retire_details
+        with exclusive(Path(settings["lease"])):
+            return retire_details(settings)
     target = Target.load(pinned(settings["target"]))
     brain = Brain(target)
     require(target.expected_brain_id and target.expected_brain_id == settings["brain_id"]

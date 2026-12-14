@@ -95,7 +95,8 @@ class PoolJobTests(unittest.TestCase):
             await_pool_order(self.deployment, self.request, expected)
 
     def test_managed_run_reuses_only_complete_identical_inputs(self):
-        self.settings.update(manage_storage=True, program="a" * 40,
+        (self.work / "lease").touch()
+        self.settings.update(manage_storage=True, program="a" * 40, lease=str(self.work.resolve() / "lease"),
                              capacity=[dict(path=str(self.work), peak_bytes=1000)])
         (self.work / "SOURCE_COMMIT").write_text(self.settings["program"])
         write_state(self.deployment, self.settings)
@@ -113,7 +114,7 @@ class PoolJobTests(unittest.TestCase):
                 run_pool(self.deployment, self.request)
 
     def test_cache_requires_the_same_pool_and_registered_file_digest(self):
-        a, b = self.work / "before", self.work / "after"
+        a, b = self.work.resolve() / "before", self.work.resolve() / "after"
         folder = "TEST/" + "a"*24
         for root in (a, b):
             (root / folder).mkdir(parents=True)

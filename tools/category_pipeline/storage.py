@@ -1,5 +1,7 @@
 """Storage budgets and content identities for registered model-pool runs."""
+import contextlib
 from dataclasses import dataclass
+import fcntl
 import hashlib
 import json
 import os
@@ -20,6 +22,13 @@ def regular(path):
             or path.stat().st_nlink != 1):
         raise ValueError(f"文件不在登记目录或包含链接 {path.name}")
     return path
+
+
+@contextlib.contextmanager
+def lease(path, *, exclusive=False):
+    with regular(Path(path)).open("rb") as lock:
+        fcntl.flock(lock, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        yield
 
 
 def capacity(reservations):
@@ -59,7 +68,7 @@ def artifacts(root):
             if not re.fullmatch(r"[A-Z][A-Z0-9_]*/[a-f0-9]{24}/(facts|market-criteria.json)", name):
                 raise ValueError("输出目录有未登记的链接")
             keep[name] = str(path.resolve(strict=True))
-        elif not path.is_dir() and name not in ("pool-report.json", "pool-storage.json"):
+        elif not path.is_dir() and name not in ("pool-report.json", "pool-storage.json", "pool-retired.json"):
             collection = details if DETAILS.fullmatch(name) else keep
             collection[name] = [digest(regular(path)), path.stat().st_size]
     return fingerprint(keep), details
@@ -120,12 +129,24 @@ class Inventory:
     details: dict
 
     @classmethod
-    def verify(cls, root, report):
+    def verify(cls, root, report, *, recovering=False):
         file = regular(root / "pool-storage.json")
         if digest(file) != report["storage_sha256"]:
             raise ValueError("机型池文件清单已改变")
         record = cls(**json.loads(file.read_bytes()))
         retained, details = artifacts(root)
-        if retained != record.retained or details != record.details:
+        marker = root / "pool-retired.json"
+        if marker.exists():
+            retired = json.loads(regular(marker).read_bytes())
+            if (retired["storage_sha256"] != report["storage_sha256"]
+                    or retired["report_sha256"] != digest(regular(root / "pool-report.json"))
+                    or retired["details_sha256"] != fingerprint(record.details)
+                    or not (retired["status"] == "verified" and not details
+                            or recovering and retired["status"] == "pending"
+                            and all(record.details.get(k) == v for k, v in details.items()))):
+                raise ValueError("明细回收凭据异常或未完成")
+        elif details != record.details:
+            raise ValueError("机型池明细已改变")
+        if retained != record.retained:
             raise ValueError("机型池复算材料、缓存或明细已改变")
         return record
