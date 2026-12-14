@@ -33,12 +33,24 @@ def run_graph_json(path, action, *args):
         time.sleep(delay)
 
 
+def confirm_delivery(published, live):
+    """Bind readback to the exact instance, graph, package and reader entry just switched."""
+    keys = ("brain_id", "source", "entry", "manifest_sha256", "current_entry")
+    if (published.get("status") != "verified" or live.get("status") != "verified"
+            or published.get("is_current") is not True or live.get("is_current") is not True
+            or any(not published.get(k) or published[k] != live.get(k) for k in keys)
+            or live.get("pages_missing_before") != 0 or live.get("links_missing_before") != 0
+            or live.get("differences")):
+        raise ValueError("发布与当前图回读不符，不能签发验收回执")
+
+
 def run(script, config, bindings, receipt):
     args = ["--config", config, "--bindings", bindings]
     built = run_json(script, "build", *args)
     args.extend(["--package", built["package"]])
-    run_graph_json(script, "publish", *args)
+    published = run_graph_json(script, "publish", *args)
     result = run_graph_json(script, "verify", *args)
+    confirm_delivery(published, result)
     write_state(receipt, result)
     return result
 

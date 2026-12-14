@@ -13,7 +13,8 @@ from review import load_config
 
 def await_pool_order(deployment, request, expected, timeout=600):
     """A one-shot gateway job permits only one pre-registered pool deployment."""
-    if not request or read(deployment).get("action") != "review_model_pool" or digest(deployment) != expected:
+    action = read(deployment).get("action")
+    if not request or action not in ("review_model_pool", "publish_purchase_graph") or digest(deployment) != expected:
         raise ValueError("等待任务单须指定已登记的机型池部署和摘要")
     deadline = time.monotonic() + timeout
     while not request.is_file():
@@ -22,12 +23,18 @@ def await_pool_order(deployment, request, expected, timeout=600):
         time.sleep(1)
     if request.is_symlink() or digest(deployment) != expected:
         raise ValueError("任务单路径或登记部署发生变化")
-    # Run the pool-only entry point. The request cannot choose an executable or a deployment.
+    # Only the operator-pinned deployment chooses between review and publication.
+    if action == "publish_purchase_graph":
+        from purchase_release import run_release
+        return run_release(deployment, request, expected=expected)
     from pool_job import run_pool
     return run_pool(deployment, request)
 
 
 def pool_result(result):
+    if result.get("published") is True:
+        print(json.dumps(result, ensure_ascii=False))
+        return result
     print(json.dumps({k: result[k] for k in ("run_id", "status", "subjects", "below_minimum", "zero",
                                              "unblocked_below_minimum", "unblocked_zero") if k in result}))
     if graph := result.get("purchase_graph"):
@@ -39,6 +46,8 @@ def pool_result(result):
 
 def start(deployment, until=None, request=None, resume_review=None):
     settings = read(deployment)
+    if settings.get("action") == "publish_purchase_graph":
+        raise ValueError("发布须使用已登记摘要和 OpenClaw 任务单")
     if settings.get("action") == "review_model_pool":
         from pool_job import run_pool
         if until or resume_review:
@@ -119,9 +128,15 @@ if __name__ == "__main__":
     parser.add_argument("--until")
     parser.add_argument("--request", type=Path)
     parser.add_argument("--await-pool-order", metavar="DEPLOYMENT_SHA256")
+    parser.add_argument("--verify-purchase", action="store_true")
     parser.add_argument("--resume-review")
     args = parser.parse_args()
-    if args.await_pool_order:
+    if args.verify_purchase:
+        if args.await_pool_order or args.until or args.resume_review:
+            parser.error("只读复验不可与其他动作同时使用")
+        from purchase_release import run_release
+        pool_result(run_release(args.deployment.resolve(), args.request, verify_only=True))
+    elif args.await_pool_order:
         if args.until or args.resume_review:
             parser.error("等待机型池任务单时不可指定其他阶段")
         pool_result(await_pool_order(args.deployment.resolve(), args.request, args.await_pool_order))
