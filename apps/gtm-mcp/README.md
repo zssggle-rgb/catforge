@@ -2,6 +2,8 @@
 
 [#63](https://github.com/zssggle-rgb/catforge/issues/63) 首批能力回答一个问题。给定竞品 X，在我负责的型号中，哪些出现在 X 的榜上，哪些把 X 列在自己的榜上，双方争取顾客的依据是什么？
 
+T7 和 T8 在进程内复用[产品知识读取](product-knowledge.md)和[双款产品比较](product-comparison.md)。顾客取舍及带价选择见 [T6 用户原声设计](t6-voc.md)。
+
 ## 调用
 
 服务只绑定本机回环地址。将 `CATFORGE_GTM_TOKEN` 通过私有运行环境注入，客户端每次请求发送 `Authorization: Bearer <token>`。用支持 Streamable HTTP 的 MCP 客户端连接 `http://127.0.0.1:8765/mcp/gtm`。每个实例使用单独的凭据和只读授权清单。公网接入、多租户身份委托和生产部署均不在本批。
