@@ -228,25 +228,36 @@ class ReviewGraph:
         identity = spec.get("row_identity", "source_id")
         if identity not in ("source_id", "snapshot_content"):
             raise ValueError("Unknown weekly retail row identity")
-        grouped, seen = defaultdict(list), set()
+        grouped, seen = defaultdict(dict), {}
+        occurrences = Counter()
         for r in rows:
             sku, channel = (r[fields[k]] for k in ("sku", "channel"))
             if (sku not in products or not self.known(channel)
                     or any(int(r[col]) != period[k] for k,col in spec["period_fields"].items())):
                 raise ValueError("Unexpected weekly retail row")
+            # Count a complete frozen source row once for both measures, retaining its multiplicity.
+            digest = hash_of(r)
             if identity == "source_id":
                 rid = r[fields["row_id"]]
-                if not self.known(rid) or rid in seen:
+                if not self.known(rid) or (rid in seen and seen[rid] != digest):
                     raise ValueError("Missing or duplicate weekly retail row identity")
-                seen.add(rid)
-            grouped[sku, channel].append(r)
-        for (sku, channel), group in grouped.items():
+                seen[rid] = digest
+            occurrences[digest] += 1
+            grouped[sku, channel][digest] = r
+        for (sku, channel), unique in grouped.items():
+            group = unique.values()
+            excluded = sum(occurrences[key] - 1 for key in unique)
             ref = {"table": spec["table"]}
+            if excluded:
+                ref["excluded_duplicate_rows"] = excluded
             if identity == "snapshot_content":
-                # Repeated identical source observations remain countable in the frozen extract.
-                ref["content_sha256_counts"] = dict(sorted(Counter(hash_of(r) for r in group).items()))
+                ref["content_sha256_counts"] = {key: occurrences[key] for key in sorted(unique)}
             else:
                 ref["row_ids"] = sorted(r[fields["row_id"]] for r in group)
+                if excluded:
+                    ref["repeated_row_ids"] = sorted(
+                        [row[fields["row_id"]], occurrences[key]] for key, row in unique.items() if occurrences[key] > 1
+                    )
             data = {"model_code": sku, "period_label": period["label"], "channel": channel}
             for key in ("quantity_units", "amount_cny"):
                 values = [r[fields[key]] for r in group]
@@ -276,7 +287,11 @@ def materialize(config, source, dest, *, price_snapshot=None, reviewed_manifest=
     scope = cfg["publication_scope"]["name"] if price_snapshot else cfg["review_scope"]["name"]
     graph = ReviewGraph(cfg, model, scope)
     products = graph.build(inputs)
+    excluded = sum(n["evidence"].get("excluded_duplicate_rows", 0)
+                   for n in graph.nodes.values() if n["kind"] == "weekly_retail")
     if reviewed_manifest:
+        if previous.get("weekly_excluded_duplicate_rows", 0) != excluded:
+            raise ValueError("Weekly duplicate count differs from reviewed graph")
         core_nodes = dict(Counter(n["kind"] for n in graph.nodes.values()))
         if core_nodes != previous["nodes"] or len(graph.selling_point_rows) != previous["selling_point_table_rows"]:
             raise ValueError("SKU roster or fact totals differ from reviewed graph")
@@ -291,6 +306,7 @@ def materialize(config, source, dest, *, price_snapshot=None, reviewed_manifest=
     files = cfg["outputs"]
     manifest = {"category": cfg["category"]["code"], "scope": scope, "batch_key": graph.common["batch_key"],
                 "source_sha256": digest.hexdigest(), "config_sha256": hash_of([cfg, model]),
+                "weekly_excluded_duplicate_rows": excluded,
                 "input_rows": stats, "omitted_inputs": sorted(cfg["inputs"].keys()-stats.keys()), **supplement,
                 "nodes": dict(Counter(n["kind"] for n in graph.nodes.values())),
                 "edges": dict(Counter(e["kind"] for e in graph.edges.values())), "output_sha256": {}}

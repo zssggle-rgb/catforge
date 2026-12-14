@@ -24,24 +24,74 @@ def sample(cfg):
 
 
 class ReviewTests(unittest.TestCase):
-    def test_weekly_snapshot_content_preserves_all_source_occurrences(self):
+    def test_weekly_counts_each_full_row_once_and_preserves_all_occurrences(self):
         cfg, model = load_config(ROOT / "washer.json")
         data = sample(cfg)
         row = data["weekly_retail"][0]
         del row["id"]
-        data["weekly_retail"] = [row, dict(row, sale_num=4), dict(row)]
+        data["weekly_retail"] = [row, dict(row, sale_num=4), dict(reversed(list(row.items())))]
         def weekly():
             g = ReviewGraph(cfg, model)
             g.build(data)
             return next(n for n in g.nodes.values() if n["kind"] == "weekly_retail")
         node = weekly()
-        self.assertEqual(node["data"]["quantity_units"], "8")
+        self.assertEqual(node["data"]["quantity_units"], "6")
+        self.assertEqual(node["data"]["amount_cny"], "13.20")
+        self.assertEqual(node["data"]["average_price_cny"], "2.20")
         self.assertEqual(sorted(node["evidence"]["content_sha256_counts"].values()), [1, 2])
+        self.assertEqual(node["evidence"]["excluded_duplicate_rows"], 1)
         data["weekly_retail"].reverse()
         self.assertEqual(weekly(), node)
         cfg["inputs"]["weekly_retail"]["row_identity"] = "bad"
         with self.assertRaisesRegex(ValueError, "Unknown weekly"):
             weekly()
+
+    def test_refrigerator_equal_sales_are_not_a_duplicate_key(self):
+        cfg, model = load_config(ROOT / "refrigerator.json")
+        data = sample(cfg)
+        row = data["weekly_retail"][0]
+        del row["id"]
+        row.update(price="3.30", write_time="2026-12-14 09:00:00")
+        data["weekly_retail"] = [
+            row, dict(row), dict(row), dict(row, write_time="2026-12-14 10:00:00"),
+            dict(row, sale_amt="8.40"), dict(row, channel_type="other"),
+        ]
+        graph = ReviewGraph(cfg, model)
+        graph.build(data)
+        by_channel = {n["data"]["channel"]: n for n in graph.nodes.values() if n["kind"] == "weekly_retail"}
+        online = by_channel["online"]
+        self.assertEqual(online["data"]["quantity_units"], "6")
+        self.assertEqual(online["data"]["amount_cny"], "21.60")
+        self.assertEqual(online["data"]["average_price_cny"], "3.60")
+        self.assertEqual(online["evidence"]["excluded_duplicate_rows"], 2)
+        self.assertEqual(by_channel["other"]["data"]["quantity_units"], "2")
+
+    def test_weekly_native_ids_keep_distinct_rows_and_ignore_exact_replays(self):
+        cfg, model = load_config(ROOT / "air-conditioner.json")
+        data = sample(cfg)
+        row = data["weekly_retail"][0]
+        data["weekly_retail"] = [row, dict(row), dict(row, id=7)]
+        graph = ReviewGraph(cfg, model)
+        graph.build(data)
+        node = next(n for n in graph.nodes.values() if n["kind"] == "weekly_retail")
+        self.assertEqual(node["data"]["quantity_units"], "4")
+        self.assertEqual(node["data"]["amount_cny"], "13.20")
+        self.assertEqual(node["evidence"]["row_ids"], [6, 7])
+        self.assertEqual(node["evidence"]["repeated_row_ids"], [[6, 2]])
+        self.assertEqual(node["evidence"]["excluded_duplicate_rows"], 1)
+
+    def test_repeated_missing_sales_stay_unknown(self):
+        cfg, model = load_config(ROOT / "washer.json")
+        data = sample(cfg)
+        row = data["weekly_retail"][0]
+        row["sale_num"] = None
+        data["weekly_retail"].append(dict(row))
+        graph = ReviewGraph(cfg, model)
+        graph.build(data)
+        node = next(n for n in graph.nodes.values() if n["kind"] == "weekly_retail")
+        self.assertIsNone(node["data"]["quantity_units"])
+        self.assertIsNone(node["data"]["average_price_cny"])
+        self.assertEqual(node["data"]["amount_cny"], "6.60")
 
     def test_approved_rows_preserve_individual_period_and_require_complete_roster(self):
         cfg, model = load_config(ROOT / "air-conditioner.json")
@@ -91,10 +141,10 @@ class ReviewTests(unittest.TestCase):
         sale = next(n for n in g.nodes.values() if n["kind"] == "weekly_retail")
         self.assertIsNone(sale["data"]["average_price_cny"])
 
-    def test_invalid_source_and_duplicate_rows(self):
+    def test_invalid_source_and_conflicting_row_ids(self):
         cfg, model = load_config(ROOT / "air-conditioner.json")
         data = sample(cfg)
-        data["weekly_retail"] *= 2
+        data["weekly_retail"].append(dict(data["weekly_retail"][0], sale_amt="7.10"))
         with self.assertRaisesRegex(ValueError, "duplicate weekly"):
             ReviewGraph(cfg, model).build(data)
         data["sku_selling_points"][0]["category"] = "different"

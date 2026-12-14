@@ -54,6 +54,23 @@ class FactReleaseTests(unittest.TestCase):
         return materialize(self.config, self.core, self.package, price_snapshot=self.price_file,
                            reviewed_manifest=self.review)
 
+    def test_weekly_duplicate_count_must_match_review(self):
+        weekly = next(line for line in self.core.read_text().splitlines()
+                      if json.loads(line)["input"] == "weekly_retail")
+        with self.core.open("a") as stream:
+            stream.write(weekly + "\n")
+        reviewed = materialize(self.config, self.core, self.root / "updated")
+        self.review = self.root / "updated/manifest.json"
+        self.assertEqual(reviewed["input_rows"]["weekly_retail"], 2)
+        self.assertEqual(reviewed["weekly_excluded_duplicate_rows"], 1)
+        old = dict(reviewed)
+        del old["weekly_excluded_duplicate_rows"]
+        self.review.write_text(json.dumps(old))
+        with self.assertRaisesRegex(ValueError, "Weekly duplicate count"):
+            self.build(self.end)
+        self.review.write_text(json.dumps(reviewed))
+        self.assertEqual(self.build(self.end)["weekly_excluded_duplicate_rows"], 1)
+
     def test_price_evidence_and_scope(self):
         kind = self.kinds[0]
         result = self.build([self.observation(kind, 1), self.observation(kind, 2, sku="Y"),
