@@ -4,6 +4,8 @@ import hashlib
 import json
 import unicodedata
 from collections import defaultdict
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -76,6 +78,20 @@ class Material(Fact):
     source_time: str | None = None
 
 
+class Offer(Record):
+    """One matched monitoring observation. Never a channel transaction."""
+
+    evidence_id: Text
+    source: Text
+    raw_row_id: Text
+    platform: Text
+    platform_sku: Text
+    shop: str | None
+    day: date
+    collected_at: datetime
+    low_hand_price_cny: Decimal = Field(gt=0, max_digits=16, decimal_places=2)
+
+
 class Product(Record):
     sku: Text
     model: Text
@@ -123,11 +139,12 @@ class Selector(Record):
 
 
 class Catalog:
-    def __init__(self, grant: Grant, products: dict[str, Product], materials=None):
+    def __init__(self, grant: Grant, products: dict[str, Product], materials=None, offers=None):
         require(grant.own <= products.keys(), "责任清单不完整")
         self.grant = grant
         self.products = products
         self.materials: dict[str, tuple[Material, ...]] = materials or {}
+        self.offers: dict[str, tuple[Offer, ...]] = offers or {}
 
     def matching(self, selector: Selector) -> list[str]:
         allowed = self.grant.own if selector.role == "own" else self.grant.competitors
@@ -159,6 +176,21 @@ class Catalog:
         return product.model_copy(update={"row_ids": (), "facts": (), "source": None})
 
 
+def _offer(node, scope):
+    data, evidence, key = node["data"], node["evidence"], node["key"]
+    require(key == [scope.project_id, scope.category_code, evidence["source_table"], evidence["row_id"]]
+            and key[2:] == [data["source_table"], data["row_id"]]
+            and node["id"] == "competitor_prices-" + canonical_hash(key), "报价来源与节点不符")
+    try:
+        offer = Offer(evidence_id=node["id"], source=data["source_table"], raw_row_id=str(data["row_id"]),
+                      platform=known(data.get("platform")), platform_sku=known(data.get("platform_sku")),
+                      shop=known(data.get("shop")), day=data.get("date"), collected_at=data.get("collected_at"),
+                      low_hand_price_cny=data.get("low_hand_price_cny"))
+    except ValueError:
+        return None
+    return offer if offer.collected_at.date() == offer.day else None
+
+
 def read_facts(directory: Path, scope: ProductScope, grant: Grant) -> Catalog:
     manifest = json.loads((directory / "manifest.json").read_bytes())
     require(canonical_hash(manifest) == scope.fact_manifest_hash
@@ -167,8 +199,17 @@ def read_facts(directory: Path, scope: ProductScope, grant: Grant) -> Catalog:
             "事实图版本不匹配")
     products, details, links = {}, {}, defaultdict(list)
     requested = grant.own | grant.competitors
+    observations, offers = {}, defaultdict(list)
     for node in verified_lines(directory / "nodes.jsonl", manifest["output_sha256"]["nodes"]):
         kind = node["kind"]
+        if kind == "competitor_prices" and grant.evidence:
+            row = node["data"]
+            if row.get("sku") in requested and row.get("match_status") == "matched":
+                offer = _offer(node, scope)
+                if offer:
+                    require(node["id"] not in observations, "报价节点重复")
+                    observations[node["id"]] = row["sku"], row.get("model"), offer
+            continue
         if kind not in ("sku", "positioning", "selling_point", "parameter", "audience_text"):
             continue
         data, key, uid = node["data"], node["key"], node["id"]
@@ -200,14 +241,22 @@ def read_facts(directory: Path, scope: ProductScope, grant: Grant) -> Catalog:
     linked = set()
     for edge in verified_lines(directory / "edges.jsonl", manifest["output_sha256"]["edges"]):
         uid = edge["to"]
+        if uid in observations:
+            sku, model, offer = observations[uid]
+            require(edge["kind"] == "sku_competitor_prices" and products[sku].node == edge["from"]
+                    and uid not in linked, "报价指向其他型号或重复")
+            if model and normalized(model) == normalized(products[sku].model):
+                offers[sku].append(offer)
+            linked.add(uid)
         if uid in details:
             sku, fact = details[uid]
             require(edge["kind"] == "sku_" + fact.kind and products[sku].node == edge["from"]
                     and uid not in linked, "证据指向其他型号或重复")
             links[sku].append(fact)
             linked.add(uid)
-    require(linked == details.keys(), "缺少产品证据关系")
+    require(linked == details.keys() | observations.keys(), "缺少产品证据关系")
     for sku, facts in links.items():
         old = tuple(Fact(**f.model_dump(include=set(Fact.model_fields))) for f in facts if f.kind != "audience_text")
         products[sku] = products[sku].model_copy(update={"facts": old})
-    return Catalog(grant, products, {sku: tuple(facts) for sku, facts in links.items()})
+    return Catalog(grant, products, {sku: tuple(facts) for sku, facts in links.items()},
+                   {sku: tuple(rows) for sku, rows in offers.items()})
