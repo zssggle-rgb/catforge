@@ -1,7 +1,9 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import hashlib
 import json
+import os
 
 import pytest
 
@@ -69,6 +71,46 @@ def release(tmp_path, scope, grant):
     save(file, dict(scope=scope.model_dump(), grant=grant.model_dump(mode="json"), facts="facts",
                     facts_verify="facts-verify.json", rankings=[board]))
     return file
+
+
+def test_hot_snapshot_checks_avoid_rereading_and_detect_replacements(release, monkeypatch):
+    snapshot = load_release(release)
+    path = release.parent / "current.json"
+    original = path.read_bytes()
+    stamp = path.stat()
+    with monkeypatch.context() as patch:
+        patch.setattr(type(path), "open", lambda *args: pytest.fail("unchanged snapshot reopened"))
+        snapshot.check_current()
+    temp = path.with_suffix(".new")
+    temp.write_bytes(original)
+    temp.replace(path)
+    snapshot.check_current()
+    path.write_bytes(b" " * len(original))
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    with pytest.raises(ValueError, match="入口已切换"):
+        snapshot.check_current()
+    path.unlink()
+    with pytest.raises(ValueError, match="入口已切换"):
+        snapshot.check_current()
+
+
+@pytest.mark.parametrize("readers", [1, 10, 30])
+def test_concurrent_snapshot_and_rank_reads(release, readers):
+    snapshot = load_release(release)
+
+    def lookup(index):
+        snapshot.check_current()
+        if index % 4 == 0:
+            with pytest.raises(PermissionError):
+                snapshot.rankings.direction("A", "C", 10)
+        else:
+            assert snapshot.rankings.direction("A", "X", 10).pair.rank == 4
+            assert snapshot.rankings.direction("X", "A", 10).status == "board_missing"
+        snapshot.check_current()
+        return 1
+
+    with ThreadPoolExecutor(max_workers=readers) as pool:
+        assert sum(pool.map(lookup, range(1000))) == 1000
 
 
 def test_real_factory_archives(release):

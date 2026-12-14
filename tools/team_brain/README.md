@@ -17,4 +17,12 @@
 
 同名但归属不符、已登记的存储丢失或实例 ID 改变会产生错误。中断后用原配置再次 ensure。迁移到新实例时使用新目标名与新的空闲端口，分别留存两个目标的回执，之后由 CatForge 发布器重放资产包。建脑阶段只写技术验收页，SKU 数据源由建图程序单独配置。
 
-单元测试在 `tools/team_brain` 目录执行 `python3 -m unittest -v test_brain`。它们使用模拟外部依赖，真实 PostgreSQL、OAuth 写入及回读由上述命令单独验收。
+## 外部共享集群
+
+上述独立容器仍为默认模式。使用已预置的 PostgreSQL 16 集群时，在独立目标配置中指定 `shared_cluster` 为集群登记 UUID，`postgres_port` 为本机回环接口的集群端口。可省略 `postgres_image`。程序使用本机 `psql`，不会创建或重启公共服务，不能用它接管已有脑。每个脑独立分配 `mcp_port`、工作目录、GBrain 身份、来源与授权。
+
+管理员预先按目标名建独立库和同名登录角色。例如 `freezer-test` 对应 `cf_freezer_test`，映射为前缀 `cf_` 加上目标名，连字符改为下划线。数据库备注须为 `catforge:<集群 UUID>:<原目标名>`。预装 vector。撤销公共 CONNECT，只让该角色访问其自有业务库。角色需拥有对应数据库，不允许是超级用户、另有角色成员身份、创建角色或库、复制或绕过行级策略。程序在预检时检查与其他 `cf_` 库的双向访问。密码文件位于 `state_root/cluster-credentials/<原目标名>`，由运行身份持有，权限 0600，不使用符号链接。凭据不得出现在任务单或回执中。
+
+空库可用独立目标名和工作目录执行上面的 plan、ensure、verify 流程。已迁移的旧数据库需要独立迁移登记与身份核实。禁止直接修改原目标登记来复用旧授权。现场试点先在隔离环境验证旧库恢复，再按[设计中的切换条件](../../docs/category-brain/storage-lifecycle.md)单品类验收。
+
+单元测试在 `tools/team_brain` 目录执行 `python3 -m unittest -v test_brain`。GitHub Actions 的一次性 PostgreSQL 服务另测权限隔离、回收事务和连续回放。GBrain 原生安装、OAuth 写入与回切仍需隔离副本验收。

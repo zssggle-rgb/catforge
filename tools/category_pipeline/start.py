@@ -10,11 +10,14 @@ from run import Pipeline, digest, write_state
 from graph_stage import run_graph_json as run_json
 from review import load_config
 
+MAINTENANCE = ("inspect_graph_storage", "manage_graph_retention", "manage_pool_details")
+
 
 def await_pool_order(deployment, request, expected, timeout=600):
     """A one-shot gateway job permits only one pre-registered pool deployment."""
     action = read(deployment).get("action")
-    if not request or action not in ("review_model_pool", "publish_purchase_graph") or digest(deployment) != expected:
+    actions = ("review_model_pool", "publish_purchase_graph", *MAINTENANCE)
+    if not request or action not in actions or digest(deployment) != expected:
         raise ValueError("等待任务单须指定已登记的机型池部署和摘要")
     deadline = time.monotonic() + timeout
     while not request.is_file():
@@ -23,7 +26,10 @@ def await_pool_order(deployment, request, expected, timeout=600):
         time.sleep(1)
     if request.is_symlink() or digest(deployment) != expected:
         raise ValueError("任务单路径或登记部署发生变化")
-    # Only the operator-pinned deployment chooses between review and publication.
+    # Only the operator-pinned deployment chooses the action and its scope.
+    if action in MAINTENANCE:
+        from graph_retention import run_retention
+        return run_retention(deployment, request, expected)
     if action == "publish_purchase_graph":
         from purchase_release import run_release
         return run_release(deployment, request, expected=expected)
@@ -32,7 +38,7 @@ def await_pool_order(deployment, request, expected, timeout=600):
 
 
 def pool_result(result):
-    if result.get("published") is True:
+    if result.get("published") is True or "plan_sha256" in result or "catalog" in result:
         print(json.dumps(result, ensure_ascii=False))
         return result
     print(json.dumps({k: result[k] for k in ("run_id", "status", "subjects", "below_minimum", "zero",
@@ -46,7 +52,7 @@ def pool_result(result):
 
 def start(deployment, until=None, request=None, resume_review=None):
     settings = read(deployment)
-    if settings.get("action") == "publish_purchase_graph":
+    if settings.get("action") in ("publish_purchase_graph", *MAINTENANCE):
         raise ValueError("发布须使用已登记摘要和 OpenClaw 任务单")
     if settings.get("action") == "review_model_pool":
         from pool_job import run_pool

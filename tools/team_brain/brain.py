@@ -16,6 +16,7 @@ import time
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 from team_mcp import BrainError, connect_team, verify_page
 
@@ -30,10 +31,13 @@ class Target:
     mcp_port: int
     source: str
     expected_brain_id: str | None = None
+    shared_cluster: str | None = None
 
     @classmethod
     def load(cls, path):
         raw = json.loads(Path(path).read_text())
+        if raw.get("shared_cluster"):
+            raw.setdefault("postgres_image", "external-pg16")
         for key in ("state_root", "gbrain_bin", "postgres_image"):
             raw[key] = os.path.expandvars(raw[key])
         for key in ("state_root", "gbrain_bin"):
@@ -44,6 +48,11 @@ class Target:
         target = cls(**raw)
         if target.expected_brain_id is not None:
             uuid.UUID(target.expected_brain_id)
+        if target.shared_cluster is not None:
+            if not re.fullmatch(r"[a-z][a-z0-9-]{0,47}", target.name):
+                raise BrainError("Shared targets require a unique kebab-case name")
+            if str(uuid.UUID(target.shared_cluster)) != target.shared_cluster:
+                raise BrainError("Invalid shared cluster identity")
         for key in ("name", "source"):
             if not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", getattr(target, key)):
                 raise BrainError(f"Invalid {key}")
@@ -113,6 +122,57 @@ class Brain:
         self.endpoint = f"http://127.0.0.1:{target.mcp_port}/mcp"
         self.row = {}
 
+    @property
+    def shared_name(self):
+        return "cf_" + self.t.name.replace("-", "_")
+
+    def shared_password(self):
+        # Owned by the deployment, outside the target directory created by ensure.
+        path = self.root / "cluster-credentials" / self.t.name
+        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+            raise BrainError("Missing dedicated database credential")
+        if path.stat().st_mode & 0o077 or path.stat().st_uid != os.geteuid():
+            raise BrainError("Dedicated database credential must be private")
+        password = path.read_text().rstrip("\n")
+        if not password or "\n" in password:
+            raise BrainError("Invalid dedicated database credential")
+        return password
+
+    def check_shared(self):
+        """Never create, start, stop or adopt the cluster from a category job."""
+        name = self.shared_name
+        marker = f"catforge:{self.t.shared_cluster}:{self.t.name}"
+        status = self.sql("""
+            SELECT json_build_array(current_database(), current_user,
+                   shobj_description(d.oid,'pg_database'), current_setting('server_version_num')::int / 10000,
+                   d.datdba = r.oid AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole
+                       OR r.rolreplication OR r.rolbypassrls)
+                   AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid)
+                   AND NOT EXISTS (SELECT FROM pg_database o WHERE left(o.datname,3)='cf_'
+                       AND o.oid <> d.oid AND o.datallowconn AND has_database_privilege(o.oid,'CONNECT'))
+                   AND NOT EXISTS (SELECT FROM pg_roles peer WHERE left(peer.rolname,3)='cf_'
+                       AND peer.oid <> r.oid AND has_database_privilege(peer.oid,d.oid,'CONNECT')),
+                   EXISTS (SELECT FROM pg_extension WHERE extname='vector'))
+            FROM pg_database d JOIN pg_roles r ON r.rolname=current_user
+            WHERE d.datname=current_database()""")
+        if json.loads(status) != [name, name, marker, 16, True, True]:
+            raise BrainError("Shared database identity, extension or role isolation differs")
+        config = self.home / ".gbrain/config.json"
+        if config.exists() or config.is_symlink() or self.row.get("brain_id"):
+            if (not config.is_file() or config.is_symlink()
+                    or config.parent.is_symlink() or not self.row.get("owner")
+                    or json.loads(config.read_text()).get("database_url") != self.shared_url()):
+                raise BrainError("Shared GBrain configuration differs from registered target")
+            if self.row.get("ready") and self.sql(
+                    f"SELECT id FROM sources WHERE id='{self.t.source}'") != self.t.source:
+                raise BrainError("Shared source binding differs")
+        elif self.sql("select to_regclass('public.persistence_brain') is not null") != "f":
+            raise BrainError("Existing shared brain requires a registered migration")
+
+    def shared_url(self):
+        return (f"postgresql://{self.shared_name}:{quote(self.shared_password(), safe='')}"
+                f"@127.0.0.1:{self.t.postgres_port}/{self.shared_name}")
+
     def native_env(self):
         # Do not inherit another brain's DB, source, credentials or provider settings.
         env = {k: os.environ[k] for k in ("HOME", "LANG", "USER", "XDG_RUNTIME_DIR") if k in os.environ}
@@ -135,10 +195,12 @@ class Brain:
         return True
 
     def preflight(self):
-        if not shutil.which("docker") or not os.access(self.t.gbrain_bin, os.X_OK):
-            raise BrainError("Install the configured Docker and GBrain runtimes on the target host")
+        shared = self.t.shared_cluster
+        if not shutil.which("psql" if shared else "docker") or not os.access(self.t.gbrain_bin, os.X_OK):
+            raise BrainError("Missing database client or GBrain runtime")
         version = run([self.t.gbrain_bin, "--version"], env=self.native_env(), cwd="/")
-        image = run(["docker", "image", "inspect", "--format", "{{.Id}}", self.t.postgres_image])
+        image = "cluster:" + shared if shared else run(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", self.t.postgres_image])
         run(["systemctl", "--user", "show", "--property=Version", "--value"])
         if self.home.is_symlink() or self.journal.is_symlink():
             raise BrainError("Target directory or registry is a symlink")
@@ -150,16 +212,22 @@ class Brain:
                 raise BrainError("Stored target configuration or image differs")
         if self.t.expected_brain_id and self.t.expected_brain_id != self.row.get("brain_id"):
             raise BrainError("Expected GBrain instance does not match the registry")
-        container, volume = self.owned("container", self.name), self.owned("volume", self.volume)
-        if self.row.get("brain_id") and not (container and volume):
-            raise BrainError("Registered database storage or container is missing")
-        if container and not volume:
-            raise BrainError("Database volume missing from an existing target")
-        if container and self.check_database_binding(image) and self.row.get("brain_id"):
+        if shared:
+            self.check_shared()
+            container = volume = False
+            running = True
+        else:
+            container, volume = self.owned("container", self.name), self.owned("volume", self.volume)
+            if self.row.get("brain_id") and not (container and volume):
+                raise BrainError("Registered database storage or container is missing")
+            if container and not volume:
+                raise BrainError("Database volume missing from an existing target")
+            running = container and self.check_database_binding(image)
+            if not container:
+                free_port(self.t.postgres_port)
+        if running and self.row.get("brain_id"):
             if self.sql("select brain_id from persistence_brain where singleton=1") != self.row["brain_id"]:
                 raise BrainError("Stored and running GBrain instance IDs differ")
-        if not container:
-            free_port(self.t.postgres_port)
         if self.unit.exists() or self.unit.is_symlink():
             if self.unit.is_symlink() or not self.row or self.unit.read_text() != self.service_text():
                 raise BrainError("Service file conflicts with the target ownership record")
@@ -175,6 +243,8 @@ class Brain:
     def config_record(self):
         record = asdict(self.t)
         record.pop("expected_brain_id")
+        if self.t.shared_cluster is None:
+            record.pop("shared_cluster")
         return record
 
     def check_database_binding(self, image):
@@ -198,10 +268,20 @@ class Brain:
                 "[Install]\nWantedBy=default.target\n")
 
     def sql(self, query):
+        if self.t.shared_cluster:
+            return run(["psql", "-XAtw", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
+                        "-p", str(self.t.postgres_port), "-U", self.shared_name,
+                        "-d", self.shared_name, "-c", query],
+                       env={"PATH": os.environ["PATH"], "PGPASSWORD": self.shared_password(),
+                            "PGCONNECT_TIMEOUT": "5", "PGCLIENTENCODING": "UTF8"})
         return run(["docker", "exec", self.name, "psql", "-XAt", "-v", "ON_ERROR_STOP=1",
                     "-U", "gbrain", "-d", "gbrain", "-c", query])
 
     def provision_db(self, plan):
+        if self.t.shared_cluster:
+            self.check_shared()
+            self.bind_database(self.shared_url())
+            return
         password = self.home / "pg-password"
         if not password.exists():
             if plan["volume_exists"] or plan["container_exists"]:
@@ -230,6 +310,9 @@ class Brain:
         else:
             raise BrainError("Database did not return its readiness query")
         url = f"postgresql://gbrain:{password.read_text()}@127.0.0.1:{self.t.postgres_port}/gbrain"
+        self.bind_database(url)
+
+    def bind_database(self, url):
         cfg = self.home / ".gbrain/config.json"
         if not cfg.exists():
             if self.row.get("brain_id"):

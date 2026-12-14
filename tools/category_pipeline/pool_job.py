@@ -15,6 +15,7 @@ from purchase_graph import build_relations, decision_input
 from run import digest, fingerprint, write_state
 from scope import normalized, read_rosters
 from stages import CODE
+from storage import Inventory, artifacts, capacity, impact, lease, pool_inputs, regular
 
 
 class Category(TypedDict):
@@ -349,16 +350,16 @@ def process_brand(job):
     return rows, report
 
 
-def reuse_review_cache(source, root, book_sha, categories):
+def reuse_review_cache(source, root, book_sha, categories, *, validate_only=False):
     """Copy only the registered review responses. assess still requires identical prompt, model and inputs."""
     prior = Path(source["directory"])
     require(prior.is_absolute() and prior.resolve() != root.resolve(), "须指定独立的上轮复核目录")
-    report = read(prior / "pool-report.json")
+    report = read(regular(prior / "pool-report.json"))
     require(report["status"] != "incomplete" and report["workbook_sha256"] == book_sha
             and report["mode"] == "decisions" and set(report["categories"]) == set(categories),
             "上轮复核未结束或工作簿、模式、品类不同")
     for category in categories:
-        require(read(prior / category / "pool.json") == read(root / category / "pool.json"),
+        require(read(regular(prior / category / "pool.json")) == read(root / category / "pool.json"),
                 "复核缓存的机型池或快照已变化")
     signature = hashlib.sha256()
     files = {}
@@ -369,11 +370,14 @@ def reuse_review_cache(source, root, book_sha, categories):
                              r"(选购方案)?质检缓存/[0-9a-f]{64}\.json", name)
                 and path.resolve().is_relative_to(prior.resolve()) and category in categories
                 and (root / category / shard).is_dir(), "复核缓存路径异常")
-        raw = path.read_bytes()
-        signature.update(f"{hashlib.sha256(raw).hexdigest()}  {name}\n".encode())
-        files[name] = raw
+        files[name] = digest(regular(path))
+        signature.update(f"{files[name]}  {name}\n".encode())
     require(files and signature.hexdigest() == source["sha256"], "上轮复核缓存摘要不符")
-    for name, raw in files.items():
+    for name, expected in files.items():
+        if validate_only:
+            continue
+        raw = regular(prior / name).read_bytes()
+        require(hashlib.sha256(raw).hexdigest() == expected, "复核缓存复制期间发生变化")
         dest = root / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         with dest.open("xb") as stream:
@@ -385,6 +389,13 @@ def run_pool(deployment, request):
     settings = read(deployment)
     require(request and read(request) == dict(action="review_model_pool", run_id=settings["run_id"],
                                               deployment_sha256=digest(deployment)), "机型池任务与登记版本不符")
+    if settings.get("manage_storage") is True:
+        with lease(settings["lease"]):
+            return _calculate(deployment, settings)
+    return _calculate(deployment, settings)
+
+
+def _calculate(deployment, settings):
     workbook = Path(settings["workbook"])
     book_sha = settings["workbook_sha256"]
     require(digest(workbook) == book_sha, "机型池工作簿已变化")
@@ -395,6 +406,22 @@ def run_pool(deployment, request):
     categories = settings["categories"]
     require(categories and all(re.fullmatch(r"[A-Z][A-Z0-9_]*", k) for k in categories), "机型池品类无效")
     root = (deployment.parent / settings["output"]).resolve()
+    inputs = None
+    if settings.get("manage_storage") is True:
+        require(settings.get("capacity"), "缺少工作目录和数据库空间预算")
+        capacity(settings["capacity"])
+        require(any(Path(x["path"]).stat().st_dev == root.parent.stat().st_dev
+                    for x in settings["capacity"]), "工作目录没有空间预算")
+        inputs = pool_inputs(settings, root.parent, CODE)
+        if root.exists():
+            prior = read(regular(root / "pool-report.json"))
+            require(prior["deployment_sha256"] == digest(deployment)
+                    and prior["run_id"] == settings["run_id"] and prior["status"] != "incomplete"
+                    and prior.get("storage_sha256"), "未完成或不同部署不可重用")
+            inventory = Inventory.verify(root, prior)
+            plan = impact(inventory.inputs, inputs)
+            require(all(result == "reuse" for result in plan.values()), "上游输入已变化，须按品类重算 " + str(plan))
+            return dict(prior, reused=True)
     root.mkdir(parents=True, exist_ok=False)
     report = dict(run_id=settings["run_id"], deployment_sha256=digest(deployment), workbook_sha256=book_sha,
                   mode=settings["mode"], status="incomplete", published=False, categories={})
@@ -437,5 +464,11 @@ def run_pool(deployment, request):
                   zero_without_choices=sum(not row["unblocked"] and not row["choice_pass"] for row in entries),
                   unblocked_below_minimum=unblocked_short, unblocked_zero=sum(row["unblocked"] == 0 for row in entries),
                   zero=sum(row["recognized"] == 0 for row in entries), sku_sha256=digest(root / "pool-skus.csv"))
+    if inputs is not None:
+        require(inputs == pool_inputs(settings, root.parent, CODE), "计算期间复算输入发生变化")
+        inventory = Inventory(inputs, *artifacts(root))
+        inventory_file = root / "pool-storage.json"
+        write_state(inventory_file, vars(inventory))
+        report["storage_sha256"] = digest(inventory_file)
     write_state(path, report)
     return report
