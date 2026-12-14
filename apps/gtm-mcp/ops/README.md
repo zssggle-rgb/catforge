@@ -55,6 +55,9 @@ base=/srv/catforge-gtm-mcp
 ```sh
 python3 ops/client.py "$FULL_MODEL" --verify
 python3 ops/client.py "$SKU" --lookup sku --view both
+python3 ops/client.py "$COMPETITOR_MODEL" --report
+python3 ops/client.py --own "$OWN_MODEL" --report
+python3 ops/client.py --own "$OWN_MODEL" "$COMPETITOR_MODEL" --channel "$CHANNEL" --report
 ```
 
-默认调用检查工具发现和结构化结果。`--verify` 还核对未认证与错误凭据拒绝、型号和编码一致、版本锁定、越权、未知型号和命中后的单款收窄。客户程序可直接读取 `structuredContent`。选购方向、覆盖和原榜含义见[接口说明](../README.md)。完整 SDK 结果包含授权数据，不上传公开 CI 或 GitHub。
+默认调用检查工具发现和结构化结果。用 `--report` 直接查看中文简报和问题答案。`--verify` 还核对未认证与错误凭据拒绝、型号和编码一致、版本锁定、越权、未知型号和命中后的单款收窄。客户程序可直接读取 `structuredContent`。选购方向、覆盖和原榜含义见[接口说明](../README.md)。完整 SDK 结果包含授权数据，不上传公开 CI 或 GitHub。

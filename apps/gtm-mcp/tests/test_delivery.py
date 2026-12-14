@@ -174,6 +174,10 @@ def test_service_module_binds_loopback_and_runs_client(release):
             assert payload["server"] == "catforge-gtm"
             assert payload["structuredContent"]["matches"][0]["own"]["sku"] == "A"
             assert payload["checks"]["narrowed"]["rankings"]["coverage"]["own_count"] == 1
+            for args in (["X型-1"], ["--own", "A型-1"], ["--own", "A型-1", "X型-1"]):
+                text = subprocess.check_output([sys.executable, "-B", "-I", client.__file__, *args,
+                                                "--port", address[1], "--report"], env=env, text=True, timeout=25)
+                assert "下一步" in text and "manifest_sha256" not in text
             asyncio.run(asyncio.wait_for(check_sampling(address[1]), timeout=32))
         finally:
             proc.terminate()

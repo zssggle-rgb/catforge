@@ -11,6 +11,8 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 TOOL = "analyze_new_competitor_impact"
+PERFORMANCE = "analyze_key_product_performance"
+COMPARE = "compare_products"
 
 
 def require(ok, message):
@@ -18,7 +20,8 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-async def request(url, token, arguments, verify=False):
+async def request(url, token, arguments, verify=False, *, name=TOOL):
+    require(not verify or name == TOOL, "验证模式需要反查工具")
     checks = {}
     if verify:
         async with httpx.AsyncClient(trust_env=False) as public:
@@ -33,9 +36,9 @@ async def request(url, token, arguments, verify=False):
                 info = await session.initialize()
                 listing = await session.list_tools()
                 tools = [t.name for t in listing.tools]
-                require(TOOL in tools, "服务未提供竞品反查")
-                result = await session.call_tool(TOOL, arguments)
-                require(not result.isError and result.structuredContent, "反查未返回结构化结果")
+                require(name in tools, "当前授权服务未提供指定工具")
+                result = await session.call_tool(name, arguments)
+                require(not result.isError and result.structuredContent, "分析未返回结构化结果")
                 data = result.structuredContent
                 if verify:
                     require(data["source"] == "published" and data.get("competitor")
@@ -61,12 +64,16 @@ async def request(url, token, arguments, verify=False):
                                 and not reply["uncovered_own"] and not reply["no_link_own"], "收窄查询范围异常")
                         checks["narrowed"] = reply
                 return dict(protocol=info.protocolVersion, server=info.serverInfo.name, tools=tools,
-                            request=dict(name=TOOL, arguments=arguments), structuredContent=data, checks=checks)
+                            request=dict(name=name, arguments=arguments), structuredContent=data, checks=checks,
+                            text=result.content[0].text)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("competitor")
+    parser.add_argument("competitor", nargs="?", help="竞品完整型号或编码。只传 --own 时做单款分析")
+    parser.add_argument("--own", help="我品完整型号或编码。与竞品同时传入时做双款对比")
+    parser.add_argument("--channel", help="仅筛选单款或双款的周成交渠道")
+    parser.add_argument("--report", action="store_true", help="打印中文简报和三组问答，省略技术回执")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--lookup", default="model", choices=["model", "sku"])
     parser.add_argument("--view", default="auto", choices=["auto", "choices", "rankings", "both"])
@@ -74,7 +81,15 @@ def main():
     options = parser.parse_args()
     if options.verify and (options.lookup != "model" or options.view != "auto"):
         parser.error("验证模式要求完整型号及默认视图")
-    args = dict(competitor=options.competitor, lookup=options.lookup)
+    if not options.own and not options.competitor:
+        parser.error("请指定竞品或通过 --own 指定我品")
+    if options.own and (options.verify or options.view != "auto"):
+        parser.error("选购视图和验证模式只适用于竞品反查")
+    if options.channel and not options.own:
+        parser.error("筛选周成交需要指定我品")
+    name = (COMPARE if options.competitor else PERFORMANCE) if options.own else TOOL
+    args = {key: getattr(options, key) for key in ("own", "competitor", "lookup", "channel")
+            if getattr(options, key) is not None}
     if options.view != "auto":
         args["view"] = options.view
     token = os.environ.get("CATFORGE_GTM_TOKEN")
@@ -83,7 +98,14 @@ def main():
     if not token:
         parser.error("缺少客户端凭据")
     url = f"http://127.0.0.1:{options.port}/mcp/gtm"
-    print(json.dumps(asyncio.run(request(url, token, args, options.verify)), ensure_ascii=False, indent=2))
+    receipt = asyncio.run(request(url, token, args, options.verify, name=name))
+    if options.report:
+        data = receipt["structuredContent"]
+        print(receipt["text"] if data.get("report") else data["summary"])
+        for i, item in enumerate(data.get("follow_ups", []), 1):
+            print(f"\n{i}. {item['answer']}")
+    else:
+        print(json.dumps(receipt, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
