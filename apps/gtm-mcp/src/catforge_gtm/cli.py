@@ -6,25 +6,27 @@ from pathlib import Path
 
 import uvicorn
 from mcp import types
+from pydantic import TypeAdapter
 
-from .analysis import Report, analyze
-from .catalog import Query
+from .analysis import Report
+from .impact import Impact, ImpactQuery, impact
 from .release import Snapshot, load_release
 from .sample import sample
 from .transport import create_app
 
 TOOL = types.Tool(
     name="analyze_new_competitor_impact",
-    description="查询任意竞品 SKU 与责任清单中我品的双向原榜名次、购买依据和产品布局覆盖。适用新品及在售款。",
-    inputSchema=Query.model_json_schema(), outputSchema=Report.model_json_schema(),
+    description="反查竞品与授权我品的双向选购关系、类型、购买条件和覆盖。可另查品牌原榜。适用新品及在售款。",
+    inputSchema=ImpactQuery.model_json_schema(),
+    outputSchema={"type": "object", **TypeAdapter(Impact | Report).json_schema(mode="serialization")},
     annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
 )
 
 
 def application(snapshot: Snapshot, token: str):
-    if snapshot.rankings is None:
+    if snapshot.rankings is None and snapshot.choices is None:
         raise ValueError("当前 MCP 工具需要已发布的竞品榜")
-    return create_app(token, TOOL, lambda args: analyze(snapshot, Query.model_validate(args)))
+    return create_app(token, TOOL, lambda args: impact(snapshot, ImpactQuery.model_validate(args)))
 
 
 def main():
