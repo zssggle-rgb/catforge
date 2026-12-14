@@ -1,4 +1,4 @@
-"""Small stateless MCP adapter. Every process serves a single configured principal."""
+"""Loopback-only MCP adapter. Every process serves a single configured principal."""
 
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -70,19 +70,22 @@ def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[di
             # The SDK sends exception messages to the caller. Never expose paths, rows or tokens.
             raise ValueError("当前数据或参数不可用，请核对发布版本和请求") from None
 
-    manager = StreamableHTTPSessionManager(
-        app=server, stateless=True, json_response=True,
-        security_settings=TransportSecuritySettings(
+    settings = TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
             allowed_hosts=["127.0.0.1:*", "localhost:*"],
             allowed_origins=["http://127.0.0.1:*", "http://localhost:*"],
-        ),
     )
+    manager = StreamableHTTPSessionManager(app=server, stateless=True, json_response=True,
+                                           security_settings=settings)
+    # Client sampling requires an initialized session and a bidirectional stream.
+    streaming = StreamableHTTPSessionManager(app=server, stateless=False, json_response=False,
+                                             security_settings=settings)
 
     @asynccontextmanager
     async def lifespan(app):
-        async with manager.run():
+        async with manager.run(), streaming.run():
             yield
 
-    route = Route(ENDPOINT, ReadOnlyEndpoint(manager, token), methods=["POST", "GET", "DELETE"])
-    return Starlette(routes=[route], lifespan=lifespan)
+    routes = [Route(path, ReadOnlyEndpoint(service, token), methods=["POST", "GET", "DELETE"])
+              for path, service in ((ENDPOINT, manager), (ENDPOINT + "/ai", streaming))]
+    return Starlette(routes=routes, lifespan=lifespan)

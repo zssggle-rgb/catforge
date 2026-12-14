@@ -12,6 +12,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from mcp import ClientSession, types
+from mcp.client.streamable_http import streamable_http_client
 
 from catforge_gtm.cli import application
 from catforge_gtm.release import load_release
@@ -85,6 +87,37 @@ def test_failed_export_never_finalizes(release, fault):
     assert not (stage / "release.json").exists()
 
 
+async def check_sampling(port):
+    calls = []
+
+    async def sample(context, params):
+        calls.append(params)
+        evidence = json.loads(params.messages[0].content.text)["证据"]
+        assert "E1" in evidence
+        questions = ["怎么选？", "何时复盘？", "缺什么资料？"] if len(calls) == 1 else ["还要看什么？"]
+        data = {"answers": [dict(question=q, answer="先核实安装条件。", evidence_refs=["E1"]) for q in questions]}
+        return types.CreateMessageResult(role="assistant", model="deterministic-test",
+                                         content=types.TextContent(type="text", text=json.dumps(data)))
+
+    headers = {"Authorization": "Bearer fixture-only"}
+    url = f"http://127.0.0.1:{port}/mcp/gtm/ai"
+    async with httpx.AsyncClient(headers=headers, trust_env=False) as http:
+        async with streamable_http_client(url, http_client=http) as (read, write, _):
+            async with ClientSession(read, write, sampling_callback=sample) as session:
+                await session.initialize()
+                args = {"competitor": "X", "ai": True}
+                result = await session.call_tool(client.TOOL, args)
+                data = result.structuredContent
+                assert data["generation"] == "client_ai", (result, len(calls))
+                args.update(version=data["version"], follow_up=dict(analysis_id=data["analysis_id"],
+                                                                     question="还要看什么？"))
+                follow = await session.call_tool(client.TOOL, args)
+                assert follow.structuredContent["reply"]["answer"] == "先核实安装条件。"
+                args["ai"] = False
+                refused = await session.call_tool(client.TOOL, args)
+                assert refused.structuredContent["generation"] == "fallback" and len(calls) == 2
+
+
 def test_service_module_binds_loopback_and_runs_client(release):
     bundle(release, ("AX",), ranked=True)
     # Exercise the same module invocation and credential lookup as the installed systemd unit.
@@ -113,6 +146,7 @@ def test_service_module_binds_loopback_and_runs_client(release):
             assert payload["server"] == "catforge-gtm"
             assert payload["structuredContent"]["matches"][0]["own"]["sku"] == "A"
             assert payload["checks"]["narrowed"]["rankings"]["coverage"]["own_count"] == 1
+            asyncio.run(asyncio.wait_for(check_sampling(address[1]), timeout=32))
         finally:
             proc.terminate()
             proc.wait(timeout=10)

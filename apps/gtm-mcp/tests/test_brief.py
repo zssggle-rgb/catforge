@@ -48,7 +48,8 @@ def test_context_and_sampling():
     qa.pop()
     qa.pop()
     follow = dict(question=qa[0]["question"], analysis_id=data.analysis_id)
-    new = ImpactRequest(competitor="X", version=query.version, follow_up=follow)
+    new = ImpactRequest(competitor="X", version=query.version, follow_up=follow, ai=True)
+    assert run(new.model_copy(update={"ai": False})).generation == "fallback"
     assert run(new).reply.answer == "先查证据。"
     qa[0]["answer"] = "已转单 888 台"
     assert run(new).generation == "fallback"

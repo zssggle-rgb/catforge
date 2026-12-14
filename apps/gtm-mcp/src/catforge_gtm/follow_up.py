@@ -27,7 +27,8 @@ async def personalize(session, data: Presentation, query: Options) -> Presentati
         return data
     evidence = {e.evidence_id: e.excerpt for e in data.provenance.evidence[:12]}
     try:
-        if not session.check_client_capability(types.ClientCapabilities(sampling=types.SamplingCapability())):
+        if not query.ai or not session.check_client_capability(
+                types.ClientCapabilities(sampling=types.SamplingCapability())):
             raise ValueError("未支持客户端采样")
         prompt = json.dumps({"用户提问": follow.question if follow else None,
                              "范围": data.report.context, "缺口": data.gaps, "证据": evidence},
