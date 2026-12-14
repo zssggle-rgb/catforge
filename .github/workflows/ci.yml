@@ -24,6 +24,23 @@ jobs:
           name: gtm-sample
           path: ${{ runner.temp }}/gtm-sample.json
           if-no-files-found: error
+      - name: Read pinned report contract for graph compatibility
+        uses: actions/checkout@v4
+        with:
+          ref: 48b7323d55b3e041422e731cdc1015f261f337b1
+          path: .report-contract
+          sparse-checkout: apps/gtm-mcp
+          persist-credentials: false
+      - name: Replay metric graph against SDK sample
+        working-directory: .
+        run: |
+          PYTHONPATH="$GITHUB_WORKSPACE/.report-contract/apps/gtm-mcp/src" python -m tools.metric_graph.sdk_replay > "$RUNNER_TEMP/metric-replay.json"
+          cat "$RUNNER_TEMP/metric-replay.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metric-replay
+          path: ${{ runner.temp }}/metric-replay.json
+          if-no-files-found: error
 
   graph-release:
     runs-on: ubuntu-latest
@@ -75,6 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s tools/fact_graph -v
+      - run: python3 -m unittest discover -s tools/metric_graph -t . -v
 
   team-brain:
     runs-on: ubuntu-latest
