@@ -47,3 +47,7 @@ def main():
     except (ValueError, OSError, TypeError, KeyError):
         parser.error("无法载入已授权数据，请核对发布清单、凭据和图包")
     uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
+
+
+if __name__ == "__main__":
+    main()

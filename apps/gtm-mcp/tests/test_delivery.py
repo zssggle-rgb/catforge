@@ -3,6 +3,11 @@
 import asyncio
 import hashlib
 import json
+import os
+import re
+import subprocess
+import sys
+import time
 from types import SimpleNamespace
 
 import httpx
@@ -78,3 +83,36 @@ def test_failed_export_never_finalizes(release, fault):
     with pytest.raises(ValueError):
         export.export(plan, stage, current)
     assert not (stage / "release.json").exists()
+
+
+def test_service_module_binds_loopback_and_runs_client(release):
+    bundle(release, ("AX",), ranked=True)
+    # Exercise the same module invocation and credential lookup as the installed systemd unit.
+    secret = release.parent / "gtm-token"
+    secret.write_text("fixture-only\n")
+    env = dict(os.environ, CREDENTIALS_DIRECTORY=str(release.parent))
+    env.pop("CATFORGE_GTM_TOKEN", None)
+    log = release.parent / "service.log"
+    with log.open("w") as output:
+        proc = subprocess.Popen([sys.executable, "-B", "-s", "-m", "catforge_gtm.cli",
+                                 "--release", str(release), "--port", "0"],
+                                stderr=output, stdout=output, env=env)
+        try:
+            deadline = time.monotonic() + 25
+            while time.monotonic() < deadline and proc.poll() is None:
+                address = re.search(r"http://127\.0\.0\.1:(\d+)", log.read_text())
+                if address:
+                    break
+                time.sleep(0.1)
+            else:
+                pytest.fail("MCP process failed to listen: " + log.read_text())
+            result = subprocess.run([sys.executable, "-B", "-I", client.__file__, "X型-1", "--verify",
+                                     "--port", address[1]], env=env, check=True, capture_output=True,
+                                    text=True, timeout=35)
+            payload = json.loads(result.stdout)
+            assert payload["server"] == "catforge-gtm"
+            assert payload["structuredContent"]["matches"][0]["own"]["sku"] == "A"
+            assert payload["checks"]["narrowed"]["rankings"]["coverage"]["own_count"] == 1
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
