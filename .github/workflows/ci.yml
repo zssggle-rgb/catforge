@@ -78,9 +78,21 @@ jobs:
 
   team-brain:
     runs-on: ubuntu-latest
+    services:
+      pg16:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: catforge-disposable
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s tools/team_brain -v
+        env:
+          CATFORGE_CI_TEST_PG_PORT: ${{ job.services.pg16.ports[5432] }}
 
   backend:
     runs-on: ubuntu-latest

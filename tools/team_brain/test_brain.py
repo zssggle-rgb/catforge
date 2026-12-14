@@ -33,6 +33,39 @@ class BrainTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(BrainError):
                 Target.load(self.cfg)
 
+    def test_shared_plan_uses_only_dedicated_database(self):
+        self.assertNotIn("shared_cluster", self.brain.config_record())
+        config = dict(self.brain.config_record(), shared_cluster=self.id)
+        config.pop("postgres_image")
+        save_json(self.cfg, config)
+        b = Brain(Target.load(self.cfg))
+        b.unit = self.brain.unit
+        credential = b.root / "cluster-credentials" / b.t.name
+        credential.parent.mkdir(parents=True)
+        credential.write_text("p?#")
+        credential.chmod(0o644)
+        with self.assertRaises(BrainError):
+            b.shared_password()
+        credential.chmod(0o600)
+        self.assertIn("p%3F%23@", b.shared_url())
+        identity = ["cf_unit_test", "cf_unit_test", f"catforge:{self.id}:unit-test", 16, True, True]
+        with patch("brain.shutil.which", return_value="psql"), patch("brain.free_port"), patch(
+                "brain.run", side_effect=["v1", "", json.dumps(identity), "f", ""]) as runner:
+            self.assertEqual(b.preflight()["action"], "create")
+            for call in runner.call_args_list:
+                self.assertNotIn("docker", call.args[0])
+                self.assertNotIn("p?#", str(call.args))
+        for index, wrong in enumerate(["cf_tv", "postgres", "wrong", 15, False, False]):
+            bad = identity.copy()
+            bad[index] = wrong
+            with patch.object(b, "sql", return_value=json.dumps(bad)), self.assertRaises(BrainError):
+                b.check_shared()
+        with patch.object(b, "sql", side_effect=[json.dumps(identity), "t"]), self.assertRaises(BrainError):
+            b.check_shared()
+        with patch.object(b, "check_shared"), patch.object(b, "bind_database") as bind:
+            b.provision_db({})
+            bind.assert_called_once_with(b.shared_url())
+
     def test_native_errors_do_not_expose_secrets(self):
         with self.assertRaisesRegex(BrainError, "exited 3") as err:
             run(["sh", "-c", "echo private-example >&2; exit 3"])
