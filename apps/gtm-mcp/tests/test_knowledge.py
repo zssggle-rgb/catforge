@@ -181,12 +181,13 @@ def test_product_only_missing_and_hidden(tmp_path, bundle):
     assert not read_market_members(snap, field="M1").members
     with pytest.raises(ValueError):
         read_t8(snap, OWN, OTHER)
-    with pytest.raises(ValueError):
-        application(snap, "private")
+    assert application(snap, "private")
     with pytest.raises(ValueError):
         analyze(snap, Query(competitor="X"))
     data["grant"]["evidence"] = False
     hidden = load(tmp_path, data)
+    with pytest.raises(ValueError):
+        application(hidden, "private")
     a = read_t7(hidden, OWN).products["A"]
     assert not a.materials and not a.identity.facts and not a.definitions and a.gaps == ("evidence_hidden",)
     with pytest.raises(ValueError):

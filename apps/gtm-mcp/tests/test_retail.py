@@ -26,7 +26,9 @@ def extra(snapshot, **data):
 
 
 def test_gap_zero_and_same_channel():
-    snap = extra(sample(), weekly=[
+    snapshot = sample()
+    snapshot.catalog.retail.clear()
+    snap = extra(snapshot, weekly=[
         period("A", "26W47", 2, 100), period("A", "26W47", 1, 110, "平台"),
         period("A", "26W48", 0, 0), period("A", "26W50", 4, None),
         period("X", "26W47", 3, 99), period("X", "26W48", 1, 3)])

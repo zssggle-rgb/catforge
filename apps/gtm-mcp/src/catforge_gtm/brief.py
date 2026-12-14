@@ -74,7 +74,7 @@ class Presentation(Record):
         parts = [self.report.title, self.summary]
         if self.reply:
             parts.insert(0, self.reply.answer)
-        parts.extend(f"• {f.label}　{f.detail}" for f in self.report.findings[:5])
+        parts.extend(f"• {f.label}　{f.detail}" for f in self.report.findings[:5] if f.detail != self.summary)
         if len(self.report.findings) > 5:
             parts.append(f"还有 {len(self.report.findings) - 5} 项，详见按款展开的依据。")
         if self.report.findings:

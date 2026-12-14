@@ -18,6 +18,7 @@ from starlette.types import Receive, Scope, Send
 
 from .brief import Presentation
 from .follow_up import personalize
+from .impact_report import ChoiceReport, RankingReport
 
 ENDPOINT = "/mcp/gtm"
 
@@ -37,7 +38,7 @@ class ReadOnlyEndpoint:
         await self.manager.handle_request(scope, receive, send)
 
 
-def create_app(token: str, tool: types.Tool, execute: Callable[[dict], BaseModel], *, workflows=None,
+def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[dict], BaseModel] | None = None, *, workflows=None,
                check_current=None) -> Starlette:
     server = Server("catforge-gtm")
     registry = workflows or {}
@@ -48,7 +49,7 @@ def create_app(token: str, tool: types.Tool, execute: Callable[[dict], BaseModel
 
     @server.call_tool()
     async def call_tool(name: str, arguments: dict):
-        if name not in registry and (registry or name != tool.name):
+        if name not in registry and (registry or tool is None or name != tool.name):
             raise ValueError("未知工具")
         try:
             if registry:
@@ -59,7 +60,8 @@ def create_app(token: str, tool: types.Tool, execute: Callable[[dict], BaseModel
                 await run_in_threadpool(check_current)
                 return types.CallToolResult(
                     content=[types.TextContent(type="text", text=result.text())],
-                    structuredContent=result.model_dump(mode="json", exclude_none=True))
+                    structuredContent=result.model_dump(mode="json", exclude_none=isinstance(
+                        result, (ChoiceReport, RankingReport))))
             result = await run_in_threadpool(execute, arguments)
             return result.model_dump(mode="json", exclude_none=True)
         except PermissionError:
