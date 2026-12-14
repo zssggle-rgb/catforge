@@ -94,6 +94,24 @@ class PoolJobTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             await_pool_order(self.deployment, self.request, expected)
 
+    def test_managed_run_reuses_only_complete_identical_inputs(self):
+        self.settings.update(manage_storage=True, program="a" * 40,
+                             capacity=[dict(path=str(self.work), peak_bytes=1000)])
+        (self.work / "SOURCE_COMMIT").write_text(self.settings["program"])
+        write_state(self.deployment, self.settings)
+        write_state(self.request, dict(action="review_model_pool", run_id="run",
+                                       deployment_sha256=digest(self.deployment)))
+        with patch("pool_job.CODE", self.work), patch("storage.shutil.disk_usage",
+                                                       return_value=(200 << 30, 0, 140 << 30)):
+            first = run_pool(self.deployment, self.request)
+            with patch("pool_job.ProcessPoolExecutor", side_effect=AssertionError("duplicate computation")):
+                replay = run_pool(self.deployment, self.request)
+            self.assertTrue(replay.pop("reused"))
+            self.assertEqual(first["storage_sha256"], replay["storage_sha256"])
+            (self.work / "out/TEST/pool.json").unlink()
+            with self.assertRaisesRegex(ValueError, "复算材料"):
+                run_pool(self.deployment, self.request)
+
     def test_cache_requires_the_same_pool_and_registered_file_digest(self):
         a, b = self.work / "before", self.work / "after"
         folder = "TEST/" + "a"*24
