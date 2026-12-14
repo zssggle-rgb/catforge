@@ -2,6 +2,7 @@ import asyncio
 import csv
 import hashlib
 import json
+import os
 
 import pytest
 
@@ -69,6 +70,27 @@ def release(tmp_path, scope, grant):
     save(file, dict(scope=scope.model_dump(), grant=grant.model_dump(mode="json"), facts="facts",
                     facts_verify="facts-verify.json", rankings=[board]))
     return file
+
+
+def test_hot_snapshot_checks_avoid_rereading_and_detect_replacements(release, monkeypatch):
+    snapshot = load_release(release)
+    path = release.parent / "current.json"
+    original = path.read_bytes()
+    stamp = path.stat()
+    with monkeypatch.context() as patch:
+        patch.setattr(type(path), "open", lambda *args: pytest.fail("unchanged snapshot reopened"))
+        snapshot.check_current()
+    temp = path.with_suffix(".new")
+    temp.write_bytes(original)
+    temp.replace(path)
+    snapshot.check_current()
+    path.write_bytes(b" " * len(original))
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    with pytest.raises(ValueError, match="入口已切换"):
+        snapshot.check_current()
+    path.unlink()
+    with pytest.raises(ValueError, match="入口已切换"):
+        snapshot.check_current()
 
 
 def test_real_factory_archives(release):

@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +49,34 @@ class Release(Record):
         return self
 
 
+def identity(stat: os.stat_result) -> tuple[int, ...]:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@dataclass(frozen=True)
+class WatchedFile:
+    path: Path
+    digest: str
+    stamp: tuple[int, ...]
+
+    @classmethod
+    def load(cls, path: Path) -> tuple["WatchedFile", bytes]:
+        with path.open("rb") as stream:
+            before = identity(os.fstat(stream.fileno()))
+            data = stream.read()
+            require(before == identity(os.fstat(stream.fileno())) == identity(path.stat()),
+                    "入口已切换，请重新加载")
+        return cls(path, hashlib.sha256(data).hexdigest(), before), data
+
+    def check(self):
+        # Local immutable exports only. Any replacement or in-place change needs a new digest.
+        try:
+            if identity(self.path.stat()) != self.stamp:
+                require(self.load(self.path)[0].digest == self.digest, "入口已切换，请重新加载")
+        except OSError as exc:
+            raise ValueError("入口已切换，请重新加载") from exc
+
+
 @dataclass(frozen=True)
 class Snapshot:
     scope: ProductScope
@@ -55,12 +84,12 @@ class Snapshot:
     catalog: Catalog
     rankings: Rankings | None
     knowledge: Index
-    watched: tuple[tuple[Path, str], ...] = ()
+    watched: tuple[WatchedFile, ...] = ()
     sample: bool = False
 
     def check_current(self):
-        for path, digest in self.watched:
-            require(hashlib.sha256(path.read_bytes()).hexdigest() == digest, "入口已切换，请重新加载")
+        for item in self.watched:
+            item.check()
 
 
 def checked(path: Path, expected: str) -> bytes:
@@ -157,8 +186,8 @@ def load_release(file: Path) -> Snapshot:
     watched = []
 
     def watch(path):
-        raw = path.read_bytes()
-        watched.append((path, hashlib.sha256(raw).hexdigest()))
+        item, raw = WatchedFile.load(path)
+        watched.append(item)
         return raw
 
     release = Release.model_validate_json(watch(file))
@@ -198,6 +227,6 @@ def load_release(file: Path) -> Snapshot:
         for sku, group in rows.items():
             pool = audit.pools[sku] if audit and audit.pools is not None else None
             rankings.add(sku, board, group, pool)
-    snapshot = Snapshot(scope, watched[0][1], catalog, rankings, knowledge, tuple(watched))
+    snapshot = Snapshot(scope, watched[0].digest, catalog, rankings, knowledge, tuple(watched))
     snapshot.check_current()
     return snapshot

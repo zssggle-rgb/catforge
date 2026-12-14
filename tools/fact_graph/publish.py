@@ -24,6 +24,23 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def proof_batches(slugs, limit=48 * 1024):
+    """Keep each psql argument small even for long, multi-byte external references."""
+    batch, size = [], 0
+    for slug in slugs:
+        item = literal(slug)
+        length = len(item.encode("utf-8")) + 1
+        if length > limit:
+            raise ValueError("Graph reference exceeds query limit")
+        if size + length > limit:
+            yield ",".join(batch)
+            batch, size = [], 0
+        batch.append(item)
+        size += length
+    if batch:
+        yield ",".join(batch)
+
+
 def format_graph_code(template, scope):
     code = template.format_map(scope).lower().replace("_", "-")
     if not re.fullmatch("[a-z0-9-]+", code):
@@ -104,14 +121,14 @@ class Projection:
     def missing(self, brain):
         source = literal(self.source)
         # Include unowned and soft-deleted pages: identical paths may not be adopted.
-        data = brain.sql("select json_build_array(slug,type,title,frontmatter->>'catforge_node_id',"
-                         "encode(sha256(convert_to(btrim(compiled_truth,E'\\n\\r '),'UTF8')),'hex'),deleted_at) "
-                         f"from pages where source_id={source}")
         pages = set(self.proofs)
-        for line in data.splitlines():
-            slug, *values, deleted = json.loads(line)
-            if slug in pages:
-                if deleted or values != self.proofs[slug]:
+        for batch in proof_batches(self.proofs):
+            data = brain.sql("select json_build_array(slug,type,title,frontmatter->>'catforge_node_id',"
+                             "encode(sha256(convert_to(btrim(compiled_truth,E'\\n\\r '),'UTF8')),'hex'),deleted_at) "
+                             f"from pages where source_id={source} and slug in ({batch})")
+            for line in data.splitlines():
+                slug, *values, deleted = json.loads(line)
+                if slug not in pages or deleted or values != self.proofs[slug]:
                     raise ValueError("Existing page differs: " + slug)
                 pages.remove(slug)
         if pages & self.required:

@@ -23,6 +23,26 @@ class GraphCodeTests(unittest.TestCase):
 
 
 class FactReleaseTests(unittest.TestCase):
+    def test_bounded_queries_include_external_proofs_and_check_conflicts(self):
+        self.assertEqual(list(publish.proof_batches(["a", "b", "c"], 8)), ["'a','b'", "'c'"])
+        self.assertEqual(list(publish.proof_batches(["a'b", "甲"], 7)), ["'a''b'", "'甲'"])
+        with self.assertRaises(ValueError):
+            list(publish.proof_batches(["甲"], 4))
+        self.build(self.end)
+        p = publish.Projection(*publish.load_package(self.config, self.package))
+        slug = "sources/external"
+        p.required.add(slug)
+        p.proofs[slug] = ["source", "other", "id", "proof"]
+        brain = Mock()
+        brain.sql.return_value = ""
+        with self.assertRaisesRegex(ValueError, "Referenced fact page missing"):
+            p.missing(brain)
+        self.assertIn("and slug in (", brain.sql.call_args.args[0])
+        self.assertIn("'sources/external'", brain.sql.call_args.args[0])
+        brain.sql.return_value = canonical([slug, *p.proofs[slug], "deleted"])
+        with self.assertRaisesRegex(ValueError, "Existing page differs"):
+            p.missing(brain)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
