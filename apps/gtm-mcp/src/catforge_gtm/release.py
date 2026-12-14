@@ -7,10 +7,12 @@ import json
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
-from .catalog import Digest, Grant, Record, Scope, Text, canonical_hash, read_facts, require, verified_lines
+from .catalog import Catalog, Digest, Grant, ProductScope, Record, Scope, Text, canonical_hash, read_facts, require, verified_lines
+from .semantic import Domain, GraphBinding, Index, load_index
 from .ranking import Board, Rankings
 
 
@@ -21,29 +23,38 @@ class Audit(Record):
     pools: dict[Text, frozenset[Text]] | None = None
 
 
-class Binding(Record):
+class Binding(GraphBinding):
     brand: Text
-    graph: Text
-    current: Path
-    verify: Path
-    package: Path
-    manifest_sha256: Digest
     audit: Audit | None = None
 
 
 class Release(Record):
-    scope: Scope
+    mode: Literal["ranked", "products"] = "ranked"
+    scope: Scope | ProductScope
     grant: Grant
     facts: Path
     facts_verify: Path
-    rankings: list[Binding] = Field(min_length=1)
+    rankings: list[Binding] = []
+    knowledge: dict[Domain, GraphBinding] = {}
+    field_dictionary: Path | None = None
+
+    @model_validator(mode="after")
+    def capabilities(self):
+        if self.mode == "ranked":
+            require(isinstance(self.scope, Scope) and self.rankings and self.grant.competitors,
+                    "竞品查询需要排名版本、榜单与竞品授权")
+        else:
+            require(not self.rankings, "纯产品版本不应绑定榜单")
+        return self
 
 
 @dataclass(frozen=True)
 class Snapshot:
-    scope: Scope
+    scope: ProductScope
     version: str
-    rankings: Rankings
+    catalog: Catalog
+    rankings: Rankings | None
+    knowledge: Index
     watched: tuple[tuple[Path, str], ...] = ()
     sample: bool = False
 
@@ -134,7 +145,7 @@ def read_graph(path: Path, manifest: dict, rankings: Rankings) -> dict:
     return rows
 
 
-def check_receipt(receipt: dict, scope: Scope, digest: str):
+def check_receipt(receipt: dict, scope: ProductScope, digest: str):
     require(receipt["status"] == "verified" and receipt["manifest_sha256"] == digest
             and receipt["brain_id"] == scope.instance and receipt["source"] == scope.source_id
             and receipt["pages_missing_before"] == receipt["links_missing_before"] == 0
@@ -154,9 +165,10 @@ def load_release(file: Path) -> Snapshot:
     scope = release.scope
     check_receipt(json.loads(watch(root / release.facts_verify)), scope, scope.fact_manifest_hash)
     catalog = read_facts(root / release.facts, scope, release.grant)
-    rankings = Rankings(catalog)
+    rankings = Rankings(catalog) if release.rankings else None
     facts = json.loads(watch(root / release.facts / "manifest.json"))
     require(canonical_hash(facts) == scope.fact_manifest_hash, "事实版本已切换")
+    knowledge = load_index(root, release.knowledge, release.field_dictionary, scope, catalog, watch, check_receipt)
     for binding in release.rankings:
         path = root / binding.package
         current = json.loads(watch(root / binding.current))
@@ -186,6 +198,6 @@ def load_release(file: Path) -> Snapshot:
         for sku, group in rows.items():
             pool = audit.pools[sku] if audit and audit.pools is not None else None
             rankings.add(sku, board, group, pool)
-    snapshot = Snapshot(scope, watched[0][1], rankings, tuple(watched))
+    snapshot = Snapshot(scope, watched[0][1], catalog, rankings, knowledge, tuple(watched))
     snapshot.check_current()
     return snapshot

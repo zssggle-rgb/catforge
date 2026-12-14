@@ -22,6 +22,8 @@ TOOL = types.Tool(
 
 
 def application(snapshot: Snapshot, token: str):
+    if snapshot.rankings is None:
+        raise ValueError("当前 MCP 工具需要已发布的竞品榜")
     return create_app(token, TOOL, lambda args: analyze(snapshot, Query.model_validate(args)))
 
 

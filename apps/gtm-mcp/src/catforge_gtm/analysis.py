@@ -114,7 +114,8 @@ def compare(snapshot: Snapshot, target: str, own: str, n: int, groups: dict) -> 
 def analyze(snapshot: Snapshot, query: Query) -> Report:
     snapshot.check_current()
     require(query.version in (None, snapshot.version), "数据版本已切换")
-    catalog = snapshot.rankings.catalog
+    require(snapshot.rankings is not None, "当前版本未绑定竞品榜")
+    catalog = snapshot.catalog
     own, matches = catalog.resolve(query)
     meta = dict(version=snapshot.version, scope=snapshot.scope, top_n=query.top_n,
                 source="sample" if snapshot.sample else "published")
