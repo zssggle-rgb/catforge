@@ -100,6 +100,19 @@ class RetentionTests(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(all("DELETE FROM" not in call.args[0] for call in self.brain.sql.call_args_list))
 
+    def test_exact_key_inspection_ignores_unregistered_directories(self):
+        (self.root / "packages" / self.graph / "orphan").mkdir()
+        inspection = dict(self.plan, package_roots=[str(self.root / "packages")])
+        report = gc.inspect_storage(self.brain, inspection)
+        self.assertEqual(report["catalog"], self.plan["catalog"])
+        self.assertEqual((report["current"], report["previous"]), (1, 1))
+        self.assertGreater(report["package_bytes"]["candidate"], 0)
+        inspection.pop("graph")
+        self.assertEqual(len(gc.inspect_storage(self.brain, inspection)["catalog"]), 2)
+        inspection["package_roots"] *= 2
+        with self.assertRaisesRegex(ValueError, "多份"):
+            gc.inspect_storage(self.brain, inspection)
+
     def test_drift_failed_publish_and_unknown_file_block_cleanup(self):
         plan = self.approved()
         old = Path(next(iter(plan["catalog"].values()))["path"])

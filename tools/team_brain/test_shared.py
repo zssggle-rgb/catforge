@@ -3,12 +3,16 @@ import hashlib
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
 
 from brain import Brain, BrainError, Target
 from retire import Batch, retirement_sql
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "category_pipeline"))
+from storage import database_usage
 
 PORT = os.environ.get("CATFORGE_CI_TEST_PG_PORT")
 
@@ -92,6 +96,39 @@ class SharedDatabaseTests(unittest.TestCase):
         b.sql(retirement_sql("default", {slug: h("live")}, groups, apply=False, recovered=True))
         self.assertEqual(b.sql("SELECT id FROM pages ORDER BY id"), "0\n1\n2")
         self.assertEqual(b.sql("SELECT id FROM links ORDER BY id"), "1\n2")
+        self.assertGreater(database_usage(b)["database_bytes"], 0)
+        self.assertIsNone(database_usage(b)["wal_bytes"])
+        self.replay_weeks(b, h, slug)
+
+    def replay_weeks(self, b, h, slug):
+        """Synthetic DB workload. Static cohorts, fresh batch ids, one edge per node."""
+        for scale, weeks in ((1, 102), (2, 4), (5, 4)):
+            b.sql("TRUNCATE pages, links, page_versions")
+            count = scale * 200
+            b.sql(f"INSERT INTO pages(id,slug,compiled_truth) VALUES (0,'{slug}','live')")
+            queue = []
+            for week in range(weeks):
+                key = h(f"{scale}-{week}")
+                tag = "catforge-market-" + key[:24]
+                proof = Batch(key, "tv-market", tag, h(key), count, count,
+                              h(h(key) * count), h(h("edge") * count))
+                queue.insert(0, proof)
+                offset = week * count
+                b.sql(f"""
+                    INSERT INTO pages(id,slug,compiled_truth,frontmatter)
+                        SELECT n+{offset}, 'sources/catforge-tv-market-{key}-batch-'||n,
+                        E'# title\\n\\n{key}', '{{"catforge_node_id":"demo"}}'::jsonb
+                        FROM generate_series(1,{count}) n;
+                    INSERT INTO links SELECT n,n,n,NULL,'{tag}','edge'
+                        FROM generate_series({offset+1},{offset+count}) n;
+                    INSERT INTO page_versions VALUES (0,'{{"batch":"{key}","manifest_sha256":"{h(key)}"}}');
+                """)
+                if len(queue) == 3:
+                    b.sql(retirement_sql("default", {slug: h("live")}, queue, apply=True))
+                    queue.pop()
+                    self.assertEqual(b.sql("SELECT count(*) FROM pages"), str(2 * count + 1))
+                    self.assertEqual(b.sql("SELECT count(*) FROM links"), str(2 * count))
+            print(f"PG16 synthetic cohort={count} switches={weeks-2} usage={database_usage(b)}")
 
     def test_real_database_isolation(self):
         for category, b in self.brains.items():

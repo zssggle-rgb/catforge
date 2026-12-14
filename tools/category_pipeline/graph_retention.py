@@ -58,6 +58,41 @@ def current_entries(brain):
     return heads, pointers
 
 
+def inspect_storage(brain, settings):
+    """Locate by exact live keys, never walk unregistered history or choose by age."""
+    heads, pointers = current_entries(brain)
+    roots = [Path(p) for p in settings["package_roots"]]
+    require(roots and all(p.is_dir() and p.resolve() == p for p in roots), "图包根目录无效")
+    selected, catalog = settings.get("graph"), {}
+    require(not selected or selected in heads, "登记图不在当前入口")
+    sizes = dict(current=0, previous=0, candidate=0)
+    previous = 0
+    for graph, state in heads.items():
+        require(re.fullmatch("[a-z][a-z0-9-]*", graph), "无效图码")
+        key = state["batch"]
+        for role in ("current", "previous", "candidate"):
+            if not key or (role == "candidate" and selected != graph):
+                break
+            require(re.fullmatch("[a-f0-9]{64}", key) and key not in catalog, "版本链异常")
+            hits = [r / graph / key for r in roots if (r / graph / key).exists()]
+            if not hits and role == "candidate":
+                break
+            require(len(hits) == 1, "图包缺失或存在多份 " + key)
+            path = hits[0]
+            m = read(regular(path / "manifest.json"))
+            catalog[key] = dict(path=str(path), manifest_sha256=fingerprint(m))
+            archive(catalog, key, settings["category_code"], graph)
+            if role == "current":
+                require(fingerprint(m) == state["manifest_sha256"], "在线图包摘要不一致")
+            if role == "previous":
+                previous += 1
+            sizes[role] += sum((path / name).stat().st_size for name in FILES | {"manifest.json"})
+            key = m["previous"]
+    return dict(status="inspected", run_id=settings["run_id"], brain_id=brain.t.expected_brain_id,
+                current=len(heads), previous=previous, pointers=fingerprint(pointers), catalog=catalog,
+                database=database_usage(brain), package_bytes=sizes)
+
+
 def inventory(settings, heads):
     """All active graphs must be covered. Only the selected graph's grandparent is eligible."""
     graph, catalog = settings["graph"], settings["catalog"]
@@ -206,7 +241,7 @@ def run_retention(deployment, request, expected):
     raw = deployment.read_bytes()
     settings = json.loads(raw)
     require(hashlib.sha256(raw).hexdigest() == expected
-            and settings["action"] in ("manage_graph_retention", "manage_pool_details")
+            and settings["action"] in ("inspect_graph_storage", "manage_graph_retention", "manage_pool_details")
             and not request.is_symlink() and read(request) == dict(action=settings["action"],
               run_id=settings["run_id"], deployment_sha256=expected), "回收任务单与登记部署不符")
     require(settings["program"] == (CODE / "SOURCE_COMMIT").read_text().strip(), "回收程序版本已变化")
@@ -219,8 +254,10 @@ def run_retention(deployment, request, expected):
     require(target.expected_brain_id and target.expected_brain_id == settings["brain_id"]
             and brain.preflight()["action"] == "reuse", "目标实例身份或状态不符")
     journal = brain.home / "catforge-fact-releases"
-    require(settings.get("capacity"), "缺少回收空间预算")
     with exclusive(journal / "publish.lock"), exclusive(Path(settings["lease"])):
-        capacity(settings["capacity"])
         require(digest(deployment) == expected, "登记部署已变化")
+        if settings["action"] == "inspect_graph_storage":
+            return inspect_storage(brain, settings)
+        require(settings.get("capacity"), "缺少回收空间预算")
+        capacity(settings["capacity"])
         return maintain(brain, settings, journal)
