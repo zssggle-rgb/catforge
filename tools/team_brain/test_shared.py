@@ -142,6 +142,8 @@ class SharedDatabaseTests(unittest.TestCase):
         try:
             with self.assertRaises(BrainError):
                 freezer.check_shared()
+            with self.assertRaises(BrainError):
+                self.brains["tv"].check_shared()
         finally:
             self.admin("REVOKE CONNECT ON DATABASE cf_tv FROM cf_freezer")
         freezer.check_shared()

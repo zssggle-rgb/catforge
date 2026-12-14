@@ -50,13 +50,15 @@ def capacity(reservations):
 
 
 def database_usage(brain):
-    # Never grant pg_monitor to a category just for this report.
-    return json.loads(brain.sql("""
+    # PG checks EXECUTE even when the protected function is in an unused CASE arm.
+    usage = json.loads(brain.sql("""
         SELECT json_build_object('database_bytes',pg_database_size(current_database()),
           'index_bytes',(SELECT coalesce(sum(pg_indexes_size(relid)),0) FROM pg_stat_user_tables),
-          'wal_bytes',CASE WHEN has_function_privilege(current_user,'pg_ls_waldir()','EXECUTE')
-              THEN (SELECT sum(size) FROM pg_ls_waldir()) ELSE NULL END,
+          'can_list_wal',has_function_privilege(current_user,'pg_catalog.pg_ls_waldir()','EXECUTE'),
           'wal_written', (SELECT wal_bytes FROM pg_stat_wal))"""))
+    usage["wal_bytes"] = (int(brain.sql("SELECT coalesce(sum(size),0) FROM pg_catalog.pg_ls_waldir()"))
+                          if usage.pop("can_list_wal") else None)
+    return usage
 
 
 def artifacts(root):

@@ -149,7 +149,9 @@ class Brain:
                        OR r.rolreplication OR r.rolbypassrls)
                    AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid)
                    AND NOT EXISTS (SELECT FROM pg_database o WHERE left(o.datname,3)='cf_'
-                       AND o.oid <> d.oid AND o.datallowconn AND has_database_privilege(o.oid,'CONNECT')),
+                       AND o.oid <> d.oid AND o.datallowconn AND has_database_privilege(o.oid,'CONNECT'))
+                   AND NOT EXISTS (SELECT FROM pg_roles peer WHERE left(peer.rolname,3)='cf_'
+                       AND peer.oid <> r.oid AND has_database_privilege(peer.oid,d.oid,'CONNECT')),
                    EXISTS (SELECT FROM pg_extension WHERE extname='vector'))
             FROM pg_database d JOIN pg_roles r ON r.rolname=current_user
             WHERE d.datname=current_database()""")
