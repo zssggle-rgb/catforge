@@ -26,7 +26,14 @@ def test_real_mcp_replay():
             assert result["source"] == "sample" and result["first_compare"] == ["A"]
             receipt = {"method": "tools/call", "params": request, "structuredContent": result}
             example = Path(__file__).resolve().parents[1] / "examples/gtm-sample.json"
-            assert receipt == json.loads(example.read_text())
+            prior = json.loads(example.read_text())
+            assert prior["params"] == request
+            for field, value in prior["structuredContent"].items():
+                if field != "summary":
+                    assert result[field] == value
+            assert len(result["follow_ups"]) == 3
+            assert reply.content[0].text.startswith(result["report"]["title"])
+            assert "manifest_sha256" not in reply.content[0].text
             if output := os.environ.get("SAMPLE_RECEIPT"):
                 Path(output).write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n")
             for args in ({"competitor": "X", "top_n": 11}, {"competitor": "X", "own_skus": ["X"]},

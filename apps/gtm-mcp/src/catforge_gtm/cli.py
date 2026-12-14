@@ -8,8 +8,7 @@ import uvicorn
 from mcp import types
 from pydantic import TypeAdapter
 
-from .analysis import Report
-from .impact import Impact, ImpactQuery, impact
+from .impact_report import ChoiceReport, ImpactRequest, RankingReport, explain_impact
 from .release import Snapshot, load_release
 from .sample import sample
 from .transport import create_app
@@ -17,8 +16,8 @@ from .transport import create_app
 TOOL = types.Tool(
     name="analyze_new_competitor_impact",
     description="反查竞品与授权我品的双向选购关系、类型、购买条件和覆盖。可另查品牌原榜。适用新品及在售款。",
-    inputSchema=ImpactQuery.model_json_schema(),
-    outputSchema={"type": "object", **TypeAdapter(Impact | Report).json_schema(mode="serialization")},
+    inputSchema=ImpactRequest.model_json_schema(),
+    outputSchema={"type": "object", **TypeAdapter(ChoiceReport | RankingReport).json_schema(mode="serialization")},
     annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
 )
 
@@ -26,7 +25,8 @@ TOOL = types.Tool(
 def application(snapshot: Snapshot, token: str):
     if snapshot.rankings is None and snapshot.choices is None:
         raise ValueError("当前 MCP 工具需要已发布的竞品榜")
-    return create_app(token, TOOL, lambda args: impact(snapshot, ImpactQuery.model_validate(args)))
+    handlers = {TOOL.name: (TOOL, ImpactRequest, lambda q: explain_impact(snapshot, q))}
+    return create_app(token, TOOL, None, workflows=handlers, check_current=snapshot.check_current)
 
 
 def main():
