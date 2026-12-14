@@ -89,6 +89,7 @@ class SharedDatabaseTests(unittest.TestCase):
             b.sql(undo)
             self.assertEqual(b.sql("SELECT count(*) FROM pages"), "4")
         b.sql(command(True))
+        b.sql(retirement_sql("default", {slug: h("live")}, groups, apply=False, recovered=True))
         self.assertEqual(b.sql("SELECT id FROM pages ORDER BY id"), "0\n1\n2")
         self.assertEqual(b.sql("SELECT id FROM links ORDER BY id"), "1\n2")
 

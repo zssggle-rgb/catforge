@@ -31,7 +31,7 @@ def _guard(query, message):
     return f"IF EXISTS ({query}) THEN RAISE EXCEPTION '{message}'; END IF;\n"
 
 
-def retirement_sql(source, pointers, batches, *, apply):
+def retirement_sql(source, pointers, batches, *, apply, recovered=False):
     """Only validated identifiers, digests and integers enter this transaction.
 
     An empty or partially deleted batch cannot match the archive. No vacuum, WAL
@@ -40,7 +40,7 @@ def retirement_sql(source, pointers, batches, *, apply):
     current, previous, expired = batches
     if (not re.fullmatch("[a-z][a-z0-9_-]*", source)
             or len({b.key[:24] for b in batches}) != 3
-            or len({b.graph for b in batches}) != 1 or type(apply) is not bool
+            or len({b.graph for b in batches}) != 1 or type(apply) is not bool or (apply and recovered)
             or f"sources/catforge-{current.graph}-current" not in pointers
             or any(not re.fullmatch("sources/catforge-[a-z0-9-]+-current", slug)
                    or not re.fullmatch("[0-9a-f]{64}", h) for slug, h in pointers.items())):
@@ -85,6 +85,9 @@ def retirement_sql(source, pointers, batches, *, apply):
                      "external link")
     for table in ("page_versions", "raw_data", "files", "timeline_entries", "tags"):
         guards += _guard(f"SELECT 1 FROM {table} WHERE page_id IN ({dead})", "attachment " + table)
+    if recovered:
+        guards = _guard(dead, "retired pages still present") + _guard(
+            f"SELECT 1 FROM links WHERE link_source='{expired.tag}'", "retired links still present")
     mutation = f"""
         DELETE FROM links WHERE link_source='{expired.tag}';
         GET DIAGNOSTICS n=ROW_COUNT;
