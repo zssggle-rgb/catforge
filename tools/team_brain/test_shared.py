@@ -1,4 +1,5 @@
 """Integration tests run only against the disposable CI service."""
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -7,6 +8,7 @@ import unittest
 import uuid
 
 from brain import Brain, BrainError, Target
+from retire import Batch, retirement_sql
 
 PORT = os.environ.get("CATFORGE_CI_TEST_PG_PORT")
 
@@ -41,6 +43,54 @@ class SharedDatabaseTests(unittest.TestCase):
                 COMMENT ON DATABASE {name} IS 'catforge:{cluster}:{category}';
             """)
             cls.admin("CREATE EXTENSION vector;", name)
+
+    def test_transaction_rechecks_before_and_after(self):
+        b = self.brains["tv"]
+        def h(s):
+            return hashlib.sha256(s.encode()).hexdigest()
+        slug = "sources/catforge-tv-market-current"
+        b.sql("""
+            CREATE TABLE pages (id int PRIMARY KEY, source_id text DEFAULT 'default', slug text,
+                                deleted_at timestamp, compiled_truth text, frontmatter jsonb);
+            CREATE TABLE links (id int PRIMARY KEY, from_page_id int, to_page_id int,
+                                origin_page_id int, link_source text, context text);
+            CREATE TABLE page_versions (page_id int, compiled_truth text);
+            CREATE TABLE raw_data (page_id int);
+            CREATE TABLE files (page_id int);
+            CREATE TABLE timeline_entries (page_id int);
+            CREATE TABLE tags (page_id int);
+        """)
+        b.sql(f"INSERT INTO pages(id,slug,compiled_truth) VALUES (0,'{slug}','live')")
+        groups = []
+        for i in (1, 2, 3):
+            key = h(str(i))
+            tag = "catforge-market-" + key[:24]
+            groups.append(Batch(key, "tv-market", tag, h(key), 1, 1, h(h(str(i))), h(h("edge"))))
+            b.sql(f"""
+                INSERT INTO pages(id,slug,compiled_truth,frontmatter)
+                    VALUES ({i},'sources/catforge-tv-market-{key}-batch-x',E'# title\\n\\n{i}',
+                    '{{"catforge_node_id":"demo"}}');
+                INSERT INTO links VALUES ({i},{i},{i},NULL,'{tag}','edge');
+                INSERT INTO page_versions VALUES (0,'{{"batch":"{key}","manifest_sha256":"{h(key)}"}}');
+            """)
+        def command(apply):
+            return retirement_sql("default", {slug: h("live")}, groups, apply=apply)
+        b.sql(command(False))
+        for insert, undo in [
+            ("INSERT INTO tags VALUES (3)", "DELETE FROM tags"),
+            ("INSERT INTO links VALUES (4,1,3,NULL,'foreign','x')", "DELETE FROM links WHERE id=4"),
+            ("UPDATE pages SET compiled_truth='drift' WHERE id=0",
+             "UPDATE pages SET compiled_truth='live' WHERE id=0"),
+            ("UPDATE links SET context='changed' WHERE id=2", "UPDATE links SET context='edge' WHERE id=2"),
+        ]:
+            b.sql(insert)
+            with self.assertRaises(BrainError):
+                b.sql(command(True))
+            b.sql(undo)
+            self.assertEqual(b.sql("SELECT count(*) FROM pages"), "4")
+        b.sql(command(True))
+        self.assertEqual(b.sql("SELECT id FROM pages ORDER BY id"), "0\n1\n2")
+        self.assertEqual(b.sql("SELECT id FROM links ORDER BY id"), "1\n2")
 
     def test_real_database_isolation(self):
         for category, b in self.brains.items():
