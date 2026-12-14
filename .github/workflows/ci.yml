@@ -34,7 +34,9 @@ jobs:
       - name: Replay metric graph against SDK sample
         working-directory: .
         run: |
-          PYTHONPATH="$GITHUB_WORKSPACE/.report-contract/apps/gtm-mcp/src" python -m tools.metric_graph.sdk_replay > "$RUNNER_TEMP/metric-replay.json"
+          python -m coverage run --source=tools.metric_graph -m unittest discover -s tools/metric_graph -t .
+          PYTHONPATH="$GITHUB_WORKSPACE/.report-contract/apps/gtm-mcp/src" python -m coverage run --append --source=tools.metric_graph -m tools.metric_graph.sdk_replay > "$RUNNER_TEMP/metric-replay.json"
+          python -m coverage report --omit='*/test_*' --fail-under=80
           cat "$RUNNER_TEMP/metric-replay.json"
       - uses: actions/upload-artifact@v4
         with:

@@ -140,7 +140,8 @@ def build_graph(cfg: Config, frozen: Extract, roster: dict, weekly: list, tools:
         for arg in tool["inputs"]:
             key_arg = f"input:{tool['name']}.{arg}"
             graph.node(key_arg, name=arg)
-            graph.link(key, "accepts", key_arg)
+            graph.link(key, "accepts", key_arg,
+                       required=arg in tool["required_inputs"] if "required_inputs" in tool else None)
         for source in tool["sources"]:
             graph.link(key, "needs_source", "source:" + source)
         for name, output in tool["outputs"].items():

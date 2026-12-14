@@ -53,7 +53,7 @@ def acceptance(results, tools):
     for name in (IMPACT, SINGLE, PAIR):
         require(refs[name]["status"] == "sample_checked", "No checked response for " + name)
         for code, output in refs[name]["outputs"].items():
-            require(output["status"] == "sample_checked", "Missing path: " + name + "/" + code)
+            require(output["status"] == "sample_checked", f"Missing path: {name}/{code} {output}")
     require("comparisons" in refs[IMPACT]["checked_fields"], "No ranking evidence")
     left = results[SINGLE]["own"]["retail"]["channels"][CHANNEL]
     pair = results[PAIR]

@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from tools.fact_graph.review import hash_of
-from .sources import parse_week, require, week
+from .sources import _key, parse_week, require, week
 
 
 @dataclass(frozen=True)
@@ -40,6 +40,10 @@ def _declared(root, dotted):
         if not path:
             return node.get("type") in ("number", "integer", "string", "array", "object")
         part, *rest = path
+        if part == "*" and "patternProperties" in node:
+            # GTM constrains channel keys to non-blank strings. Don't run captured regexes.
+            rules = node["patternProperties"]
+            return set(rules) == {r"\S"} and walk(rules[r"\S"], rest, depth + 1)
         child = (node.get("items") if part == "[]" else node.get("additionalProperties") if part == "*"
                  else node.get("properties", {}).get(part))
         return walk(child, rest, depth + 1)
@@ -67,7 +71,7 @@ def _check(point, field, expected):
 
 def _audit_report(report, roster, ledger):
     """Independent comparison only. Never fill a missing tool result with a computed value."""
-    verified = set()
+    verified = {}
     sides = {}
     for side in ("own", "other"):
         profile = report.get(side)
@@ -76,6 +80,7 @@ def _audit_report(report, roster, ledger):
         sku = profile["identity"]["sku"]
         require(sku in roster and roster[sku]["status"] == "matched" and
                 roster[sku]["own"] is (side == "own"), "Tool subject mismatch")
+        require(_key(profile["identity"]["model"]) == _key(roster[sku]["model_name"]), "Tool model mismatch")
         sides[side] = sku
         series = profile["retail"]
         require(sku == series["sku"], "Tool series mismatch")
@@ -94,8 +99,13 @@ def _audit_report(report, roster, ledger):
                 for field, expected in (("units", fact["units"]), ("revenue", fact["revenue"]),
                                         ("average_cny", _money(fact["average_cny"])), ("change_units", delta)):
                     if _check(point, field, expected):
-                        verified.add(f"{side}.retail.channels.*.[].{field}")
+                        path = f"{side}.retail.channels.*.[].{field}"
+                        verified.setdefault(path, []).append(fact["evidence_id"])
+    seen_pairs = set()
     for row in report.get("differences", []):
+        pair_key = row["week"], row["channel"]
+        require(pair_key not in seen_pairs, "Duplicate tool difference")
+        seen_pairs.add(pair_key)
         a, x = (ledger.get((sides.get(side), row["week"], row["channel"])) for side in ("own", "other"))
         require(a and x and row["evidence_ids"] == [a["evidence_id"], x["evidence_id"]],
                 "Tool pair evidence mismatch")
@@ -105,7 +115,7 @@ def _audit_report(report, roster, ledger):
                 gap = Decimal(a[key]) - Decimal(x[key])
                 expected = gap if key == "units" else _money(-gap)
             if _check(row, field, expected):
-                verified.add("differences.[]." + field)
+                verified.setdefault("differences.[]." + field, []).append(row["evidence_ids"])
     return verified
 
 
@@ -116,6 +126,8 @@ def tool_refs(cfg, frozen, roster, ledger, receipt=None):
         require(receipt["input_sha256"] == frozen.digest and receipt["version"] and receipt["revision"],
                 "Wrong tool capture")
         scope = receipt["scope"]
+        require(receipt["source"] in ("sample", "published") and
+                (receipt["source"] == "sample") == (scope["instance"] == "sample"), "Wrong source type")
         require(scope["project_id"] == cfg.project and scope["category_code"] == cfg.category
                 and all(scope[k] for k in ("instance", "source_id", "snapshot", "fact_manifest_hash")),
                 "Wrong tool scope")
@@ -132,11 +144,13 @@ def tool_refs(cfg, frozen, roster, ledger, receipt=None):
         state = "not_observed" if not spec else "declared"
         outputs = {}
         proof = {}
-        verified = set()
+        verified = {}
         if spec:
             require(set(ref.inputs) <= spec["inputSchema"]["properties"].keys(), "Tool input mismatch")
+            required = spec["inputSchema"].get("required", [])
+            require(set(required) <= set(ref.inputs), "Unknown required input")
             proof = dict(version=receipt["version"], revision=receipt["revision"], schema_digest=hash_of(spec),
-                         scope_digest=hash_of(receipt["scope"]))
+                         scope_digest=hash_of(receipt["scope"]), required_inputs=required)
         if report:
             # Rankings also carry their own algorithm and period. ProductScope is the shared key.
             require(report["version"] == receipt["version"] and
@@ -150,7 +164,7 @@ def tool_refs(cfg, frozen, roster, ledger, receipt=None):
                 verified = _audit_report(report, roster, rows)
                 for path in ref.evidence_paths:
                     if report.get(path) and _declared(spec["outputSchema"], path):
-                        verified.add(path)
+                        verified[path] = [hash_of(report[path])]
                 if verified:
                     state = "sample_checked" if report["source"] == "sample" else "capture_checked"
         for code, path in ref.outputs.items():
@@ -159,8 +173,10 @@ def tool_refs(cfg, frozen, roster, ledger, receipt=None):
                 paths.append(path.replace("own.", "other.", 1))
             declared = bool(spec and all(_declared(spec["outputSchema"], p) for p in paths))
             status = ("not_observed" if not spec else "missing_field" if not declared else
-                      state if set(paths) <= verified else "declared")
+                      state if set(paths) <= verified.keys() else "declared")
             outputs[code] = dict(paths=paths, status=status)
+            if status in ("sample_checked", "capture_checked"):
+                outputs[code]["observed_evidence"] = {p: verified[p] for p in paths}
             if code == "unit_change":
                 # The current report exposes the absolute difference, not a growth percentage.
                 outputs[code].update(component="delta_units", missing_components=["growth_rate"])
