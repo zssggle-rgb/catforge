@@ -18,6 +18,11 @@ SIGNATURES = {
     "asp_gap": ("other_minus_own", "元/台", ["asp"], None, "A/X × 周 × 渠道"),
 }
 
+GUARDS = {
+    "units": {"week", "dupes"}, "revenue": {"week", "dupes"}, "asp": {"amount"},
+    "unit_change": {"week"}, "unit_gap": {"pair"}, "asp_gap": {"pair"},
+}
+
 
 @dataclass(frozen=True)
 class Definition:
@@ -54,6 +59,7 @@ def definitions(catalog):
                 f"Invalid metric signature: {code}")
         require(row.min_weeks == (2 if code == "unit_change" else 1), "Invalid window")
         require(row.rules and set(row.rules) <= catalog["rules"].keys(), "Unknown guard")
+        require(GUARDS[code] <= set(row.rules), "Missing mandatory guard")
         require(row.method.strip() and row.label.strip(), "Missing definition")
         if field:
             fields = {"retail." + k for k in ("model_code", "channel_type", "dt_year", "dt_week", "write_time")}

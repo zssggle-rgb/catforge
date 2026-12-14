@@ -106,6 +106,16 @@ class SourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SQL control"):
             observations(self.cfg, data, identities(data))
 
+    def test_conflicting_native_ids_across_weeks(self):
+        self.cfg.facts["inputs"]["weekly_retail"]["row_identity"] = "source_id"
+        key = self.cfg.facts["field_groups"]["retail"]["row_id"]
+        for line in self.rows:
+            if line["kind"] == "retail":
+                line["row"][key] = line["row"]["model_code"]
+        data = self.read()
+        with self.assertRaisesRegex(ValueError, "Source ID conflict"):
+            observations(self.cfg, data, identities(data))
+
     def test_invalid_inputs(self):
         for index, field, value in ((1, "own", "false"), (1, "category_code", "TV"), (3, "dt_week", "5"),
                                     (3, "model_code", "unknown"), (1, "version", "different")):

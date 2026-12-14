@@ -47,7 +47,7 @@ class GraphTests(unittest.TestCase):
 
     def test_invalid_definitions(self):
         for field, value in (("depends", ["unknown"]), ("depends", ["asp"]), ("unit", "元"),
-                             ("min_weeks", 2), ("grain", "日"), ("rules", ["missing"]),
+                             ("min_weeks", 2), ("grain", "日"), ("rules", ["missing"]), ("rules", ["week"]),
                              ("reads", ["retail.price"]), ("id", "asp@0")):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 cat = deepcopy(self.cfg.catalog)

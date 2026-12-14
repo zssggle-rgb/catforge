@@ -25,7 +25,13 @@ def observations(cfg: Config, frozen: Extract, roster: dict):
     """A missing SKU/week is never synthesized as zero. Unresolved identities stay in the ledger."""
     raw = defaultdict(list)
     indexed = defaultdict(list)
+    spec = cfg.facts["inputs"]["weekly_retail"]
+    row_id = cfg.facts["field_groups"]["retail"]["row_id"]
+    seen_ids = {}
     for row in frozen.retail:
+        if spec.get("row_identity", "source_id") == "source_id":
+            require(row.get(row_id) is not None, "Missing source ID")
+            require(seen_ids.setdefault(row[row_id], row) == row, "Source ID conflict across frozen weeks")
         label = week(row["dt_year"], row["dt_week"])
         raw[row["model_code"], label, row["channel_type"]].append(row)
         if roster[row["model_code"]]["status"] == "matched":

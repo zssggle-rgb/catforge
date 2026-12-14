@@ -24,7 +24,8 @@ def capture(cfg, data, ledger):
     row = next(r for r in ledger if r["sku"] == "A" and r["week"] == "26W02")
     point = dict(week="26W02", units=14, revenue=42000, average_cny="3000.00", change_units=4,
                  evidence_ids=[row["evidence_id"]])
-    own = dict(identity=dict(sku="A", model="example-A"), retail=dict(sku="A", channels={"平台电商": [point]}))
+    own = dict(identity=dict(sku="A", model="example-A", brand="example"),
+               retail=dict(sku="A", channels={"平台电商": [point]}))
     report = dict(version="sample-v1", status="partial", source="sample", scope=deepcopy(scope), own=own)
     return dict(scope=scope, version="sample-v1", input_sha256=data.digest, revision="demo", source="sample",
                 tools=[spec], results={name: report})
@@ -76,13 +77,13 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(self.refs(self.capture)[1]["outputs"]["units"]["status"], "declared")
 
     def test_wrong_value_evidence_role_or_release(self):
-        for field in ("units", "change_units", "evidence_ids", "model", "sku", "snapshot", "version",
+        for field in ("units", "change_units", "evidence_ids", "model", "brand", "sku", "snapshot", "version",
                       "source", "input_sha256", "required"):
             receipt = deepcopy(self.capture)
             report = next(iter(receipt["results"].values()))
             if field in ("units", "change_units", "evidence_ids"):
                 report["own"]["retail"]["channels"]["平台电商"][0][field] = 55
-            elif field in ("sku", "model"):
+            elif field in ("sku", "model", "brand"):
                 report["own"]["identity"][field] = "X"
             elif field == "snapshot":
                 report["scope"][field] = "stale"

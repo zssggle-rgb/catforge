@@ -14,6 +14,7 @@ from .sources import _key, parse_week, require, week
 class ToolRef:
     name: str
     inputs: list[str]
+    conditions: list[str]
     sources: list[str]
     outputs: dict[str, str]
     evidence_paths: tuple[str, ...] = ()
@@ -69,18 +70,27 @@ def _check(point, field, expected):
     return True
 
 
-def _audit_report(report, roster, ledger):
+def _subject(identity, roster, own):
+    sku = identity["sku"]
+    require(sku in roster and roster[sku]["status"] == "matched" and
+            roster[sku]["own"] is own, "Tool subject mismatch")
+    require(_key(identity["model"]) == _key(roster[sku]["model_name"]), "Tool model mismatch")
+    require(_key(roster[sku]["brand_name"]) in {_key(identity.get(k)) for k in ("brand", "sub_brand")},
+            "Tool brand mismatch")
+    return sku
+
+
+def _audit_report(report, roster, ledger, ref):
     """Independent comparison only. Never fill a missing tool result with a computed value."""
     verified = {}
     sides = {}
+    if ref.evidence_paths:
+        _subject(report["competitor"], roster, False)
     for side in ("own", "other"):
         profile = report.get(side)
         if not profile:
             continue
-        sku = profile["identity"]["sku"]
-        require(sku in roster and roster[sku]["status"] == "matched" and
-                roster[sku]["own"] is (side == "own"), "Tool subject mismatch")
-        require(_key(profile["identity"]["model"]) == _key(roster[sku]["model_name"]), "Tool model mismatch")
+        sku = _subject(profile["identity"], roster, side == "own" or "competitor" not in ref.inputs)
         sides[side] = sku
         series = profile["retail"]
         require(sku == series["sku"], "Tool series mismatch")
@@ -161,7 +171,7 @@ def tool_refs(cfg, frozen, roster, ledger, receipt=None):
             proof["result_digest"] = hash_of(report)
             proof["report_status"] = report["status"]
             if report["status"] in ("partial", "ok"):
-                verified = _audit_report(report, roster, rows)
+                verified = _audit_report(report, roster, rows, ref)
                 for path in ref.evidence_paths:
                     if report.get(path) and _declared(spec["outputSchema"], path):
                         verified[path] = [hash_of(report[path])]
@@ -180,6 +190,6 @@ def tool_refs(cfg, frozen, roster, ledger, receipt=None):
             if code == "unit_change":
                 # The current report exposes the absolute difference, not a growth percentage.
                 outputs[code].update(component="delta_units", missing_components=["growth_rate"])
-        result.append(dict(name=ref.name, inputs=ref.inputs, sources=ref.sources,
+        result.append(dict(name=ref.name, inputs=ref.inputs, sources=ref.sources, conditions=ref.conditions,
                            outputs=outputs, status=state, checked_fields=sorted(verified), **proof))
     return result

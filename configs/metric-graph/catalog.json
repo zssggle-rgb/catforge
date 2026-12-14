@@ -323,6 +323,7 @@
   "tools": [
     {
       "name": "analyze_new_competitor_impact",
+      "conditions": ["竞品在授权范围内", "当前快照含选购关系或原榜", "反查结果不提供周成交指标"],
       "inputs": ["competitor"],
       "sources": ["ranks"],
       "outputs": {},
@@ -330,6 +331,7 @@
     },
     {
       "name": "analyze_key_product_performance",
+      "conditions": ["有本品及证据读取权限", "限定成交渠道时只使用该渠道实报", "环比需连续两周"],
       "inputs": ["own", "channel"],
       "sources": ["scope", "product", "retail"],
       "outputs": {
@@ -341,6 +343,7 @@
     },
     {
       "name": "compare_products",
+      "conditions": ["有本品、竞品及证据读取权限", "双侧同周同渠道才可计算差异", "比较均价要求两侧销量均为正"],
       "inputs": ["own", "competitor", "channel"],
       "sources": ["scope", "product", "retail"],
       "outputs": {
