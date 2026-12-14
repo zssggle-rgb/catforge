@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+from statistics import median
 import subprocess
 import sys
 import tempfile
@@ -102,11 +103,12 @@ class SharedDatabaseTests(unittest.TestCase):
 
     def replay_weeks(self, b, h, slug):
         """Synthetic DB workload. Static cohorts, fresh batch ids, one edge per node."""
-        for scale, weeks in ((1, 102), (2, 4), (5, 4)):
+        for scale, weeks in ((1, 112), (2, 4), (5, 4)):
             b.sql("TRUNCATE pages, links, page_versions")
             count = scale * 200
             b.sql(f"INSERT INTO pages(id,slug,compiled_truth) VALUES (0,'{slug}','live')")
             queue = []
+            samples = []
             for week in range(weeks):
                 key = h(f"{scale}-{week}")
                 tag = "catforge-market-" + key[:24]
@@ -128,6 +130,19 @@ class SharedDatabaseTests(unittest.TestCase):
                     queue.pop()
                     self.assertEqual(b.sql("SELECT count(*) FROM pages"), str(2 * count + 1))
                     self.assertEqual(b.sql("SELECT count(*) FROM links"), str(2 * count))
+                    # In CI 100 weeks pass in seconds. Simulate normal space reuse between
+                    # weekly jobs without a rewrite or physical truncation of either table.
+                    b.sql("VACUUM (TRUNCATE FALSE) pages, links")
+                    if week >= 12:
+                        samples.append(database_usage(b))
+            if scale == 1:
+                self.assertEqual(len(samples), 100)
+                for metric in ("database_bytes", "projection_bytes"):
+                    early = median(s[metric] for s in samples[:10])
+                    late = median(s[metric] for s in samples[-10:])
+                    print(f"PG16 steady {metric} first10={early} last10={late}")
+                    self.assertGreater(early, 0)
+                    self.assertLessEqual(late, early * 1.05)
             print(f"PG16 synthetic cohort={count} switches={weeks-2} usage={database_usage(b)}")
 
     def test_real_database_isolation(self):
