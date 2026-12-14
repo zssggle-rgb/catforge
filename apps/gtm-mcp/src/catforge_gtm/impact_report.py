@@ -29,16 +29,23 @@ def _choices(w, data):
             own = match.own.model
             forward = name == "own_to_competitor"
             anchor, peer = (own, data.competitor.model) if forward else (data.competitor.model, own)
-            detail = f"考虑 {anchor} 时，{peer} 也可作为{edge.types[0]}纳入比较。"
+            detail = "我品的备选中出现了这款竞品。" if forward else "竞品的备选中出现了这款我品。"
+            if len(data.matches) > 1:
+                detail = f"考虑 {anchor} 时，{peer} 也在备选中。"
             reason = edge.rationale
             if reason:
-                detail += reason.reason
+                if len(data.matches) > 1 or match.direction == "mutual":
+                    detail += reason.reason
+                else:
+                    detail += f"顾客要解决的是“{reason.decision.task}”。"
                 if reason.quote and reason.channel:
                     q = reason.quote
                     diff = q.difference if forward else -q.difference
                     delta = f"{'高' if diff > 0 else '低'} {abs(diff):,.2f} 元" if diff else "相同"
-                    detail += f" {data.scope.period} {reason.channel}，竞品与我品相比，均价{delta}。"
-            ref = w.add(own, detail, f"/matches/{i}/{name}", "选购关系", "conditional")
+                    detail += f" {data.scope.period} {reason.channel}，竞品均价与我品相同。" if not diff else (
+                        f" {data.scope.period} {reason.channel}，竞品均价比我品{delta}。")
+            label = own if len(data.matches) > 1 else "选购条件"
+            ref = w.add(label, detail, f"/matches/{i}/{name}", "选购关系", "conditional")
             if first is None:
                 first = (ref, reason, own)
     c = data.coverage
@@ -58,14 +65,15 @@ def _choices(w, data):
             answer("本次反查查到了什么？", coverage + "已覆盖的我品没有命中本版关系。", cov),
             scope_q, answer("怎样进一步判断？", "补齐未覆盖型号，并核对相同需求下顾客会同时考虑的方案。", cov)]
     ref, reason, model = first
-    title = f"可先对照 {model}。" if c.distinct_hits == 1 else f"有 {c.distinct_hits} 款我品值得逐款对照。"
+    label = (data.matches[0].own.brand or "") + " " + model
+    title = f"先看{label.strip()}。" if c.distinct_hits == 1 else f"有 {c.distinct_hits} 款我品值得逐款对照。"
     focus = "核实顾客的硬性条件，再判断预算差异。"
     if reason:
         d = reason.decision
-        if c.distinct_hits == 1:
+        if c.distinct_hits == 1 and data.matches[0].direction != "mutual":
             title += reason.reason
         choice = answer(f"什么条件会改变 {model} 与竞品的选择？",
-                        f"先看是否满足“{d.required}”，再确认“{d.preference}”是否必须。{reason.reason}", ref)
+                        f"先看是否满足“{d.required}”，再确认“{d.preference}”是否必须。{reason.reason}"[:1100], ref)
         if reason.quote and reason.channel:
             price = answer("这次价差意味着要跟价吗？",
                            f"两款在{reason.channel}的均价相差 {abs(reason.quote.difference):,.2f} 元。"
@@ -96,10 +104,14 @@ def _rankings(w, data):
 
 def explain_impact(snapshot: Snapshot, query: ImpactRequest):
     require(snapshot.choices or snapshot.rankings, "缺少竞品关系")
-    data = impact(snapshot, query)
+    return format_impact(impact(snapshot, query), query)
+
+
+def format_impact(data: Impact | Report, query: ImpactRequest):
     w = Writer()
     model = ChoiceReport if isinstance(data, Impact) else RankingReport
-    title = (data.competitor.model if data.competitor else "竞品") + " 会和哪些我品争取顾客？"
+    title = (((data.competitor.brand or "") + " " + data.competitor.model).strip()
+             if data.competitor else "竞品") + " 会和哪些我品争取顾客？"
     summary, focus, questions = data.summary, "请核对型号和可用范围。", []
     if data.coverage:
         if isinstance(data, Impact):
@@ -110,5 +122,5 @@ def explain_impact(snapshot: Snapshot, query: ImpactRequest):
             summary, focus, questions = _rankings(w, data)
     else:
         w.gaps.append(focus)
-    fields = w.finish(data, title, data.scope.period + " · " + data.scope.category_code, focus, questions)
+    fields = w.finish(data, title, "选购关系观察期 " + data.scope.period, focus, questions)
     return model(**{**data.model_dump(), "summary": summary}, **fields)

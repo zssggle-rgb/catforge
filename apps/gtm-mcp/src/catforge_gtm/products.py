@@ -7,6 +7,7 @@ from pydantic import Field
 
 from .brief import Options, Presentation, Writer, answer
 from .catalog import Material, Product, ProductScope, Record, Selector, Text, require
+from .choices import Alternative
 from .comparison import ProductComparison, compare_products
 from .conditions import Scenario
 from .knowledge import read_t7
@@ -56,6 +57,7 @@ class ProductData(Record):
     differences: tuple[Difference, ...] = ()
     selections: tuple[PriceChoice, ...] = ()
     windows: dict[str, Window] = {}
+    alternatives: tuple[Alternative, ...] = ()
 
 
 class ProductReport(ProductData, Presentation):
@@ -122,6 +124,8 @@ def _product(w, profile, side):
     main = [m for m in profile.highlights if m.kind == "selling_point" and m.display_rank and 1 <= m.display_rank <= 3]
     if main:
         labels = "、".join(f"第 {m.display_rank} 项“{str(m.label or m.value)[:55]}”" for m in main)
+        if main[0].period:
+            labels = f"{main[0].period} 资料，" + labels
         w.add(model + " 的表达", labels + "。", f"/{side}/highlights", "厂家资料顺序")
     elif profile.highlights:
         col = profile.highlights[0]
@@ -165,10 +169,20 @@ def _difference(w, differences, role):
 
 
 def _comparison(w, pair):
-    names = {"both": "两款都通过", "left_only": "仅我品通过", "right_only": "仅对方通过",
+    names = {"both": "两款都通过", "left_only": "仅我品通过", "right_only": "仅竞品通过",
              "neither": "两款均未通过", "unknown": "条件不足，不能确定入选范围"}
     for i, scenario in enumerate(pair.scenarios):
-        detail = f"{scenario.name}，{names[scenario.eligible]}。"
+        limits = []
+        for check in scenario.left.checks:
+            cond = check.condition
+            if cond.metric == "offer_price":
+                limits.append(f"{cond.day} {cond.platform}指定链接预算 {cond.maximum:,} 元")
+            elif cond.metric in ("body_width", "body_depth"):
+                label = "宽度" if cond.metric == "body_width" else "深度"
+                limits.append(f"机身{label}上限 {cond.maximum} {cond.unit}")
+            else:
+                limits.append("开门 90° 能取出抽屉")
+        detail = "、".join(limits) + f"，{names[scenario.eligible]}。"
         for side, screen in (("我品", scenario.left), ("竞品", scenario.right)):
             for check in screen.checks:
                 if check.status == "fail" and check.excess is not None:
@@ -180,6 +194,50 @@ def _comparison(w, pair):
         shared = sum(row.basis == "shared_axis" for row in pair.rows)
         detail = f"双方购买问题对齐后共 {len(pair.rows)} 行，{shared} 行有共同关注点。相同关注点仍需核对各自的原话。"
         w.add("购买问题", detail, "/comparison/rows", "产品图谱", "conditional")
+        for row in pair.rows:
+            if row.basis != "shared_axis":
+                continue
+            left = next(q for q in pair.left.questions if q.question.number == row.left)
+            right = next(q for q in pair.right.questions if q.question.number == row.right)
+            ltext = f"第 {left.ranks[0]} 项" if left.ranks else "前五项未见直接回应"
+            rtext = f"第 {right.ranks[0]} 项" if right.ranks else "前五项未见直接回应"
+            if ltext != rtext:
+                w.add("同一关注点的表达差异", f"我品关注“{left.question.text}”，{ltext}。"
+                      f"竞品关注“{right.question.text}”，{rtext}。", "/comparison", "购买问题与商详位置", "conditional")
+                break
+
+
+def _questions(facts, single, focus):
+    if not facts:
+        return []
+    head = facts[0]
+    by_label = {f.label: f for f in reversed(facts)}
+    main = by_label.get("渠道分布" if single else "入选条件", head)
+    question = "销量变化集中在哪个渠道？" if "比前周" in main.detail and single else "哪些数据值得先看？"
+    first = answer(question if single else "两款能进入同一份备选清单吗？",
+                   (main.detail + (" 要区分渠道变化和本款独有变化。" if single else
+                                    " 还要核对安装余量、实际预算和同日权益。"))[:1100], *main.evidence_refs)
+    material = [f for f in facts if f.label.endswith(("的表达", "的主张", "的卖点变化"))]
+    if "同一关注点的表达差异" in by_label:
+        material = [by_label["同一关注点的表达差异"]]
+    if material:
+        body = " ".join(f.detail for f in material[:2])
+        second = answer("顾客从商品介绍里能看到什么区别？" if len(material) > 1 or not single else "商品介绍先讲了什么？",
+                        body[:940] + " 卖点顺序不能直接代表顾客偏好，可对照原评中明确的选购理由。",
+                        *(f.evidence_refs[0] for f in material[:2]))
+    else:
+        second = answer("还缺哪些产品依据？", "补充双方同一时期、相同栏目的厂家资料，再比较购买理由和展示顺序。",
+                        *head.evidence_refs)
+    rows = [f for f in facts if f.label == ("同门对照" if single else "竞品对照")]
+    if rows:
+        body = " ".join(f.detail for f in rows[:2])
+        third = answer("同门也有类似表现吗？" if single else "销量差能说明谁抢走了订单吗？",
+                       body[:940] + (" 同期差距还要对照两款各自的变化。" if single else
+                                     " 这些是渠道观察。还要有同一次选购中明确比较两款并作取舍的记录。"),
+                       *(f.evidence_refs[0] for f in rows[:2]))
+    else:
+        third = answer("下一步怎样验证判断？", focus + " 核查多期同渠道成交和顾客取舍记录。", *head.evidence_refs)
+    return [first, second, third]
 
 
 def _result(w, snapshot, query, own, other=None, pair=None, selections=()):
@@ -190,11 +248,18 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=()):
         _comparison(w, pair)
     if single:
         _sales(w, own)
-    if differences or other:
-        _difference(w, differences, role)
     _product(w, own, "own")
     if other:
         _product(w, other, "other")
+        _difference(w, differences, role)
+    alternatives = ()
+    if single and snapshot.choices:
+        alternatives = tuple(edge for (anchor, peer), edge in snapshot.choices.edges.items()
+                             if anchor == own.identity.sku and peer in snapshot.catalog.grant.competitors)
+        if alternatives:
+            names = "、".join(snapshot.catalog.view(x.peer).model for x in alternatives[:3])
+            w.add("外部竞争", f"授权范围有 {len(alternatives)} 款替代选择，包括 {names}。未按威胁排序。",
+                  "/alternatives", "我品出发的选购关系", "conditional")
     if not single and not pair.scenarios:
         w.gaps.append("未指定安装或预算限制，本次不判断能否入选。")
     if any(not any(item.topic_known for item in p.feedback) or any(item.unknown for item in p.feedback)
@@ -209,32 +274,19 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=()):
         priced = sum(s.chosen_minus_other is not None and not s.conflict and bool(s.event.reason) for s in selections)
         w.add("明确取舍", f"具名对照 {len(selections)} 次，明确选择 {chosen} 次，价格与理由可核对 {priced} 次。",
               "/selections", "同次决策原话")
-    a = own.identity.model
-    title = f"{a} 最近表现如何？" if single else f"{a} 和 {other.identity.model} 差在哪里？"
+    a = f"{own.identity.brand or ''} {own.identity.model}".strip()
+    title = f"{a} 最近表现如何？" if single else f"{a} 和 {other.identity.brand or ''} {other.identity.model} 差在哪里？"
     focus = ("先核查可比渠道的变化，再对照同门和产品动作。" if single else
              "先核对顾客的硬性条件，再对照双方卖点和实际成交。")
     facts = w.findings
     summary = facts[0].detail if facts else "当前可用资料不足，尚无法形成分析。"
     data = ProductData(version=snapshot.version, scope=snapshot.scope, source="sample" if snapshot.sample else "published",
                        status="partial" if facts else "unavailable", summary=summary, own=own, other=other,
-                       differences=differences, comparison=pair, selections=selections,
+                       differences=differences, comparison=pair, selections=selections, alternatives=alternatives,
                        windows=snapshot.observations.windows if snapshot.observations else {})
-    qa = []
-    if facts:
-        head = facts[0]
-        next_item = next((f for f in facts if "表达" in f.label or "主张" in f.label), facts[-1])
-        qa = [
-            answer("销量变化主要出在哪个渠道？" if single and own.retail.totals else "这次最先核对什么？",
-                   (facts[1] if single and len(facts) > 1 and facts[1].label == "渠道分布" else head).detail
-                   + (" 若缺相邻周数据，只能看当周分布。" if single else " 还需确认实际安装与报价条件。"),
-                   *[f.evidence_refs[0] for f in facts[:2]]),
-            answer("顾客会因为这些卖点选择它吗？",
-                   next_item.detail + " 还要逐条核对购买理由及反例，不能把卖点顺序当成顾客偏好。",
-                   *next_item.evidence_refs),
-            answer("下一步怎样验证判断？", focus + (" " + w.gaps[0] if w.gaps else " 可补充多期对照验证。"),
-                   *head.evidence_refs)]
+    qa = _questions(facts, single, focus)
     snapshot.check_current()
-    context = (query.channel or "各可用渠道") + " · " + snapshot.scope.category_code
+    context = "成交范围 · " + (query.channel or "各可用渠道")
     return ProductReport(**data.model_dump(), **w.finish(data, title, context, focus, qa))
 
 

@@ -35,6 +35,10 @@
 
 ## 同步、验证与回退
 
+T7 与 T8 直接复用事实图中已授权型号的周成交。发布计划可在 `knowledge` 中按域列出 `package` 目录与 `verify` 回执路径，`field_dictionary` 指定配套字典。清单中的每个语义包都须匹配选购图上游的同版本入口。未绑定时返回证据缺口。只传一份旧事实图不会自动补齐半年数据。
+
+可选的 `observations` 文件及 `observations_sha256` 由发布方在可信计划中一起绑定。补充包包含同一 ProductScope、各来源 `windows` 的 start 和 end，以及可选的 weekly、revisions、reviews、selections。周窗口按 ISO 周一判定，跨年时纳入真实周一。周记录以型号、渠道、周唯一，不能重复包含事实图已载周。其余窗口按厂家资料日期、原评或决策日期判定。字段定义可用 `Observations.model_json_schema()` 查看。只接收已获准、有引文依据的脱敏资料。每个取舍事件只收一条经核的双款比较，选择引文应只指向被选型号，同时同权益报价须有可核依据。服务不采集原评，不推断缺失的购买事件。
+
 ```sh
 base=/srv/catforge-gtm-mcp
 "$base/releases/$SHA/ops/activate" "$SHA"

@@ -74,9 +74,10 @@ class Presentation(Record):
         parts = [self.report.title, self.summary]
         if self.reply:
             parts.insert(0, self.reply.answer)
-        parts.extend(f"• {f.label}　{f.detail}" for f in self.report.findings[:5] if f.detail != self.summary)
-        if len(self.report.findings) > 5:
-            parts.append(f"还有 {len(self.report.findings) - 5} 项，详见按款展开的依据。")
+        visible = [f for f in self.report.findings if f.detail != self.summary]
+        parts.extend(f"• {f.label}　{f.detail}" for f in visible[:6])
+        if len(visible) > 6:
+            parts.append(f"还有 {len(visible) - 6} 项，详见结构化报告。")
         if self.report.findings:
             parts.append("下一步　" + self.report.focus)
         parts.extend(self.gaps)

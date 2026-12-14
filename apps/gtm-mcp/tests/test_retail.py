@@ -20,7 +20,8 @@ def period(sku, w, q, a, c="专业"):
 
 def extra(snapshot, **data):
     scope = ProductScope(**snapshot.scope.model_dump(include=set(ProductScope.model_fields)))
-    windows = {k: dict(start="2026-01-01", end="2026-12-31") for k in data}
+    windows = {k: dict(start="2025-12-29" if k == "weekly" else "2026-01-01", end="2026-12-31")
+               for k in data}
     obs = Observations(scope=scope, windows=windows, **data)
     obs.bind(snapshot.catalog, snapshot.scope)
     return replace(snapshot, observations=obs)

@@ -7,7 +7,9 @@ from catforge_gtm.cli import PAIR, PERFORMANCE, TOOL, application
 from catforge_gtm.observations import CopyRevision
 from catforge_gtm.products import PairRequest, PerformanceRequest, compare, performance
 from catforge_gtm.sample import sample
+from test_choices import bundle as choices_bundle
 from test_knowledge import bundle, load
+from test_release import release
 from test_retail import extra, period, review
 from test_transport import client
 
@@ -96,3 +98,10 @@ def test_pair_reuses_graph_and_conditions(tmp_path, bundle):
     assert result.comparison.scenarios[0].eligible == "unknown"
     assert "不能确定" in result.summary and result.status == "partial"
     verify(result.model_dump(mode="json"), PAIR)
+
+
+def test_single_only_uses_outgoing_authorized_choices(release):
+    snap = choices_bundle(release, ("AX", "XB"))
+    report = performance(snap, PerformanceRequest(own="A"))
+    assert [edge.peer for edge in report.alternatives] == ["X"]
+    assert not performance(snap, PerformanceRequest(own="B")).alternatives

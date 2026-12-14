@@ -31,6 +31,7 @@ async def personalize(session, data: Presentation, query: Options) -> Presentati
                 types.ClientCapabilities(sampling=types.SamplingCapability())):
             raise ValueError("未支持客户端采样")
         prompt = json.dumps({"用户提问": follow.question if follow else None,
+                             "主题": data.report.title, "摘要": data.summary,
                              "范围": data.report.context, "缺口": data.gaps, "证据": evidence},
                             ensure_ascii=False)
         require(len(prompt) <= 14000, "证据太长")

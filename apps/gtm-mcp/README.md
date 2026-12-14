@@ -1,8 +1,24 @@
 # CatForge GTM MCP
 
-[#63](https://github.com/zssggle-rgb/catforge/issues/63) 首批能力回答一个问题。给定竞品 X，哪些我品与它争取同一次购买，在什么条件下可以替代？需要原榜名次时另列两侧排名。
+[#63](https://github.com/zssggle-rgb/catforge/issues/63) 提供三个独立入口。先调用 `tools/list` 确认当前授权和图包实际提供哪些工具。
+
+| 工具 | 用途 | 样例包的 arguments |
+| --- | --- | --- |
+| `analyze_new_competitor_impact` | 反查与指定竞品争取同一次购买的我品 | `{"competitor":"X"}` |
+| `analyze_key_product_performance` | 复盘一个我品，可指定同门 | `{"own":"A","sibling":"B"}` |
+| `compare_products` | 对比一款我品和一款竞品，可指定入选条件 | `{"own":"A","competitor":"X","scenarios":[{"name":"窄柜","conditions":[{"metric":"body_width","maximum":75,"unit":"cm"}]}]}` |
 
 T7 和 T8 在进程内复用[产品知识读取](product-knowledge.md)和[双款产品比较](product-comparison.md)。顾客取舍及带价选择见 [T6 用户原声设计](t6-voc.md)。
+
+## 给工作台和智能体
+
+服务的文本结果直接给人阅读。GTM 工作台读取 `structuredContent.summary`、`report.findings`、`report.focus` 与 `gaps`。问答按钮用 `follow_ups[].question`，点击直接用返回的 `answer`。沿 `evidence_refs` 找到 `provenance.evidence` 中对应的 `field_path`，在同一业务对象读取底层依据。1.2 保留反查原有结构化明细。解析旧版文本 JSON 的客户端应改用结构化字段。
+
+默认返回三组按证据选择的规则问答，空结果不凑数。需要 AI 生成时，支持 MCP sampling 的客户端连接同一服务的 `/mcp/gtm/ai`，显式传入 `ai: true`。普通 `/mcp/gtm` 保持无状态。只向当前授权客户端提供本分析的简报及最多 12 条证据摘要，客户端自行决定是否让模型处理。模型返回的引用、问题数量和数字做结构检查，语义仍需结合原文核对。`generation` 为 `rules`、`client_ai` 或 `fallback`，不支持、拒绝、响应无效或超时都保留规则报告。
+
+自由追问再次调用原工具，沿用原参数并加上 `version`、`ai: true` 和 `follow_up: {"analysis_id":"原标识","question":"还需核实什么？"}`。取 `reply`。重算同一授权结果并核对标识，版本或分析内容变化时拒绝沿用。无服务器对话历史。点击原问答时不要重调模型。
+
+T7、T8 的 `lookup` 默认按编码，传 `model` 时所有型号均传全称。`channel` 仅筛成交记录。两者要求有证据权限，T8 还需竞品清单。未覆盖六维四层全部问题时使用 `partial`，无可读发现使用 `unavailable`。多期成交按渠道周汇总，缺渠道不拼总量，缺周不算环比，零销量不算均价。成交均价按总额除总量，监测价仅用于指定链接和日期的情景。详见[分批验收范围](reports-plan.md)。
 
 ## 调用
 
