@@ -80,7 +80,7 @@ class ScenarioResult(Record):
 _SIZE = re.compile(r"(?P<n>\d{1,5}(?:\.\d{1,3})?)\s*(?P<u>cm|mm|厘米|毫米)")
 _AXIS = {
     "body_width": re.compile(r"(?:黄金)?(?:宽度|宽距|宽)(?=$|零嵌|三侧|设计|机身|纯平)"),
-    "body_depth": re.compile(r"(?:机身深度|机身厚度|整机深度)"),
+    "body_depth": re.compile(r"(?:机身深度|机身厚度|整机深度)(?=$|设计|零嵌|纯平)"),
 }
 _MM = {"cm": 10, "mm": 1}
 _DRAWER = re.compile(r"(?:开门|开门角度)90(?:°|度)(可|不可)(?:完整取出抽屉|取出整个抽屉)")
@@ -110,7 +110,7 @@ def _claims(product: Knowledge, condition: Dimension | Drawer):
                 yield Observation(value=size["n"], unit=unit, evidence_ids=path.evidence_ids, excerpt=path.quote)
 
 
-def _check(product, offers, condition, left):
+def _check(product: Knowledge, offers: tuple[Offer, ...], condition: Constraint, left: bool) -> Check:
     if isinstance(condition, Budget):
         listing = condition.left_listing if left else condition.right_listing
         rows = tuple(Observation(value=o.low_hand_price_cny, unit="CNY", offer=o, evidence_ids=(o.evidence_id,))
@@ -133,7 +133,7 @@ def _check(product, offers, condition, left):
                  reason="above_limit" if excess > 0 else "within_limit", observations=rows, excess=excess)
 
 
-def _screen(product, offers, scenario, left):
+def _screen(product: Knowledge, offers: tuple[Offer, ...], scenario: Scenario, left: bool) -> Screen:
     checks = tuple(_check(product, offers, c, left) for c in scenario.conditions)
     states = {c.status for c in checks}
     status = "fail" if "fail" in states else "unknown" if "unknown" in states else "pass"

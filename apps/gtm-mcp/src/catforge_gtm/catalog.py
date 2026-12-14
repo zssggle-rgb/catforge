@@ -245,7 +245,7 @@ def read_facts(directory: Path, scope: ProductScope, grant: Grant) -> Catalog:
             sku, model, offer = observations[uid]
             require(edge["kind"] == "sku_competitor_prices" and products[sku].node == edge["from"]
                     and uid not in linked, "报价指向其他型号或重复")
-            if model and normalized(model) == normalized(products[sku].model):
+            if isinstance(model, str) and normalized(model) == normalized(products[sku].model):
                 offers[sku].append(offer)
             linked.add(uid)
         if uid in details:

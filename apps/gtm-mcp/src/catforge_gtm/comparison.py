@@ -63,16 +63,21 @@ class ProductComparison(Record):
     scenarios: tuple[ScenarioResult, ...]
 
 
-def _rank(column):
-    return (column.display_rank if column.kind == "selling_point"
-            and column.display_rank and column.display_rank > 0 else None)
+def _rank(column: Material) -> int | None:
+    if column.kind == "selling_point" and column.display_rank and column.display_rank > 0:
+        return column.display_rank
+    return None
 
 
-def _side(product):
+def _side(product: Knowledge):
     columns = tuple(m for m in product.materials if m.kind in ("positioning", "selling_point"))
     # T2 verified question -> parsed point -> material. Resolve by the original fact node,
     # not by column number, ordering, a phrase, or a point identifier on a different SKU.
-    source = {r.evidence["evidence_id"]: r.target for r in product.relations if r.name == "提炼自"}
+    source = {}
+    for relation in product.relations:
+        if relation.name == "提炼自":
+            ref = relation.evidence["evidence_id"]
+            require(source.setdefault(ref, relation.target) == relation.target, "原始栏目引用有歧义")
     used, questions, shown = set(), [], {}
     by_role = defaultdict(list)
     for q in product.questions:
@@ -83,7 +88,9 @@ def _side(product):
         used.update(resolved)
         ranks = {c.evidence_id: _rank(c) for c in matched}
         missing = tuple(sorted(ref for ref in refs if source.get(ref) not in ranks))
-        confidence = "incomplete" if missing else "direct" if refs else "no_direct_response"
+        confidence = "direct" if refs else "no_direct_response"
+        if missing or any(c.role == "商详卖点" and not _rank(c) for c in matched):
+            confidence = "incomplete"
         placement = Placement(question=q, columns=resolved, ranks=sorted({r for r in ranks.values() if r}),
                               unresolved=missing, confidence=confidence)
         questions.append(placement)
@@ -106,7 +113,7 @@ def _side(product):
                 gaps=product.gaps), shown
 
 
-def _axes(side):
+def _axes(side: Side):
     return {i.question.number: {a for p in i.question.paths for a in p.common if known(a)}
             for i in side.questions}
 
@@ -133,7 +140,8 @@ def _rows(left, right, left_shown, right_shown):
             if len(reverse[j]) == 1:
                 paired.add(j)
                 # Both ranks must support this axis, not a different path of a multi-part question.
-                ranks = {c: max(left_shown.get((i, c), 6), right_shown.get((j, c), 6)) for c in common}
+                ranks = {c: max(left_shown[i, c], right_shown[j, c]) for c in common
+                         if (i, c) in left_shown and (j, c) in right_shown}
                 yield Row(left=i, right=j, basis="shared_axis", axes=common,
                           both_top3=[c for c, r in ranks.items() if r <= 3],
                           both_top5=[c for c, r in ranks.items() if r <= 5])
@@ -144,7 +152,7 @@ def _rows(left, right, left_shown, right_shown):
             yield separate(j, axes, reverse[j], a, False)
 
 
-def _parameters(left, right):
+def _parameters(left: Knowledge, right: Knowledge):
     def fields(product):
         return {m.label: m for m in product.materials if m.kind == "parameter" and m.label}
 

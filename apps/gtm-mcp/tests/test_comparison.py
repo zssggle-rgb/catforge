@@ -107,6 +107,23 @@ def test_t7_t8_share_direction_and_rank_rules(snapshot):
     assert compare_products(snapshot, sibling, OWN).left == external.right
 
 
+def test_display_metadata_and_indirect_claim_are_not_filled_in(snapshot):
+    snapshot.catalog.materials["A"] = tuple(
+        m.model_copy(update={"display_rank": None, "role": "商详卖点"}) if m.slot == 4 else m
+        for m in snapshot.catalog.materials["A"])
+    result = compare_products(snapshot, OWN, OTHER)
+    assert result.left.questions[0].confidence == "incomplete" and not result.rows[0].both_top5
+    questions = snapshot.knowledge.profiles["X"].questions
+    p = questions[0].paths[0].model_copy(update={"response": "60cm宽"})
+    questions[0] = questions[0].model_copy(update={"paths": (p,)})
+    assert screen(snapshot, width(65)).right.status == "unknown"
+    profile = snapshot.knowledge.profiles["A"]
+    original = next(r for r in profile.relations if r.name == "提炼自")
+    profile.relations.append(original.model_copy(update={"target": "another-column"}))
+    with pytest.raises(ValueError, match="歧义"):
+        compare_products(snapshot, OWN, OTHER)
+
+
 def screen(snap, *conditions):
     scenario = Scenario(name="example", conditions=conditions)
     return compare_products(snap, OWN, OTHER, scenarios=(scenario,)).scenarios[0]
@@ -152,7 +169,7 @@ def test_invalid_and_duplicate_limits(snapshot):
         compare_products(snapshot, OWN, OTHER, scenarios=(scenario, scenario))
 
 
-def with_prices(tmp_path, scope, grant, fault=""):
+def price_release(tmp_path, scope, fault=""):
     directory = tmp_path / "facts"
     manifest = json.loads((directory / "manifest.json").read_bytes())
     for name in ("nodes", "edges"):
@@ -182,13 +199,17 @@ def with_prices(tmp_path, scope, grant, fault=""):
         path.write_text("".join(json.dumps(row) + "\n" for row in rows))
         manifest["output_sha256"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
     (directory / "manifest.json").write_text(json.dumps(manifest))
-    updated = scope.model_copy(update={"fact_manifest_hash": canonical_hash(manifest)})
-    return read_facts(directory, updated, grant)
+    return scope.model_copy(update={"fact_manifest_hash": canonical_hash(manifest)})
 
 
-def test_offer_identity_same_day_platform_and_listing(tmp_path, scope, grant, snapshot):
-    catalog = with_prices(tmp_path, scope, grant)
-    snapshot.catalog.offers = catalog.offers
+def test_offer_identity_same_day_platform_and_listing(tmp_path, scope, grant):
+    updated = price_release(tmp_path, scope)
+    receipt = dict(brain_id=scope.instance, source=scope.source_id, manifest_sha256=updated.fact_manifest_hash,
+                   status="verified", pages_missing_before=0, links_missing_before=0)
+    (tmp_path / "verified.json").write_text(json.dumps(receipt))
+    snapshot = load(tmp_path, dict(scope=updated.model_dump(), mode="products", facts="facts",
+                                   facts_verify="verified.json", grant=grant.model_dump(mode="json")))
+    catalog = snapshot.catalog
     budget = Budget(metric="offer_price", unit="CNY", maximum=20, platform="shop", day="2026-01-02",
                     left_listing="A", right_listing="X")
     result = screen(snapshot, budget)
@@ -204,10 +225,17 @@ def test_offer_identity_same_day_platform_and_listing(tmp_path, scope, grant, sn
 
 @pytest.mark.parametrize("fault", ["row", "cross", "orphan", "day", "model", "bad", "hidden"])
 def test_bad_offer_link_or_unusable_observation(tmp_path, scope, grant, fault):
+    updated = price_release(tmp_path, scope, fault)
     if fault in ("row", "cross", "orphan"):
         with pytest.raises(ValueError):
-            with_prices(tmp_path, scope, grant, fault)
+            read_facts(tmp_path / "facts", updated, grant)
     else:
         if fault == "hidden":
             grant = grant.model_copy(update={"evidence": False})
-        assert not with_prices(tmp_path, scope, grant, fault).offers
+        assert not read_facts(tmp_path / "facts", updated, grant).offers
+
+
+def test_reject_release_changed_by_new_price_batch(tmp_path, scope, snapshot):
+    price_release(tmp_path, scope)
+    with pytest.raises(ValueError, match="入口已切换"):
+        compare_products(snapshot, OWN, OTHER)
