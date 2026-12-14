@@ -1,5 +1,6 @@
 """Optional publication inputs. Only pre-attributed, redacted feedback, never accounts or order IDs."""
 
+import re
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal
@@ -47,6 +48,7 @@ class Selection(Record):
     competitor: Text
     quote: Text = Field(max_length=500)
     chosen: Text | None = None
+    choice_quote: Text | None = None
     reason: Text | None = None
     day: date
     own_cny: Decimal | None = Field(default=None, gt=0, max_digits=16, decimal_places=2)
@@ -58,6 +60,8 @@ class Selection(Record):
     @model_validator(mode="after")
     def justified(self):
         require(self.chosen is None or self.chosen in (self.own, self.competitor), "取舍方向错误")
+        if self.chosen:
+            require(self.choice_quote and self.choice_quote in self.quote, "缺少选择方向原句")
         require(not self.reason or self.reason in self.quote, "取舍理由无法回查")
         if self.comparable:
             require(self.terms_evidence and self.own_cny and self.competitor_cny, "缺少同时同权益的报价")
@@ -75,6 +79,7 @@ class Feedback(Record):
     topic: Text
     phase: Literal["reason", "experience"]
     denominator: int
+    topic_known: int
     support: int
     counter: int
     mixed: int
@@ -82,8 +87,17 @@ class Feedback(Record):
     sources: tuple[Review, ...]
 
 
+class Window(Record):
+    start: date
+    end: date
+
+    def contains(self, day):
+        require(self.start <= day <= self.end, "资料日期超出授权窗口")
+
+
 class Observations(Record):
     scope: ProductScope
+    windows: dict[Literal["weekly", "revisions", "reviews", "selections"], Window]
     weekly: tuple[Weekly, ...] = ()
     revisions: tuple[CopyRevision, ...] = ()
     reviews: tuple[Review, ...] = ()
@@ -92,6 +106,11 @@ class Observations(Record):
     def bind(self, catalog: Catalog, scope: ProductScope):
         require(catalog.grant.evidence and self.scope == ProductScope(**scope.model_dump(
             include=set(ProductScope.model_fields))), "补充资料超出授权版本")
+        for key in ("weekly", "revisions", "reviews", "selections"):
+            for row in getattr(self, key):
+                require(key in self.windows, "缺少资料时间窗口")
+                day = monday(row.week) if key == "weekly" else row.period if key == "revisions" else row.day
+                self.windows[key].contains(day)
         recorded = [row for group in catalog.retail.values() for row in group]
         seen = {r.evidence_id for r in recorded}
         weeks = {(r.sku, monday(r.week), r.channel) for r in recorded}
@@ -101,8 +120,13 @@ class Observations(Record):
             if isinstance(r, Selection):
                 require(r.own in catalog.grant.own and r.competitor in catalog.grant.competitors,
                         "比较对象不在清单")
-                for sku in (r.own, r.competitor):
-                    require(catalog.view(sku).model in r.quote, "缺少对照型号原句")
+                models = {sku: catalog.view(sku).model for sku in (r.own, r.competitor)}
+                require(len(set(models.values())) == 2, "具名选择存在同名歧义")
+                alternatives = "|".join(map(re.escape, sorted(models.values(), key=len, reverse=True)))
+                pattern = re.compile(r"(?<![A-Za-z0-9_-])(?:" + alternatives + r")(?![A-Za-z0-9_-])")
+                require(set(pattern.findall(r.quote)) == set(models.values()), "缺少独立的两款完整型号")
+                if r.chosen:
+                    require(pattern.findall(r.choice_quote) == [models[r.chosen]], "选择方向原句与型号不符")
             else:
                 catalog.view(r.sku)
         require(len({s.event for s in self.selections}) == len(self.selections), "重复取舍事件")
@@ -133,6 +157,7 @@ class Observations(Record):
                     votes.add(r.stance)
             known = sum(bool(v) for v in events.values())
             counts.append(Feedback(sku=sku, topic=topic, phase=phase, sources=rows,
+                                   topic_known=known,
                                    denominator=len(reasons) if phase == "reason" else known,
                                    support=sum(v == {"support"} for v in events.values()),
                                    counter=sum(v == {"counter"} for v in events.values()),

@@ -112,6 +112,13 @@ class Weekly(Record):
     source: Text
     evidence_id: Text
     row_ids: tuple[Text, ...] = ()
+    content_sha256_counts: dict[Digest, Annotated[int, Field(gt=0, strict=True)]] = {}
+
+    @model_validator(mode="after")
+    def identity(self):
+        require(not (self.row_ids and self.content_sha256_counts), "周表不能混用两种行标识")
+        require(len(set(self.row_ids)) == len(self.row_ids), "周表来源行重复")
+        return self
 
 
 def require(condition: bool, message: str):
@@ -226,7 +233,9 @@ def read_facts(directory: Path, scope: ProductScope, grant: Grant) -> Catalog:
                 weekly[uid] = Weekly(sku=sku, week=data["period_label"], channel=data["channel"],
                                      quantity=known(data["quantity_units"]), amount=known(data["amount_cny"]),
                                      source=evidence["table"], evidence_id=uid,
-                                     row_ids=tuple(map(str, evidence.get("row_ids", ()))))
+                                     row_ids=tuple(map(str, evidence.get("row_ids", ()))),
+                                     content_sha256_counts=evidence.get("content_sha256_counts", {}))
+                require(weekly[uid].row_ids or weekly[uid].content_sha256_counts, "周表缺少来源行")
             continue
         if kind == "competitor_prices" and grant.evidence:
             row = node["data"]

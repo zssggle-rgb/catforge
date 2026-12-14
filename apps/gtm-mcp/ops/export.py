@@ -20,6 +20,8 @@ class Plan(TypedDict):
     evidence: bool
     observations: NotRequired[str]
     observations_sha256: NotRequired[str]
+    knowledge: NotRequired[dict[str, dict[str, str]]]
+    field_dictionary: NotRequired[str]
 
 
 def read(path):
@@ -77,15 +79,24 @@ def export(plan: Plan, destination: Path, current):
         write(destination / filename, state)
         return state
 
-    def package(name, receipt, directory=None):
-        state = pointer(receipt["current_entry"], name + "-current.json")
+    def package(name, receipt, directory=None, *, semantic=False):
+        slug = receipt["current_entry"]
+        if semantic:
+            require(slug in choice["upstream"])
+            state = observed[slug]
+            write(destination / (name + "-current.json"), state)
+        else:
+            state = pointer(slug, name + "-current.json")
         require(state["manifest_sha256"] == receipt["manifest_sha256"] and state["entry"] == receipt["entry"]
                 and receipt["status"] == "verified" and receipt["is_current"] is True
                 and receipt["source"] == plan["source"] and receipt["brain_id"] == plan["instance"])
         if directory is None:
             directory = work / "packages" / state["graph"] / state["batch"]
             require(directory.resolve().is_relative_to((work / "packages").resolve()))
-        copy_files(directory, destination / name, ["manifest.json", "review.json", "edges.jsonl"])
+        files = ["manifest.json", "review.json", "edges.jsonl"]
+        if semantic:
+            files.extend(["nodes.jsonl", "fact-references.jsonl"])
+        copy_files(directory, destination / name, files)
         write(destination / (name + "-verify.json"), receipt)
         return dict(graph=state["graph"], current=name + "-current.json", verify=name + "-verify.json",
                     manifest_sha256=state["manifest_sha256"], package=name)
@@ -97,6 +108,16 @@ def export(plan: Plan, destination: Path, current):
         require(pointer(slug, filename)["manifest_sha256"] == digest)
         choice["upstream"][slug] = filename
     release["choices"] = choice
+    for n, (domain, spec) in enumerate(sorted(plan.get("knowledge", {}).items())):
+        require(plan["evidence"])
+        binding = package(f"knowledge-{n}", read(spec["verify"]), Path(spec["package"]), semantic=True)
+        release.setdefault("knowledge", {})[domain] = binding
+    if "field_dictionary" in plan:
+        require("parsed" in release.get("knowledge", {}))
+        dictionary = Path(plan["field_dictionary"])
+        require(dictionary.is_file() and not dictionary.is_symlink())
+        shutil.copyfile(dictionary, destination / "fields.json")
+        release["field_dictionary"] = "fields.json"
     for n, path in enumerate(plan["board_receipts"]):
         name = f"board-{n}"
         binding = package(name, read(path))

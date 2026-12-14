@@ -71,9 +71,9 @@ def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[di
             raise ValueError("当前数据或参数不可用，请核对发布版本和请求") from None
 
     settings = TransportSecuritySettings(
-            enable_dns_rebinding_protection=True,
-            allowed_hosts=["127.0.0.1:*", "localhost:*"],
-            allowed_origins=["http://127.0.0.1:*", "http://localhost:*"],
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=["127.0.0.1:*", "localhost:*"],
+        allowed_origins=["http://127.0.0.1:*", "http://localhost:*"],
     )
     manager = StreamableHTTPSessionManager(app=server, stateless=True, json_response=True,
                                            security_settings=settings)

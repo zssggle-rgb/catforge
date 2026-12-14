@@ -10,7 +10,7 @@ from .catalog import Material, Product, ProductScope, Record, Selector, Text, re
 from .comparison import ProductComparison, compare_products
 from .conditions import Scenario
 from .knowledge import read_t7
-from .observations import CopyRevision, Feedback, PriceChoice
+from .observations import CopyRevision, Feedback, PriceChoice, Window
 from .release import Snapshot
 from .retail import Difference, Series, compare_series, monday, series
 from .semantic import Membership
@@ -55,6 +55,7 @@ class ProductData(Record):
     comparison: ProductComparison | None = None
     differences: tuple[Difference, ...] = ()
     selections: tuple[PriceChoice, ...] = ()
+    windows: dict[str, Window] = {}
 
 
 class ProductReport(ProductData, Presentation):
@@ -137,10 +138,10 @@ def _product(w, profile, side):
             text = f"{old.period} 的前三项为{'、'.join(old.titles[:3])}。{new.period} 为{'、'.join(new.titles[:3])}。"
             w.add(model + " 的卖点变化", text + "资料日期不能代替上线时间。", f"/{side}/revisions", new.source)
     for i, item in enumerate(profile.feedback):
-        if item.denominator:
-            stage = "购买理由" if item.phase == "reason" else "体验"
-            text = (f"{model} 关于“{item.topic}”的{stage}样本中，分母 {item.denominator} 个事件，"
-                    f"支持 {item.support}、反例 {item.counter}、混合 {item.mixed}。")
+        if item.topic_known:
+            stage = "全款明确购买理由" if item.phase == "reason" else "该主题可判断体验"
+            text = (f"{model} 的{stage}共 {item.denominator} 个事件。其中“{item.topic}”已核 {item.topic_known} 个，"
+                    f"支持 {item.support}、反例 {item.counter}、混合 {item.mixed}。另有 {item.unknown} 个待核。")
             w.add("用户原声", text, f"/{side}/feedback/{i}", "去重的已核原评")
 
 
@@ -196,10 +197,13 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=()):
         _product(w, other, "other")
     if not single and not pair.scenarios:
         w.gaps.append("未指定安装或预算限制，本次不判断能否入选。")
-    if not own.feedback or (other and not other.feedback):
+    if any(not any(item.topic_known for item in p.feedback) or any(item.unknown for item in p.feedback)
+           for p in (own, other) if p):
         w.gaps.append("用户原声覆盖不足，不能从厂家资料推断顾客偏好。")
-    if single and not own.revisions:
+    if single and len({r.source for r in own.revisions}) == len(own.revisions):
         w.gaps.append("缺少两期可比的厂家资料，尚不能判断卖点变化。")
+    if "battlefield" not in snapshot.knowledge.versions:
+        w.gaps.append("未绑定选购问题图，市场归属和共同购买问题待核。")
     if selections:
         chosen = sum(s.event.chosen is not None for s in selections)
         priced = sum(s.chosen_minus_other is not None and not s.conflict and bool(s.event.reason) for s in selections)
@@ -213,7 +217,8 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=()):
     summary = facts[0].detail if facts else "当前可用资料不足，尚无法形成分析。"
     data = ProductData(version=snapshot.version, scope=snapshot.scope, source="sample" if snapshot.sample else "published",
                        status="partial" if facts else "unavailable", summary=summary, own=own, other=other,
-                       differences=differences, comparison=pair, selections=selections)
+                       differences=differences, comparison=pair, selections=selections,
+                       windows=snapshot.observations.windows if snapshot.observations else {})
     qa = []
     if facts:
         head = facts[0]

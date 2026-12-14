@@ -20,7 +20,8 @@ def period(sku, w, q, a, c="专业"):
 
 def extra(snapshot, **data):
     scope = ProductScope(**snapshot.scope.model_dump(include=set(ProductScope.model_fields)))
-    obs = Observations(scope=scope, **data)
+    windows = {k: dict(start="2026-01-01", end="2026-12-31") for k in data}
+    obs = Observations(scope=scope, windows=windows, **data)
     obs.bind(snapshot.catalog, snapshot.scope)
     return replace(snapshot, observations=obs)
 
@@ -75,7 +76,8 @@ def test_feedback_event_and_quoted_prices():
     with pytest.raises(ValueError):
         review(1, offset=1)
     choice = Selection(event="first", own="A", competitor="X", evidence_id="c", source="fixture",
-                       quote="样例-冰箱-A 比样例-冰箱-X 贵，因为取放方便选前者", day="2026-12-02",
+                       quote="样例-冰箱-A 比样例-冰箱-X 贵，因为取放方便选样例-冰箱-A", day="2026-12-02",
+                       choice_quote="选样例-冰箱-A",
                        chosen="A", reason="取放方便", own_cny=3200, competitor_cny=3000,
                        comparable=True, terms_evidence="same", stated_delta=100)
     snap = extra(sample(), reviews=[review(1), review(2), review(3, stance="counter", excerpt="装满卡顿", quote="卡顿"),
@@ -91,3 +93,26 @@ def test_feedback_event_and_quoted_prices():
         extra(sample(), selections=[choice, choice])
     with pytest.raises(ValueError):
         extra(sample(), selections=[choice.model_copy(update={"quote": "提过别的机型"})])
+    with pytest.raises(ValueError):
+        extra(sample(), selections=[choice.model_copy(update={"quote": "选样例-冰箱-A和样例-冰箱-XZ"})])
+    with pytest.raises(ValueError):
+        extra(sample(), selections=[choice.model_copy(update={"choice_quote": "样例-冰箱-X"})])
+    with pytest.raises(ValueError, match="时间窗口|授权窗口"):
+        extra(sample(), weekly=[period("A", "27W10", 2, 10)])
+
+
+def test_waiting_claim_not_negative():
+    data = extra(sample(), reviews=[review(1, phase="reason"), review(2, phase="reason", topic="噪声",
+                                                                     event="b", confidence="uncertain")])
+    from catforge_gtm.products import PerformanceRequest, performance
+    report = performance(data, PerformanceRequest(own="A"))
+    assert not any("噪声" in x.detail for x in report.report.findings)
+    assert "用户原声覆盖不足" in report.text()
+
+
+def test_repeated_sources():
+    fields = period("A", "26W47", 2, 20).model_dump()
+    fields["content_sha256_counts"] = {"1" * 64: 2}
+    assert Weekly(**fields).content_sha256_counts["1" * 64] == 2
+    with pytest.raises(ValueError):
+        Weekly(**{**fields, "content_sha256_counts": {"1" * 64: 0}})

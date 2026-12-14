@@ -16,9 +16,12 @@ from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
 
 from catforge_gtm.cli import application
+from catforge_gtm.catalog import canonical_hash
+from catforge_gtm.products import PairRequest, compare
 from catforge_gtm.release import load_release
 from ops import client, export
 from test_choices import bundle
+from test_knowledge import bundle as knowledge_bundle
 from test_release import release, save
 
 
@@ -43,6 +46,31 @@ def fixture(file):
     stage = root / "stage"
     stage.mkdir()
     return plan, stage, pointers
+
+
+def test_semantic_publication(release, knowledge_bundle):
+    root = release.parent
+    config = knowledge_bundle()
+    plan, stage, pointers = fixture(release)
+    manifest = export.read(root / "manifest.json")
+    plan["knowledge"] = {}
+    for key, binding in config["knowledge"].items():
+        receipt = root / binding["verify"]
+        slug = export.read(receipt)["current_entry"]
+        pointers[slug] = export.read(root / binding["current"])
+        manifest["upstream"][slug] = binding["manifest_sha256"]
+        plan["knowledge"][key] = dict(verify=str(receipt), package=str(root / binding["package"]))
+    plan["field_dictionary"] = str(root / config["field_dictionary"])
+    save(root / "manifest.json", manifest)
+    proof = root / (plan["category"] + "-verify.json")
+    receipt = export.read(proof)
+    receipt["manifest_sha256"] = canonical_hash(manifest)
+    save(proof, receipt)
+    pointers[receipt["current_entry"]]["manifest_sha256"] = receipt["manifest_sha256"]
+    export.export(plan, stage, pointers.__getitem__)
+    snap = load_release(stage / "release.json")
+    pair = compare(snap, PairRequest(own="A", competitor="X"))
+    assert pair.comparison.rows[0].basis == "shared_axis"
 
 
 def test_publish_and_client(release, monkeypatch):
