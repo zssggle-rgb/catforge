@@ -1,0 +1,91 @@
+import hashlib
+import json
+from dataclasses import replace
+from decimal import Decimal
+
+import pytest
+
+from catforge_gtm.catalog import ProductScope, Weekly
+from catforge_gtm.observations import Observations, Review, Selection
+from catforge_gtm.release import load_release
+from catforge_gtm.retail import compare_series, monday, series
+from catforge_gtm.sample import sample
+from test_release import release
+
+
+def period(sku, w, q, a, c="专业"):
+    return Weekly(sku=sku, week=w, channel=c, quantity=q, amount=a, source="test",
+                  evidence_id=f"{sku}-{w}-{c}")
+
+
+def extra(snapshot, **data):
+    scope = ProductScope(**snapshot.scope.model_dump(include=set(ProductScope.model_fields)))
+    obs = Observations(scope=scope, **data)
+    obs.bind(snapshot.catalog, snapshot.scope)
+    return replace(snapshot, observations=obs)
+
+
+def test_gap_zero_and_same_channel():
+    snap = extra(sample(), weekly=[
+        period("A", "26W47", 2, 100), period("A", "26W47", 1, 110, "平台"),
+        period("A", "26W48", 0, 0), period("A", "26W50", 4, None),
+        period("X", "26W47", 3, 99), period("X", "26W48", 1, 3)])
+    own = series(snap, "A")
+    assert own.totals[0].average_cny == 70
+    assert own.totals[1].missing_channels == ("平台",) and own.totals[1].units is None
+    a, b, c = series(snap, "A", "专业").totals
+    assert b.units == 0 and b.average_cny is None and b.change_units == -2
+    assert c.units == 4 and c.revenue is None and c.change_units is None
+    rows = compare_series(own, series(snap, "X"))
+    assert len(rows) == 2 and rows[0].other_minus_own_cny == -17
+    assert rows[0].own_minus_other_units == -1 and rows[1].other_minus_own_cny is None
+    with pytest.raises(ValueError):
+        monday("26W54")
+    with pytest.raises(ValueError):
+        extra(snap, weekly=[period("A", "2026W47", 2, 20)])
+    with pytest.raises(PermissionError):
+        extra(sample(), weekly=[period("unlisted", "26W47", 2, 20)])
+
+
+def test_release_observations_digest(release):
+    snap = extra(load_release(release), weekly=[period("A", "26W47", 3, 10)])
+    raw = snap.observations.model_dump_json().encode()
+    path = release.parent / "observations.json"
+    path.write_bytes(raw)
+    original = json.loads(release.read_bytes())
+    original.update(observations_sha256=hashlib.sha256(raw).hexdigest())
+    release.write_text(json.dumps(original))
+    check = load_release(release)
+    assert series(check, "A").totals[0].average_cny == Decimal("3.33")
+    path.write_bytes(b"{}")
+    with pytest.raises(ValueError, match="摘要"):
+        load_release(release)
+
+
+def review(i, **kwargs):
+    return Review(**dict(dict(sku="A", event="a", topic="取放", phase="experience",
+                              stance="support", evidence_id=str(i), day="2026-12-03",
+                              source="fixture", excerpt="开门顺畅", quote="顺畅", offset=2,
+                              confidence="verified"), **kwargs))
+
+
+def test_feedback_event_and_quoted_prices():
+    with pytest.raises(ValueError):
+        review(1, offset=1)
+    choice = Selection(event="first", own="A", competitor="X", evidence_id="c", source="fixture",
+                       quote="样例-冰箱-A 比样例-冰箱-X 贵，因为取放方便选前者", day="2026-12-02",
+                       chosen="A", reason="取放方便", own_cny=3200, competitor_cny=3000,
+                       comparable=True, terms_evidence="same", stated_delta=100)
+    snap = extra(sample(), reviews=[review(1), review(2), review(3, stance="counter", excerpt="装满卡顿", quote="卡顿"),
+                                    review(4, event="b", confidence="uncertain"), review(5, phase="reason")],
+                 selections=[choice])
+    a, b = snap.observations.feedback("A")
+    assert a.mixed == a.denominator == a.unknown == 1 and a.support == a.counter == 0
+    assert b.support == b.denominator == 1
+    assert not snap.observations.feedback("X")
+    event, = snap.observations.choices("A", "X")
+    assert event.chosen_minus_other == 200 and event.conflict
+    with pytest.raises(ValueError):
+        extra(sample(), selections=[choice, choice])
+    with pytest.raises(ValueError):
+        extra(sample(), selections=[choice.model_copy(update={"quote": "提过别的机型"})])

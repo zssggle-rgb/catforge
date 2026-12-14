@@ -5,7 +5,7 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 
 class Plan(TypedDict):
@@ -18,6 +18,8 @@ class Plan(TypedDict):
     scope_sha256: str
     board_receipts: list[str]
     evidence: bool
+    observations: NotRequired[str]
+    observations_sha256: NotRequired[str]
 
 
 def read(path):
@@ -102,6 +104,13 @@ def export(plan: Plan, destination: Path, current):
         binding["brand"] = manifest["scope"]["brand"]
         require(scope.setdefault("algorithm", manifest["algorithm"]) == manifest["algorithm"])
         release["rankings"].append(binding)
+    if "observations" in plan or "observations_sha256" in plan:
+        source = Path(plan["observations"])
+        require(plan["evidence"] and source.is_file() and not source.is_symlink())
+        raw = source.read_bytes()
+        require(hashlib.sha256(raw).hexdigest() == plan["observations_sha256"])
+        (destination / "observations.json").write_bytes(raw)
+        release["observations_sha256"] = plan["observations_sha256"]
     require(all(current(slug) == expected for slug, expected in observed.items()))
     write(destination / "release.json", release)
 
