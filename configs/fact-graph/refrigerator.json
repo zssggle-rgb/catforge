@@ -16,7 +16,8 @@
       }
     },
     "weekly_retail": {
-      "table": "public.bx_online_weekly_fact"
+      "table": "public.bx_online_weekly_fact",
+      "row_identity": "snapshot_content"
     }
   },
   "publish": {

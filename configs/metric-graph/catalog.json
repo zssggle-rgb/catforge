@@ -1,0 +1,359 @@
+{
+  "version": "1.0",
+  "categories": {
+    "AC": "air-conditioner",
+    "ELECTRIC_WATER_HEATER": "electric-water-heater",
+    "FREEZER": "freezer",
+    "RANGE_HOOD": "range-hood",
+    "REFRIGERATOR": "refrigerator",
+    "TV": "television",
+    "WASHER": "washer"
+  },
+  "sources": {
+    "scope": {
+      "label": "机型名单",
+      "kind": "postgres",
+      "grain": "项目 × 品类 × 机型 × 名单快照",
+      "binding": "public.sku_pool",
+      "fields": ["project_id", "category_code", "category", "model_code", "brand_name", "model_name", "own", "in_pool", "version", "source_file_id", "imported_at"],
+      "time": "imported_at"
+    },
+    "attributes": {
+      "label": "配置原值",
+      "kind": "postgres",
+      "grain": "品类 × 机型 × 来源版本 × 配置记录",
+      "binding": "sku_attributes",
+      "fields": ["model_code", "model_name", "brand_name", "sub_brand_name", "write_time"],
+      "time": "write_time"
+    },
+    "manufacturer": {
+      "label": "厂家资料和展示顺序",
+      "kind": "postgres",
+      "grain": "品类 × 机型 × 资料期 × 行 × 栏位",
+      "binding": "sku_selling_points",
+      "time": "data_period"
+    },
+    "retail": {
+      "label": "周零售",
+      "kind": "postgres",
+      "grain": "业务年周 × 品类 × 机型 × 渠道 × 上游明细",
+      "binding": "weekly_retail",
+      "fields": ["dt_year", "dt_week", "model_code", "channel_type", "sale_num", "sale_amt", "price", "write_time"],
+      "time": "dt_year/dt_week",
+      "units": {
+        "dt_year": "年",
+        "dt_week": "周",
+        "channel_type": "渠道",
+        "model_code": "机型",
+        "sale_num": "台",
+        "sale_amt": "元",
+        "price": "元/台",
+        "write_time": "时间"
+      }
+    },
+    "market_order": {
+      "label": "本品市场秩序",
+      "kind": "mysql",
+      "grain": "平台 × 店 × 商品 × 平台 SKU × 观察时点 × 来源行",
+      "binding": "market_order_prices",
+      "time": "day_dt/day_hour"
+    },
+    "checker": {
+      "label": "竞品监控",
+      "kind": "mysql",
+      "grain": "平台 × 店 × 商品 × 平台 SKU × 观察时点 × 搜索命中",
+      "binding": "competitor_prices",
+      "time": "day_dt/day_hour"
+    },
+    "product": {
+      "label": "当前产品知识",
+      "kind": "graph",
+      "grain": "项目 × 实例 × 品类 × 版本 × SKU × 证据",
+      "time": "version",
+      "binding_ref": "graph_release"
+    },
+    "ranks": {
+      "label": "有向竞品关系",
+      "kind": "graph",
+      "grain": "批次 × 起点 × 终点 × 榜种",
+      "time": "version",
+      "binding_ref": "graph_release"
+    },
+    "members": {
+      "label": "基础市场与战场成员",
+      "kind": "graph",
+      "grain": "边界版本 × 集合 × SKU × 角色",
+      "time": "version",
+      "binding_ref": "graph_release"
+    },
+    "voc": {
+      "label": "消费者反馈指标",
+      "kind": "postgres",
+      "grain": "发布版本 × 样本 × 主题 × 范围",
+      "time": "month",
+      "binding_ref": "reviewed_view"
+    },
+    "voc_scope": {
+      "label": "消费者语料覆盖",
+      "kind": "postgres",
+      "grain": "运行 × SKU × 平台 × 月份 × 主题",
+      "time": "month",
+      "binding_ref": "reviewed_view"
+    },
+    "identity": {
+      "label": "经营主体与商品对应",
+      "kind": "evidence_required",
+      "grain": "平台 × 店铺 × 商品 × 有效期",
+      "time": "version",
+      "binding_ref": "evidence"
+    },
+    "benefits": {
+      "label": "活动、优惠与资格",
+      "kind": "evidence_required",
+      "grain": "商品 × 地区 × 人群资格 × 有效期",
+      "time": "version",
+      "binding_ref": "evidence"
+    },
+    "reviews": {
+      "label": "可追溯原评",
+      "kind": "evidence_required",
+      "grain": "样本 × 文档 × 证据片段",
+      "time": "version",
+      "binding_ref": "evidence"
+    },
+    "portfolio": {
+      "label": "品牌组合与系列",
+      "kind": "evidence_required",
+      "grain": "品牌 × 组合版本 × 成员",
+      "time": "version",
+      "binding_ref": "evidence"
+    },
+    "successor": {
+      "label": "换代依据",
+      "kind": "evidence_required",
+      "grain": "前代 × 后代 × 生效日",
+      "time": "version",
+      "binding_ref": "evidence"
+    },
+    "manual": {
+      "label": "说明书和测试",
+      "kind": "evidence_required",
+      "grain": "机型版本 × 任务 × 工况",
+      "time": "version",
+      "binding_ref": "evidence"
+    },
+    "extras": {
+      "label": "完成使用所需费用",
+      "kind": "evidence_required",
+      "grain": "商品 × 地区 × 任务 × 时点",
+      "time": "version",
+      "binding_ref": "evidence"
+    },
+    "calendar": {
+      "label": "业务周历",
+      "kind": "evidence_required",
+      "grain": "渠道 × 业务周 × 版本",
+      "time": "version",
+      "binding_ref": "evidence"
+    },
+    "reconciliation": {
+      "label": "周明细对账依据",
+      "kind": "evidence_required",
+      "grain": "批次 × 机型 × 渠道 × 周 × 指标",
+      "time": "version",
+      "binding_ref": "evidence"
+    }
+  },
+  "rules": {
+    "grant": {
+      "label": "授权与版本",
+      "check": "先校验项目、实例、来源、品类、对象、工具与证据权限。只执行有效定义及获准批次。",
+      "on_failure": "拒绝越权路径，不披露未授权实体。"
+    },
+    "sku": {
+      "label": "机型身份",
+      "check": "依据 own 和 in_pool，校验完整机型编码、型号后缀和主品牌或有据的子品牌。",
+      "on_failure": "歧义先消除，冲突不拼接。"
+    },
+    "epoch": {
+      "label": "业务时点",
+      "check": "区分业务日期、采集时点、资料期、写入时间与发布版本。范围覆盖必须落到目标 SKU、期间和渠道。",
+      "on_failure": "批次残缺不代表业务事实缺失。当前值过期不报现价。"
+    },
+    "graph": {
+      "label": "图上证据",
+      "check": "当前入口和端点同版，保留图版、节点、边及原文证据。",
+      "on_failure": "未披露或未命中只标未知。"
+    },
+    "week": {
+      "label": "连续完整周",
+      "check": "以业务周历和请求周为锚，检查连续周、互斥渠道、覆盖与量额各自的完整性。",
+      "on_failure": "不填零、不前移、不用不同范围相除。"
+    },
+    "amount": {
+      "label": "均价计算",
+      "check": "同货币、同计量单位、同范围完整量额，分母为正。",
+      "on_failure": "零销量时均价未定义。量可用时仍报告量。"
+    },
+    "dupes": {
+      "label": "相同明细只计一次",
+      "check": "同一表同一冻结批次的全列相同行由事实图在汇总前只取一份，量额使用同一组记录。非完全相同行分别保留。关联前后量额守恒。",
+      "on_failure": "原生行号相同、内容冲突时拒绝构图。旧汇总无法还原重复明细时回查来源，不按倍数折算。"
+    },
+    "quote": {
+      "label": "报价实效",
+      "check": "固定平台、商品、规格、时段、区域、可购性、权益。到手价正数，排除 99999。重复搜索命中不重复计价。",
+      "on_failure": "不可比就并列，过期仅报历史。不以周均价补日价。"
+    },
+    "owner": {
+      "label": "店铺身份",
+      "check": "有经营者和有效期证据。海信经营的京东旗舰店为官方，京东自营旗舰店为渠道，对手单独核实。",
+      "on_failure": "无核准官方店则官方价缺失，不取最低店价代替。"
+    },
+    "pair": {
+      "label": "双侧可比",
+      "check": "先定 A 和 X，固定方向，对齐单位、期间、渠道和权益。",
+      "on_failure": "双方有值但不可比时只并列。"
+    },
+    "universe": {
+      "label": "分母一致",
+      "check": "核实边界、完整成员、时间、授权覆盖和总量。跨场成员去重。",
+      "on_failure": "仅有监控池时只报明确命名的池内结果，不能代替目标市场。"
+    },
+    "material": {
+      "label": "资料对齐",
+      "check": "按资料期、载体、型号和展示位置逐版核对，生效需单独依据。",
+      "on_failure": "历史缺失只报当期，改文案不推定改型。"
+    },
+    "evidence": {
+      "label": "消费者证据",
+      "check": "明确可读原评、去重样本、阶段、分母和反例，按决策原句确认。",
+      "on_failure": "提及不算购买原因，不推导转单量。"
+    },
+    "conditions": {
+      "label": "条件可比",
+      "check": "明确任务、对象、安装约束、测量单位、地区和必要费用。",
+      "on_failure": "明确失败即排除，其他必需证据不全为未知。"
+    },
+    "event": {
+      "label": "事件与归因",
+      "check": "冻结调价判定、对齐调价前后完整周，单列调价所在周。",
+      "on_failure": "只描述变化，未排除促销、大盘等不推断因果。"
+    },
+    "rank": {
+      "label": "榜单方向",
+      "check": "读取同版有向原榜，前十含并列。显式双款比较不强制上榜。",
+      "on_failure": "反向缺席不等于无关系，不补造名次。"
+    }
+  },
+  "definitions": [
+    {
+      "id": "units@2",
+      "label": "周销量",
+      "unit": "台",
+      "grain": "机型 × 周 × 渠道",
+      "method": "同一来源和批次的完整行只计一次，再汇总 sale_num。明确零保留，缺报未知。",
+      "depends": [],
+      "reads": ["retail.dt_year", "retail.dt_week", "retail.model_code", "retail.channel_type", "retail.sale_num", "retail.write_time"],
+      "rules": ["week", "dupes"],
+      "operation": "sum_units",
+      "min_weeks": 1
+    },
+    {
+      "id": "revenue@2",
+      "label": "周销额",
+      "unit": "元",
+      "grain": "机型 × 周 × 渠道",
+      "method": "使用与销量相同的完整行集合，同一来源和批次的全列重复行只取一次，再汇总 sale_amt，保留货币精度。",
+      "depends": [],
+      "reads": ["retail.dt_year", "retail.dt_week", "retail.model_code", "retail.channel_type", "retail.sale_amt", "retail.write_time"],
+      "rules": ["week", "dupes"],
+      "operation": "sum_revenue",
+      "min_weeks": 1
+    },
+    {
+      "id": "asp@1",
+      "label": "周成交均价",
+      "unit": "元/台",
+      "grain": "机型 × 目标周段 × 渠道范围",
+      "method": "同范围总销额除以总销量，最后舍入到分。",
+      "depends": ["revenue", "units"],
+      "reads": [],
+      "rules": ["amount"],
+      "operation": "weighted_average",
+      "min_weeks": 1
+    },
+    {
+      "id": "unit_change@1",
+      "label": "销量差与增速",
+      "unit": "台、%",
+      "grain": "机型 × 相邻可比窗口",
+      "method": "本期减前期。增速为差额除以前期，前期为零时不报增速。",
+      "depends": ["units"],
+      "reads": [],
+      "rules": ["week"],
+      "operation": "period_delta",
+      "min_weeks": 2
+    },
+    {
+      "id": "unit_gap@1",
+      "label": "销量差 A−X",
+      "unit": "台",
+      "grain": "A/X × 周 × 渠道",
+      "method": "以双方均有实报的匹配周渠道计算 A 减 X。",
+      "depends": ["units"],
+      "reads": [],
+      "rules": ["pair"],
+      "operation": "own_minus_other",
+      "min_weeks": 1
+    },
+    {
+      "id": "asp_gap@1",
+      "label": "成交均价差 X−A",
+      "unit": "元/台",
+      "grain": "A/X × 周 × 渠道",
+      "method": "先逐款汇总，再算 X 均价减 A 均价。",
+      "depends": ["asp"],
+      "reads": [],
+      "rules": ["pair"],
+      "operation": "other_minus_own",
+      "min_weeks": 1
+    }
+  ],
+  "tools": [
+    {
+      "name": "analyze_new_competitor_impact",
+      "conditions": ["竞品在授权范围内", "当前快照含选购关系或原榜", "反查结果不提供周成交指标"],
+      "inputs": ["competitor"],
+      "sources": ["ranks"],
+      "outputs": {},
+      "evidence_paths": ["coverage", "matches", "comparisons"]
+    },
+    {
+      "name": "analyze_key_product_performance",
+      "conditions": ["有本品及证据读取权限", "限定成交渠道时只使用该渠道实报", "环比需连续两周"],
+      "inputs": ["own", "channel"],
+      "sources": ["scope", "product", "retail"],
+      "outputs": {
+        "units": "own.retail.channels.*.[].units",
+        "revenue": "own.retail.channels.*.[].revenue",
+        "asp": "own.retail.channels.*.[].average_cny",
+        "unit_change": "own.retail.channels.*.[].change_units"
+      }
+    },
+    {
+      "name": "compare_products",
+      "conditions": ["有本品、竞品及证据读取权限", "双侧同周同渠道才可计算差异", "比较均价要求两侧销量均为正"],
+      "inputs": ["own", "competitor", "channel"],
+      "sources": ["scope", "product", "retail"],
+      "outputs": {
+        "units": "own.retail.channels.*.[].units",
+        "revenue": "own.retail.channels.*.[].revenue",
+        "asp": "own.retail.channels.*.[].average_cny",
+        "unit_change": "own.retail.channels.*.[].change_units",
+        "unit_gap": "differences.[].own_minus_other_units",
+        "asp_gap": "differences.[].other_minus_own_cny"
+      }
+    }
+  ]
+}

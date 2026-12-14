@@ -1,0 +1,40 @@
+"""Generate SQL or build, verify and trace a review package on authorized local inputs."""
+import argparse
+from pathlib import Path
+
+from tools.fact_graph.review import canonical
+from .bindings import read_receipt
+from .package import compile_files, lineage, verify, write_package
+from .sources import configuration, export_sql, read_extract
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--category", required=True)
+    actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("sql").add_argument("--weeks", nargs="+", required=True)
+    for name in ("build", "verify", "trace"):
+        cmd = actions.add_parser(name)
+        cmd.add_argument("--input", type=Path, required=True)
+        cmd.add_argument("--out", type=Path, required=True)
+        cmd.add_argument("--receipt", type=Path)
+        cmd.add_argument("--receipt-sha256")
+        if name == "trace":
+            cmd.add_argument("--start", required=True)
+            cmd.add_argument("--reverse", action="store_true")
+            cmd.add_argument("--sku")
+    args = parser.parse_args(argv)
+    cfg = configuration(args.category)
+    if args.action == "sql":
+        print(export_sql(cfg, args.weeks), end="")
+        return
+    frozen = read_extract(args.input, cfg)
+    capture = read_receipt(args.receipt, args.receipt_sha256)
+    if args.action == "build":
+        write_package(args.out, compile_files(cfg, frozen, capture))
+    result = verify(args.out, cfg, frozen, capture)
+    print(canonical(lineage(result, args.start, args.reverse, args.sku) if args.action == "trace" else result[0]))
+
+
+if __name__ == "__main__":
+    main()
