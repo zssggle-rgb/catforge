@@ -13,6 +13,7 @@ def example(cfg):
     lines = [dict(kind="header", project_id=cfg.project, category_code=cfg.category,
                   tables={k: cfg.tables[k] for k in ACTIVE}, weeks=["26W01", "26W02"])]
     for code, units in (("A", [10, 14]), ("X", [13, 12])):
+        price = 3000 if code == "A" else 3200
         common = dict(model_code=code, model_name="example-" + code, brand_name="example")
         lines.extend([
             dict(kind="scope", row=dict(**common, own=code == "A", in_pool=True, version="v1",
@@ -22,12 +23,12 @@ def example(cfg):
         ])
         for i, qty in enumerate(units, 1):
             obs = dict(dt_year="2026", dt_week=str(i), model_code=code, sale_num=qty,
-                       sale_amt=qty * 3000, price=3000, channel_type="样例电商", write_time="2026-01-15")
+                       sale_amt=qty * price, price=price, channel_type="平台电商", write_time="2026-01-15")
             lines.append(dict(kind="retail", row=obs))
             if code == "A" and i == 2:
                 lines.append(dict(kind="retail", row=dict(obs)))
             lines.append(dict(kind="control", row=dict(model_code=code, year=2026, week=i, rows=1,
-                                                       channel_type="样例电商", units=qty, revenue=qty * 3000)))
+                                                       channel_type="平台电商", units=qty, revenue=qty * price)))
     return [*lines, dict(kind="end")]
 
 
