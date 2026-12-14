@@ -79,6 +79,37 @@
 
 `pool-relations.jsonl` 每行是一对从本款指向候选的关系，保留证据、渠道、限制、版本和复核状态。反向关系单独判断。未通过、未送审、未找到候选分别查最后一轮的选购方案复核、候选和 pool-skus.csv。按每款 choice_pass 统计去重后的通过数，purchase_graph 汇总关系、覆盖和摘要。原榜 unblocked 仍含未经业务复核的估计，两种口径不得相加。未取得三个通过方案不代表市场上没有三款对手。独立模型复核仅供业务确认，不改变原榜和发布状态。
 
+### 发布已确认的选购竞品
+
+选购图以同一购买任务为依据，每个品类有独立的 `sources/<项目>-<小写品类代码，横线分隔>-purchase-competitors-current` 入口。按 SKU 查购买替代关系时读取这个入口。只有用户明确要看原始排名、分数或并列时才查各品牌的原竞品榜。两种结果分开计数。新图不会改变原榜的阻断状态。每条关系保留独立模型复核时的原文、条件和限制，外层另记本批发布确认依据。
+
+负责人确认指定批次后登记独立的发布文件。以下路径及摘要均应替换为现场值。计算部署文件仍用原件，结果目录保留原分片或同目录的 `review-evidence.tar.gz`。新版本填写每个品类已回读的上一批 batch，首次为 null。版本由计算批次确定，已登记的输入、确认记录和程序提交不可原地替换。
+
+```json
+{
+  "action": "publish_purchase_graph",
+  "run_id": "approved-run",
+  "program": "<正式程序的完整提交>",
+  "calculation": "<原计算部署文件>",
+  "results": "<原报告和证据目录>",
+  "output": "<独立发布目录>",
+  "previous": {"AC": null},
+  "approval": {
+    "decision": "approved",
+    "reference": "<业务确认依据>",
+    "report_sha256": "<pool-report.json 的 SHA256>",
+    "relations_sha256": "<pool-relations.jsonl 的 SHA256>"
+  }
+}
+```
+
+1. 使用现场的图谱环境运行 `python3 tools/category_pipeline/purchase_release.py <发布文件> --preview`。程序逐品类重放最终复核，复读 Excel、事实包、上游回执和当前指针，不写图。旧榜不足三款不能用来否定另一种口径的选购关系，也不允许将选购关系填进原榜。
+2. 登记 `deploy/run-category <发布文件> --request <新任务单路径> --await-pool-order <发布文件SHA256>`。OpenClaw 只提交 action、run_id、deployment_sha256 三个字段，action 必须为 publish_purchase_graph。计算任务单没有发布权限。
+3. 所有品类先写版本包并核实双向关系，之后按品类前序批次切换，再逐品类回读。跨实例切换逐个进行。中断时先检查各品类的 stage、activate、verify 回执和线上入口，只用原登记版本续跑。前序发生变化须重新核对。只有所有品类完成才签发 `acceptance-report.json`。程序回退与图数据回退分别处理，保留旧版本和图包。
+4. 通过 `deploy/run-category <发布文件> --request <原任务单> --verify-purchase` 独立回读。在该版图谱程序下运行 `python3 tools/category_pipeline/purchase_release.py <发布目录>/acceptance-report.json <品类代码> <SKU> [--reverse]`。索引用于定位，关系从目标脑实时读取，当前版本变化则拒绝冒用旧结果。
+
+### 历史复核
+
 旧品类配置未指定 business_review_retries 时，全池任务最多进行 3 轮纠错。显式为 0 时关闭自动纠错。没有新证据可剔除则立即结束。下一批仍使用相同快照时，将上轮报告各品类的 next_rejections 原样登记到对应项的 prior_rejections。新快照须重新核对证据，不跨版本照搬否决记录。
 
 在禁止通用命令的 OpenClaw 会话中，网关可先为本批登记一次性命令 `deploy/run-category <部署文件> --request <固定任务单路径> --await-pool-order <部署文件SHA256>`。网关等待最多 600 秒。OpenClaw 在工作目录写入上述三字段任务单即触发计算。使用独立的新文件名和输出目录。任务单不接受命令或覆盖部署参数。任务退出码 2 仍表示验收被阻断。
