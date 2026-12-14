@@ -37,6 +37,8 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     token = os.environ.get("CATFORGE_GTM_TOKEN")
+    if not token and os.environ.get("CREDENTIALS_DIRECTORY"):
+        token = (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "gtm-token").read_text().strip()
     if not token:
         parser.error("请设置 CATFORGE_GTM_TOKEN")
     try:

@@ -1,0 +1,93 @@
+#!/bin/bash
+# Install or refresh one pinned graph bundle. No writes to the graph installation.
+set -euo pipefail
+umask 077
+unit=catforge-gtm-mcp
+base=/srv/$unit
+config=/etc/$unit
+publisher=catforge-graph-test
+graph=/opt/catforge-graph-test
+runtime="$base/runtime/py/bin/python"
+exec 9>"$base/deploy.lock"
+flock -n 9
+cd "$base"
+
+switch_to() {
+    local next="$1" tmp="$base/.link-$$"
+    ln -s "$next" "$tmp"
+    mv -Tf "$tmp" "$base/active"
+}
+
+validate_bundle() {
+    runuser -u "$unit" -- env PYTHONPATH="$1/app/src" "$runtime" -B -s -c '
+from pathlib import Path
+import sys
+from catforge_gtm.release import load_release
+from catforge_gtm.impact import ImpactQuery, impact
+snap = load_release(Path(sys.argv[1]))
+result = impact(snap, ImpactQuery(competitor=sys.argv[2], lookup="model"))
+if result.status not in ("ok", "partial") or result.coverage.covered_own < 1:
+    raise SystemExit("no usable coverage")
+print("bundle", snap.version, result.edition.manifest_sha256)
+' "$1/release.json" "$probe"
+}
+
+smoke() {
+    for attempt in {1..30}; do
+        if curl --noproxy '*' --max-time 2 -so /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8765/mcp/gtm | grep -qx 401; then
+            systemd-run --wait --quiet --pipe --collect -p User="$unit" -p LoadCredential=gtm-token:"$config/token" \
+                "$runtime" -B -I "$base/active/app/ops/client.py" "$probe" --verify >/dev/null || return 1
+            systemctl is-active --quiet "$unit"
+            return
+        fi
+        sleep 1
+    done
+    return 1
+}
+
+probe=$(<"$config/probe-model")
+old=$(readlink -f "$base/active" || true)
+if [[ "${1:-}" == rollback ]]; then
+    [[ -L "$base/previous" ]]
+    stage=$(readlink -f "$base/previous")
+else
+    sha=${1:?provide the full installed commit}
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+    app="$base/releases/$sha"
+    [[ -f "$app/ops/export.py" && $(<"$app/SOURCE_COMMIT") == "$sha" ]]
+    stage=$(mktemp -d "$base/bundles/incoming.XXXXXXXX")
+    trap 'if [[ -n "${stage:-}" && "$stage" == "$base"/bundles/incoming.* ]]; then rm -rf -- "$stage"; fi' EXIT
+    chown "$publisher" "$stage"
+    runuser -u "$publisher" -- env PYTHONPATH="$graph/deploy/current:$graph/runtime/python-libs" \
+        "$graph/runtime/onnx/bin/python3" -B -s "$app/ops/export.py" "$config/source.json" "$stage"
+    # The publisher owns only the staging directory. Never grant the reader access to publisher credentials.
+    chown root:"$unit" "$stage"
+    [[ -z $(find "$stage" ! -type f ! -type d -print -quit) ]]
+    [[ -z $(find "$stage" -type f -links +1 -print -quit) ]]
+    chown -hR root:"$unit" "$stage"
+    chmod -R u=rwX,g=rX,o= "$stage"
+    ln -s "$app" "$stage/app"
+fi
+validate_bundle "$stage"
+if [[ "$stage" == "$base"/bundles/incoming.* ]]; then
+    destination="$base/bundles/$sha-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    mv -T "$stage" "$destination"
+    stage="$destination"
+fi
+switch_to "$stage"
+if ! systemctl restart "$unit" || ! smoke; then
+    if [[ -f "$old/release.json" && "$old" == "$base"/bundles/* ]]; then
+        switch_to "$old"
+        systemctl reset-failed "$unit" || true
+        systemctl restart "$unit"
+        smoke
+    else
+        systemctl stop "$unit"
+        unlink "$base/active"
+    fi
+    exit 1
+fi
+if [[ -e "$old/release.json" && "$old" == "$base"/bundles/* && "$old" != "$stage" ]]; then
+    ln -sfn "$old" "$base/previous"
+fi
+printf 'active %s\n' "$stage"
