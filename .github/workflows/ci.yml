@@ -27,7 +27,7 @@ jobs:
       - name: Read pinned report contract for graph compatibility
         uses: actions/checkout@v4
         with:
-          ref: 48b7323d55b3e041422e731cdc1015f261f337b1
+          ref: 816856f975b9f995e1241253a7efc2a0c37a8263
           path: .report-contract
           sparse-checkout: apps/gtm-mcp
           persist-credentials: false

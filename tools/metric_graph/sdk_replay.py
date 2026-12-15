@@ -19,7 +19,7 @@ from .sources import configuration, identities, read_extract, require
 from .test_sources import example, save_input
 from .weekly import observations
 
-REVISION = "48b7323d55b3e041422e731cdc1015f261f337b1"
+REVISION = "816856f975b9f995e1241253a7efc2a0c37a8263"
 CHANNEL = "平台电商"
 IMPACT = "analyze_new_competitor_impact"
 SINGLE = "analyze_key_product_performance"
@@ -67,7 +67,7 @@ def acceptance(results, tools):
         "A02": ([a["units"]], [14]),
         "A03": ([a["revenue"]], [42000]),
         "A04": ([a["average_cny"]], [3000]),
-        "A05": ([a["change_units"]], [4]),
+        "A05": ([a["change_units"], a["growth_rate"], x["growth_rate"]], [4, 40, Decimal("-7.69")]),
         "8A07": ([a["units"], x["units"], x["revenue"], x["average_cny"], diff["own_minus_other_units"]],
                   [14, 12, 38400, 3200, 2]),
         "8C03": ([diff["other_minus_own_cny"]], [200]),
@@ -76,8 +76,8 @@ def acceptance(results, tools):
     }
     for name, (actual, expected) in cases.items():
         require(list(map(Decimal, actual)) == expected, "Unexpected output in " + name)
-    require(refs[SINGLE]["outputs"]["unit_change"]["missing_components"] == ["growth_rate"], "A05 scope")
-    return {k: dict(expected=v, actual=a, status="partial" if k == "A05" else "matched")
+    require(all(not refs[t]["outputs"]["unit_change"]["missing_components"] for t in (SINGLE, PAIR)), "A05 scope")
+    return {k: dict(expected=list(map(str, v)), actual=a, status="matched")
             for k, (a, v) in cases.items()}
 
 
@@ -104,7 +104,7 @@ async def run(folder):
     tools = json.loads(files["tools.json"])
     cases = acceptance(receipt["results"], tools)
     return dict(source="sample", revision=REVISION, batch=manifest["batch_id"], cases=cases,
-                missing=["growth_rate"], checked_tools=[t["name"] for t in tools])
+                missing=[], checked_tools=[t["name"] for t in tools])
 
 
 if __name__ == "__main__":

@@ -46,6 +46,34 @@ class BindingTests(unittest.TestCase):
     def refs(self, receipt):
         return tool_refs(self.cfg, self.data, self.roster, self.ledger, receipt)
 
+    def test_growth_requires_comparable_prior_and_version(self):
+        schema = self.capture["tools"][0]["outputSchema"]
+        schema["$defs"]["Point"]["properties"]["growth_rate"] = {"type": "string"}
+        report = next(iter(self.capture["results"].values()))
+        point = report["own"]["retail"]["channels"]["平台电商"][0]
+        prior = next(r for r in self.ledger if r["sku"] == "A" and r["week"] == "26W01")
+        point.update(growth_rate="40.00", previous_evidence_ids=[prior["evidence_id"]])
+        report["weekly_edition"] = dict(input_sha256=self.data.digest, weeks=self.data.weeks)
+        output = self.refs(self.capture)[1]["outputs"]["unit_change"]
+        self.assertEqual(output["missing_components"], [])
+        self.assertEqual(output["growth_rate"]["status"], "sample_checked")
+        point["growth_rate"] = "0.40"
+        with self.assertRaisesRegex(ValueError, "value mismatch"):
+            self.refs(self.capture)
+        point["growth_rate"] = "40.00"
+        point["previous_evidence_ids"] = []
+        with self.assertRaisesRegex(ValueError, "Previous evidence"):
+            self.refs(self.capture)
+        point.update(growth_rate=None, previous_evidence_ids=[prior["evidence_id"]], change_units="14")
+        prior["units"] = "0"
+        self.assertEqual(self.refs(self.capture)[1]["outputs"]["unit_change"]["growth_rate"]["status"], "declared")
+        point["growth_rate"] = "0.00"
+        with self.assertRaises(ValueError):
+            self.refs(self.capture)
+        report["weekly_edition"]["weeks"] = ["26W01"]
+        with self.assertRaisesRegex(ValueError, "weekly edition"):
+            self.refs(self.capture)
+
     def test_pinned_sha(self):
         self.path.write_text(json.dumps(self.capture))
         digest = hashlib.sha256(self.path.read_bytes()).hexdigest()
