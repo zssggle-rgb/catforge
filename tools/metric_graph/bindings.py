@@ -103,9 +103,18 @@ def _audit_report(report, roster, ledger, ref):
                         "Tool weekly evidence mismatch")
                 seen.add(label)
                 previous = ledger.get((sku, _previous(label), channel))
-                delta = None
+                delta = rate = None
                 if previous and None not in (fact["units"], previous["units"]):
-                    delta = Decimal(fact["units"]) - Decimal(previous["units"])
+                    base = Decimal(previous["units"])
+                    delta = Decimal(fact["units"]) - base
+                    if base > 0:
+                        rate = _money(delta * 100 / base)
+                if "growth_rate" in point:
+                    require(point.get("previous_evidence_ids") ==
+                            ([previous["evidence_id"]] if previous else []), "Previous evidence mismatch")
+                    if _check(point, "growth_rate", rate):
+                        path = f"{side}.retail.channels.*.[].growth_rate"
+                        verified.setdefault(path, []).append([previous["evidence_id"], fact["evidence_id"]])
                 for field, expected in (("units", fact["units"]), ("revenue", fact["revenue"]),
                                         ("average_cny", _money(fact["average_cny"])), ("change_units", delta)):
                     if _check(point, field, expected):
@@ -170,6 +179,11 @@ def tool_refs(cfg, frozen, roster, ledger, receipt=None):
                     "Tool source mismatch")
             proof["result_digest"] = hash_of(report)
             proof["report_status"] = report["status"]
+            edition = report.get("weekly_edition")
+            if edition is not None:
+                require(edition["input_sha256"] == frozen.digest and edition["weeks"] == frozen.weeks,
+                        "Mismatched weekly edition")
+                proof["weekly_edition"] = edition
             if report["status"] in ("partial", "ok"):
                 verified = _audit_report(report, roster, rows, ref)
                 for path in ref.evidence_paths:
@@ -188,8 +202,15 @@ def tool_refs(cfg, frozen, roster, ledger, receipt=None):
             if status in ("sample_checked", "capture_checked"):
                 outputs[code]["observed_evidence"] = {p: verified[p] for p in paths}
             if code == "unit_change":
-                # The current report exposes the absolute difference, not a growth percentage.
-                outputs[code].update(component="delta_units", missing_components=["growth_rate"])
+                rates = [p.removesuffix("change_units") + "growth_rate" for p in paths]
+                supported = bool(spec and all(_declared(spec["outputSchema"], p) for p in rates))
+                checked = supported and set(rates) <= verified.keys()
+                outputs[code].update(component="delta_units", missing_components=[] if checked else ["growth_rate"],
+                                     growth_rate=dict(unit="%", paths=rates, status=(
+                                         "not_observed" if not spec else "missing_field" if not supported else
+                                         state if checked else "declared")))
+                if checked:
+                    outputs[code]["growth_rate"]["observed_evidence"] = {p: verified[p] for p in rates}
         result.append(dict(name=ref.name, inputs=ref.inputs, sources=ref.sources, conditions=ref.conditions,
                            outputs=outputs, status=state, checked_fields=sorted(verified), **proof))
     return result

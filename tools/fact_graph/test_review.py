@@ -68,6 +68,7 @@ class ReviewTests(unittest.TestCase):
 
     def test_weekly_native_ids_keep_distinct_rows_and_ignore_exact_replays(self):
         cfg, model = load_config(ROOT / "air-conditioner.json")
+        cfg["inputs"]["weekly_retail"]["row_identity"] = "source_id"
         data = sample(cfg)
         row = data["weekly_retail"][0]
         data["weekly_retail"] = [row, dict(row), dict(row, id=7)]
@@ -143,6 +144,7 @@ class ReviewTests(unittest.TestCase):
 
     def test_invalid_source_and_conflicting_row_ids(self):
         cfg, model = load_config(ROOT / "air-conditioner.json")
+        cfg["inputs"]["weekly_retail"]["row_identity"] = "source_id"
         data = sample(cfg)
         data["weekly_retail"].append(dict(data["weekly_retail"][0], sale_amt="7.10"))
         with self.assertRaisesRegex(ValueError, "duplicate weekly"):

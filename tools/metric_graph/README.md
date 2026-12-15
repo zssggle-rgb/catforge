@@ -2,6 +2,41 @@
 
 首批用冰箱验证机型名单、配置身份和周成交。目录位于 [catalog.json](../../configs/metric-graph/catalog.json)。7 套品类配置用于定位来源。只有本次冻结输入中可核实的数据才参与建图，其他来源区分目录登记和待补证据。本包为候选审阅结果，不切换当前业务入口。
 
+## 补充来源与逐类验收
+
+### 按机型查看可用证据
+
+保留名单中的机型和已核实的周成交。使用 `inventory-sql --through 26W49` 生成只读 SQL，用与周数据相同的品类和名单版本执行，并将 JSONL 结果通过 `evidence --inventory` 一并冻结。截止周须等于分析窗口末周。复核后沿 `sku → has_availability → availability` 查看证据，或使用 `trace --start sku:机型码 --sku 机型码`。年内有记录周数、有正销量周数和最后有正销量周仅供覆盖核查。分析窗口内销量、销额和均价各自的可用周见 `metric_weeks`，逐渠道缺报仍查 coverage.json。缺记录与报零分开处理。
+
+产品组已关联时标记 `linked`。有同款厂家卖点、还未关联产品组时标记 `pending_graph`。无原始行、只有空栏、身份冲突和未核验上游图分别标记 `no_source_row`、`empty_claim_fields`、`identity_review` 和 `graph_not_checked`。未附清查文件的历史包仍按原输入回放。原表行只能用于核对，不能直接生成已批准主张。选购、市场成员和厂家卖点各自使用上游图的实际关联，缺失时不补造关系，亦不把缺口解释成产品没有该能力。
+
+竞品日价分类采用冻结的业务名单。使用 `evidence` 时附加 `--checker-policy "$WORK/checker-policy.json"`。业务文件由受控存储提供，格式见 [CheckerPolicy](checker_policy.py)。旧批次未附此文件时维持原有摘要和分类，禁止把新名单反推为旧批准记录。新名单或匹配原则变更需要新版本，并按来源重新验收。
+
+- 先排除 `own=true` 机型和已确认的本品京东店名。名单外、身份不明、品牌归属冲突和非池内记录不参与竞品报价。排除原因和原行证据保留在审计明细中。品牌冲突仅待核，不修改本品标记。
+- 京东自营一律归渠道。其他京东店按全名精确匹配 `official_names`，仅去除首尾空白，未做相似度、关键词或品牌推断。命中标记为暂按官方报价，其他已知店铺归渠道，缺失店名或平台保留未知。
+- 从 `source:checker` 沿 `classified_by` 读取规则，再沿 `allows_shop` 查所用清单。每条可用报价的 `priced_under` 边记录判定原因，命中名单时另有 `matched_shop` 边。店铺归类不保证价格、库存、权益或实际成交。
+
+按下文先冻结周数据。日价只读 SQL 按指定日期读取两张表，用获准的 MySQL 客户端以 batch、raw、skip-column-names 模式执行，将结果留在受控目录。保留未定类原始命中供排查。按品类筛出证据后构建新目录，旧包仍可按原命令核验。
+
+```sh
+umask 077
+python3 -B -m tools.metric_graph --category "$CODE" daily-sql --days "$DAY" > "$WORK/prices.sql"
+python3 -B -m tools.metric_graph --category "$CODE" evidence --daily "$WORK/prices.jsonl" \
+  --domain "$WORK/$CODE.domain.json" --operators "$WORK/operators.jsonl" \
+  --voc "$WORK/voc.jsonl" --voc-project "$VOC_PROJECT" > "$WORK/$CODE.ev"
+python3 -B -m tools.metric_graph --category "$CODE" build --input "$WORK/$CODE.jsonl" \
+  --evidence "$WORK/$CODE.ev" --out "$WORK/$CODE"
+python3 -B -m tools.metric_graph.release audit --category "$CODE" --input "$WORK/$CODE.jsonl" \
+  --evidence "$WORK/$CODE.ev" --out "$WORK/$CODE" > "$WORK/$CODE.audit"
+python3 -B -m tools.metric_graph.matrix "$WORK" > "$WORK/matrix.json"
+```
+
+- 原料格式参考 [可复现的小样](test_evidence.py)。没有供数的可选来源省略参数。日价保留时点、原行编号、平台商品与 SKU、优惠摘要、上下架和库存。页面价、监测到手价与成交均价分开。搜索重复只合并完整同键同报价，冲突继续保留但不计入无冲突的价格覆盖数。店铺证明按 [Operator](daily.py) 逐行提供，经营主体为 `hisense` 或 `channel`，须附证明和有效期。京东自营店归渠道。京东旗舰店缺主体证明时官方价留空。
+- `domain` 由有权访问原图的采集方提供。先查同实例当前选购图及上游指针，核对发布清单、逐文件摘要与映射，再冻结事实节点、成员边、产品组和已批准有向关系的引用。附该期旧量价用于影响比较。构图本身不访问在线实例，复核时应重新核对入口。跨战场去重调用 `member_union`，分母只覆盖给定集合。旧选购关系未自动获批用于新数据。
+- VOC 按项目映射、放行版本、样本、机型、月份、平台、主题和指标逐行提供。保留分子、分母类型、分母、有效文档数与来源引用。此接口仅处理汇总和证据引用，原评仍按来源权限访问。厂家主张与消费者反馈分开。
+- `release audit` 重新构图和校验所有文件。传入 `--compare` 加上一轮同品类 audit 文件可查名单、来源与受影响输出。旧定义内容发生变化必须使用新版本号。可选 `CODE.replay` 绑定 `category_code`、选购清单摘要 `manifest`、audit 中的周原料摘要 `weekly` 和分品牌的 `packets`。每项用 `archived`、`baseline`、`corrected` 保存原归档、原输入重跑和更正后重跑的起点到有序候选机型码数组。须用同一个选购程序、审核排除项和范围，独立进程按品类回放。原候选顺序或起点范围不符时停止比较。七个品类同周窗全部完成后执行 matrix。
+- 独立图包发布仅面向获批的图包存储。授权人复核缺口并出具 JSON，字段为 `review_status=approved`、`reviewer`、`reference`、`audit_sha256`、`previous`（当前事件摘要，首次为 null）、`action`（publish 或 rollback）。使用相同审计输入将 audit 子命令替换成对应动作，追加 `--store`、`--approval` 和独立核实的 `--approval-sha256`。存储目录须由发布方控制。回滚重新核验上一个包并单独审批。该入口不改变 MCP 或上游图的现行版本。
+
 ## 生成和复核
 
 在仓库根目录用 Python 3.11+ 运行。仅使用标准库和现有事实图代码。先设置受控工作目录 `WORK` 和获准的只读 PostgreSQL 服务名 `PGSERVICE`，不把明细、连接信息或 MCP 回执放进 Git。
@@ -39,4 +74,4 @@ python3 -B -m tools.metric_graph --category REFRIGERATOR trace --input "$WORK/fr
 - `tools` 为 SDK tools/list 的工具数组，`results` 以工具名为键，值为对应原始 structuredContent，保留数字精度与证据 ID。实际授权始终由上游服务复核。每个工具一次响应，多组请求分别保留回执。
 - `declared` 只表示接口声明，`missing_field` 表示缺少所需路径，`sample_checked` 仅代表样例，`capture_checked` 仅限本次对得上的证据。不能据此推断其他周、机型、权限或当前线上状态。无结果时不推算填入。反查工具只登记选购关系和原榜证据。
 
-单测使用 `python3 -B -m unittest discover -s tools/metric_graph -t .`。CI 额外在内存中加载固定版本的 [GTM MCP 报告实现](https://github.com/zssggle-rgb/catforge/tree/48b7323d55b3e041422e731cdc1015f261f337b1/apps/gtm-mcp)，通过 SDK 列出并调用三个既有工具。验收使用合成机型和两周成交。A02、A03、A04 对照销量、销额、成交均价，A05 对照增减台数，增长率仍缺独立字段。8A07 核对 A−X 销量差，8C03 核对 X−A 均价差。组合题同时核对双方增减台数和本周成交均价差。结果保存在 CI 的 metric-replay 工件中。题号和测试样例不进入运行图。本测试不验证智能体自主选工具或线上真实数据调用。
+单测使用 `python3 -B -m unittest discover -s tools/metric_graph -t .`。CI 额外在内存中加载固定版本的 [GTM MCP 报告实现](https://github.com/zssggle-rgb/catforge/tree/816856f975b9f995e1241253a7efc2a0c37a8263/apps/gtm-mcp)，通过 SDK 列出并调用三个既有工具。验收使用合成机型和两周成交。A02、A03、A04 对照销量、销额、成交均价，A05 分别对照增减台数、相邻周证据与按百分数返回的环比增长率。缺少基数或基数为零时保留空值。8A07 核对 A−X 销量差，8C03 核对 X−A 均价差。组合题同时核对双方增减台数和本周成交均价差。结果保存在 CI 的 metric-replay 工件中。题号和测试样例不进入运行图。本测试不验证智能体自主选工具或线上真实数据调用。

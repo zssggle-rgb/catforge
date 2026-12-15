@@ -99,11 +99,13 @@ class Graph:
         return ([self.nodes[k] for k in sorted(self.nodes)], [self.edges[k] for k in sorted(self.edges)])
 
 
-def build_graph(cfg: Config, frozen: Extract, roster: dict, weekly: list, tools: list):
+def build_graph(cfg: Config, frozen: Extract, roster: dict, weekly: list, tools: list, supplement=None):
     catalog = cfg.catalog
     active = definitions(catalog)
     require(re.fullmatch(r"[1-9]\d*\.\d+", catalog["version"]), "Invalid catalog version")
     batch = hash_of([frozen.digest, cfg.facts, cfg.model, catalog, tools])
+    if supplement:
+        batch = hash_of([batch, supplement])
     graph = Graph(Scope(cfg.project, cfg.category, catalog["version"], batch))
     category = "category:" + cfg.category
     graph.node(category, label=cfg.facts["category"]["name"])
@@ -205,6 +207,9 @@ def trace(nodes, edges, start, reverse=False):
         seen.add(current)
         for key, edge in adjacency[current]:
             links.append(edge)
+            if (edge["kind"] == "peer" and not reverse) or (edge["kind"] == "compares_to" and reverse):
+                seen.add(key)
+                continue
             queue.append(key)
     if not reverse and start.startswith("metric:"):
         for edge in edges:

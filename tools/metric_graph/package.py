@@ -6,7 +6,9 @@ import tempfile
 from pathlib import Path
 
 from tools.fact_graph.review import canonical, hash_of
+from .availability import attach_availability
 from .bindings import tool_refs
+from .evidence import Evidence, attach
 from .graph import SIGNATURES, build_graph, coverage, trace
 from .sources import identities, require
 from .weekly import observations
@@ -18,11 +20,16 @@ def _encode(name, data):
     return (canonical(data) + "\n").encode()
 
 
-def compile_files(cfg, frozen, receipt=None):
+def compile_files(cfg, frozen, receipt=None, evidence: Evidence | None = None):
     roster = identities(frozen)
     weekly, ledger, counts = observations(cfg, frozen, roster)
     tools = tool_refs(cfg, frozen, roster, ledger, receipt)
-    graph = build_graph(cfg, frozen, roster, weekly, tools)
+    digest = evidence.digest if evidence else None
+    graph = build_graph(cfg, frozen, roster, weekly, tools, digest)
+    supplement = attach(graph, cfg, roster, ledger, evidence) if evidence else None
+    if evidence and evidence.inventory is not None:
+        supplement["sources"]["inventory"] = attach_availability(
+            graph, cfg, roster, ledger, evidence.inventory, frozen.weeks, bool(evidence.domain))
     nodes, edges = graph.records()
     report = coverage(roster, frozen.weeks, ledger)
     records = {
@@ -30,12 +37,16 @@ def compile_files(cfg, frozen, receipt=None):
         "reconciliation.jsonl": ledger, "roster.jsonl": list(roster.values()),
         "coverage.json": report, "tools.json": tools,
     }
+    if supplement:
+        records["evidence.json"] = supplement
     files = {name: _encode(name, data) for name, data in records.items()}
     manifest = dict(**graph.scope, input_sha256=frozen.digest, catalog_digest=hash_of(cfg.catalog),
                     receipt_digest=hash_of(receipt) if receipt else None, weeks=frozen.weeks,
                     identities=report["identities"], weekly=counts, nodes=len(nodes), edges=len(edges),
                     evidence_id=frozen.digest, confidence_basis="identity_match_and_sql_reconciliation",
                     files={name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()})
+    if digest:
+        manifest["supplement_digest"] = digest
     files["manifest.json"] = _encode("manifest.json", manifest)
     return files
 
@@ -77,8 +88,8 @@ def validate_links(manifest, nodes, edges, ledger):
                 "Missing observation")
 
 
-def verify(folder, cfg, frozen, receipt=None):
-    expected = compile_files(cfg, frozen, receipt)
+def verify(folder, cfg, frozen, receipt=None, evidence=None):
+    expected = compile_files(cfg, frozen, receipt, evidence)
     require(not folder.is_symlink() and {p.name for p in folder.iterdir()} == expected.keys(),
             "Unexpected package contents")
     files = {}
@@ -101,4 +112,7 @@ def lineage(result, start, reverse=False, sku=None):
         require(any(n["id"] == "sku:" + sku for n in nodes), "Unknown SKU")
         graph["observations"] = [r for r in ledger if r["sku"] == sku]
         graph["requested_weeks"] = manifest["weeks"]
+        status = next((n for n in nodes if n["id"] == "availability:" + sku), None)
+        if status:
+            graph["availability"] = status["data"]
     return graph
