@@ -5,15 +5,17 @@ from typing import Literal
 
 from pydantic import Field
 
-from .brief import Options, Presentation, Writer, answer
+from .brief import Options, Presentation, Writer
 from .catalog import Material, Product, ProductScope, Record, Selector, Text, require
 from .choices import Alternative
-from .comparison import ProductComparison, compare_products
+from .comparison import Placement, ProductComparison, compare_products, product_side
 from .conditions import Scenario
 from .knowledge import read_t7
 from .observations import CopyRevision, Feedback, PriceChoice, Window
 from .release import Snapshot
+from .recommendations import Suggestions
 from .retail import Difference, Series, WeeklyEdition, compare_series, monday, series
+from .sales_questions import paired_sales, single_sales
 from .semantic import Membership
 
 
@@ -59,6 +61,7 @@ class ProductData(Record):
     selections: tuple[PriceChoice, ...] = ()
     windows: dict[str, Window] = {}
     alternatives: tuple[Alternative, ...] = ()
+    placements: tuple[Placement, ...] = ()
 
 
 class ProductReport(ProductData, Presentation):
@@ -208,48 +211,165 @@ def _comparison(w, pair):
                 continue
             left = next(q for q in pair.left.questions if q.question.number == row.left)
             right = next(q for q in pair.right.questions if q.question.number == row.right)
-            ltext = f"第 {left.ranks[0]} 项" if left.ranks else "前五项未见直接回应"
-            rtext = f"第 {right.ranks[0]} 项" if right.ranks else "前五项未见直接回应"
+            ltext = _placement(left)
+            rtext = _placement(right)
             if ltext != rtext:
                 w.add("同一关注点的表达差异", f"我品关注“{left.question.text}”，{ltext}。"
                       f"竞品关注“{right.question.text}”，{rtext}。", "/comparison", "购买问题与商详位置", "conditional")
                 break
 
 
-def _questions(facts, single, focus):
-    if not facts:
-        return []
-    head = facts[0]
-    by_label = {f.label: f for f in reversed(facts)}
-    main = by_label.get("渠道分布" if single else "入选条件", head)
-    question = "销量变化集中在哪个渠道？" if "比前周" in main.detail and single else "哪些数据值得先看？"
-    first = answer(question if single else "两款能进入同一份备选清单吗？",
-                   (main.detail + (" 要区分渠道变化和本款独有变化。" if single else
-                                    " 还要核对安装余量、实际预算和同日权益。"))[:1100], *main.evidence_refs)
-    material = [f for f in facts if f.label.endswith(("的表达", "的主张", "的卖点变化"))]
-    if "同一关注点的表达差异" in by_label:
-        material = [by_label["同一关注点的表达差异"]]
-    if material:
-        body = " ".join(f.detail for f in material[:2])
-        second = answer("顾客从商品介绍里能看到什么区别？" if len(material) > 1 or not single else "商品介绍先讲了什么？",
-                        body[:940] + " 卖点顺序不能直接代表顾客偏好，可对照原评中明确的选购理由。",
-                        *(f.evidence_refs[0] for f in material[:2]))
-    else:
-        second = answer("还缺哪些产品依据？", "补充双方同一时期、相同栏目的厂家资料，再比较购买理由和展示顺序。",
-                        *head.evidence_refs)
-    rows = [f for f in facts if f.label == ("同门对照" if single else "竞品对照")]
-    if rows:
-        body = " ".join(f.detail for f in rows[:2])
-        third = answer("同门也有类似表现吗？" if single else "销量差能说明谁抢走了订单吗？",
-                       body[:940] + (" 同期差距还要对照两款各自的变化。" if single else
-                                     " 这些是渠道观察。还要有同一次选购中明确比较两款并作取舍的记录。"),
-                       *(f.evidence_refs[0] for f in rows[:2]))
-    else:
-        third = answer("下一步怎样验证判断？", focus + " 核查多期同渠道成交和顾客取舍记录。", *head.evidence_refs)
-    return [first, second, third]
+def _placement(item):
+    if item.confidence == "incomplete":
+        return "栏目映射不完整"
+    return f"第 {item.ranks[0]} 项" if item.ranks else "尚未定位直接回应的卖点位置"
 
 
-def _result(w, snapshot, query, own, other=None, pair=None, selections=()):
+def _pair_questions(pool, w, data):
+    pair = data.comparison
+    for i, scenario in enumerate(pair.scenarios):
+        checks = []
+        for side, result in (("我品", scenario.left), ("竞品", scenario.right)):
+            for check in result.checks:
+                metric = {"body_width": "机身宽度", "body_depth": "机身深度",
+                          "drawer_removal_90": "开门 90° 取抽屉", "offer_price": "指定报价"}[check.condition.metric]
+                if check.status == "unknown":
+                    checks.append(f"{side}的{metric}资料{'冲突' if check.reason == 'conflicting' else '缺失'}")
+                if check.status == "fail":
+                    checks.append(f"{side}的{metric}未通过")
+        extra = "。".join(checks) or "两款均满足本次列出的要求，仍须核对未列入的使用条件"
+        ref = w.cite(extra, f"/comparison/scenarios/{i}", "逐条筛选依据")
+        pool.offer("fit", 0 if checks else 9, f"「{scenario.name}」还要核对哪条要求？",
+                   extra + "。缺资料时不能把待核当作不符合。", ref, anchors=("条件", "限制"))
+    left = {x.question.number: x for x in pair.left.questions}
+    right = {x.question.number: x for x in pair.right.questions}
+    for row in pair.rows:
+        if row.basis != "shared_axis":
+            continue
+        a, b = left[row.left], right[row.right]
+        if _placement(a) == _placement(b) and a.question.role == b.question.role:
+            continue
+        detail = (f"我品的{a.question.role}问题“{a.question.text}”，{_placement(a)}。"
+                  f"竞品的{b.question.role}问题“{b.question.text}”，{_placement(b)}。")
+        pool.offer("placement", 6, f"同样关注「{a.question.factor}」，两款在页面上讲得一样清楚吗？",
+                   detail + "先核对资料日期和当前页面。共同关注不等于条件相同，未定位也不能判断功能缺失。",
+                   w.cite(detail, "/comparison", "双方原始购买问题与展示位置"), anchors=("购买问题", "关注点"))
+    for i, item in enumerate(data.selections):
+        event = item.event
+        if not event.chosen or not event.choice_quote:
+            continue
+        side = "我品" if event.chosen == data.own.identity.sku else "竞品"
+        detail = f"有一条明确选择{side}的记录，原话是“{event.choice_quote}”。"
+        if event.reason:
+            detail += f"提到的理由是“{event.reason}”。"
+        if item.conflict:
+            detail += "价格证据冲突，不能判断实际价差。"
+        elif item.chosen_minus_other is not None:
+            detail += f"同条件下所选款减另一款的报价为 {item.chosen_minus_other:+,.2f} 元。"
+        pool.offer("choice", 2, "有顾客明确在这两款之间做过取舍吗？", detail + "单条记录不能代表全部买家。",
+                   w.cite(detail, f"/selections/{i}", "同次取舍原话"), anchors=("取舍", "顾客"))
+
+
+def _product_questions(pool, w, data):
+    for side, profile in (("own", data.own), ("other", data.other)):
+        if not profile:
+            continue
+        name = profile.identity.model
+        for i, item in enumerate(profile.feedback):
+            if not item.topic_known:
+                continue
+            phase = "购买理由" if item.phase == "reason" else "用后体验"
+            detail = (f"{name} 的{phase}样本共 {item.denominator} 个事件，“{item.topic}”已核 {item.topic_known} 个，"
+                      f"支持 {item.support}、反例 {item.counter}、混合 {item.mixed}，另有 {item.unknown} 个待核。")
+            pool.offer("feedback", 4 if item.counter else 8, f"顾客谈到「{item.topic}」时，有没有不同的{phase}？",
+                       detail + "仅限这批已核记录。", w.cite(detail, f"/{side}/feedback/{i}", "原评去重事件"),
+                       anchors=(item.topic, "体验", "顾客"))
+        by_source = defaultdict(list)
+        for revision in profile.revisions:
+            by_source[revision.source].append(revision)
+        for revisions in by_source.values():
+            if len(revisions) < 2:
+                continue
+            old, new = revisions[-2:]
+            if old.period == new.period or old.titles == new.titles:
+                continue
+            pos = next(i for i in range(max(len(old.titles), len(new.titles)))
+                       if old.titles[i:i+1] != new.titles[i:i+1])
+            before, after = (x.titles[pos] if pos < len(x.titles) else "本次资料未列" for x in (old, new))
+            detail = f"{name} 的{new.source}第 {pos+1} 项，{old.period} 为“{before}”，{new.period} 为“{after}”。"
+            pool.offer("revision", 5, f"{name} 最近改了哪条卖点？", detail + "资料变化不能证明产品配置调整或销量变化的原因。",
+                       w.cite(detail, f"/{side}/revisions", "同源两期资料"), anchors=("卖点", "调整"))
+
+    for i, entry in enumerate(data.placements):
+        if entry.confidence != "direct" or not entry.ranks:
+            continue
+        col = next((c for c in data.own.highlights if c.evidence_id in entry.columns
+                    and c.display_rank == entry.ranks[0] and c.kind == "selling_point"), None)
+        if not col:
+            continue
+        detail = (f"{col.period or '本次'}资料第 {col.display_rank} 项“{col.label or col.value}”"
+                  f"回应了{entry.question.role}问题“{entry.question.text}”。")
+        action = ("先核对当前页面，再在价格和权益相同的条件下测试前置展示，比较加购与成交。"
+                  if col.display_rank > 1 else "先核实顾客是否明确因这项利益下单，不能用展示顺序代替购买理由。")
+        pool.offer("placement", 5, f"「{entry.question.factor}」在页面上够醒目吗？", detail + action,
+                   w.cite(detail, f"/placements/{i}", "购买问题关联"),
+                   w.cite(str(col.label or col.value), "/own/highlights", "厂家原始栏目"),
+                   anchors=(entry.question.factor, "卖点"))
+
+    main = [e for e in w.evidence if e.field_path == "/own/highlights"]
+    other = [e for e in w.evidence if e.field_path == "/other/highlights"]
+    if main:
+        first = main[0]
+        if other:
+            pool.offer("placement", 8, "两款各自把什么卖点放在前面？",
+                       first.excerpt + other[0].excerpt + "先核对资料期与实际页面，不能据此推断顾客偏好。",
+                       first.evidence_id, other[0].evidence_id, anchors=("卖点", "主张"))
+        else:
+            headline = data.own.highlights[0]
+            topic = str(headline.label or headline.value)[:20]
+            pool.offer("placement", 6, f"「{topic}」值得继续主推吗？",
+                       first.excerpt + "先核对当前页面和顾客明确提及的购买理由，再决定是否调整展示顺序。",
+                       first.evidence_id, anchors=(topic, "卖点"))
+    if data.alternatives:
+        ref = next(e for e in w.evidence if e.field_path == "/alternatives")
+        pool.offer("alternatives", 9, "顾客还可能把哪些型号放在一起看？",
+                   ref.excerpt + "这些是本款出发的备选，不能推断实际转单。", ref.evidence_id, anchors=("备选", "竞品"))
+    if data.own.markets:
+        ref = next(e for e in w.evidence if e.field_path == "/own/markets")
+        pool.offer("market", 11, "判断市场表现，应该和哪类产品比？",
+                   ref.excerpt + "需限定相同渠道、期间和细分成员，再比较成交份额。", ref.evidence_id)
+
+
+def _questions(w, data, query):
+    pool = Suggestions(query.displayed_summary or data.summary)
+    end = data.weekly_edition.weeks[-1] if data.weekly_edition else None
+    if not data.comparison:
+        single_sales(pool, w, data.own.retail, end)
+    else:
+        _pair_questions(pool, w, data)
+    if data.other:
+        paired_sales(pool, w, data.own.retail, data.other.retail, data.differences, end, not data.comparison)
+    _product_questions(pool, w, data)
+    ref = w.findings[0].evidence_refs[0]
+    if data.own.retail.totals and not data.comparison:
+        last = data.own.retail.totals[-1]
+        pool.offer("price_action", 20, "能确认厂家主动调价了吗？",
+                   f"{last.week} 的周成交只能反映实际交易。要确认主动调价，需对齐官方标价、店铺和活动权益。", ref)
+        pool.offer("trend", 23, "这次表现能延续吗？",
+                   f"以 {last.week} 为观察点，下一周继续对照相同渠道的销量和成交均价，核对活动结束后是否延续。", ref)
+    if data.comparison:
+        pool.offer("limits", 18, "哪些条件可能让两款无法互相替代？",
+                   "先核对机身宽深、开门取物和同日预算。只看购买问题或销量差无法判断能否满足具体家庭的要求。", ref)
+    pool.offer("purchase", 24, "怎样确认顾客真的看重这些差异？",
+               "核对同款原评中明确说明购买原因的原句，把购买理由和用后体验分开，另列反例。", ref)
+    pool.offer("scope", 25, "这份对照能代表整个市场吗？" if data.other else "能据此判断这款的市场份额吗？",
+               "本次仅针对指定型号。计算市场份额还需要同周、同渠道、同一细分范围的完整销量分母。", ref)
+    pool.offer("test", 26, "改卖点之前，怎样验证实际效果？",
+               "先核对这款的现有页面，在价格与权益相同的条件下测试两种表达，分别比较加购与成交。", ref)
+    return pool.choose()
+
+
+def _result(w, snapshot, query, own, other=None, pair=None, selections=(), placements=()):
     single = isinstance(query, PerformanceRequest)
     role = "同门" if single else "竞品"
     differences = compare_series(own.retail, other.retail) if other else ()
@@ -298,8 +418,8 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=()):
                        status="partial" if facts else "unavailable", summary=summary, own=own, other=other,
                        weekly_edition=snapshot.weekly_edition,
                        differences=differences, comparison=pair, selections=selections, alternatives=alternatives,
-                       windows=snapshot.observations.windows if snapshot.observations else {})
-    qa = _questions(facts, single, focus)
+                       windows=snapshot.observations.windows if snapshot.observations else {}, placements=placements)
+    qa = _questions(w, data, query) if facts else []
     snapshot.check_current()
     context = "成交范围 · " + (query.channel or "各可用渠道")
     if snapshot.weekly_edition:
@@ -307,14 +427,17 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=()):
         context += f" · 周成交 {weeks[0]} 至 {weeks[-1]}（图谱已去重）"
         if snapshot.choices:
             context += f" · 选购关系 {snapshot.scope.period}"
-    return ProductReport(**data.model_dump(), **w.finish(data, title, context, focus, qa))
+    return ProductReport(**data.model_dump(), **w.finish(data, title, context, focus, qa, query))
 
 
 def performance(snapshot: Snapshot, query: PerformanceRequest):
     sibling = (query.selector(query.sibling),) if query.sibling else ()
     result = read_t7(snapshot, query.selector(query.own), portfolio=sibling, version=query.version)
     require(len(result.products) == 1 + len(sibling), "请指定不同的同门型号")
-    return _result(Writer(), snapshot, query, *(_profile(snapshot, k, query.channel) for k in result.products))
+    own = next(iter(result.products.values()))
+    side, _ = product_side(own)
+    return _result(Writer(), snapshot, query, *(_profile(snapshot, k, query.channel) for k in result.products),
+                   placements=side.questions)
 
 
 def compare(snapshot: Snapshot, query: PairRequest):

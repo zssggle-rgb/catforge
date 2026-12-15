@@ -14,7 +14,9 @@ class FollowRequest(Record):
 
 class Options(Record):
     follow_up: FollowRequest | None = None
-    ai: bool = Field(default=False, strict=True, description="允许通过当前客户端的 MCP sampling 生成追问")
+    ai: bool = Field(default=False, strict=True, description="允许客户端采样组织答案或回答自由追问")
+    displayed_summary: Text | None = Field(default=None, max_length=4000,
+                                           description="工作台另行生成的总结，仅用于推荐去重，原分析续问时保持不变")
 
 
 class Finding(Record):
@@ -83,7 +85,7 @@ class Presentation(Record):
             parts.append("下一步　" + self.report.focus)
         parts.extend(self.gaps)
         if self.follow_ups:
-            parts.append("可以继续问\n" + "\n".join(f"{i}. {q.question}" for i, q in enumerate(self.follow_ups, 1)))
+            parts.append("你可能还想问\n" + "\n".join(f"{i}. {q.question}" for i, q in enumerate(self.follow_ups, 1)))
         parts.append(self.report.context)
         return "\n\n".join(parts)
 
@@ -94,15 +96,24 @@ class Writer:
         self.evidence: list[Evidence] = []
         self.gaps: list[str] = []
 
-    def add(self, label, detail, pointer, source, confidence="observed"):
+    def cite(self, detail, pointer, source):
         ref = f"E{len(self.evidence) + 1}"
         self.evidence.append(Evidence(evidence_id=ref, field_path=pointer, excerpt=detail, source=source))
+        return ref
+
+    def add(self, label, detail, pointer, source, confidence="observed"):
+        ref = self.cite(detail, pointer, source)
         self.findings.append(Finding(label=label, detail=detail, evidence_refs=(ref,), confidence=confidence))
         return ref
 
-    def finish(self, data: Record, title, context, focus, questions):
+    def finish(self, data: Record, title, context, focus, questions, query: Options):
         report = Brief(title=title, context=context, findings=self.findings, focus=focus)
-        identity = canonical_hash([data.__class__.__name__, data.model_dump(mode="json"), report.model_dump(mode="json")])
+        identity = canonical_hash([
+            "suggestions-v1", data.__class__.__name__, data.model_dump(mode="json"),
+            query.model_dump(mode="json", exclude={"ai", "follow_up", "version"}),
+            report.model_dump(mode="json"), [q.model_dump(mode="json") for q in questions],
+            [e.model_dump(mode="json") for e in self.evidence],
+        ])
         return dict(analysis_id=identity, report=report, gaps=tuple(dict.fromkeys(self.gaps)),
                     follow_ups=questions if self.findings else (),
                     provenance=Provenance(snapshot_id=data.scope.snapshot, evidence=self.evidence,

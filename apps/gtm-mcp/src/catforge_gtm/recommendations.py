@@ -1,0 +1,54 @@
+"""Select follow-ups for the summary the reader has seen. Never use UI text as evidence."""
+
+import re
+import unicodedata
+from dataclasses import dataclass
+
+from .brief import Answer, answer
+
+
+def _key(text: str) -> str:
+    return re.sub(r"[\s，,。！？、：:“”]", "", unicodedata.normalize("NFKC", text).lower())
+
+
+@dataclass(frozen=True)
+class Candidate:
+    intent: str
+    priority: int
+    anchors: tuple[str, ...]
+    conclusion: str
+    item: Answer
+
+
+class Suggestions:
+    def __init__(self, summary: str):
+        self.seen = _key(summary)
+        self.options: list[Candidate] = []
+
+    def offer(self, intent, priority, title, body, *refs, anchors=(), conclusion=""):
+        # Omit an overlong source-dependent option. Never cut a caveat off its answer.
+        if len(title) <= 500 and len(body) <= 1200 and refs:
+            self.options.append(Candidate(intent, priority, anchors, conclusion, answer(title, body, *refs)))
+
+    def _order(self, option: Candidate):
+        connected = any(_key(word) in self.seen for word in option.anchors if word)
+        # Connection to a summary can break a close tie. A missing input never outranks real evidence.
+        return (option.priority - (2 if connected else 0), option.intent, option.item.question)
+
+    def choose(self) -> list[Answer]:
+        picked: list[Answer] = []
+        intents = set()
+        def order(option):
+            covered = (_key(option.item.answer) in self.seen or
+                       bool(option.conclusion and _key(option.conclusion) in self.seen))
+            return covered, self._order(option)
+
+        for option in sorted(self.options, key=order):
+            item = option.item
+            if option.intent in intents or any(item.question == q.question or item.answer == q.answer for q in picked):
+                continue
+            picked.append(item)
+            intents.add(option.intent)
+            if len(picked) == 3:
+                break
+        return picked

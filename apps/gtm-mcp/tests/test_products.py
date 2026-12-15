@@ -37,7 +37,7 @@ def test_sdk_three_workflows_and_continuation():
                 assert not reply.isError, reply.content
                 data = reply.structuredContent
                 verify(data, t)
-                assert "可以继续问" in reply.content[0].text
+                assert "你可能还想问" in reply.content[0].text
                 if t.name in (PERFORMANCE.name, PAIR.name):
                     assert "销量环比 +40.00%" in reply.content[0].text
                 results.append(data)
