@@ -1,5 +1,7 @@
 """Generate SQL or build, verify and trace a review package on authorized local inputs."""
 import argparse
+import json
+from dataclasses import asdict
 from pathlib import Path
 
 from tools.fact_graph.review import canonical
@@ -16,6 +18,10 @@ def main(argv=None):
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("sql").add_argument("--weeks", nargs="+", required=True)
     actions.add_parser("daily-sql").add_argument("--days", nargs="+", required=True)
+    freeze = actions.add_parser("evidence")
+    for name in ("daily", "operators", "domain", "voc"):
+        freeze.add_argument("--"+name, type=Path)
+    freeze.add_argument("--voc-project")
     for name in ("build", "verify", "trace"):
         cmd = actions.add_parser(name)
         cmd.add_argument("--input", type=Path, required=True)
@@ -31,6 +37,14 @@ def main(argv=None):
     cfg = configuration(args.category)
     if args.action == "daily-sql":
         print(daily_sql(cfg, args.days))
+        return
+    if args.action == "evidence":
+        def lines(path):
+            return [json.loads(r) for r in path.read_bytes().splitlines()] if path else []
+        data = Evidence.select(cfg, lines(args.daily), lines(args.operators),
+                               json.loads(args.domain.read_bytes()) if args.domain else None,
+                               lines(args.voc), args.voc_project)
+        print(canonical(asdict(data)))
         return
     if args.action == "sql":
         print(export_sql(cfg, args.weeks), end="")

@@ -2,6 +2,29 @@
 
 首批用冰箱验证机型名单、配置身份和周成交。目录位于 [catalog.json](../../configs/metric-graph/catalog.json)。7 套品类配置用于定位来源。只有本次冻结输入中可核实的数据才参与建图，其他来源区分目录登记和待补证据。本包为候选审阅结果，不切换当前业务入口。
 
+## 补充来源与逐类验收
+
+按下文先冻结周数据。日价只读 SQL 按指定日期读取两张表，用获准的 MySQL 客户端以 batch、raw、skip-column-names 模式执行，将结果留在受控目录。保留未定类原始命中供排查。按品类筛出证据后构建新目录，旧包仍可按原命令核验。
+
+```sh
+umask 077
+python3 -B -m tools.metric_graph --category "$CODE" daily-sql --days "$DAY" > "$WORK/prices.sql"
+python3 -B -m tools.metric_graph --category "$CODE" evidence --daily "$WORK/prices.jsonl" \
+  --domain "$WORK/$CODE.domain.json" --operators "$WORK/operators.jsonl" \
+  --voc "$WORK/voc.jsonl" --voc-project "$VOC_PROJECT" > "$WORK/$CODE.ev"
+python3 -B -m tools.metric_graph --category "$CODE" build --input "$WORK/$CODE.jsonl" \
+  --evidence "$WORK/$CODE.ev" --out "$WORK/$CODE"
+python3 -B -m tools.metric_graph.release audit --category "$CODE" --input "$WORK/$CODE.jsonl" \
+  --evidence "$WORK/$CODE.ev" --out "$WORK/$CODE" > "$WORK/$CODE.audit"
+python3 -B -m tools.metric_graph.matrix "$WORK" > "$WORK/matrix.json"
+```
+
+- 原料格式参考 [可复现的小样](test_evidence.py)。没有供数的可选来源省略参数。日价保留时点、原行编号、平台商品与 SKU、优惠摘要、上下架和库存。页面价、监测到手价与成交均价分开。搜索重复只合并完整同键同报价，冲突继续保留但不计入无冲突的价格覆盖数。店铺证明按 [Operator](daily.py) 逐行提供，经营主体为 `hisense` 或 `channel`，须附证明和有效期。京东自营店归渠道。京东旗舰店缺主体证明时官方价留空。
+- `domain` 由有权访问原图的采集方提供。先查同实例当前选购图及上游指针，核对发布清单、逐文件摘要与映射，再冻结事实节点、成员边、产品组和已批准有向关系的引用。附该期旧量价用于影响比较。构图本身不访问在线实例，复核时应重新核对入口。跨战场去重调用 `member_union`，分母只覆盖给定集合。旧选购关系未自动获批用于新数据。
+- VOC 按项目映射、放行版本、样本、机型、月份、平台、主题和指标逐行提供。保留分子、分母类型、分母、有效文档数与来源引用。此接口仅处理汇总和证据引用，原评仍按来源权限访问。厂家主张与消费者反馈分开。
+- `release audit` 重新构图和校验所有文件。传入 `--compare` 加上一轮同品类 audit 文件可查名单、来源与受影响输出。旧定义内容发生变化必须使用新版本号。可选 `CODE.replay` 绑定 `category_code`、选购清单摘要 `manifest`、audit 中的周原料摘要 `weekly` 和分品牌的 `packets`。每项用 `archived`、`baseline`、`corrected` 保存原归档、原输入重跑和更正后重跑的起点到有序候选机型码数组。须用同一个选购程序、审核排除项和范围，独立进程按品类回放。原候选顺序或起点范围不符时停止比较。七个品类同周窗全部完成后执行 matrix。
+- 独立图包发布仅面向获批的图包存储。授权人复核缺口并出具 JSON，字段为 `review_status=approved`、`reviewer`、`reference`、`audit_sha256`、`previous`（当前事件摘要，首次为 null）、`action`（publish 或 rollback）。使用相同审计输入将 audit 子命令替换成对应动作，追加 `--store`、`--approval` 和独立核实的 `--approval-sha256`。存储目录须由发布方控制。回滚重新核验上一个包并单独审批。该入口不改变 MCP 或上游图的现行版本。
+
 ## 生成和复核
 
 在仓库根目录用 Python 3.11+ 运行。仅使用标准库和现有事实图代码。先设置受控工作目录 `WORK` 和获准的只读 PostgreSQL 服务名 `PGSERVICE`，不把明细、连接信息或 MCP 回执放进 Git。

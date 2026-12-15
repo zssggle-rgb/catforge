@@ -5,7 +5,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 from .daily import Listing, Operator, daily_sql, role, valid_price
-from .evidence import Evidence
+from .evidence import Evidence, member_union
 from .package import compile_files, verify, write_package
 from .matrix import compare_choices, row
 from .release import audit, hash_of
@@ -81,6 +81,10 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(report["daily"]["market_order"]["repeat_hits"], 1)
         self.assertEqual(report["daily"]["market_order"]["conflicting_quotes"], 2)
         self.assertEqual(report["domain"]["market_members"], 2)
+        union = member_union(nodes, edges, ["market:market", "battlefield:battlefield"])
+        self.assertEqual(union, {"skus": ["A", "X"], "unresolved": [], "denominator": 2})
+        with self.assertRaises(ValueError):
+            member_union(nodes, edges, ["market:unknown"])
         self.assertEqual(report["domain"]["changed_skus"], ["X"])
         self.assertEqual(report["domain"]["impacted_pairs"], 1)
         self.assertEqual(report["samples"], 1)
@@ -90,6 +94,9 @@ class EvidenceTests(unittest.TestCase):
             verify(out, self.cfg, self.data, evidence=self.evidence)
 
     def test_invalid(self):
+        filtered = Evidence.select(self.cfg, [listing(), listing(category=None)], [], upstream(),
+                                   [feedback(), dict(feedback(), category_code="AC")], "p")
+        self.assertEqual(self.evidence, filtered)
         for changes in (dict(daily=[listing(), listing()]), dict(category_code="AC"), dict(voc_project="q"),
                         dict(domain=dict(upstream(), facts="")), dict(voc=[dict(feedback(), numerator_n=8)]),
                         dict(domain=dict(upstream(), ranks=[dict(anchor="A", peer="A", types=["type"])]))):

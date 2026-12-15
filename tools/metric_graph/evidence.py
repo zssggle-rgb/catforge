@@ -21,6 +21,13 @@ class Evidence:
     voc_project: str | None
 
     @classmethod
+    def select(cls, cfg, daily, operators, domain, voc, voc_project):
+        """Only include category-labelled rows. Keep unassigned hits in the source extract."""
+        labels = cfg.facts["category"]["price_labels"]
+        return cls(cfg.project, cfg.category, [r for r in daily if r["category"] in labels], operators, domain,
+                   [r for r in voc if r["category_code"] == cfg.category], voc_project)
+
+    @classmethod
     def read(cls, path):
         return cls(**json.loads(path.read_bytes())) if path else None
 
@@ -92,6 +99,24 @@ def _changed(domain, ledger, matched):
     def numbers(values):
         return tuple(None if v is None else Decimal(str(v)) for v in values) if values else None
     return sorted({k[0] for k in old.keys() | new.keys() if numbers(old.get(k)) != numbers(new.get(k))})
+
+
+def member_union(nodes, edges, groups):
+    """Use the distinct member set across the selected groups, including unresolved denominator members."""
+    chosen = set(groups)
+    selected = {n["id"]: n for n in nodes if n["id"] in chosen and n["kind"] in ("market", "battlefield")}
+    require(chosen and selected.keys() == chosen, "Unknown group")
+    members = defaultdict(set)
+    for edge in edges:
+        if edge["kind"] == "member_of" and edge["to"] in chosen:
+            members[edge["to"]].add(edge["from"].removeprefix("sku:"))
+    known, unknown = set(), set()
+    for key, node in selected.items():
+        data = node["data"]
+        require(len(members[key]) + len(data["unresolved"]) == data["denominator"], "Membership count mismatch")
+        known.update(members[key])
+        unknown.update(data["unresolved"])
+    return dict(skus=sorted(known), unresolved=sorted(unknown), denominator=len(known | unknown))
 
 
 def _domain(graph, roster, domain, ledger, gaps, sources):

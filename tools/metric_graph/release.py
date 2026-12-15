@@ -37,6 +37,7 @@ def audit(result, frozen, report):
     for key, rows, field in (("scope", frozen.roster, "imported_at"), ("attributes", frozen.attributes, "write_time")):
         sources[key] = _source(rows, max((r[field] for r in rows if r[field]), default=None))
     sources["retail"] = _source(frozen.retail, max((r["week"] for r in ledger), default=None))
+    sources["retail"]["requested_weeks"] = frozen.weeks
     sources["tools"] = _source([n["data"] for n in nodes if n["kind"] == "tool"
                                 and n["data"]["status"] != "not_observed"], None)
     definitions = {n["id"]: n["data"]["digest"] for n in nodes if n["kind"] == "definition"}
