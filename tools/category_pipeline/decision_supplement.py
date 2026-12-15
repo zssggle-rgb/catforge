@@ -45,13 +45,18 @@ def _passes(group):
     return sum(v["status"] == "pass" for v in group.values())
 
 
-def supplement(shard, config, summary, scope, decisions, extra, evaluate) -> dict[str, Supplement]:
+def supplement(shard, config, summary, scope, decisions, extra, evaluate, *, retrieve=None) -> dict[str, Supplement]:
     """Stop at the target or at exhaustion. Never turn a failed assessment into a pass by counting it twice."""
     minimum = summary["minimum_competitors"]
     short = [sku for sku in scope["eligible_anchors"] if _passes(decisions.get(sku, {})) < minimum]
     if not short:
         return {}
-    offers = _offers(shard, config, summary, scope, short)
+    offers = retrieve(short) if retrieve else _offers(shard, config, summary, scope, short)
+    require(set(offers) == set(short), "任务补查主体不符")
+    if retrieve:
+        allowed = set(scope["candidates"])
+        require(all(e["anchor"]["sku"] == sku and e["peer"]["sku"] in allowed
+                    for sku, edges in offers.items() for e in edges), "任务补查越界")
     pending = {}
     for sku, edges in offers.items():
         accepted = {k for k, v in decisions.get(sku, {}).items() if v["status"] == "pass"}

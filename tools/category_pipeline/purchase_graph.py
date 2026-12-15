@@ -98,10 +98,11 @@ def _merge_supplement(sku, peers, checks, record):
     return active
 
 
-def build_relations(root, report, rows):
+def build_relations(root, report, rows, *, peer_scope=None):
     """Join only the final, signed candidate/review pair. Include subjects with no accepted edge."""
     path = root / "pool-relations.jsonl"
     subjects = {(r["category"], r["sku"]): r for r in rows}
+    targets = subjects if peer_scope is None else peer_scope
     seen = set()
     totals = Counter()
     with path.open("x", encoding="utf-8") as stream:
@@ -140,7 +141,7 @@ def build_relations(root, report, rows):
                             and len(checks) == row["choice_count"], "选购关系对手或复核数不符")
                     counts = Counter()
                     for peer, verdict in checks.items():
-                        require((code, peer) in subjects and peers[peer]["anchor"]["sku"] == sku,
+                        require((code, peer) in targets and peers[peer]["anchor"]["sku"] == sku,
                                 "选购关系超出品类机型池")
                         if verdict["status"] != "pass":
                             continue

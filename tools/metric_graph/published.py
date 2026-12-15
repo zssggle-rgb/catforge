@@ -57,6 +57,47 @@ def read_metric(files, metric, filters):
     return dict(lineage=lineage, observations=matches, matches=len(matches))
 
 
+def choice_index(root, category, record, files):
+    """Read both directions from the current base graph and its approved own-only increment."""
+    versions = {"metric_event": record["event"]}
+    rows = {}
+    members = {r["model_code"]: r for r in map(json.loads, files["roster.jsonl"].splitlines())}
+    for node in map(json.loads, files["nodes.jsonl"].splitlines()):
+        if node["kind"] == "choice":
+            row = node["data"]
+            rows[row["anchor"], row["peer"]] = row
+    pointer = root / "own-choices" / "current.json"
+    if pointer.exists() or pointer.is_symlink():
+        path = pointer.resolve(strict=True)
+        manifest = json.loads(path.read_bytes())
+        raw = (path.parent / (category + ".json")).read_bytes()
+        stamp = hashlib.sha256(raw).hexdigest()
+        group = json.loads(raw)
+        require(manifest["categories"][category] == stamp and group["schema"] == "own-purchase-v1"
+                and group["scope"]["category_code"] == category and group["approval"] == manifest["approval"]
+                and group["status"] == group["approval"]["decision"] == manifest["status"] == "approved"
+                and group["metric_version"] == record["summary"]["batch_id"]
+                and group["metric_release_sha256"] == hashlib.sha256(
+                    (root / category / "verified.json").read_bytes()).hexdigest(), "Stale or unapproved choice graph")
+        versions["own_choices"] = stamp
+        outgoing, incoming = {}, {}
+        for detail in group["edges"]:
+            a, b = detail["anchor"], detail["peer"]
+            require((a, b) not in rows and members[a]["own"] is True and members[a]["in_pool"] is False
+                    and members[b]["own"] is False and members[b]["in_pool"] is True
+                    and detail["version"] == group["metric_version"]
+                    and all(detail[k] == v for k, v in group["scope"].items()), "Invalid added choice")
+            rows[a, b] = dict(detail, evidence_id=stamp + "/" + a + "/" + b,
+                              review_status="已批准发布", approval=group["approval"]["reference"])
+            outgoing.setdefault(a, []).append(b)
+            incoming.setdefault(b, []).append(a)
+        require(group["index"] == dict(outgoing=outgoing, incoming=incoming) and outgoing
+                and min(map(len, outgoing.values())) >= 3 and pointer.resolve(strict=True) == path,
+                "Invalid choice index")
+    require(current(root / category)["event"] == record["event"], "Release changed during read")
+    return versions, rows
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--store", type=Path, required=True)
@@ -64,11 +105,17 @@ def main(argv=None):
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--seal", action="store_true")
     actions.add_argument("--metric")
+    actions.add_argument("--choices", metavar="SKU")
     parser.add_argument("--where", action="append", default=[])
     args = parser.parse_args(argv)
     record, files = read_current(args.store, args.category)
     if args.seal:
         print(canonical(seal(record, files)))
+    elif args.choices:
+        versions, pairs = choice_index(args.store, args.category, record, files)
+        print(canonical(dict(versions=versions, sku=args.choices,
+                             outgoing=[v for (a, _), v in pairs.items() if a == args.choices],
+                             incoming=[v for (_, b), v in pairs.items() if b == args.choices])))
     else:
         filters = dict(field.split("=", 1) for field in args.where)
         print(canonical(dict(event=record["event"], version=record["summary"]["batch_id"],
