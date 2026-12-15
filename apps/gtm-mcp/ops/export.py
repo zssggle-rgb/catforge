@@ -138,15 +138,16 @@ def export_weekly(plan, destination, grant, purchase_manifest):
         else:
             require(grant["own"] and grant["competitors"])
         pairs = []
-        raw = checked("nodes.jsonl")
+        graph_nodes = checked("nodes.jsonl")
         if selected:
             by_code = {r["model_code"]: r for r in roster}
             require(not any(by_code[k]["in_pool"] for k in selected))
-            add_manufacturer_claims(by_code, map(json.loads, raw.splitlines()), selected)
-        for node in map(json.loads, raw.splitlines()):
+            add_manufacturer_claims(by_code, map(json.loads, graph_nodes.splitlines()), selected)
+        allowed_pairs = allowed - selected
+        for node in map(json.loads, graph_nodes.splitlines()):
             if node["kind"] == "choice":
                 pair = [node["data"][key] for key in ("anchor", "peer")]
-                if set(pair) <= allowed - selected and len(set(pair) & set(grant["own"])) == 1:
+                if set(pair) <= allowed_pairs and len(set(pair) & set(grant["own"])) == 1:
                     pairs.append(pair)
         require(len(pairs) == len(set(map(tuple, pairs))))
     nodes = checked("weekly.jsonl").splitlines()
