@@ -77,7 +77,7 @@ class Presentation(Record):
         parts = [self.report.title, self.summary]
         if self.reply:
             parts.insert(0, self.reply.answer)
-        visible = [f for f in self.report.findings if f.detail != self.summary]
+        visible = [f for f in self.report.findings if f.detail not in self.summary]
         parts.extend(f"• {f.label}　{f.detail}" for f in visible[:6])
         if len(visible) > 6:
             parts.append(f"还有 {len(visible) - 6} 项，详见结构化报告。")

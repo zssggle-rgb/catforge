@@ -101,6 +101,26 @@ def test_pair_signed_difference_and_channel_counterexample():
     assert "平台" not in answers(visible)
 
 
+def test_same_prices_can_hide_a_shift_in_channel_mix():
+    snap = weekly()
+    for sku, quantities in (("A", (10, 10, 18, 2)), ("X", (10, 10, 10, 10))):
+        snap.catalog.retail[sku] = tuple(
+            period(sku, f"26W0{1 + i//2}", qty, qty * (100 if i % 2 == 0 else 50), ("专业", "平台")[i % 2])
+            for i, qty in enumerate(quantities))
+    report = compare(snap, PairRequest(own="A", competitor="X"))
+    assert "销量构成使均价差下降 20.00 元" in answers(report)
+    assert report.text().count("26W02 平台，") == 1
+
+
+def test_one_week_of_comparison_does_not_reask_the_summary():
+    snap = weekly()
+    snap.catalog.retail["X"] = snap.catalog.retail["X"][2:]
+    result = compare(snap, PairRequest(own="A", competitor="X"))
+    assert "26W01 和 26W02" in answers(result)
+    assert any("扩大" in q.question for q in result.follow_ups)
+    assert not any("销量差多少" in q.question for q in result.follow_ups)
+
+
 def test_t4_checks_direction_visibility_and_edge_pricing(release):
     snap = bundle(release, ("AX", "XB", "BX"), ranked=True)
     report = explain_impact(snap, ImpactRequest(competitor="X", view="both"))

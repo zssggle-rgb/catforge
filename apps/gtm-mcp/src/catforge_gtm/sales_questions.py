@@ -157,12 +157,20 @@ def paired_sales(pool: Suggestions, w: Writer, own: Series, other: Series, rows:
     pairs = [(by_week[earlier, c], by_week[day, c]) for c in channels if (earlier, c) in by_week]
     role = "同门" if sibling else "竞品"
     scope = "、".join(channels)
-    if not pairs or len(pairs) != len(set(own.channels) | set(other.channels)):
+    expected = set(own.channels) | set(other.channels)
+    if not pairs or len(pairs) != len(expected):
         visible = [r for r in rows if r.week == current and r.own_minus_other_units is not None]
         if visible:
             detail = current + "，" + "，".join(f"{r.channel}{_gap(r.own_minus_other_units)}" for r in visible)
-            pool.offer("pair_gap", 4, f"同周同渠道，我品和{role}销量差多少？",
-                       detail + "。其他周或渠道不能直接套用。", w.cite(detail, "/differences", "同期渠道销量差"))
+            missing = "、".join(sorted(expected - {a.channel for a, _ in pairs}))
+            year, week, _ = earlier.isocalendar()
+            period = f"{year % 100:02}W{week:02} 和 {current}"
+            gap = f"{missing}缺少双方在 {period} 的完整可比记录。"
+            pool.offer("pair_gap", 4, "本周的销量差能说明差距在扩大吗？",
+                       gap + "先补齐同渠道的两周数据，不能把缺报当作零销量。",
+                       w.cite(detail, "/differences", "同期渠道销量差"),
+                       w.cite(gap, "/own/retail", "我品与对照款可比周核查"),
+                       w.cite("核对对照款渠道覆盖。", "/other/retail", "对照方周成交"))
         return
     period = f"{current} 对 {pairs[0][0].week}"
     if all(r.own_minus_other_units is not None for pair in pairs for r in pair):
@@ -183,8 +191,7 @@ def paired_sales(pool: Suggestions, w: Writer, own: Series, other: Series, rows:
                    w.cite(detail, "/differences", "相邻两周同渠道销量差"), anchors=("销量", "台"), conclusion=claim)
     if all(r.other_minus_own_cny is not None for pair in pairs for r in pair):
         moves = [b.other_minus_own_cny - a.other_minus_own_cny for a, b in pairs]
-        if not any(moves) and all(b.other_minus_own_cny == 0 for _, b in pairs):
-            return
+        parity = not any(moves) and all(b.other_minus_own_cny == 0 for _, b in pairs)
         oppose = min(moves) < 0 < max(moves)
         detail = f"{period}，按{role}减我品计算，" + "，".join(
             f"{b.channel}均价差从 {a.other_minus_own_cny:,.2f} 元变为 {b.other_minus_own_cny:,.2f} 元"
@@ -192,8 +199,9 @@ def paired_sales(pool: Suggestions, w: Writer, own: Series, other: Series, rows:
         if oppose:
             detail = "不同渠道的相对价格变化方向相反。" + detail
         title = "各渠道的相对价格在往同一个方向变吗？" if len(pairs) > 1 else f"我品和{role}的成交价差变了多少？"
-        pool.offer("pair_price", 4 if oppose else 7, title, detail,
-                   w.cite(detail, "/differences", "同渠道成交均价差"), anchors=("价差", "均价"))
+        if not parity:
+            pool.offer("pair_price", 4 if oppose else 7, title, detail,
+                       w.cite(detail, "/differences", "同渠道成交均价差"), anchors=("价差", "均价"))
         splits = [_decompose(s) for s in (own, other)]
         if all(splits) and all(s.totals[-1].week == current for s in (own, other)):
             inner, mix = (b - a for a, b in zip(*splits))
@@ -201,6 +209,7 @@ def paired_sales(pool: Suggestions, w: Writer, own: Series, other: Series, rows:
                 return
             detail = (f"{period}，按{role}减我品计算，渠道内价格使均价差{_move(inner)}，"
                       f"销量构成使均价差{_move(mix)}。")
-            pool.offer("pair_mix", 10, "两款均价差的变化，有多少来自渠道构成？", detail,
+            title = "各渠道同价，两款的整体均价也相同吗？" if parity else "两款均价差的变化，有多少来自渠道构成？"
+            pool.offer("pair_mix", 3 if parity else 10, title, detail,
                        w.cite(detail, "/own/retail", "双方均价分解之差"),
                        w.cite("对照方各渠道同期销量与销额。", "/other/retail", "对照方周成交"))
