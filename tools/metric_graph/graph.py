@@ -207,7 +207,7 @@ def trace(nodes, edges, start, reverse=False):
         seen.add(current)
         for key, edge in adjacency[current]:
             links.append(edge)
-            if edge["kind"] == "peer" and not reverse or edge["kind"] == "compares_to" and reverse:
+            if (edge["kind"] == "peer" and not reverse) or (edge["kind"] == "compares_to" and reverse):
                 seen.add(key)
                 continue
             queue.append(key)

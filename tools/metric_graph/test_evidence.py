@@ -1,12 +1,14 @@
 import json
 import tempfile
 import unittest
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from .daily import Listing, Operator, daily_sql, role, valid_price
 from .evidence import Evidence
 from .package import compile_files, verify, write_package
+from .matrix import compare_choices, row
+from .release import audit, hash_of
 from .sources import configuration, read_extract
 from .test_sources import example, save_input
 
@@ -93,3 +95,23 @@ class EvidenceTests(unittest.TestCase):
                         dict(domain=dict(upstream(), ranks=[dict(anchor="A", peer="A", types=["type"])]))):
             with self.assertRaises(ValueError):
                 compile_files(self.cfg, self.data, evidence=replace(self.evidence, **changes))
+
+    def test_replay_requires_exact_original(self):
+        out = self.root/"graph"
+        files = compile_files(self.cfg, self.data, evidence=self.evidence)
+        write_package(out, files)
+        result = verify(out, self.cfg, self.data, evidence=self.evidence)
+        summary = audit(result, self.data, json.loads(files["evidence.json"]))
+        receipt = dict(summary=summary, audit_sha256=hash_of(summary))
+        baseline = {"A": ["X"]}
+        packet = dict(archived=baseline, baseline=baseline, corrected={"A": []})
+        replay = dict(category_code=self.cfg.category, weekly=summary["sources"]["retail"]["digest"],
+                      manifest=self.evidence.domain["manifest"], packets=[packet])
+        result = row(receipt, asdict(self.evidence), replay)
+        self.assertEqual(result["replay"]["approved_removed"], 1)
+        self.assertIn("shop_unverified", result["blockers"])
+        for packets in ([], [packet, packet], [dict(packet, archived={})], [dict(packet, corrected={"A": ["A"]})]):
+            with self.assertRaises(ValueError):
+                compare_choices(self.evidence.domain, packets)
+        with self.assertRaisesRegex(ValueError, "batch"):
+            row(receipt, asdict(self.evidence), dict(replay, weekly="wrong"))
