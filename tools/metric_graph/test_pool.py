@@ -9,7 +9,7 @@ from .package import compile_files, verify, write_package
 from .indicators import CODES
 from .measures import quotes, share, trend
 from .pool import fields, main, material_sql, select_pool
-from .published import read_current, read_metric, seal
+from .published import choice_index, read_current, read_metric, seal
 from .release import activate, audit
 from .sources import configuration, read_extract
 from .test_availability import inventory
@@ -70,6 +70,7 @@ class PoolTests(unittest.TestCase):
         event = activate(self.root, self.root/"graph", summary, approval, None, "publish")
         history, package = read_current(self.root, self.cfg.category)
         self.assertEqual(seal(history, package)["event"], event)
+        self.assertEqual(choice_index(self.root, self.cfg.category, history, package), ({"metric_event": event}, {}))
         self.assertEqual(read_metric(package, "period_units", {"sku": "X"})["matches"], 1)
         self.assertEqual(read_metric(package, "period_units", {"sku": "A"})["matches"], 0)
         self.assertEqual(len([n for n in result[1] if n["kind"] == "source_claim"]), 1)

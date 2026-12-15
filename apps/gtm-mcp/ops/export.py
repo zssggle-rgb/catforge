@@ -27,6 +27,8 @@ class Plan(TypedDict):
     metric_release_sha256: NotRequired[str]
     monitor_only: NotRequired[bool]
     supplemental_own: NotRequired[list[str]]
+    own_choices: NotRequired[str]
+    own_choices_sha256: NotRequired[str]
 
 
 def read(path):
@@ -161,6 +163,28 @@ def export_weekly(plan, destination, grant, purchase_manifest):
     return hashlib.sha256(target.read_bytes()).hexdigest()
 
 
+def export_own_choices(plan, destination, release):
+    pointer = Path(plan["own_choices"])
+    index = pointer.resolve(strict=True)
+    raw = index.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == plan["own_choices_sha256"])
+    manifest = json.loads(raw)
+    code = plan["category"]
+    data = (index.parent / (code + ".json")).read_bytes()
+    expected = manifest["categories"][code]
+    require(hashlib.sha256(data).hexdigest() == expected)
+    graph = json.loads(data)
+    require(graph["schema"] == "own-purchase-v1" and graph["status"] == manifest["status"] == "approved"
+            and graph["approval"] == manifest["approval"] and graph["approval"]["decision"] == "approved"
+            and graph["scope"]["category_code"] == code and graph["program"] == manifest["program"]
+            and graph["metric_sha256"] == release["metric_weekly_sha256"]
+            and graph["metric_release_sha256"] == plan["metric_release_sha256"]
+            and graph["choice_sha256"] == hashlib.sha256((destination / "choice/review.json").read_bytes()).hexdigest()
+            and index == pointer.resolve(strict=True) and raw == index.read_bytes())
+    (destination / "own-choices.json").write_bytes(data)
+    return expected
+
+
 def export(plan: Plan, destination: Path, current):
     # No factory modules or credentials in the serving process. Never mutate the active directory.
     require(not any(destination.iterdir()))
@@ -251,6 +275,8 @@ def export(plan: Plan, destination: Path, current):
     if plan.get("supplemental_own"):
         require("metric_weekly_sha256" in release)
         release["supplemental_own"] = sorted(plan["supplemental_own"])
+    if "own_choices" in plan or "own_choices_sha256" in plan:
+        release["own_choices_sha256"] = export_own_choices(plan, destination, release)
     require(all(current(slug) == expected for slug, expected in observed.items()))
     write(destination / "release.json", release)
 
@@ -266,6 +292,7 @@ def export_collection(plan, destination, connect):
         require(re.fullmatch("[A-Z][A-Z_]{0,63}", code) and code not in codes
                 and (item["project"], item["source"]) == (plan["project"], plan["source"]))
         require(item is plan or "additional_categories" not in item)
+        require(item.get("own_choices_sha256") == plan.get("own_choices_sha256"))
         if extra:
             require(item.get("metric_release_sha256") and item["evidence"] is True)
         codes.add(code)

@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
-from .catalog import Catalog, ProductScope, Record, Text, require, verified_lines
+from .catalog import Catalog, ProductScope, Record, Text, canonical_hash, require, verified_lines
 from .semantic import Edition, GraphBinding, load_package
 
 
@@ -149,3 +149,42 @@ def load_choices(root: Path, binding: ChoiceBinding, scope, catalog: Catalog, wa
             and min(map(len, seen.values())) == receipt["minimum"]
             and {s: sorted(peers) for s, peers in seen.items()} == receipt["by_sku"], "选购关系与回执不一致")
     return Choices(edition=edition, members=frozenset(ids), edges=edges)
+
+
+def add_own_choices(base: Choices, catalog, scope, metrics, release, graph) -> Choices:
+    """Join a pinned incremental graph, preserving old evidence IDs and direction."""
+    expected = scope.model_dump(include={"project_id", "category_code", "period", "snapshot"})
+    approval = graph["approval"]
+    require(graph["schema"] == "own-purchase-v1" and graph["scope"] == expected
+            and graph["status"] == approval["decision"] == "approved" and approval["reference"].strip()
+            and graph["metric_sha256"] == release.metric_weekly_sha256
+            and graph["metric_version"] == metrics.edition.version
+            and graph["metric_release_sha256"] == metrics.edition.release_sha256,
+            "补充选购图范围、审批或版本不符")
+    own = catalog.grant.own - base.members
+    require(own and own == {r.model_code for r in metrics.roster if r.own and r.in_pool is False},
+            "补充选购主体与正式清单不符")
+    outgoing = {k: [] for k in own}
+    incoming = {}
+    stamp = release.own_choices_sha256
+    edition = base.edition.model_copy(update=dict(
+        version=base.edition.version + "+" + stamp[:12],
+        manifest_sha256=canonical_hash([base.edition.manifest_sha256, stamp]),
+        review_status="基础选购图和补充本品均已批准发布"))
+    edges = dict(base.edges)
+    for row in graph["edges"]:
+        a, b = row["anchor"], row["peer"]
+        require(a in own and b in catalog.grant.competitors and b in base.members and (a, b) not in edges
+                and all(row[k] == v for k, v in expected.items()) and row["version"] == metrics.edition.version,
+                "补充选购关系方向、范围或唯一性错误")
+        if row["types"][0] == "直接竞品":
+            require(a not in release.supplemental_own and row["quote"] and row["quote"]["in_budget"],
+                    "补充直接竞品缺少同预算成交或语义证据")
+        if a in release.supplemental_own:
+            require(all(row.get("task_proof", {}).get(k) for k in ("anchor", "peer")), "缺少两端任务证据")
+        edges[a, b] = _alternative(dict(detail=row, review_status="已批准发布"), catalog, edition)
+        outgoing[a].append(b)
+        incoming.setdefault(b, []).append(a)
+    require(min(map(len, outgoing.values())) >= 3 and graph["index"] == dict(outgoing=outgoing, incoming=incoming),
+            "补充选购图覆盖不足或反查索引不符")
+    return Choices(edition=edition, members=base.members | own, edges=edges)

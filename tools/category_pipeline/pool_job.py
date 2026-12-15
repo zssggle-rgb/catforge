@@ -191,7 +191,7 @@ def _window(packet, start):
                 sources={k: v for k, v in packet["sources"].items() if k in refs})
 
 
-def review_choices(shard, folder, summary, rows, review, denied, *, config=None):
+def review_choices(shard, folder, summary, rows, review, denied, *, config=None, retrieve=None):
     """Review independent purchase decisions without promoting them into the original ranking."""
     stamp = summary.get("choice_candidates_sha256")
     choices = read(folder / "选购方案候选.json") if stamp else {}
@@ -225,7 +225,7 @@ def review_choices(shard, folder, summary, rows, review, denied, *, config=None)
             packets.append(dict(id=sku, stage="purchase_decisions" if all_decisions else "shopping_choices",
                                 category=summary["category_code"],
                                 period=summary["period"], checks=checks, sources=sources, evidence=evidence))
-    if not review or (not packets and not (all_decisions and config)):
+    if not review or (not packets and not (all_decisions and (config or retrieve))):
         return None
     options = read(shard / "acceptance-options.json")
     first = [_window(p, 0) for p in packets] if all_decisions else packets
@@ -240,9 +240,9 @@ def review_choices(shard, folder, summary, rows, review, denied, *, config=None)
                 require(not decisions[sku].keys() & other.keys(), "补查对手重复")
                 decisions[sku].update(other)
     audit = {}
-    if all_decisions and config:
+    if all_decisions and (config or retrieve):
         audit = supplement(shard, config, summary, scope, decisions, extra,
-                           lambda batch: _choice_round(batch, options, folder))
+                           lambda batch: _choice_round(batch, options, folder), retrieve=retrieve)
     for row in rows:
         group = decisions.get(row["sku"], {})
         statuses = [d["status"] for d in group.values()]

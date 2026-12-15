@@ -13,7 +13,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from .catalog import Catalog, Digest, Grant, ProductScope, Record, Scope, Text, canonical_hash, read_facts, require, verified_lines
-from .choices import ChoiceBinding, ChoiceScope, Choices, load_choices
+from .choices import ChoiceBinding, ChoiceScope, Choices, add_own_choices, load_choices
 from .semantic import Domain, GraphBinding, Index, load_index
 from .ranking import Board, Rankings
 from .observations import Observations
@@ -54,9 +54,13 @@ class Release(Record):
     field_dictionary: Path | None = None
     observations_sha256: Digest | None = None
     metric_weekly_sha256: Digest | None = None
+    own_choices_sha256: Digest | None = None
 
     @model_validator(mode="after")
     def capabilities(self):
+        if self.own_choices_sha256:
+            require(self.mode == "choices" and self.metric_weekly_sha256 and self.grant.evidence,
+                    "补充选购图需要选购权限及正式周表")
         if self.supplemental_own:
             require(self.mode == "choices" and self.metric_weekly_sha256 and self.grant.evidence
                     and self.supplemental_own <= self.grant.own, "补充本品需要明确授权及正式图包")
@@ -251,6 +255,11 @@ def load_release(file: Path) -> Snapshot:
         allowed = release.grant.own | release.grant.competitors
         choices = Choices(choices.edition, choices.members & allowed,
                           {k: v for k, v in choices.edges.items() if k in metrics.pool_pairs})
+    if release.own_choices_sha256:
+        data = watch(root / "own-choices.json")
+        require(hashlib.sha256(data).hexdigest() == release.own_choices_sha256 and metrics.pool_pairs is not None,
+                "补充选购图摘要或范围不符")
+        choices = add_own_choices(choices, catalog, scope, metrics, release, json.loads(data))
     if choices:
         require({v.manifest_sha256 for v in knowledge.versions.values()} <= {
             json.loads(watch(root / path))["manifest_sha256"] for path in release.choices.upstream.values()
