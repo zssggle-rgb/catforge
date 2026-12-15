@@ -75,17 +75,17 @@ def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[di
         allowed_hosts=["127.0.0.1:*", "localhost:*"],
         allowed_origins=["http://127.0.0.1:*", "http://localhost:*"],
     )
-    manager = StreamableHTTPSessionManager(app=server, stateless=True, json_response=True,
+    # The initial report and later sampling requests share the negotiated client capabilities.
+    manager = StreamableHTTPSessionManager(app=server, stateless=False, json_response=False,
                                            security_settings=settings)
-    # Client sampling requires an initialized session and a bidirectional stream.
-    streaming = StreamableHTTPSessionManager(app=server, stateless=False, json_response=False,
-                                             security_settings=settings)
+    endpoint = ReadOnlyEndpoint(manager, token)
 
     @asynccontextmanager
     async def lifespan(app):
-        async with manager.run(), streaming.run():
+        async with manager.run():
             yield
 
-    routes = [Route(path, ReadOnlyEndpoint(service, token), methods=["POST", "GET", "DELETE"])
-              for path, service in ((ENDPOINT, manager), (ENDPOINT + "/ai", streaming))]
+    # Keep the legacy URL as an alias without redirecting POSTs or creating a second session pool.
+    routes = [Route(path, endpoint, methods=["POST", "GET", "DELETE"])
+              for path in (ENDPOINT, ENDPOINT + "/ai")]
     return Starlette(routes=routes, lifespan=lifespan)

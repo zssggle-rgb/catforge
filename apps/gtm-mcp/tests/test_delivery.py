@@ -166,6 +166,7 @@ def test_publish_and_client(release, monkeypatch):
             result = await client.request("http://127.0.0.1:8765/mcp/gtm", "probe",
                                           {"competitor": "X型-1", "lookup": "model"}, verify_weekly=True)
             assert result["checks"]["weekly_edition"]["weeks"][-1] == "26W49"
+            assert result["checks"]["session"] == "established"
             assert result["structuredContent"]["coverage"]["distinct_hits"] == 1
             assert result["checks"]["invalid_auth"] == 401
             assert result["checks"]["outside_grant"] == "rejected"
@@ -196,7 +197,7 @@ def test_failed_export_never_finalizes(release, fault):
     assert not (stage / "release.json").exists()
 
 
-async def check_sampling(port):
+async def check_sampling(port, path):
     calls = []
 
     async def sample(context, params):
@@ -209,19 +210,32 @@ async def check_sampling(port):
                                          content=types.TextContent(type="text", text=json.dumps(data)))
 
     headers = {"Authorization": "Bearer fixture-only"}
-    url = f"http://127.0.0.1:{port}/mcp/gtm/ai"
+    url = f"http://127.0.0.1:{port}{path}"
     async with httpx.AsyncClient(headers=headers, trust_env=False) as http:
-        async with streamable_http_client(url, http_client=http) as (read, write, _):
+        async with streamable_http_client(url, http_client=http) as (read, write, get_session_id):
             async with ClientSession(read, write, sampling_callback=sample) as session:
                 await session.initialize()
+                session_id = get_session_id()
+                assert session_id
+                initial = await session.call_tool(client.TOOL, {"competitor": "X"})
+                report = initial.structuredContent
+                assert report["generation"] == "rules" and len(report["follow_ups"]) == 3
+                first = report["follow_ups"][0]
+                follow = dict(analysis_id=report["analysis_id"], question=first["question"])
+                direct = await session.call_tool(client.TOOL, dict(competitor="X", ai=True,
+                                                  version=report["version"], follow_up=follow))
+                assert direct.structuredContent["reply"] == first and not calls
                 args = {"competitor": "X", "ai": True}
                 result = await session.call_tool(client.TOOL, args)
                 data = result.structuredContent
                 assert data["generation"] == "client_ai", (result, len(calls))
-                args.update(version=data["version"], follow_up=dict(analysis_id=data["analysis_id"],
-                                                                     question="还要看什么？"))
+                # A free question can refer back to the original report generated without sampling.
+                args.update(version=report["version"], follow_up=dict(analysis_id=report["analysis_id"],
+                                                                      question="还要看什么？"))
                 follow = await session.call_tool(client.TOOL, args)
                 assert follow.structuredContent["reply"]["answer"] == "先核实安装条件。"
+                assert follow.structuredContent["follow_ups"] == report["follow_ups"]
+                assert get_session_id() == session_id
                 args["ai"] = False
                 refused = await session.call_tool(client.TOOL, args)
                 assert refused.structuredContent["generation"] == "fallback" and len(calls) == 2
@@ -259,7 +273,8 @@ def test_service_module_binds_loopback_and_runs_client(release):
                 text = subprocess.check_output([sys.executable, "-B", "-I", client.__file__, *args,
                                                 "--port", address[1], "--report"], env=env, text=True, timeout=25)
                 assert "下一步" in text and "manifest_sha256" not in text
-            asyncio.run(asyncio.wait_for(check_sampling(address[1]), timeout=32))
+            for path in ("/mcp/gtm", "/mcp/gtm/ai"):
+                asyncio.run(asyncio.wait_for(check_sampling(address[1], path), timeout=32))
         finally:
             proc.terminate()
             proc.wait(timeout=10)

@@ -32,9 +32,12 @@ async def request(url, token, arguments, verify=False, *, name=TOOL, verify_week
         checks["invalid_auth"] = 401
     headers = {"Authorization": "Bearer " + token}
     async with httpx.AsyncClient(headers=headers, trust_env=False, timeout=45) as http:
-        async with streamable_http_client(url, http_client=http) as (read, write, _):
+        async with streamable_http_client(url, http_client=http) as (read, write, get_session_id):
             async with ClientSession(read, write) as session:
                 info = await session.initialize()
+                if verify:
+                    require(get_session_id(), "统一入口未建立 MCP 会话")
+                    checks["session"] = "established"
                 listing = await session.list_tools()
                 tools = [t.name for t in listing.tools]
                 require(name in tools, "当前授权服务未提供指定工具")

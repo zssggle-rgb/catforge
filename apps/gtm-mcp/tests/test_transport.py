@@ -49,7 +49,8 @@ def test_transport():
     asyncio.run(run())
 
 
-def test_authorization():
+@pytest.mark.parametrize("url", [URL, URL + "/ai"])
+def test_authorization(url):
     with pytest.raises(ValueError):
         create_app("", TOOL, Echo.model_validate)
 
@@ -58,6 +59,6 @@ def test_authorization():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as http:
             auth = ("authorization", "Bearer fixture")
             for headers in ([], [auth, auth], [("authorization", "Bearer other")]):
-                assert (await http.post(URL, headers=headers)).status_code == 401
+                assert (await http.post(url, headers=headers)).status_code == 401
 
     asyncio.run(run())
