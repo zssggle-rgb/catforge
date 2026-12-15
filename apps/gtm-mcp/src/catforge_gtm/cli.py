@@ -34,7 +34,7 @@ PERFORMANCE = _product_tool("analyze_key_product_performance", "复盘我品近�
 PAIR = _product_tool("compare_products", "指定我品和竞品，对照入选条件、产品主张、同渠道量价和用户取舍。", PairRequest)
 
 
-def application(snapshot: Snapshot, token: str):
+def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):
     handlers = {}
     if snapshot.rankings or snapshot.choices:
         handlers[TOOL.name] = TOOL, ImpactRequest, lambda q: explain_impact(snapshot, q)
@@ -44,7 +44,7 @@ def application(snapshot: Snapshot, token: str):
             handlers[PAIR.name] = PAIR, PairRequest, lambda q: compare(snapshot, q)
     if not handlers:
         raise ValueError("当前快照没有可授权的分析工具")
-    return create_app(token, workflows=handlers, check_current=snapshot.check_current)
+    return create_app(token, workflows=handlers, check_current=snapshot.check_current, developer_grant=developer_grant)
 
 
 class CategoryImpact(ImpactRequest, CategoryInput):
@@ -59,9 +59,9 @@ class CategoryPair(PairRequest, CategoryInput):
     pass
 
 
-def collection_application(snapshots: dict[str, Snapshot], token: str):
+def collection_application(snapshots: dict[str, Snapshot], token: str, *, developer_grant: Path | None = None):
     if len(snapshots) == 1:
-        return application(next(iter(snapshots.values())), token)
+        return application(next(iter(snapshots.values())), token, developer_grant=developer_grant)
 
     def routed(query, base, execute):
         snapshot = select(snapshots, query)
@@ -88,7 +88,7 @@ def collection_application(snapshots: dict[str, Snapshot], token: str):
         PAIR.name: handler(PAIR, CategoryPair, PairRequest, compare),
         MONITOR: (overview, MonitorRequest, lambda q: monitor(snapshots, q)),
     }
-    return create_app(token, workflows=handlers, check_current=check_current)
+    return create_app(token, workflows=handlers, check_current=check_current, developer_grant=developer_grant)
 
 
 def main():
@@ -103,9 +103,11 @@ def main():
         token = (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "gtm-token").read_text().strip()
     if not token:
         parser.error("请设置 CATFORGE_GTM_TOKEN")
+    developer = os.environ.get("CATFORGE_GTM_DEVELOPER_GRANT")
     try:
         app = (application(sample(), token) if args.sample else
-               collection_application(load_collection(args.release), token))
+               collection_application(load_collection(args.release), token,
+                                      developer_grant=Path(developer) if developer else None))
     except (ValueError, OSError, TypeError, KeyError):
         parser.error("无法载入已授权数据，请核对发布清单、凭据和图包")
     uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
