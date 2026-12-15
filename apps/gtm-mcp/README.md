@@ -40,6 +40,8 @@ T7、T8 的 `lookup` 默认按编码，传 `model` 时所有型号均传全称�
 
 T7 和 T8 的 `structuredContent.layer1` 提供[第一层的 17 道题、字段位置和计算边界](layer-one.md)。旧版服务可能不含该对象。读取新增字段时应先检查对象是否存在。
 
+经营摘要按[发现规则](summary-rules.md)选择可核对的现象，继续读 `summary` 即可。需要展示逐句依据时，可选读 `summary_items` 和 `provenance.evidence`。
+
 ## 调用
 
 应用只绑定本机回环地址。使用 systemd 凭据或私有环境变量 `CATFORGE_GTM_TOKEN`。客户端每次请求发送 `Authorization: Bearer <token>`，通过 Streamable HTTP 连接本机 `http://127.0.0.1:8765/mcp/gtm` 或网关的同一路径。每个实例使用单独的凭据和只读授权清单。见[部署、同步和真实客户端验证](ops/README.md)。

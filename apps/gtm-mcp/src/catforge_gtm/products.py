@@ -12,6 +12,7 @@ from .comparison import Placement, ProductComparison, compare_read, product_side
 from .conditions import Scenario
 from .knowledge import read_t7, read_t8
 from .layer_one import LayerOne, build_layer, offer_sample, present
+from .manager_summary import SummaryItem, offer_details, summary_items
 from .product_evidence import position
 from .observations import CopyRevision, Feedback, PriceChoice, Window
 from .release import Snapshot
@@ -57,6 +58,7 @@ class ProductData(Record):
     source: Literal["published", "sample"]
     status: Literal["partial", "unavailable"]
     summary: Text
+    summary_items: tuple[SummaryItem, ...] = Field(default=(), max_length=4)
     own: Profile
     other: Profile | None = None
     comparison: ProductComparison | None = None
@@ -340,6 +342,7 @@ def _product_questions(pool, w, data):
 
 def _questions(w, data, query):
     pool = Suggestions(query.displayed_summary or data.summary)
+    offer_details(pool, data)
     end = data.weekly_edition.weeks[-1] if data.weekly_edition else None
     if not data.comparison:
         single_sales(pool, w, data.own.retail, end)
@@ -431,9 +434,13 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=(), place
         summary = "".join(f.detail for f in facts if f.label in ("同渠道合计", "均价分解"))
         if not layer.products.axes:
             summary += "".join(f.detail for f in facts if f.label=="竞品对照" and layer.weeks[-1] in f.detail)
-    if headline and headline != summary:
+    items = summary_items(w, layer, own.retail)
+    if items:
+        summary = "\n".join(item.detail for item in items)
+    elif headline and headline != summary:
         summary = headline + summary
     data = ProductData(layer1=layer, version=snapshot.version, scope=snapshot.scope,
+                       summary_items=items,
                        source="sample" if snapshot.sample else "published",
                        status="partial" if facts else "unavailable", summary=summary, own=own, other=other,
                        weekly_edition=snapshot.weekly_edition,

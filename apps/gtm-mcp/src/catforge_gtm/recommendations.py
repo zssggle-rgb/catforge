@@ -29,6 +29,9 @@ class Suggestions:
         self.clauses = [_key(s) for s in re.split(r"[，。；！？\n]|,(?!\d)", summary)]
         self.options: list[Candidate] = []
 
+    def contains(self, text: str) -> bool:
+        return _key(text) in self.seen
+
     def covers_share(self, channel: str, percentage: str) -> bool:
         # A growth rate, a channel's share of all units and its share of the change are different facts.
         rate = re.compile(r"(?<![\d.])" + re.escape(_key(percentage) + "%"))
