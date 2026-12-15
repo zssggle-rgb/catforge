@@ -1,4 +1,4 @@
-"""Freeze the monitored subset before graph construction. Never edit source rosters."""
+"""Freeze own models and monitored models once, preserving both source flags."""
 import argparse
 import hashlib
 import json
@@ -23,10 +23,14 @@ def fields(cfg):
     return params, slots
 
 
+def eligible(item):
+    return item["own"] is True or item["in_pool"] is True
+
+
 def material_sql(cfg):
     params, slots = fields(cfg)
     scope = (f"SELECT model_code FROM {ident(cfg.tables['scope'])} WHERE project_id={literal(cfg.project)} "
-             f"AND category_code={literal(cfg.category)} AND in_pool IS TRUE")
+             f"AND category_code={literal(cfg.category)} AND (own IS TRUE OR in_pool IS TRUE)")
     projections = {
         "attributes": ["model_code", "model_name", "brand_name", "sub_brand_name", "write_time", *params],
         "manufacturer": ["model_code", "model_name", "brand", "category", "id", "data_period", "updated_at",
@@ -93,8 +97,8 @@ def select_pool(cfg, frozen, ev, raw, replay):
     for sku, item in roster.items():
         inv[sku].validate(item)
         status, refs = inv[sku].material(cfg.facts["category"]["price_labels"])
-        if item["in_pool"] is not True:
-            excluded["not_in_pool"] += 1
+        if not eligible(item):
+            excluded["outside_scope"] += 1
         elif item["status"] != "matched" or status == "identity_review":
             raise ValueError("Unresolved pool identity")
         elif status != "available":
@@ -113,7 +117,7 @@ def select_pool(cfg, frozen, ev, raw, replay):
         scoped[key] = [r for r in domain[key] if r["model_code" if key == "old" else "sku"] in allowed]
     scoped["ranks"] = [r for r in domain["ranks"] if {r["anchor"], r["peer"]} <= allowed and
                        r["peer"] not in holds.get(r["anchor"], [])]
-    summary = dict(excluded=dict(excluded), source_roster=len(roster), eligible=len(profiles),
+    summary = dict(scope_rule="own_or_in_pool", excluded=dict(excluded), source_roster=len(roster), eligible=len(profiles),
                    origin_sha256=frozen.digest, inventory_sha256=hash_of(ev.inventory),
                    replay={k: v for k, v in impact.items() if k != "changes"},
                    upstream_pairs=len(domain["ranks"]), included_pairs=len(scoped["ranks"]))
@@ -125,10 +129,13 @@ def select_pool(cfg, frozen, ev, raw, replay):
 
 def attach_profiles(graph, cfg, roster, ev):
     pool = ev.pool
+    rule = pool["summary"].get("scope_rule", "monitored")
+    require(rule in ("monitored", "own_or_in_pool"), "Unknown analysis scope")
     require(not ev.voc and not ev.voc_project and ev.checker_policy and ev.inventory and ev.domain and
             pool["profiles"].keys() == roster.keys() and pool["summary"]["eligible"] == len(roster) and
-            all(r["in_pool"] is True and r["status"] == "matched" for r in roster.values()),
-            "Invalid monitored scope")
+            all(r["status"] == "matched" and (r["in_pool"] is True or
+                (rule == "own_or_in_pool" and r["own"] is True)) for r in roster.values()),
+            "Invalid analysis scope")
     params, slots = fields(cfg)
     inv = {r["model_code"]: Inventory(**r) for r in ev.inventory}
     for sku, data in pool["profiles"].items():

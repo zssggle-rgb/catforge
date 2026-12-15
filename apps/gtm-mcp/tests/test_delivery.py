@@ -73,7 +73,7 @@ def test_semantic_publication(release, knowledge_bundle):
     assert pair.comparison.rows[0].basis == "shared_axis"
 
 
-def add_metrics(plan, root, pool=False):
+def add_metrics(plan, root, pool=False, union=False):
     directory = root / "accepted"
     directory.mkdir()
     roster = [dict(project_id=plan["project"], category_code=plan["category"], model_code=k,
@@ -99,7 +99,19 @@ def add_metrics(plan, root, pool=False):
         manifest["pool"] = {"eligible": 3}
         manifest["purchase_manifest"] = export.read(root / "verified.json")["manifest_sha256"]
         rows = [dict(r, in_pool=True) for r in roster if r["model_code"] != "B"]
-        for name, data in (("nodes.jsonl", []), ("roster.jsonl", rows)):
+        extra = []
+        if union:
+            manifest["pool"].update(scope_rule="own_or_in_pool", eligible=4)
+            rows[0]["in_pool"] = False
+            rows.append(dict(rows[0], model_code="N", model_name="N型-1"))
+            extra = [
+                dict(kind="availability", data=dict(sku="N", product="manufacturer_only")),
+                dict(kind="source_claim", id="source_claim:" + "1"*64,
+                     data=dict(status="manufacturer_source", semantic_approval=False, sku="N",
+                               title="节能", description=None, tag=None, slot=4, row_id=1,
+                               evidence_id="1"*64, period="2026-10")),
+            ]
+        for name, data in (("nodes.jsonl", extra), ("roster.jsonl", rows)):
             path = directory / name
             path.write_text("".join(json.dumps(r) + "\n" for r in data))
             hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -121,6 +133,36 @@ def test_pool_restricts_original_grant_and_edges(release):
     assert snap.catalog.grant.competitors == {"X"}
     assert not snap.choices.edges
     assert set(snap.catalog.retail) == {"A", "X"}
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+def test_union_keeps_grants_and_source_only_own(release, explicit):
+    plan, stage, pointers = fixture(release)
+    add_metrics(plan, release.parent, pool=True, union=True)
+    if explicit:
+        plan["supplemental_own"] = ["N"]
+    export.export(plan, stage, pointers.__getitem__)
+    snap = load_release(stage / "release.json")
+    assert snap.catalog.grant.own == ({"A", "N"} if explicit else {"A"})
+    assert snap.catalog.grant.competitors == {"X"}
+    assert snap.catalog.in_pool["A"] is False and snap.catalog.in_pool["X"] is True
+    if explicit:
+        assert snap.catalog.materials["N"][0].label == "节能"
+        assert "N" not in snap.choices.members and "N" not in snap.catalog.retail
+        data = export.read(stage / "release.json")
+        del data["supplemental_own"]
+        save(stage / "release.json", data)
+        with pytest.raises(ValueError):
+            load_release(stage / "release.json")
+
+
+@pytest.mark.parametrize("codes", [["X"], ["C"], ["N", "N"], ["missing"]])
+def test_supplement_rejects_non_own_or_missing(release, codes):
+    plan, stage, pointers = fixture(release)
+    add_metrics(plan, release.parent, pool=True, union=True)
+    with pytest.raises(ValueError):
+        export.export(dict(plan, supplemental_own=codes), stage, pointers.__getitem__)
+    assert not (stage / "release.json").exists()
 
 
 def test_metric_contract(release):

@@ -45,6 +45,7 @@ class Release(Record):
     scope: Scope | ChoiceScope | ProductScope
     choices: ChoiceBinding | None = None
     grant: Grant | MonitorGrant
+    supplemental_own: frozenset[Text] = frozenset()
     category_releases: dict[Text, Digest] = {}
     facts: Path
     facts_verify: Path
@@ -56,6 +57,9 @@ class Release(Record):
 
     @model_validator(mode="after")
     def capabilities(self):
+        if self.supplemental_own:
+            require(self.mode == "choices" and self.metric_weekly_sha256 and self.grant.evidence
+                    and self.supplemental_own <= self.grant.own, "补充本品需要明确授权及正式图包")
         if isinstance(self.grant, MonitorGrant):
             require(self.mode == "choices" and self.metric_weekly_sha256 and not self.rankings
                     and not self.category_releases, "仅监控品类必须绑定授权周表和选购图")
@@ -191,11 +195,13 @@ def load_release(file: Path) -> Snapshot:
     release = Release.model_validate_json(watch(file))
     scope = release.scope
     check_receipt(json.loads(watch(root / release.facts_verify)), scope, scope.fact_manifest_hash)
-    catalog = read_facts(root / release.facts, scope, release.grant)
     metrics = None
     if release.metric_weekly_sha256:
         raw = checked(root / "metric-weekly.json", release.metric_weekly_sha256)
         metrics = MetricWeekly.model_validate_json(raw)
+    extras = metrics.supplemental(release.supplemental_own) if metrics else {}
+    catalog = read_facts(root / release.facts, scope, release.grant, supplemental=extras)
+    if metrics:
         metrics.bind(catalog, scope)
     observations = None
     if release.observations_sha256:

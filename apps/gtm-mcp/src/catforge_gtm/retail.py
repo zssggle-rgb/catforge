@@ -7,7 +7,8 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from pydantic import Field
 
-from .catalog import Catalog, Digest, ProductScope, Record, Text, Weekly, normalized, require, weekly_fact
+from .catalog import (Catalog, Digest, Material, Product, ProductScope, Record, Text, Weekly,
+                      known, normalized, require, weekly_fact)
 
 
 def monday(week: str) -> date:
@@ -30,11 +31,30 @@ class WeeklyEdition(Record):
     weekly_sha256: Digest
 
 
+class ManufacturerClaim(Record):
+    slot: int = Field(gt=0, strict=True)
+    title: str | None
+    description: str | None
+    tag: str | None
+    row_id: int = Field(gt=0, strict=True)
+    period: Text
+    evidence_id: Digest
+
+    def material(self):
+        require(known(self.title) or known(self.description), "缺少厂家卖点原文")
+        return Material(kind="selling_point", source="public.model_point_comparison",
+                        raw_row_id=str(self.row_id), evidence_id="source_claim:" + self.evidence_id,
+                        period=self.period, label=known(self.title), value=known(self.description),
+                        tag=known(self.tag), slot=self.slot)
+
+
 class MetricIdentity(Record):
     model_code: Text
     model_name: Text
     brand_name: Text
     own: bool = Field(strict=True)
+    in_pool: bool | None = Field(default=None, strict=True)
+    claims: tuple[ManufacturerClaim, ...] = ()
 
 
 class MetricWeekly(Record):
@@ -43,12 +63,32 @@ class MetricWeekly(Record):
     nodes: tuple[dict, ...]
     pool_pairs: frozenset[tuple[Text, Text]] | None = None
 
+    def supplemental(self, expected: frozenset[str]):
+        result = {}
+        for row in self.roster:
+            if not row.claims:
+                continue
+            require(self.pool_pairs is not None and row.own and row.in_pool is False
+                    and row.model_code in expected and row.model_code not in result
+                    and len({(c.row_id, c.period) for c in row.claims}) == 1
+                    and len({c.slot for c in row.claims}) == len(row.claims), "厂家补充范围或来源冲突")
+            claims = tuple(c.material() for c in row.claims)
+            product = Product(sku=row.model_code, model=row.model_name, brand=row.brand_name,
+                              source=claims[0].source, row_ids=(claims[0].raw_row_id,),
+                              node="sku:" + row.model_code, facts=claims)
+            result[row.model_code] = (product, claims)
+        require(result.keys() == expected, "缺少补充本品资料")
+        return result
+
     def bind(self, catalog: Catalog, scope: ProductScope):
         grant = catalog.grant
         allowed = grant.own | grant.competitors
         require(grant.evidence and len(self.roster) == len(allowed)
                 and {r.model_code for r in self.roster} == allowed, "周成交名单与授权不一致")
         for r in self.roster:
+            if r.in_pool is not None:
+                require(r.own or r.in_pool, "名单外竞品")
+                catalog.in_pool[r.model_code] = r.in_pool
             p = catalog.view(r.model_code)
             require(r.own == (p.sku in grant.own) and normalized(p.model.strip()) == normalized(r.model_name.strip())
                     and normalized(r.brand_name.strip()) in {normalized(b.strip()) for b in (p.brand, p.sub_brand) if b},
