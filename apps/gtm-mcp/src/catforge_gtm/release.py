@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from .catalog import Catalog, Digest, Grant, ProductScope, Record, Scope, Text, canonical_hash, read_facts, require, verified_lines
+from .choices import ChoiceBinding, ChoiceScope, Choices, load_choices
 from .semantic import Domain, GraphBinding, Index, load_index
 from .ranking import Board, Rankings
 
@@ -29,8 +30,9 @@ class Binding(GraphBinding):
 
 
 class Release(Record):
-    mode: Literal["ranked", "products"] = "ranked"
-    scope: Scope | ProductScope
+    mode: Literal["ranked", "products", "choices"] = "ranked"
+    scope: Scope | ChoiceScope | ProductScope
+    choices: ChoiceBinding | None = None
     grant: Grant
     facts: Path
     facts_verify: Path
@@ -40,6 +42,11 @@ class Release(Record):
 
     @model_validator(mode="after")
     def capabilities(self):
+        require((self.mode == "choices") == bool(self.choices), "选购图与服务模式不符")
+        if self.mode == "choices":
+            require(isinstance(self.scope, (ChoiceScope, Scope)) and self.grant.competitors
+                    and (not self.rankings or isinstance(self.scope, Scope)), "选购图需要期次和授权，原榜还需要算法")
+            return self
         if self.mode == "ranked":
             require(isinstance(self.scope, Scope) and self.rankings and self.grant.competitors,
                     "竞品查询需要排名版本、榜单与竞品授权")
@@ -57,6 +64,7 @@ class Snapshot:
     knowledge: Index
     watched: tuple[tuple[Path, str], ...] = ()
     sample: bool = False
+    choices: Choices | None = None
 
     def check_current(self):
         for path, digest in self.watched:
@@ -198,6 +206,12 @@ def load_release(file: Path) -> Snapshot:
         for sku, group in rows.items():
             pool = audit.pools[sku] if audit and audit.pools is not None else None
             rankings.add(sku, board, group, pool)
-    snapshot = Snapshot(scope, watched[0][1], catalog, rankings, knowledge, tuple(watched))
+    choices = (load_choices(root, release.choices, scope, catalog, watch, check_receipt)
+               if release.choices else None)
+    if choices:
+        require({v.manifest_sha256 for v in knowledge.versions.values()} <= {
+            json.loads(watch(root / path))["manifest_sha256"] for path in release.choices.upstream.values()
+        }, "产品知识与选购图不在同一版本")
+    snapshot = Snapshot(scope, watched[0][1], catalog, rankings, knowledge, tuple(watched), choices=choices)
     snapshot.check_current()
     return snapshot

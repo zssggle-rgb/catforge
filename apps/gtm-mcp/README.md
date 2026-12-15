@@ -1,12 +1,12 @@
 # CatForge GTM MCP
 
-[#63](https://github.com/zssggle-rgb/catforge/issues/63) 首批能力回答一个问题。给定竞品 X，在我负责的型号中，哪些出现在 X 的榜上，哪些把 X 列在自己的榜上，双方争取顾客的依据是什么？
+[#63](https://github.com/zssggle-rgb/catforge/issues/63) 首批能力回答一个问题。给定竞品 X，哪些我品与它争取同一次购买，在什么条件下可以替代？需要原榜名次时另列两侧排名。
 
 T7 和 T8 在进程内复用[产品知识读取](product-knowledge.md)和[双款产品比较](product-comparison.md)。顾客取舍及带价选择见 [T6 用户原声设计](t6-voc.md)。
 
 ## 调用
 
-服务只绑定本机回环地址。将 `CATFORGE_GTM_TOKEN` 通过私有运行环境注入，客户端每次请求发送 `Authorization: Bearer <token>`。用支持 Streamable HTTP 的 MCP 客户端连接 `http://127.0.0.1:8765/mcp/gtm`。每个实例使用单独的凭据和只读授权清单。公网接入、多租户身份委托和生产部署均不在本批。
+服务只绑定本机回环地址。使用 systemd 凭据或私有环境变量 `CATFORGE_GTM_TOKEN`。客户端每次请求发送 `Authorization: Bearer <token>`，通过 Streamable HTTP 连接 `http://127.0.0.1:8765/mcp/gtm`。每个实例使用单独的凭据和只读授权清单。见[部署、同步和真实客户端验证](ops/README.md)。本批不开放公网，也不做多租户身份委托。
 
 在已有安装的隔离环境运行 `catforge-gtm --sample`，或运行 `catforge-gtm --release /path/to/release.json`。二者必须且只能选择一个。未配置凭据、绑定不匹配或图包损坏时拒绝启动。样例永远标记为 `sample`。
 
@@ -19,18 +19,29 @@ T7 和 T8 在进程内复用[产品知识读取](product-knowledge.md)和[双款
   "method": "tools/call",
   "params": {
     "name": "analyze_new_competitor_impact",
-    "arguments": {"competitor": "X", "top_n": 10}
+    "arguments": {"competitor": "X"}
   }
 }
 ```
 
 - `competitor` 默认用编码查。传 `lookup: "model"` 时按完整型号查，统一字符宽度和大小写，保留后缀。多个候选返回 `ambiguous`，未入图或不可见返回相同的 `unavailable`。
 - `own_skus` 可缩小责任范围。省略时取授权清单，每次最多 500 款。重复型号只计一次。越权或未知参数报错。
-- `top_n` 取 1 至 10，默认 10，保留边界并列。传回上次的 `version` 可锁定追问，切版后先重新查。观察期由受信清单指定，渠道及价格适用条件来自对应的逐对依据。
-- 客户端读 `structuredContent`。先展示 `summary`、`coverage`，再按 `comparisons` 逐款展开。以 `purchase_questions[].evidence_ids` 关联各方向的 `pair.evidence.evidence_id`，回查该榜批次下的本品、候选、原文和购买理由。事实节点保留节点 ID、来源、原始行和栏目。
+- `view` 默认 `auto`。绑定选购图时返回选购关系。仅有原榜的旧清单和样例仍返回原榜。可指定 `choices`、`rankings` 或 `both`。两种资料齐备时 `both` 将原榜放在独立的 `rankings` 对象。原榜未绑定时保留选购结果并提示缺榜。
+- `top_n` 只影响排名，取 1 至 10，默认 10，保留边界并列。传回上次的 `version` 可锁定追问，切换数据或授权清单后先重新查。观察期由受信清单指定。
 - `isError` 表示调用未完成，不沿用之前的结果。客户端应把厂商引文等资料作为数据处理。
 
-## 读懂结果
+## 选购关系
+
+客户端读 `structuredContent`。先看 `status`、`summary` 与 `coverage`，再展开 `matches`。每款我品只列一次。
+
+- `own_to_competitor` 是我品将 X 列为替代选项，反查 X 时要读入向边。`competitor_to_own` 是 X 将我品列为替代选项，取 X 的出向边。`mutual` 同时保留两份有向证据。二者各有自己的购买条件，不能反转其中一条。
+- `covered_own` 是责任范围中进入选购图的数量。`uncovered_own` 未覆盖，`no_link_own` 已覆盖但本版两边均无边。`partial` 提示范围不完整。竞品本身没有进入选购图时返回 `unavailable`，不报告零命中率。
+- 按主类型分别统计直接、方案、场景竞品，升级或降级只作附加标记。双向类型不同时，两种类型各出现一次，总命中按我品去重。不得据此推断动态威胁、转单或支付意愿。
+- 每条边保留 `evidence_id`、方向、发布状态和置信说明。可看证据时，`rationale.decision` 给出任务、必须条件、偏好、收益和代价。由 `anchor` 换到 `peer` 的价差是后者减前者，只适用该期该渠道。源 SKU 和依据 ID 可回查原文。
+
+## 原榜结果
+
+按 `comparisons` 逐款展开。用 `purchase_questions[].evidence_ids` 关联各方向的 `pair.evidence.evidence_id`，回查该榜批次下的本品、候选、原文和购买理由。
 
 | 方向 | 问题 |
 |---|---|
@@ -84,6 +95,8 @@ T7 和 T8 在进程内复用[产品知识读取](product-knowledge.md)和[双款
 | T1 · `transport.py`、`cli.py` | MCP 发现、鉴权、校验与结构化响应 |
 | T2 · `catalog.py`、`semantic.py`、`knowledge.py` | 授权、事实与语义图版本、[T7/T8 产品知识读取及复跑](product-knowledge.md) |
 | T3 · `release.py`、`ranking.py` | 当前版本验证、按方向查榜、逐对追溯 |
+| T3 · `choices.py` | 核验选购图、上游版本、覆盖名单与双端依据 |
+| T4 · `impact.py` | 反查同次选购竞品，按授权我品去重，按需并列原榜 |
 | T4 · `analysis.py` | 独立分析入口 `analyze(snapshot, query)`，可供后续工作流复用 |
 
 在获准的隔离 CI 环境从仓库根目录执行以下命令。常规测试使用官方客户端、ASGI 内存传输和仓库原生图包生成器，无外部监听、模型推理或数据写入。验收回执和价格元数据使用合成值。
@@ -94,4 +107,4 @@ python -m pip install -e '.[test]'
 SAMPLE_RECEIPT=/tmp/gtm-sample.json python -m pytest -q --cov=catforge_gtm --cov-report=term-missing --cov-fail-under=80
 ```
 
-GitHub Actions 的 `gtm-mcp` 作业逐字段核对[样例调用和实际结构化结果](examples/gtm-sample.json)，并输出 `gtm-sample` 附件。停用时停止独立进程即可。既有 API、上游建图、正式环境接入、动态威胁及单品经营分析均独立管理。
+GitHub Actions 的 `gtm-mcp` 作业逐字段核对[原榜样例调用和实际结构化结果](examples/gtm-sample.json)，并输出 `gtm-sample` 附件。选购图另有合成图包、发布导出、协议客户端和异常路径测试。既有 API、上游建图、动态威胁及单品经营分析均独立管理。

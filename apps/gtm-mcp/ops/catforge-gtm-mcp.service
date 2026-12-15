@@ -1,0 +1,31 @@
+[Unit]
+Description=CatForge read-only GTM MCP
+After=network.target
+StartLimitIntervalSec=90
+StartLimitBurst=4
+
+[Service]
+Type=exec
+User=catforge-gtm-mcp
+Group=catforge-gtm-mcp
+LoadCredential=gtm-token:/etc/catforge-gtm-mcp/token
+WorkingDirectory=/srv/catforge-gtm-mcp/active/app/src
+ExecStart=/srv/catforge-gtm-mcp/runtime/py/bin/python -B -s -m catforge_gtm.cli --release /srv/catforge-gtm-mcp/active/release.json --port 8765
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
