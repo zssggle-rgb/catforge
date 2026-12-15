@@ -189,7 +189,8 @@ def load_release(file: Path) -> Snapshot:
         raw = (root / "observations.json").read_bytes()
         require(hashlib.sha256(raw).hexdigest() == release.observations_sha256, "补充资料摘要不符")
         observations = Observations.model_validate_json(raw)
-        require(not metrics or not observations.weekly, "已绑定正式周成交，不接受补充周表")
+        require(not metrics or not (observations.weekly or "weekly" in observations.windows),
+                "已绑定正式周成交，不接受补充周表")
         observations.bind(catalog, scope)
     rankings = Rankings(catalog) if release.rankings else None
     facts = json.loads(watch(root / release.facts / "manifest.json"))

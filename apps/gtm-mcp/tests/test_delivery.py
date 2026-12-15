@@ -112,6 +112,10 @@ def test_metric_contract(release):
     snap = load_release(config)
     assert set(snap.catalog.retail) == {"A", "X"}  # No data for B, C outside the grant.
     assert snap.catalog.retail["A"][0].quantity == 10
+    pair = compare(snap, PairRequest(own="A", competitor="X"))
+    assert pair.provenance.weekly_version == snap.weekly_edition.version
+    assert any("缺少 26W49" in gap for gap in pair.gaps)
+    assert pair.own.retail.totals[-1].growth_rate == 40
     path = stage / "metric-weekly.json"
     raw = path.read_bytes()
     assert b'"model_code":"C"' not in raw

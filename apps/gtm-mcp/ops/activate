@@ -25,13 +25,13 @@ import sys
 from catforge_gtm.release import load_release
 from catforge_gtm.impact import ImpactQuery, impact
 snap = load_release(Path(sys.argv[1]))
-if snap.weekly_edition is None:
+if "--verify-weekly" in sys.argv[3:] and not getattr(snap, "weekly_edition", None):
     raise SystemExit("missing verified weekly metrics")
 result = impact(snap, ImpactQuery(competitor=sys.argv[2], lookup="model"))
 if result.status not in ("ok", "partial") or result.coverage.covered_own < 1:
     raise SystemExit("no usable coverage")
 print("bundle", snap.version, result.edition.manifest_sha256)
-' "$1/release.json" "$probe"
+' "$1/release.json" "$probe" "${@:2}"
 }
 
 smoke() {
@@ -53,7 +53,12 @@ extra=()
 if [[ "${1:-}" == rollback ]]; then
     [[ -L "$base/previous" ]]
     stage=$(readlink -f "$base/previous")
+    [[ "$stage" == "$base"/bundles/* && -f "$stage/release.json" ]]
+    if [[ -f "$stage/metric-weekly.json" ]]; then
+        extra=(--verify-weekly)
+    fi
 else
+    extra=(--verify-weekly)
     sha=${1:?provide the full installed commit}
     [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
     app="$base/releases/$sha"
@@ -71,8 +76,7 @@ else
     chmod -R u=rwX,g=rX,o= "$stage"
     ln -s "$app" "$stage/app"
 fi
-validate_bundle "$stage"
-    extra=(--verify-weekly)
+validate_bundle "$stage" "${extra[@]}"
 if [[ "$stage" == "$base"/bundles/incoming.* ]]; then
     destination="$base/bundles/$sha-$(date -u +%Y%m%dT%H%M%SZ)-$$"
     mv -T "$stage" "$destination"
