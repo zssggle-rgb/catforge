@@ -14,15 +14,19 @@ T7 和 T8 在进程内复用[产品知识读取](product-knowledge.md)和[双款
 
 服务的文本结果直接给人阅读。GTM 工作台读取 `structuredContent.summary`、`report.findings`、`report.focus` 与 `gaps`。问答按钮用 `follow_ups[].question`，点击直接用返回的 `answer`。沿 `evidence_refs` 找到 `provenance.evidence` 中对应的 `field_path`，在同一业务对象读取底层依据。1.2 保留反查原有结构化明细。解析旧版文本 JSON 的客户端应改用结构化字段。
 
-默认返回三组按证据选择的规则问答，空结果不凑数。需要 AI 生成时，支持 MCP sampling 的客户端连接同一服务的 `/mcp/gtm/ai`，显式传入 `ai: true`。普通 `/mcp/gtm` 保持无状态。只向当前授权客户端提供本分析的简报及最多 12 条证据摘要，客户端自行决定是否让模型处理。模型返回的引用、问题数量和数字做结构检查，语义仍需结合原文核对。`generation` 为 `rules`、`client_ai` 或 `fallback`，不支持、拒绝、响应无效或超时都保留规则报告。
+三个工具及追问统一使用 `/mcp/gtm`。建议在同一连接里先取报告，再按需追问。
 
-自由追问再次调用原工具，沿用原参数并加上 `version`、`ai: true` 和 `follow_up: {"analysis_id":"原标识","question":"还需核实什么？"}`。取 `reply`。重算同一授权结果并核对标识，版本或分析内容变化时拒绝沿用。无服务器对话历史。点击原问答时不要重调模型。
+1. 首次调用省略 `ai`。有可展示发现时，`result.structuredContent.follow_ups` 包含三组 `question`、`answer`、`evidence_refs`，`generation` 为 `rules`。点击预设问题直接展示随报告返回的答案。无可用发现时返回空数组。
+2. 自由追问再次调用原工具，沿用原参数并加上 `version`、`ai: true` 和 `follow_up: {"analysis_id":"原标识","question":"还需核实什么？"}`。取 `reply`。服务器按当前授权重算原分析并校验标识。数据版本或分析内容已变化时重新获取报告。MCP 会话维护协议状态，服务端不保存多轮对话历史。
+3. 若首问希望模型生成三组问答，可显式传入 `ai: true`。客户端需在初始化时声明并支持 MCP sampling。此时模型返回的三题会替换本次规则题，`generation` 为 `client_ai`。客户端只收到本次问题、简报、范围、缺口和最多 12 条证据摘要的采样请求，自行决定是否交给模型。服务端检查引用、题数和数字，语义仍需结合原文核对。客户端不支持、拒绝、响应无效或超时时，保留规则报告并标记 `fallback`。
 
 T7、T8 的 `lookup` 默认按编码，传 `model` 时所有型号均传全称。`channel` 仅筛成交记录。两者要求有证据权限，T8 还需竞品清单。未覆盖六维四层全部问题时使用 `partial`，无可读发现使用 `unavailable`。多期成交按渠道周汇总，缺渠道不拼总量，缺周不算环比，零销量不算均价。成交均价按总额除总量，监测价仅用于指定链接和日期的情景。详见[分批验收范围](reports-plan.md)。
 
 ## 调用
 
-服务只绑定本机回环地址。使用 systemd 凭据或私有环境变量 `CATFORGE_GTM_TOKEN`。客户端每次请求发送 `Authorization: Bearer <token>`，通过 Streamable HTTP 连接 `http://127.0.0.1:8765/mcp/gtm`。每个实例使用单独的凭据和只读授权清单。见[部署、同步和真实客户端验证](ops/README.md)。本批不开放公网，也不做多租户身份委托。
+应用只绑定本机回环地址。使用 systemd 凭据或私有环境变量 `CATFORGE_GTM_TOKEN`。客户端每次请求发送 `Authorization: Bearer <token>`，通过 Streamable HTTP 连接本机 `http://127.0.0.1:8765/mcp/gtm` 或网关的同一路径。每个实例使用单独的凭据和只读授权清单。见[部署、同步和真实客户端验证](ops/README.md)。
+
+从无状态客户端迁移时，先执行 MCP 初始化，后续请求携带服务器返回的 `Mcp-Session-Id`。支持 JSON 和 SSE 两种响应，按事件读取 JSON-RPC 结果。官方 SDK 会管理初始化后的会话。过期或服务重启后重新初始化。旧路径 `/mcp/gtm/ai` 是兼容别名，新接入无需配置第二个地址。
 
 在已有安装的隔离环境运行 `catforge-gtm --sample`，或运行 `catforge-gtm --release /path/to/release.json`。二者必须且只能选择一个。未配置凭据、绑定不匹配或图包损坏时拒绝启动。样例永远标记为 `sample`。
 

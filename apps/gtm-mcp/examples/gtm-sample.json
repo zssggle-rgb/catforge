@@ -7,6 +7,89 @@
     }
   },
   "structuredContent": {
+    "schema_version": "1.2",
+    "analysis_id": "39ef94bc7471a265ab55f193864bb98b7c42a0062118b458f18b0a92fb006340",
+    "report": {
+      "title": "样例竞品 样例-冰箱-X 会和哪些我品争取顾客？",
+      "context": "选购关系观察期 sample-W1",
+      "findings": [
+        {
+          "label": "榜单范围",
+          "detail": "原榜前 10 名及并列覆盖的关联中，2 款我品命中 2 款。",
+          "evidence_refs": [
+            "E1"
+          ],
+          "confidence": "coverage"
+        },
+        {
+          "label": "样例-冰箱-A",
+          "detail": "我品榜第 1 名，竞品榜第 1 名。",
+          "evidence_refs": [
+            "E2"
+          ],
+          "confidence": "observed"
+        },
+        {
+          "label": "样例-冰箱-B",
+          "detail": "我品榜第 2 名。",
+          "evidence_refs": [
+            "E3"
+          ],
+          "confidence": "observed"
+        }
+      ],
+      "focus": "回到两款的购买条件，核实哪些要求会改变入选。"
+    },
+    "gaps": [
+      "仅说明产品竞争关系。未上榜不能推断无竞争，名次不能推断动态威胁或经营优先级。"
+    ],
+    "follow_ups": [
+      {
+        "question": "本次按多大范围反查？",
+        "answer": "原榜前 10 名及并列覆盖的关联中，2 款我品命中 2 款。",
+        "evidence_refs": [
+          "E1"
+        ]
+      },
+      {
+        "question": "名次靠前说明威胁大吗？",
+        "answer": "名次只反映本期榜单相关性。判断动态威胁还需要多期成交和实际取舍。",
+        "evidence_refs": [
+          "E1"
+        ]
+      },
+      {
+        "question": "没入榜就没有竞争吗？",
+        "answer": "本次有 0 款判断不完整。缺榜、截断或落在范围外都不能排除竞争。",
+        "evidence_refs": [
+          "E1"
+        ]
+      }
+    ],
+    "provenance": {
+      "snapshot_id": "sample-v1",
+      "evidence": [
+        {
+          "evidence_id": "E1",
+          "field_path": "/coverage",
+          "excerpt": "原榜前 10 名及并列覆盖的关联中，2 款我品命中 2 款。",
+          "source": "原榜"
+        },
+        {
+          "evidence_id": "E2",
+          "field_path": "/comparisons/0",
+          "excerpt": "我品榜第 1 名，竞品榜第 1 名。",
+          "source": "已发布原榜"
+        },
+        {
+          "evidence_id": "E3",
+          "field_path": "/comparisons/1",
+          "excerpt": "我品榜第 2 名。",
+          "source": "已发布原榜"
+        }
+      ]
+    },
+    "generation": "rules",
     "source": "sample",
     "version": "d9e7e6e4b8f16a9a34bfd662a3c23394b1733196ca7be26cb26d13089dde3450",
     "scope": {

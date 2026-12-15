@@ -44,6 +44,10 @@ def test_sdk_three_workflows_and_continuation():
                 follow = dict(analysis_id=data["analysis_id"], question=data["follow_ups"][0]["question"])
                 again = await session.call_tool(t.name, dict(args, version=data["version"], follow_up=follow))
                 assert again.structuredContent["reply"] == data["follow_ups"][0]
+                # No sampling callback was registered. The same endpoint must keep all rule answers.
+                fallback = await session.call_tool(t.name, dict(args, ai=True))
+                assert fallback.structuredContent["generation"] == "fallback"
+                assert fallback.structuredContent["follow_ups"] == data["follow_ups"]
                 follow["analysis_id"] = "another"
                 assert (await session.call_tool(t.name, dict(args, version=data["version"], follow_up=follow))).isError
             impact, single, pair = results

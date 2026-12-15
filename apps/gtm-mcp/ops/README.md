@@ -54,6 +54,10 @@ base=/srv/catforge-gtm-mcp
 
 ## 客户端接入
 
+配置一个 Streamable HTTP 地址 `/mcp/gtm` 即可同时使用报告、预设问答与可选的客户端采样。通过 HTTPS 网关接入时，核对 DNS、证书、Host、Origin 和回源端口，再使用客户端凭据。网关应保留路径、Authorization、Mcp-Session-Id、MCP-Protocol-Version 及响应会话头，支持 POST、GET、DELETE 和 SSE，关闭响应缓冲及缓存。不要记录令牌或会话标识。兼容旧路径时直接转发原请求，避免重定向。
+
+升级原无状态调用方时，使用 SDK 完成初始化并复用会话。若调用方手写 HTTP 请求，需接收 `application/json` 和 `text/event-stream`，并携带服务返回的会话标识。发布探针验证会话建立、鉴权与分析结果。会话采样和规则回退的调用步骤见[接口说明](../README.md)。
+
 官方 Python MCP SDK 使用 Streamable HTTP，连接 `http://127.0.0.1:8765/mcp/gtm`。使用已获授权的客户端凭据，可通过 `CATFORGE_GTM_TOKEN` 或 systemd 的 `gtm-token` 凭据注入。命令只向标准输出写 JSON，写文件时先设 `umask 077`。
 
 ```sh
