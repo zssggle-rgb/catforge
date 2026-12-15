@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal
 
 from tools.fact_graph.review import hash_of
+from .checker_policy import CheckerPolicy
 from .daily import FEEDS, Operator, attach_daily
 from .sources import _key, require
 
@@ -19,21 +20,28 @@ class Evidence:
     domain: dict | None
     voc: list[dict]
     voc_project: str | None
+    checker_policy: dict | None = None
 
     @classmethod
-    def select(cls, cfg, daily, operators, domain, voc, voc_project):
+    def select(cls, cfg, daily, operators, domain, voc, voc_project, checker_policy=None):
         """Only include category-labelled rows. Keep unassigned hits in the source extract."""
         labels = cfg.facts["category"]["price_labels"]
         return cls(cfg.project, cfg.category, [r for r in daily if r["category"] in labels], operators, domain,
-                   [r for r in voc if r["category_code"] == cfg.category], voc_project)
+                   [r for r in voc if r["category_code"] == cfg.category], voc_project, checker_policy)
 
     @classmethod
     def read(cls, path):
         return cls(**json.loads(path.read_bytes())) if path else None
 
+    def payload(self):
+        data = asdict(self)
+        if self.checker_policy is None:
+            del data["checker_policy"]  # preserve historical frozen digests
+        return data
+
     @property
     def digest(self):
-        return hash_of(asdict(self))
+        return hash_of(self.payload())
 
 
 def _bind(graph, source, rows, cutoff, **details):
@@ -185,13 +193,17 @@ def _domain(graph, roster, domain, ledger, gaps, sources):
 def attach(graph, cfg, roster, ledger, evidence):
     require((evidence.project_id, evidence.category_code) == (cfg.project, cfg.category), "Wrong evidence scope")
     ops = [Operator(**r) for r in evidence.operators]
-    counts, gaps = attach_daily(graph, cfg, roster, evidence.daily, ops)
+    policy = CheckerPolicy(**evidence.checker_policy) if evidence.checker_policy is not None else None
+    counts, gaps = attach_daily(graph, cfg, roster, evidence.daily, ops, policy)
     sources = {}
     for feed in FEEDS:
         rows = [r for r in evidence.daily if r["source"] == feed]
         sources[feed] = _bind(graph, feed, rows, max((r["day"] for r in rows), default=None),
                               days=sorted({r["day"] for r in rows}), platforms=sorted(
                                   {r["platform"] for r in rows if r["platform"]}))
+    if policy:
+        sources["checker"].update(policy_digest=policy.digest, policy_version=policy.version,
+                                  evidence_id=policy.evidence_id)
     sources["identity"] = _bind(graph, "identity", evidence.operators, None)
     summary = _domain(graph, roster, evidence.domain, ledger, gaps, sources) if evidence.domain else None
     samples = _voc(graph, roster, evidence, gaps)

@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from tools.fact_graph.review import hash_of, ident
+from .checker_policy import RULE, CheckerPolicy, shop_key
 from .sources import Config, _key, require
 
 FEEDS = ("market_order", "checker")
@@ -106,7 +107,9 @@ def identity(row, roster):
     return "matched"
 
 
-def attach_daily(graph, cfg, roster, rows, operators):
+def attach_daily(graph, cfg, roster, rows, operators, policy: CheckerPolicy | None = None):
+    if policy:
+        policy.register(graph)
     grouped, variants = defaultdict(list), defaultdict(set)
     seen, gaps = set(), []
     counts = {feed: Counter() for feed in FEEDS}
@@ -118,7 +121,8 @@ def attach_daily(graph, cfg, roster, rows, operators):
         date.fromisoformat(row.day)
         total = counts[row.source]
         total["rows"] += 1
-        status = identity(row, roster)
+        exclusion = policy.exclude(row, roster.get(row.model_code)) if policy and row.source == "checker" else None
+        status = exclusion or identity(row, roster)
         if status != "matched":
             total[status] += 1
             gaps.append(dict(source=row.source, row_id=row.id, sku=row.model_code,
@@ -138,7 +142,11 @@ def attach_daily(graph, cfg, roster, rows, operators):
     for (key, offer), hits in sorted(grouped.items()):
         row = hits[0]
         total = counts[row.source]
-        price_role, proof = role(row, operators)
+        basis = proof = None
+        if policy and row.source == "checker":
+            price_role, basis = policy.classify(row)
+        else:
+            price_role, proof = role(row, operators)
         total["observations"] += 1
         total["repeat_hits"] += len(hits) - 1
         total[price_role] += 1
@@ -155,4 +163,10 @@ def attach_daily(graph, cfg, roster, rows, operators):
                    hits=[dict(id=r.id, written=r.written, digest=hash_of(asdict(r))) for r in hits])
         graph.link("sku:" + row.model_code, "observed_listing", ref)
         graph.link(ref, "reported_by", "source:" + row.source)
+        if basis:
+            total[basis] += 1
+            graph.nodes[ref]["data"].update(price_basis=basis, rule_evidence=policy.evidence_id)
+            graph.link(ref, "priced_under", RULE, basis=basis)
+            if price_role == "official":
+                graph.link(ref, "matched_shop", shop_key(row.shop))
     return counts, gaps

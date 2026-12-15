@@ -1,7 +1,7 @@
 import json
 import tempfile
 import unittest
-from dataclasses import asdict, replace
+from dataclasses import replace
 from pathlib import Path
 
 from .daily import Listing, Operator, daily_sql, role, valid_price
@@ -114,11 +114,11 @@ class EvidenceTests(unittest.TestCase):
         packet = dict(archived=baseline, baseline=baseline, corrected={"A": []})
         replay = dict(category_code=self.cfg.category, weekly=summary["sources"]["retail"]["digest"],
                       manifest=self.evidence.domain["manifest"], packets=[packet])
-        result = row(receipt, asdict(self.evidence), replay)
+        result = row(receipt, self.evidence.payload(), replay)
         self.assertEqual(result["replay"]["approved_removed"], 1)
         self.assertIn("shop_unverified", result["blockers"])
         for packets in ([], [packet, packet], [dict(packet, archived={})], [dict(packet, corrected={"A": ["A"]})]):
             with self.assertRaises(ValueError):
                 compare_choices(self.evidence.domain, packets)
         with self.assertRaisesRegex(ValueError, "batch"):
-            row(receipt, asdict(self.evidence), dict(replay, weekly="wrong"))
+            row(receipt, self.evidence.payload(), dict(replay, weekly="wrong"))

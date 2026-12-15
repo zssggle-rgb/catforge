@@ -1,7 +1,6 @@
 """Generate SQL or build, verify and trace a review package on authorized local inputs."""
 import argparse
 import json
-from dataclasses import asdict
 from pathlib import Path
 
 from tools.fact_graph.review import canonical
@@ -19,7 +18,7 @@ def main(argv=None):
     actions.add_parser("sql").add_argument("--weeks", nargs="+", required=True)
     actions.add_parser("daily-sql").add_argument("--days", nargs="+", required=True)
     freeze = actions.add_parser("evidence")
-    for name in ("daily", "operators", "domain", "voc"):
+    for name in ("daily", "operators", "domain", "voc", "checker-policy"):
         freeze.add_argument("--"+name, type=Path)
     freeze.add_argument("--voc-project")
     for name in ("build", "verify", "trace"):
@@ -43,8 +42,9 @@ def main(argv=None):
             return [json.loads(r) for r in path.read_bytes().splitlines()] if path else []
         data = Evidence.select(cfg, lines(args.daily), lines(args.operators),
                                json.loads(args.domain.read_bytes()) if args.domain else None,
-                               lines(args.voc), args.voc_project)
-        print(canonical(asdict(data)))
+                               lines(args.voc), args.voc_project,
+                               json.loads(args.checker_policy.read_bytes()) if args.checker_policy else None)
+        print(canonical(data.payload()))
         return
     if args.action == "sql":
         print(export_sql(cfg, args.weeks), end="")
