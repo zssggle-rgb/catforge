@@ -204,6 +204,7 @@ def paired_sales(pool: Suggestions, w: Writer, own: Series, other: Series, rows:
             detail = (f"{current_gap}{period}，按{role}减我品计算，渠道内价格使均价差{_move(inner)}，"
                       f"销量构成使均价差{_move(mix)}。")
             title = "各渠道同价，两款的整体均价也相同吗？" if parity else "两款均价差的变化，有多少来自渠道构成？"
-            pool.offer("pair_mix", 3 if parity or oppose else 10, title, detail,
+            split_visible = pool.contains("价差扩大") and pool.contains("价差收窄")
+            pool.offer("pair_mix", 1 if split_visible else 3 if parity or oppose else 10, title, detail,
                        w.cite(detail, "/own/retail", "双方均价分解之差"),
                        w.cite("对照方各渠道同期销量与销额。", "/other/retail", "对照方周成交"))

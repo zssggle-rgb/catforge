@@ -51,11 +51,14 @@ def _product(info):
         )
         a, b = axis.own, axis.other
         dates = "、".join(" / ".join(s.periods) or "待核" for s in (info.own, info.other))
-        text = (
-            f"围绕“{a.factor}”，我品列为{a.role}（{position(a)}），"
-            f"竞品列为{b.role}（{position(b)}）。"
-            f"双方资料期依次为 {dates}，仅比较所见版本。"
-        )
+        if a.ranks and b.ranks:
+            text = (
+                f"“{a.factor}”在我品商详排第 {a.ranks[0]} 项（{a.role}），"
+                f"在竞品排第 {b.ranks[0]} 项（{b.role}）。"
+            )
+        else:
+            text = f"围绕“{a.factor}”，我品列为{a.role}（{position(a)}），竞品列为{b.role}（{position(b)}）。"
+        text += f"双方资料期依次为 {dates}，仅比较所见版本。"
     else:
         story = info.own
         core = [t for t in story.topics if t.role.startswith("核心")]
@@ -63,7 +66,7 @@ def _product(info):
             return
         topic = min(core, key=lambda t: (t.status != "outside_ranked_copy", t.number))
         dates = " / ".join(story.periods) or "资料期待核"
-        text = f"{dates} 资料把“{topic.factor}”列为核心选购问题（{position(topic)}）。"
+        text = f"按 {dates} 资料，“{topic.factor}”是核心选购问题（{position(topic)}）。"
         ranked = sorted(
             (t.ranks[0], t.factor) for t in story.topics if t.ranks and t.ranks[0] <= 3 and t != topic
         )
@@ -85,7 +88,7 @@ def _sample(layer):
             text = f"{row.channel} {row.members} 款合计{_move(total)}，{who}{_move(diff)}"
             rows.append((-abs(diff), row.channel, text))
     if rows:
-        text = f"{' 至 '.join(layer.weeks[-2:])}，固定两周均实报的授权型号，"
+        text = f"{' 至 '.join(layer.weeks[-2:])}，只看两周均有记录的授权型号，"
         text += "。".join(note for _, _, note in sorted(rows)[:2]) + "。"
         yield Candidate("sample", "与固定样本反向", text, ("/layer1/sample/comparable",), 5)
 
@@ -103,13 +106,15 @@ def _performance(layer, series):
             text += f"（环比 {p.growth_rate:+.2f}%）"
         else:
             text += "（前周为零，不计算增长率）"
+    paths = ("/own/retail/totals",)
     if p.average_cny is not None:
         text += f"，成交均价 {p.average_cny:,.2f} 元"
         if layer.own.split and layer.own.split.change_cny:
             text += f"（{_price_move(layer.own.split.change_cny)}）"
+            paths += ("/layer1/own/split",)
     if p.revenue is not None:
         text += f"，销额 {p.revenue:,.2f} 元"
-    yield Candidate("performance", "本周表现", text + "。", ("/own/retail/totals",), 1)
+    yield Candidate("performance", "本周表现", text + "。", paths, 1)
 
     side = layer.own
     rows = side.distribution
@@ -131,7 +136,7 @@ def _performance(layer, series):
             top = moves[0]
             if top.net_contribution_pct is not None and top.net_contribution_pct > 50:
                 kind = "增量" if side.change_units > 0 else "减量"
-                text = f"{top.channel}占本周{kind}的 {top.net_contribution_pct:.2f}%（{_move(top.change_units)}）。"
+                text = f"{top.channel}占本周{kind}的 {top.net_contribution_pct:.2f}%。"
             else:
                 text = f"{top.channel}变化最大，{_move(top.change_units)}。"
     yield Candidate("channel", "渠道变化", text, ("/layer1/own/distribution",), 4 if opposing else 7)
@@ -154,7 +159,7 @@ def _cheaper(gap):
 def _gap_text(before, after, change):
     if before * after <= 0 and before != after:
         return f"从{_cheaper(before)}变为{_cheaper(after)}"
-    if not change:
+    if not change or before == after:
         return f"{_cheaper(after)}，价差按分计持平"
     wider = (change > 0) == (after > 0)
     return f"{_cheaper(after)}，价差{'扩大' if wider else '收窄'} {abs(change):,.2f} 元"
@@ -164,10 +169,9 @@ def _prices(layer):
     gap = layer.price_gap
     if not gap:
         return
+    scope = "各渠道合计" if len(layer.pair) > 1 else layer.channels[0]
     text = (
-        f"{' 至 '.join(layer.weeks[-2:])}，"
-        + _gap_text(gap.previous_cny, gap.current_cny, gap.change_cny)
-        + "。"
+        f"{layer.weeks[-1]} {scope}，" + _gap_text(gap.previous_cny, gap.current_cny, gap.change_cny) + "。"
     )
     paths = ("/layer1/price_gap",)
     movements = []
@@ -196,6 +200,12 @@ def _pair(layer):
         change = result.units
         time = " 至 ".join(result.comparison_weeks)
         text = f"{time}，我品从{_lead(change.before)}变为{_lead(change.after)}。"
+        if not change.net_change:
+            text = (
+                f"{time}，两周均为我品{_lead(change.after)}。"
+                if change.after
+                else f"{time}，两周销量均持平。"
+            )
         if change.before * change.after < 0:
             text += "我品反超竞品。" if change.after > 0 else "竞品反超我品。"
         elif change.before and not change.after:
@@ -207,8 +217,19 @@ def _pair(layer):
             )
             if moves[0][0] and sum(v for v, _ in moves) == change.net_change:
                 selected = [moves[0], next((p for p in moves if p[0] * moves[0][0] < 0), moves[1])]
-                text = "按我品减竞品计算，销量差在" + "，在".join(c + _move(v) for v, c in selected) + "。"
-                yield Candidate("pair_channel", "分渠道销量差", text, ("/layer1/pair",), 4)
+                if change.before >= 0 and change.after > change.before and all(v >= 0 for v, _ in moves):
+                    text = (
+                        f"领先扩大 {_qty(change.net_change)} 台，其中"
+                        + "，".join(c + _move(v) for v, c in selected)
+                        + "。"
+                    )
+                else:
+                    text = (
+                        "按我品减竞品计算，销量差在" + "，在".join(c + _move(v) for v, c in selected) + "。"
+                    )
+                yield Candidate(
+                    "pair_channel", "分渠道销量差", text, ("/layer1/pair", "/layer1/aggregate"), 4
+                )
     yield from _prices(layer)
 
 
@@ -219,6 +240,20 @@ def summary_items(w: Writer, layer: LayerOne, series: Series) -> tuple[SummaryIt
     if condition:
         items.append(SummaryItem(rule="conditions", **condition.model_dump()))
     candidates = list(_pair(layer) if layer.other else _performance(layer, series))
+    if layer.other and not any(x.rule == "pair_units" for x in candidates) and layer.weeks:
+        observed = [
+            f for f in w.findings if f.label == "竞品对照" and f.detail.startswith(layer.weeks[-1] + " ")
+        ]
+        if observed:
+            items.append(
+                SummaryItem(
+                    rule="pair_units",
+                    label="共同周成交",
+                    confidence="observed",
+                    detail="".join(f.detail for f in observed[:2]),
+                    evidence_refs=tuple(ref for f in observed[:2] for ref in f.evidence_refs),
+                )
+            )
     candidates.extend(_sample(layer))
     candidates.extend(_product(layer.products))
     chosen = sorted(candidates, key=lambda item: item.priority)[: 4 - len(items)]
@@ -264,9 +299,9 @@ def offer_details(pool, report):
         if item.rule == "pair_channel":
             change = layer.aggregate.units
             detail = (
-                f"销量从{_lead(change.before)}变为{_lead(change.after)}。"
+                f"我品从{_lead(change.before)}变为{_lead(change.after)}。"
                 f"我品{_move(change.own_change)}，竞品{_move(change.other_change)}。"
-                f"我品减竞品的销量差变化 {change.net_change:+,.0f} 台。销量差不能证明订单转移。"
+                f"我品减竞品的销量差变化 {'+' if change.net_change > 0 else ''}{_qty(change.net_change)} 台。销量差不能证明订单转移。"
             )
             ref = next(i for i in report.summary_items if i.rule == "pair_units")
             pool.offer(

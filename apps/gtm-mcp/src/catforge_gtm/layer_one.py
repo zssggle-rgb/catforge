@@ -362,10 +362,15 @@ def offer_sample(pool, w, layer):
         )
         # Prefer material coverage effects over re-asking the visible summary.
         different = abs((z - y) - (b - a)) > abs(z - y)
+        fixed_visible = pool.contains(f"{r.channel} {r.members} 款合计{_move(b-a)}")
+        question = f"{r.channel}换成两周都有记录的型号，销量如何变化？"
+        if fixed_visible:
+            question = f"{r.channel}若按各周全部实报型号统计，销量变化会差多少？"
+            msg += f"两种口径的销量变化相差 {_qty(abs((z-y)-(b-a)))} 台。"
         pool.offer(
             "sample",
-            1 if different else 5,
-            f"{r.channel}换成两周都有记录的型号，销量如何变化？",
+            5 if layer.other and pool.contains("价差收窄") and pool.contains("价差扩大") else 1 if different else 5,
+            question,
             msg,
             w.cite(msg, "/layer1/sample", "授权范围和共同实报分母"),
             anchors=("样本", r.channel),

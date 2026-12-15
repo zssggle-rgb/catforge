@@ -120,3 +120,31 @@ def test_user_condition_precedes_sales():
     result = pair(s, scenarios=req)
     assert result.summary_items[0].rule == "conditions"
     assert "机身宽度" in selected(result)["conditions"]
+
+
+def test_different_reporting_populations_change_the_sample_question():
+    s = weekly()
+    s.catalog.retail["A"] = (period("A", "26W01", 1, 120), period("A", "26W02", 3, 300))
+    s.catalog.retail["X"] = (period("X", "26W01", 12, 900), period("X", "26W02", 1, 90))
+    s.catalog.retail["B"] = (period("B", "26W02", 8, 420),)
+    result = report(s)
+    assert "合计减少 9 台" in selected(result)["sample"]
+    assert any("全部实报" in q.question and "相差 8 台" in q.answer for q in result.follow_ups)
+    assert all("换成两周都有记录" not in q.question for q in result.follow_ups)
+
+
+def test_one_common_week_keeps_evidence_and_no_change_or_crossing():
+    s = weekly()
+    s.catalog.retail["X"] = s.catalog.retail["X"][2:]
+    notes = selected(pair(s))
+    assert "26W02" in notes["pair_units"] and "变为" not in notes["pair_units"]
+    assert not ({"pair_channel", "pair_price"} & notes.keys())
+
+
+def test_two_week_equal_sales_gap_and_unchanged_prices():
+    s = weekly()
+    s.catalog.retail["A"] = (period("A", "26W01", 4, 400), period("A", "26W02", 5, 500))
+    s.catalog.retail["X"] = (period("X", "26W01", 3, 300), period("X", "26W02", 4, 400))
+    notes = selected(pair(s))
+    assert "两周均为我品领先 1 台" in notes["pair_units"] and "两款同价" in notes["pair_price"]
+    assert "pair_channel" not in notes
