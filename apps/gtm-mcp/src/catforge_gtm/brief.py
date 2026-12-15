@@ -110,7 +110,9 @@ class Writer:
         report = Brief(title=title, context=context, findings=self.findings, focus=focus)
         identity = canonical_hash([
             "suggestions-v1", data.__class__.__name__, data.model_dump(mode="json"),
-            query.model_dump(mode="json", exclude={"ai", "follow_up", "version"}),
+            # SKU/model aliases have already been resolved to authorized identities in data.
+            query.model_dump(mode="json", exclude={"ai", "follow_up", "version", "lookup",
+                                                   "own", "competitor", "sibling"}),
             report.model_dump(mode="json"), [q.model_dump(mode="json") for q in questions],
             [e.model_dump(mode="json") for e in self.evidence],
         ])

@@ -50,6 +50,10 @@ def test_follow_the_displayed_summary_without_trusting_it():
     new = performance(snap, request)
     assert "80.00%" not in answers(new) and "99999" not in new.model_dump_json()
     assert new.analysis_id != original.analysis_id
+    same_number = performance(snap, PerformanceRequest(own="A", displayed_summary="销量增长 80%。"))
+    assert "80.00%" in answers(same_number)
+    reformatted = performance(snap, PerformanceRequest(own="A", displayed_summary="专业电商占新增量的80%。"))
+    assert "80.00%" not in answers(reformatted)
     old = dict(analysis_id=original.analysis_id, question=original.follow_ups[0].question)
     with pytest.raises(ValueError):
         asyncio.run(personalize(None, new, PerformanceRequest(
@@ -72,6 +76,15 @@ def test_offsets_zero_and_missing_week_are_distinct():
     assert "相邻两周" in text and "渠道内" not in text
 
 
+def test_sub_cent_changes_do_not_claim_a_price_rise():
+    snap = weekly()
+    snap.catalog.retail["A"] = tuple(
+        period("A", week, 100, amount, channel)
+        for channel in ("平台", "专业") for week, amount in (("26W01", 10000), ("26W02", "10000.1")))
+    data = performance(snap, PerformanceRequest(own="A"))
+    assert all("均价上涨" not in q.question for q in data.follow_ups)
+
+
 def test_pair_signed_difference_and_channel_counterexample():
     snap = weekly()
     report = compare(snap, PairRequest(own="A", competitor="X"))
@@ -91,6 +104,21 @@ def test_t4_checks_direction_visibility_and_edge_pricing(release):
     only = explain_impact(snap, ImpactRequest(competitor="X", own_skus=["A"]))
     assert "齐平" in answers(only) and "容量" in answers(only)
     assert "B型-1" not in only.model_dump_json()
+
+
+def test_t4_uses_safe_condition_but_never_old_quote(release):
+    from catforge_gtm.choices import Price
+
+    snap = bundle(release, ("AX",))
+    edge = snap.choices.edges["A", "X"]
+    quote = Price(anchor=3100, peer=2600, difference=-500, in_budget=True, note="测试", sources=("a", "x"))
+    details = edge.rationale.decision.model_copy(update={"gain": "节省 500 元", "task": "低价 2600"})
+    reason = edge.rationale.model_copy(update={"quote": quote, "decision": details, "reason": "限窄柜安装"})
+    snap.choices.edges["A", "X"] = edge.model_copy(update={"rationale": reason})
+    report = explain_impact(snap, ImpactRequest(competitor="X"))
+    visible = report.text() + answers(report) + report.provenance.model_dump_json()
+    assert "限窄柜安装" in visible and "500 元" not in visible and "2600" not in visible
+    assert report.matches[0].own_to_competitor.rationale.quote == quote
 
 
 def test_ai_cannot_replace_questions_or_receive_custom_summary():

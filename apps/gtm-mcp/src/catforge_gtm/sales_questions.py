@@ -8,8 +8,12 @@ from .recommendations import Suggestions
 from .retail import Difference, Series, monday
 
 
+def _rounded(amount):
+    return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def _money(amount):
-    return f"{amount.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):,.2f}"
+    return f"{_rounded(amount):,.2f}"
 
 
 def _delta(value):
@@ -25,7 +29,7 @@ def _price(point):
 
 
 def _move(amount):
-    rounded = amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    rounded = _rounded(amount)
     if not rounded:
         return "持平"
     return f"{'上升' if rounded > 0 else '下降'} {_money(abs(rounded))} 元"
@@ -70,7 +74,7 @@ def _channel_changes(pool, w, series, period, total):
         claim = f"{'、'.join(tied)}{'各' if len(tied) > 1 else ''}占{direction}量的 {share}%"
     ref = w.cite(f"{period}，{detail}。总变化 {_delta(delta)} 台。{claim}。", "/own/retail", "渠道销量分解")
     pool.offer("channel_change", 4, title, f"{claim}。{period}，{detail}。", total, ref,
-               anchors=("销量", "台"), conclusion=claim if "相抵" in claim else f"{share}%")
+               anchors=("销量", "台"), conclusion=claim)
 
 
 def single_sales(pool: Suggestions, w: Writer, series: Series, end: str | None):
@@ -101,27 +105,29 @@ def single_sales(pool: Suggestions, w: Writer, series: Series, end: str | None):
     volume = new.change_units * _price(old)
     price = diff * new.units
     amount = f"{period}，销额{_move(new.revenue - old.revenue)}。按前周均价计算，销量变化使销额{_move(volume)}，均价变化使销额{_move(price)}。"
-    if volume or price:
+    quantity_effect, price_effect = _rounded(volume), _rounded(price)
+    if quantity_effect or price_effect:
         ref_amount = w.cite(amount, "/own/retail/totals", "先变销量再变均价的销额分解")
-        same = volume * price > 0
+        same = quantity_effect * price_effect > 0 and _rounded(diff) != 0
         title = ("销量和均价一起变，哪项对销额影响更大？" if same else
-                 "销量和均价反向变化，最终销额怎么变？" if volume * price < 0 else
+                 "销量和均价反向变化，最终销额怎么变？" if quantity_effect * price_effect < 0 and _rounded(diff) else
                  "销量和均价，哪一项带动了销额变化？")
         pool.offer("revenue", 1 if same else 8, title, amount, ref, ref_amount,
                    anchors=("销额",), conclusion=amount.split("。")[1])
     split = _decompose(series)
-    if split and (diff or split[0]):
+    diff = _rounded(diff)
+    if split and (diff or _rounded(split[0])):
         within, mix = split
         claim = f"按前周渠道占比，渠道内价格变化使均价{_move(within)}"
         detail = f"{period}，成交均价{_move(diff)}。{claim}。按当周价格，渠道占比变化使均价{_move(mix)}。"
         title = ("均价回落，是低价渠道卖得更多了吗？" if diff < 0 else
                  "均价上涨，是高价渠道占比提高了吗？" if diff > 0 else "均价没变，渠道内价格也没变吗？")
         split_ref = w.cite(detail, "/own/retail", "渠道均价和销量构成分解")
-        pool.offer("mix", 3 if within * mix < 0 else 6, title, detail + "成交均价不能证明厂家主动调价。",
+        pool.offer("mix", 3 if _rounded(within) * _rounded(mix) < 0 else 6, title, detail + "成交均价不能证明厂家主动调价。",
                    ref, split_ref, anchors=("均价",), conclusion=claim)
     if len(series.totals) >= 3 and old.change_units is not None:
         base = series.totals[-3]
-        if base.units and base.revenue is not None and diff * (_price(old) - _price(base)) < 0:
+        if base.units and base.revenue is not None and diff * _rounded(_price(old) - _price(base)) < 0:
             text = f"{new.week} 均价与 {base.week} 相比{_move(_price(new) - _price(base))}。三周只能看出短期波动。"
             pool.offer("reversal", 9, f"这次均价{'回落' if diff < 0 else '反弹'}，回到两周前了吗？", text,
                        w.cite(text, "/own/retail/totals", "三周均价对照"), anchors=("均价",))
@@ -163,7 +169,8 @@ def paired_sales(pool: Suggestions, w: Writer, own: Series, other: Series, rows:
         claim = f"从{_gap(before)}变为{_gap(after)}"
         breakdown = "，".join(f"{b.channel}的销量差变化 {_delta(b.own_minus_other_units - a.own_minus_other_units)} 台"
                               for a, b in pairs)
-        detail = f"{period}，{scope}范围内{claim}。按我品减{role}计算，销量差变化 {_delta(delta)} 台，{breakdown}。"
+        detail = f"{period}，{scope}范围内{claim}。按我品减{role}计算，销量差变化 {_delta(delta)} 台"
+        detail += f"，{breakdown}。" if len(pairs) > 1 else "。"
         title = (f"和{role}相比，哪个渠道对销量差变化影响最大？" if len(pairs) > 1 else
                  f"和{role}相比，这周的销量差怎么变了？")
         if event in ("反超", "追平"):
@@ -172,6 +179,8 @@ def paired_sales(pool: Suggestions, w: Writer, own: Series, other: Series, rows:
                    w.cite(detail, "/differences", "相邻两周同渠道销量差"), anchors=("销量", "台"), conclusion=claim)
     if all(r.other_minus_own_cny is not None for pair in pairs for r in pair):
         moves = [b.other_minus_own_cny - a.other_minus_own_cny for a, b in pairs]
+        if not any(moves) and all(b.other_minus_own_cny == 0 for _, b in pairs):
+            return
         oppose = min(moves) < 0 < max(moves)
         detail = f"{period}，按{role}减我品计算，" + "，".join(
             f"{b.channel}均价差从 {a.other_minus_own_cny:,.2f} 元变为 {b.other_minus_own_cny:,.2f} 元"
@@ -180,7 +189,7 @@ def paired_sales(pool: Suggestions, w: Writer, own: Series, other: Series, rows:
         pool.offer("pair_price", 4 if oppose else 7, title, detail,
                    w.cite(detail, "/differences", "同渠道成交均价差"), anchors=("价差", "均价"))
         splits = [_decompose(s) for s in (own, other)]
-        if all(splits) and any(moves) and all(s.totals[-1].week == current for s in (own, other)):
+        if all(splits) and all(s.totals[-1].week == current for s in (own, other)):
             inner, mix = (b - a for a, b in zip(*splits))
             detail = (f"{period}，按{role}减我品计算，渠道内价格使均价差{_move(inner)}，"
                       f"销量构成使均价差{_move(mix)}。")

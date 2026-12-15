@@ -251,7 +251,7 @@ def _pair_questions(pool, w, data):
             continue
         detail = (f"我品的{a.question.role}问题“{a.question.text}”，{_placement(a)}。"
                   f"竞品的{b.question.role}问题“{b.question.text}”，{_placement(b)}。")
-        pool.offer("placement", 6, f"同样关注「{a.question.factor}」，两款在页面上讲得一样清楚吗？",
+        pool.offer("placement", 6, "两款分别把哪些购买问题放在前面讲？",
                    detail + "先核对资料日期和当前页面。共同关注不等于条件相同，未定位也不能判断功能缺失。",
                    w.cite(detail, "/comparison", "双方原始购买问题与展示位置"), anchors=("购买问题", "关注点"))
     for i, item in enumerate(data.selections):
@@ -322,7 +322,7 @@ def _product_questions(pool, w, data):
         first = main[0]
         if other:
             pool.offer("placement", 8, "两款各自把什么卖点放在前面？",
-                       first.excerpt + other[0].excerpt + "先核对资料期与实际页面，不能据此推断顾客偏好。",
+                       "我品" + first.excerpt + "对照款" + other[0].excerpt + "先核对资料期与实际页面，不能据此推断顾客偏好。",
                        first.evidence_id, other[0].evidence_id, anchors=("卖点", "主张"))
         else:
             headline = data.own.highlights[0]
@@ -350,22 +350,29 @@ def _questions(w, data, query):
     if data.other:
         paired_sales(pool, w, data.own.retail, data.other.retail, data.differences, end, not data.comparison)
     _product_questions(pool, w, data)
-    ref = w.findings[0].evidence_refs[0]
+    scope = f"本次分析{data.own.identity.model}" + (f"与{data.other.identity.model}" if data.other else "") + "。"
+    scope_ref = w.cite(scope, "/own/identity", "分析对象")
+    identities = [scope_ref]
+    if data.other:
+        identities.append(w.cite(data.other.identity.model, "/other/identity", "对照型号"))
     if data.own.retail.totals and not data.comparison:
+        ref = next(e.evidence_id for e in w.evidence if e.field_path == "/own/retail/totals")
         last = data.own.retail.totals[-1]
-        pool.offer("price_action", 20, "能确认厂家主动调价了吗？",
-                   f"{last.week} 的周成交只能反映实际交易。要确认主动调价，需对齐官方标价、店铺和活动权益。", ref)
+        if last.average_cny is not None:
+            pool.offer("price_action", 20, "成交均价能当成顾客看到的标价吗？",
+                       f"{last.week} 的成交均价为 {last.average_cny:,.2f} 元。核对标价要另看同店同日报价及权益。", ref)
         pool.offer("trend", 23, "这次表现能延续吗？",
-                   f"以 {last.week} 为观察点，下一周继续对照相同渠道的销量和成交均价，核对活动结束后是否延续。", ref)
-    if data.comparison:
+                   f"以 {last.week} 为观察点，下一周继续对照相同渠道的销量和成交均价，再判断变化是否延续。", ref)
+    if data.comparison and not data.comparison.scenarios:
         pool.offer("limits", 18, "哪些条件可能让两款无法互相替代？",
-                   "先核对机身宽深、开门取物和同日预算。只看购买问题或销量差无法判断能否满足具体家庭的要求。", ref)
-    pool.offer("purchase", 24, "怎样确认顾客真的看重这些差异？",
-               "核对同款原评中明确说明购买原因的原句，把购买理由和用后体验分开，另列反例。", ref)
+                   "本次未指定硬条件。先核对机身宽深、使用要求和同日预算，再判断能否替代。",
+                   w.cite("本次未指定筛选条件。", "/comparison", "比较范围"))
+    pool.offer("purchase", 24, "怎么判断顾客看重的购买理由？",
+               scope + "核对同款原评中明确说明购买原因的原句，把购买理由和用后体验分开，另列反例。", *identities)
     pool.offer("scope", 25, "这份对照能代表整个市场吗？" if data.other else "能据此判断这款的市场份额吗？",
-               "本次仅针对指定型号。计算市场份额还需要同周、同渠道、同一细分范围的完整销量分母。", ref)
+               scope + "计算市场份额还需要同周、同渠道、同一细分范围的完整销量分母。", *identities)
     pool.offer("test", 26, "改卖点之前，怎样验证实际效果？",
-               "先核对这款的现有页面，在价格与权益相同的条件下测试两种表达，分别比较加购与成交。", ref)
+               f"先核对 {data.own.identity.model} 的现有页面，在价格与权益相同的条件下测试两种表达，分别比较加购与成交。", scope_ref)
     return pool.choose()
 
 
@@ -414,6 +421,11 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=(), place
              "先核对顾客的硬性条件，再对照双方卖点和实际成交。")
     facts = w.findings
     summary = facts[0].detail if facts else "当前可用资料不足，尚无法形成分析。"
+    if pair and not pair.scenarios and differences:
+        last = differences[-1]
+        if not snapshot.weekly_edition or last.week == snapshot.weekly_edition.weeks[-1]:
+            latest = {f"/differences/{i}" for i, row in enumerate(differences) if row.week == last.week}
+            summary = "".join(e.excerpt for e in w.evidence if e.field_path in latest) or summary
     data = ProductData(version=snapshot.version, scope=snapshot.scope, source="sample" if snapshot.sample else "published",
                        status="partial" if facts else "unavailable", summary=summary, own=own, other=other,
                        weekly_edition=snapshot.weekly_edition,

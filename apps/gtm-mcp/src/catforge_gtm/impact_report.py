@@ -1,5 +1,8 @@
 """Explain the published choice graph or the explicitly requested original rankings."""
 
+import re
+from decimal import Decimal
+
 from .analysis import Report
 from .brief import Options, Presentation, Writer
 from .catalog import require
@@ -20,6 +23,17 @@ class RankingReport(Report, Presentation):
     pass
 
 
+def _price_free(text, quote):
+    """Drop a whole field rather than changing its meaning by removing just a price."""
+    if re.search(r"元|￥|¥|CNY|RMB|价格|价差|均价|同价|降价|低价|更贵|便宜|多付|少付|多花|少花|预算", text, re.I):
+        return False
+    if quote:
+        values = {abs(quote.anchor), abs(quote.peer), abs(quote.difference)}
+        if any(abs(Decimal(n)) in values for n in re.findall(r"\d+(?:\.\d+)?", text.replace(",", ""))):
+            return False
+    return True
+
+
 def _choices(w, data, query):
     edges = []
     for i, match in enumerate(data.matches):
@@ -32,7 +46,7 @@ def _choices(w, data, query):
             anchor, peer = (own, data.competitor.model) if forward else (data.competitor.model, own)
             detail = f"考虑 {anchor} 时，{peer} 也在备选中。"
             reason = edge.rationale
-            if reason:
+            if reason and _price_free(reason.decision.task, reason.quote):
                 # A legacy choice quote is not a weekly transaction. Keep the raw edge for audit only.
                 detail += f"顾客要解决的是“{reason.decision.task}”。"
             ref = w.add(own, detail, f"/matches/{i}/{name}", "选购关系", "conditional")
@@ -54,7 +68,7 @@ def _choices(w, data, query):
         row = data.matches[0]
         title = f"本版命中 {row.own.brand or ''} {row.own.model}。" + coverage
         rationale = edges[0][2]
-        if row.direction != "mutual" and rationale and not rationale.quote:
+        if row.direction != "mutual" and rationale and _price_free(rationale.reason, rationale.quote):
             title += rationale.reason
     focus = "核实顾客的硬性条件，再比较替代方案。" if edges else "先核对已覆盖型号和未入图清单。"
     pool = Suggestions(query.displayed_summary or title)
@@ -62,17 +76,20 @@ def _choices(w, data, query):
         if not reason:
             continue
         d = reason.decision
-        pointer = f"/matches/{i}/{name}/rationale/decision"
-        action = f"先确认“{d.required}”是否满足，再核实“{d.preference}”是不是硬要求。"
-        scoped = detail if len(edges) > 1 else ""
+        pointer = f"/matches/{i}/{name}/rationale"
         priority = 1 if match.direction == "mutual" else 2
-        pool.offer("condition", priority, f"如果顾客一定要「{d.preference}」，还能互相替代吗？",
-                   scoped + action + "资料没有明示的条件仍待核实。",
-                   ref, w.cite(action, pointer, "选购条件"), anchors=(d.task, d.preference, match.own.model))
+        if all(_price_free(x, reason.quote) for x in (d.required, d.preference)):
+            boundary = reason.reason if _price_free(reason.reason, reason.quote) else ""
+            action = (f"从 {reason.anchor.model} 换到 {reason.peer.model} 的前提是“{d.required}”。"
+                      f"本次把“{d.preference}”列为偏好。如果必须满足，需另核对候选款是否明确支持。{boundary}")
+            pool.offer("condition", priority, f"如果顾客一定要「{d.preference}」，还能换款吗？",
+                       action, ref, w.cite(action, pointer, "选购条件"), anchors=(d.preference, match.own.model))
+        if not all(_price_free(x, reason.quote) for x in (d.gain, d.tradeoff)):
+            continue
         cost = f"从 {reason.anchor.model} 换到 {reason.peer.model}，可能得到“{d.gain}”，需权衡“{d.tradeoff}”。"
         pool.offer("tradeoff", 4, f"从 {reason.anchor.model} 换到 {reason.peer.model}，顾客要取舍什么？",
                    cost + "还要核实同日同权益的可比报价，不能据此推断实际转单。",
-                   ref, w.cite(cost, pointer, "有向选购取舍"), anchors=(d.gain, d.tradeoff, match.own.model))
+                   ref, w.cite(cost, pointer + "/decision", "有向选购取舍"), anchors=(d.gain, d.tradeoff, match.own.model))
     if edges:
         directions = (f"从我品出发命中 {c.own_to_competitor} 款，从竞品出发命中 {c.competitor_to_own} 款，"
                       f"其中双向 {c.mutual} 款。双向只计一次。")

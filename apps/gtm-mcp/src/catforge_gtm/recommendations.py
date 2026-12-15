@@ -8,7 +8,9 @@ from .brief import Answer, answer
 
 
 def _key(text: str) -> str:
-    return re.sub(r"[\s，,。！？、：:“”]", "", unicodedata.normalize("NFKC", text).lower())
+    value = unicodedata.normalize("NFKC", text).lower()
+    value = re.sub(r"(\d+)\.(\d+)", lambda m: m[0].rstrip("0").rstrip("."), value)
+    return re.sub(r"[\s，,。！？、：:“”]", "", value)
 
 
 @dataclass(frozen=True)
@@ -39,8 +41,9 @@ class Suggestions:
         picked: list[Answer] = []
         intents = set()
         def order(option):
+            claim = _key(option.conclusion)
             covered = (_key(option.item.answer) in self.seen or
-                       bool(option.conclusion and _key(option.conclusion) in self.seen))
+                       bool(claim and claim in self.seen))
             return covered, self._order(option)
 
         for option in sorted(self.options, key=order):
