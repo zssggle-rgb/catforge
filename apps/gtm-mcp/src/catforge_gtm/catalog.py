@@ -103,6 +103,24 @@ class Product(Record):
     facts: tuple[Fact, ...] = ()
 
 
+class Weekly(Record):
+    sku: Text
+    week: Text
+    channel: Text
+    quantity: Decimal | None = Field(ge=0, max_digits=18, decimal_places=4)
+    amount: Decimal | None = Field(ge=0, max_digits=22, decimal_places=4)
+    source: Text
+    evidence_id: Text
+    row_ids: tuple[Text, ...] = ()
+    content_sha256_counts: dict[Digest, Annotated[int, Field(gt=0, strict=True)]] = {}
+
+    @model_validator(mode="after")
+    def identity(self):
+        require(not (self.row_ids and self.content_sha256_counts), "周表不能混用两种行标识")
+        require(len(set(self.row_ids)) == len(self.row_ids), "周表来源行重复")
+        return self
+
+
 def require(condition: bool, message: str):
     if not condition:
         raise ValueError(message)
@@ -139,12 +157,13 @@ class Selector(Record):
 
 
 class Catalog:
-    def __init__(self, grant: Grant, products: dict[str, Product], materials=None, offers=None):
+    def __init__(self, grant: Grant, products: dict[str, Product], materials=None, offers=None, retail=None):
         require(grant.own <= products.keys(), "责任清单不完整")
         self.grant = grant
         self.products = products
         self.materials: dict[str, tuple[Material, ...]] = materials or {}
         self.offers: dict[str, tuple[Offer, ...]] = offers or {}
+        self.retail: dict[str, tuple[Weekly, ...]] = retail or {}
 
     def matching(self, selector: Selector) -> list[str]:
         allowed = self.grant.own if selector.role == "own" else self.grant.competitors
@@ -191,6 +210,20 @@ def _offer(node, scope):
     return offer if offer.collected_at.date() == offer.day else None
 
 
+def weekly_fact(node, scope: ProductScope) -> Weekly:
+    data, evidence = node["data"], node["evidence"]
+    sku, week, channel = data["model_code"], data["period_label"], data["channel"]
+    key = [scope.project_id, scope.category_code, sku, week, channel]
+    require(node["kind"] == "weekly_retail" and node["key"] == key
+            and node["id"] == "weekly_retail-" + canonical_hash(key), "周表节点身份错误")
+    row = Weekly(sku=sku, week=week, channel=channel, quantity=known(data["quantity_units"]),
+                 amount=known(data["amount_cny"]), source=evidence["table"], evidence_id=node["id"],
+                 row_ids=tuple(map(str, evidence.get("row_ids", ()))),
+                 content_sha256_counts=evidence.get("content_sha256_counts", {}))
+    require(row.row_ids or row.content_sha256_counts, "周表缺少来源行")
+    return row
+
+
 def read_facts(directory: Path, scope: ProductScope, grant: Grant) -> Catalog:
     manifest = json.loads((directory / "manifest.json").read_bytes())
     require(canonical_hash(manifest) == scope.fact_manifest_hash
@@ -200,8 +233,15 @@ def read_facts(directory: Path, scope: ProductScope, grant: Grant) -> Catalog:
     products, details, links = {}, {}, defaultdict(list)
     requested = grant.own | grant.competitors
     observations, offers = {}, defaultdict(list)
+    weekly, retail = {}, defaultdict(list)
     for node in verified_lines(directory / "nodes.jsonl", manifest["output_sha256"]["nodes"]):
         kind = node["kind"]
+        if kind == "weekly_retail" and grant.evidence:
+            if node["data"]["model_code"] in requested:
+                uid = node["id"]
+                require(uid not in weekly, "周表节点重复")
+                weekly[uid] = weekly_fact(node, scope)
+            continue
         if kind == "competitor_prices" and grant.evidence:
             row = node["data"]
             if row.get("sku") in requested and row.get("match_status") == "matched":
@@ -241,6 +281,12 @@ def read_facts(directory: Path, scope: ProductScope, grant: Grant) -> Catalog:
     linked = set()
     for edge in verified_lines(directory / "edges.jsonl", manifest["output_sha256"]["edges"]):
         uid = edge["to"]
+        if uid in weekly:
+            week = weekly[uid]
+            require(edge["kind"] == "sku_weekly_retail" and products[week.sku].node == edge["from"]
+                    and uid not in linked, "周表证据错配或重复")
+            retail[week.sku].append(week)
+            linked.add(uid)
         if uid in observations:
             sku, model, offer = observations[uid]
             require(edge["kind"] == "sku_competitor_prices" and products[sku].node == edge["from"]
@@ -254,9 +300,10 @@ def read_facts(directory: Path, scope: ProductScope, grant: Grant) -> Catalog:
                     and uid not in linked, "证据指向其他型号或重复")
             links[sku].append(fact)
             linked.add(uid)
-    require(linked == details.keys() | observations.keys(), "缺少产品证据关系")
+    require(linked == details.keys() | observations.keys() | weekly.keys(), "缺少产品证据关系")
     for sku, facts in links.items():
         old = tuple(Fact(**f.model_dump(include=set(Fact.model_fields))) for f in facts if f.kind != "audience_text")
         products[sku] = products[sku].model_copy(update={"facts": old})
     return Catalog(grant, products, {sku: tuple(facts) for sku, facts in links.items()},
-                   {sku: tuple(rows) for sku, rows in offers.items()})
+                   {sku: tuple(rows) for sku, rows in offers.items()},
+                   {sku: tuple(rows) for sku, rows in retail.items()})

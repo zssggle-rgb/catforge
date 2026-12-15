@@ -5,7 +5,7 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 
 class Plan(TypedDict):
@@ -18,6 +18,12 @@ class Plan(TypedDict):
     scope_sha256: str
     board_receipts: list[str]
     evidence: bool
+    observations: NotRequired[str]
+    observations_sha256: NotRequired[str]
+    knowledge: NotRequired[dict[str, dict[str, str]]]
+    field_dictionary: NotRequired[str]
+    metric_release: NotRequired[str]
+    metric_release_sha256: NotRequired[str]
 
 
 def read(path):
@@ -41,6 +47,51 @@ def copy_files(source, destination, names):
         src = source / name
         require(src.is_file() and not src.is_symlink())
         shutil.copyfile(src, destination / name)
+
+
+def export_weekly(plan, destination, grant):
+    """Only the authorized subset of the published G2 ledger crosses into the service."""
+    pointer = Path(plan["metric_release"])
+    seal = pointer.resolve(strict=True)
+    raw = seal.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    require(digest == plan["metric_release_sha256"] and grant["evidence"])
+    info = json.loads(raw)
+    require(info["status"] == "verified" and info["purpose"] == "metric_graph_release"
+            and info["project_id"] == plan["project"] and info["category_code"] == plan["category"]
+            and info["instance"] == plan["instance"] and info["source_id"] == plan["source"])
+    directory = info["publication"]["metrics"]
+
+    def checked(name):
+        path = (seal.parent / directory / name).resolve(strict=True)
+        require(path.is_relative_to(seal.parent))
+        data = path.read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        require(sha == info["files"][f"{directory}/{name}"])
+        if name != "manifest.json":
+            require(sha == manifest["files"][name])
+        return data
+
+    manifest = json.loads(checked("manifest.json"))
+    require(manifest["batch_id"] == info["version"]
+            and all(manifest[k] == info[k] for k in ("project_id", "category_code", "weeks", "input_sha256"))
+            and manifest["weekly"] == info["metrics"]["weekly"])
+    allowed = set(grant["own"]) | set(grant["competitors"])
+    roster = []
+    for row in map(json.loads, checked("roster.jsonl").splitlines()):
+        if row["model_code"] in allowed:
+            require(row["status"] == "matched" and row["category_code"] == plan["category"]
+                    and row["project_id"] == plan["project"])
+            roster.append({k: row[k] for k in ("model_code", "own", "brand_name", "model_name")})
+    nodes = checked("weekly.jsonl").splitlines()
+    require(len(nodes) == manifest["weekly"]["groups"])
+    edition = dict(version=info["version"], weeks=info["weeks"], release_sha256=digest,
+                   weekly_sha256=manifest["files"]["weekly.jsonl"], input_sha256=info["input_sha256"])
+    target = destination / "metric-weekly.json"
+    write(target, dict(edition=edition, roster=roster,
+                       nodes=[n for n in map(json.loads, nodes) if n["data"]["model_code"] in allowed]))
+    require(pointer.resolve(strict=True) == seal and pointer.read_bytes() == raw)
+    return hashlib.sha256(target.read_bytes()).hexdigest()
 
 
 def export(plan: Plan, destination: Path, current):
@@ -75,15 +126,24 @@ def export(plan: Plan, destination: Path, current):
         write(destination / filename, state)
         return state
 
-    def package(name, receipt, directory=None):
-        state = pointer(receipt["current_entry"], name + "-current.json")
+    def package(name, receipt, directory=None, *, semantic=False):
+        slug = receipt["current_entry"]
+        if semantic:
+            require(slug in choice["upstream"])
+            state = observed[slug]
+            write(destination / (name + "-current.json"), state)
+        else:
+            state = pointer(slug, name + "-current.json")
         require(state["manifest_sha256"] == receipt["manifest_sha256"] and state["entry"] == receipt["entry"]
                 and receipt["status"] == "verified" and receipt["is_current"] is True
                 and receipt["source"] == plan["source"] and receipt["brain_id"] == plan["instance"])
         if directory is None:
             directory = work / "packages" / state["graph"] / state["batch"]
             require(directory.resolve().is_relative_to((work / "packages").resolve()))
-        copy_files(directory, destination / name, ["manifest.json", "review.json", "edges.jsonl"])
+        files = ["manifest.json", "review.json", "edges.jsonl"]
+        if semantic:
+            files.extend(["nodes.jsonl", "fact-references.jsonl"])
+        copy_files(directory, destination / name, files)
         write(destination / (name + "-verify.json"), receipt)
         return dict(graph=state["graph"], current=name + "-current.json", verify=name + "-verify.json",
                     manifest_sha256=state["manifest_sha256"], package=name)
@@ -95,6 +155,16 @@ def export(plan: Plan, destination: Path, current):
         require(pointer(slug, filename)["manifest_sha256"] == digest)
         choice["upstream"][slug] = filename
     release["choices"] = choice
+    for n, (domain, spec) in enumerate(sorted(plan.get("knowledge", {}).items())):
+        require(plan["evidence"])
+        binding = package(f"knowledge-{n}", read(spec["verify"]), Path(spec["package"]), semantic=True)
+        release.setdefault("knowledge", {})[domain] = binding
+    if "field_dictionary" in plan:
+        require("parsed" in release.get("knowledge", {}))
+        dictionary = Path(plan["field_dictionary"])
+        require(dictionary.is_file() and not dictionary.is_symlink())
+        shutil.copyfile(dictionary, destination / "fields.json")
+        release["field_dictionary"] = "fields.json"
     for n, path in enumerate(plan["board_receipts"]):
         name = f"board-{n}"
         binding = package(name, read(path))
@@ -102,6 +172,15 @@ def export(plan: Plan, destination: Path, current):
         binding["brand"] = manifest["scope"]["brand"]
         require(scope.setdefault("algorithm", manifest["algorithm"]) == manifest["algorithm"])
         release["rankings"].append(binding)
+    if "observations" in plan or "observations_sha256" in plan:
+        source = Path(plan["observations"])
+        require(plan["evidence"] and source.is_file() and not source.is_symlink())
+        raw = source.read_bytes()
+        require(hashlib.sha256(raw).hexdigest() == plan["observations_sha256"])
+        (destination / "observations.json").write_bytes(raw)
+        release["observations_sha256"] = plan["observations_sha256"]
+    if "metric_release" in plan or "metric_release_sha256" in plan:
+        release["metric_weekly_sha256"] = export_weekly(plan, destination, grant)
     require(all(current(slug) == expected for slug, expected in observed.items()))
     write(destination / "release.json", release)
 

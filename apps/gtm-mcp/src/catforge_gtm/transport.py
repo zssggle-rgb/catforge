@@ -1,4 +1,4 @@
-"""Small stateless MCP adapter. Every process serves a single configured principal."""
+"""Loopback-only MCP adapter. Every process serves a single configured principal."""
 
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -15,6 +15,10 @@ from starlette.datastructures import Headers
 from starlette.responses import Response
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
+
+from .brief import Presentation
+from .follow_up import personalize
+from .impact_report import ChoiceReport, RankingReport
 
 ENDPOINT = "/mcp/gtm"
 
@@ -34,18 +38,30 @@ class ReadOnlyEndpoint:
         await self.manager.handle_request(scope, receive, send)
 
 
-def create_app(token: str, tool: types.Tool, execute: Callable[[dict], BaseModel]) -> Starlette:
+def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[dict], BaseModel] | None = None, *, workflows=None,
+               check_current=None) -> Starlette:
     server = Server("catforge-gtm")
+    registry = workflows or {}
 
     @server.list_tools()
     async def list_tools():
-        return [tool]
+        return [spec for spec, _, _ in registry.values()] if registry else [tool]
 
     @server.call_tool()
     async def call_tool(name: str, arguments: dict):
-        if name != tool.name:
+        if name not in registry and (registry or tool is None or name != tool.name):
             raise ValueError("未知工具")
         try:
+            if registry:
+                _, request, analyze = registry[name]
+                query = request.model_validate(arguments)
+                result: Presentation = await run_in_threadpool(analyze, query)
+                result = await personalize(server.request_context.session, result, query)
+                await run_in_threadpool(check_current)
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=result.text())],
+                    structuredContent=result.model_dump(mode="json", exclude_none=isinstance(
+                        result, (ChoiceReport, RankingReport))))
             result = await run_in_threadpool(execute, arguments)
             return result.model_dump(mode="json", exclude_none=True)
         except PermissionError:
@@ -54,19 +70,22 @@ def create_app(token: str, tool: types.Tool, execute: Callable[[dict], BaseModel
             # The SDK sends exception messages to the caller. Never expose paths, rows or tokens.
             raise ValueError("当前数据或参数不可用，请核对发布版本和请求") from None
 
-    manager = StreamableHTTPSessionManager(
-        app=server, stateless=True, json_response=True,
-        security_settings=TransportSecuritySettings(
-            enable_dns_rebinding_protection=True,
-            allowed_hosts=["127.0.0.1:*", "localhost:*"],
-            allowed_origins=["http://127.0.0.1:*", "http://localhost:*"],
-        ),
+    settings = TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=["127.0.0.1:*", "localhost:*"],
+        allowed_origins=["http://127.0.0.1:*", "http://localhost:*"],
     )
+    manager = StreamableHTTPSessionManager(app=server, stateless=True, json_response=True,
+                                           security_settings=settings)
+    # Client sampling requires an initialized session and a bidirectional stream.
+    streaming = StreamableHTTPSessionManager(app=server, stateless=False, json_response=False,
+                                             security_settings=settings)
 
     @asynccontextmanager
     async def lifespan(app):
-        async with manager.run():
+        async with manager.run(), streaming.run():
             yield
 
-    route = Route(ENDPOINT, ReadOnlyEndpoint(manager, token), methods=["POST", "GET", "DELETE"])
-    return Starlette(routes=[route], lifespan=lifespan)
+    routes = [Route(path, ReadOnlyEndpoint(service, token), methods=["POST", "GET", "DELETE"])
+              for path, service in ((ENDPOINT, manager), (ENDPOINT + "/ai", streaming))]
+    return Starlette(routes=routes, lifespan=lifespan)

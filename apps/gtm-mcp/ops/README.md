@@ -35,6 +35,14 @@
 
 ## 同步、验证与回退
 
+正式激活三工具时，管理员在 source.json 增加 `metric_release`（对应品类的 verified.json 路径）和 `metric_release_sha256`（该文件所指正式回执的字节摘要）。发布前核实本期窗口、身份、名单和审批范围。导出读取 publication.metrics 的 manifest、roster 与 weekly，核验回执、哈希及实际角色和完整型号，仅复制授权成交事实。周成交整窗替代选购图中的旧周表，不拼接、不重复判重、不用旧销量填空。新版本通过显式发布同步。每次发布用 `--verify-weekly` 交叉验证三个入口，探针应命中有同周同渠道成交的授权机型。旧服务回退仍使用原客户端。
+
+产品返回的 weekly_edition 记录周图版本、业务周、原始输入和发布文件摘要，provenance.weekly_version 用于定位周证据。scope.snapshot 仍标识产品资料与选购关系所用的事实版本。结构化 own/other.retail.totals 和 channels 的 growth_rate 是带两位小数的百分数，正增长 40% 返回字符串 `40.00`。按相邻 ISO 周的销量差除以前周销量乘 100，四舍五入。前周为零、断周、当前或前周缺量时返回 null。change_units 保留可算的增减台数。跨渠道按完整渠道合计计算，双品只在同周同渠道列出差值。
+
+T7 与 T8 直接复用事实图中已授权型号的周成交。发布计划可在 `knowledge` 中按域列出 `package` 目录与 `verify` 回执路径，`field_dictionary` 指定配套字典。清单中的每个语义包都须匹配选购图上游的同版本入口。未绑定时返回证据缺口。只传一份旧事实图不会自动补齐半年数据。
+
+可选的 `observations` 文件及 `observations_sha256` 由发布方在可信计划中一起绑定。补充包包含同一 ProductScope、各来源 `windows` 的 start 和 end，以及可选的 weekly、revisions、reviews、selections。周窗口按 ISO 周一判定，跨年时纳入真实周一。周记录以型号、渠道、周唯一，不能重复包含事实图已载周。其余窗口按厂家资料日期、原评或决策日期判定。字段定义可用 `Observations.model_json_schema()` 查看。只接收已获准、有引文依据的脱敏资料。每个取舍事件只收一条经核的双款比较，选择引文应只指向被选型号，同时同权益报价须有可核依据。服务不采集原评，不推断缺失的购买事件。
+
 ```sh
 base=/srv/catforge-gtm-mcp
 "$base/releases/$SHA/ops/activate" "$SHA"
@@ -51,6 +59,9 @@ base=/srv/catforge-gtm-mcp
 ```sh
 python3 ops/client.py "$FULL_MODEL" --verify
 python3 ops/client.py "$SKU" --lookup sku --view both
+python3 ops/client.py "$COMPETITOR_MODEL" --report
+python3 ops/client.py --own "$OWN_MODEL" --report
+python3 ops/client.py --own "$OWN_MODEL" "$COMPETITOR_MODEL" --channel "$CHANNEL" --report
 ```
 
-默认调用检查工具发现和结构化结果。`--verify` 还核对未认证与错误凭据拒绝、型号和编码一致、版本锁定、越权、未知型号和命中后的单款收窄。客户程序可直接读取 `structuredContent`。选购方向、覆盖和原榜含义见[接口说明](../README.md)。完整 SDK 结果包含授权数据，不上传公开 CI 或 GitHub。
+默认调用检查工具发现和结构化结果。用 `--report` 直接查看中文简报和问题答案。`--verify` 还核对未认证与错误凭据拒绝、型号和编码一致、版本锁定、越权、未知型号和命中后的单款收窄。客户程序可直接读取 `structuredContent`。选购方向、覆盖和原榜含义见[接口说明](../README.md)。完整 SDK 结果包含授权数据，不上传公开 CI 或 GitHub。

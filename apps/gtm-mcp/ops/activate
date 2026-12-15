@@ -25,18 +25,20 @@ import sys
 from catforge_gtm.release import load_release
 from catforge_gtm.impact import ImpactQuery, impact
 snap = load_release(Path(sys.argv[1]))
+if "--verify-weekly" in sys.argv[3:] and not getattr(snap, "weekly_edition", None):
+    raise SystemExit("missing verified weekly metrics")
 result = impact(snap, ImpactQuery(competitor=sys.argv[2], lookup="model"))
 if result.status not in ("ok", "partial") or result.coverage.covered_own < 1:
     raise SystemExit("no usable coverage")
 print("bundle", snap.version, result.edition.manifest_sha256)
-' "$1/release.json" "$probe"
+' "$1/release.json" "$probe" "${@:2}"
 }
 
 smoke() {
     for attempt in {1..30}; do
         if curl --noproxy '*' --max-time 2 -so /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8765/mcp/gtm | grep -qx 401; then
             systemd-run --wait --quiet --pipe --collect -p User="$unit" -p LoadCredential=gtm-token:"$config/token" \
-                "$runtime" -B -I "$base/active/app/ops/client.py" "$probe" --verify >/dev/null || return 1
+                "$runtime" -B -I "$base/active/app/ops/client.py" "$probe" --verify "$@" >/dev/null || return 1
             systemctl is-active --quiet "$unit"
             return
         fi
@@ -47,10 +49,16 @@ smoke() {
 
 probe=$(<"$config/probe-model")
 old=$(readlink -f "$base/active" || true)
+extra=()
 if [[ "${1:-}" == rollback ]]; then
     [[ -L "$base/previous" ]]
     stage=$(readlink -f "$base/previous")
+    [[ "$stage" == "$base"/bundles/* && -f "$stage/release.json" ]]
+    if [[ -f "$stage/metric-weekly.json" ]]; then
+        extra=(--verify-weekly)
+    fi
 else
+    extra=(--verify-weekly)
     sha=${1:?provide the full installed commit}
     [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
     app="$base/releases/$sha"
@@ -68,14 +76,14 @@ else
     chmod -R u=rwX,g=rX,o= "$stage"
     ln -s "$app" "$stage/app"
 fi
-validate_bundle "$stage"
+validate_bundle "$stage" "${extra[@]}"
 if [[ "$stage" == "$base"/bundles/incoming.* ]]; then
     destination="$base/bundles/$sha-$(date -u +%Y%m%dT%H%M%SZ)-$$"
     mv -T "$stage" "$destination"
     stage="$destination"
 fi
 switch_to "$stage"
-if ! systemctl restart "$unit" || ! smoke; then
+if ! systemctl restart "$unit" || ! smoke "${extra[@]}"; then
     if [[ -f "$old/release.json" && "$old" == "$base"/bundles/* ]]; then
         switch_to "$old"
         systemctl reset-failed "$unit" || true

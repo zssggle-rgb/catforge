@@ -2,7 +2,7 @@
 
 import json
 
-from .catalog import Catalog, Fact, Grant, Product, Scope, canonical_hash
+from .catalog import Catalog, Fact, Grant, Material, Product, Scope, Weekly, canonical_hash
 from .ranking import Board, Rankings
 from .release import Snapshot
 from .semantic import Index
@@ -42,7 +42,14 @@ def sample() -> Snapshot:
                         计分理由明细=json.dumps([reason], ensure_ascii=False))
         return data
 
-    rankings = Rankings(Catalog(Grant(own={"A", "B"}, competitors={"X"}, evidence=True), products))
+    materials, retail = {}, {}
+    for sku, quantities in [("A", (10, 14)), ("B", (8, 11)), ("X", (13, 12))]:
+        materials[sku] = (Material(**products[sku].facts[0].model_dump(), display_rank=1),)
+        retail[sku] = tuple(Weekly(sku=sku, week=f"26W0{i}", channel="样例电商", quantity=q,
+                                   amount=q * 3000, source="sample", evidence_id=f"demo-{sku}-{i}")
+                            for i, q in enumerate(quantities, 1))
+    rankings = Rankings(Catalog(Grant(own={"A", "B"}, competitors={"X"}, evidence=True),
+                                products, materials=materials, retail=retail))
     for anchor, peers in {"A": ["X"], "B": [others[0], "X"], "X": ["A", *others, "B"]}.items():
         rows = [row(anchor, peer, i) for i, peer in enumerate(peers, 1)]
         board = Board(graph="fixture-" + anchor, batch="sample-" + anchor, version="1",

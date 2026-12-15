@@ -12,11 +12,16 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from mcp import ClientSession, types
+from mcp.client.streamable_http import streamable_http_client
 
 from catforge_gtm.cli import application
+from catforge_gtm.catalog import canonical_hash
+from catforge_gtm.products import PairRequest, compare
 from catforge_gtm.release import load_release
 from ops import client, export
 from test_choices import bundle
+from test_knowledge import bundle as knowledge_bundle
 from test_release import release, save
 
 
@@ -43,8 +48,113 @@ def fixture(file):
     return plan, stage, pointers
 
 
+def test_semantic_publication(release, knowledge_bundle):
+    root = release.parent
+    config = knowledge_bundle()
+    plan, stage, pointers = fixture(release)
+    manifest = export.read(root / "manifest.json")
+    plan["knowledge"] = {}
+    for key, binding in config["knowledge"].items():
+        receipt = root / binding["verify"]
+        slug = export.read(receipt)["current_entry"]
+        pointers[slug] = export.read(root / binding["current"])
+        manifest["upstream"][slug] = binding["manifest_sha256"]
+        plan["knowledge"][key] = dict(verify=str(receipt), package=str(root / binding["package"]))
+    plan["field_dictionary"] = str(root / config["field_dictionary"])
+    save(root / "manifest.json", manifest)
+    proof = root / (plan["category"] + "-verify.json")
+    receipt = export.read(proof)
+    receipt["manifest_sha256"] = canonical_hash(manifest)
+    save(proof, receipt)
+    pointers[receipt["current_entry"]]["manifest_sha256"] = receipt["manifest_sha256"]
+    export.export(plan, stage, pointers.__getitem__)
+    snap = load_release(stage / "release.json")
+    pair = compare(snap, PairRequest(own="A", competitor="X"))
+    assert pair.comparison.rows[0].basis == "shared_axis"
+
+
+def add_metrics(plan, root):
+    directory = root / "accepted"
+    directory.mkdir()
+    roster = [dict(project_id=plan["project"], category_code=plan["category"], model_code=k,
+                   model_name=k + "型-1", brand_name=k, status="matched", own=k in "AB")
+              for k in "ABXC"]
+    nodes = []
+    for sku in "AXC":
+        for week in ("26W47", "26W48"):
+            key = [plan["project"], plan["category"], sku, week, "渠道"]
+            nodes.append(dict(id="weekly_retail-" + canonical_hash(key), key=key, kind="weekly_retail",
+                              data=dict(model_code=sku, period_label=week, channel="渠道",
+                                        quantity_units=10 if week == "26W47" else 14, amount_cny=1000),
+                              evidence=dict(table="test", content_sha256_counts={"1" * 64: 2})))
+    hashes = {}
+    for filename, rows in (("weekly.jsonl", nodes), ("roster.jsonl", roster)):
+        path = directory / filename
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        hashes[filename] = hashlib.sha256(path.read_bytes()).hexdigest()
+    scope = dict(project_id=plan["project"], category_code=plan["category"],
+                 input_sha256="3" * 64, weeks=["26W47", "26W48", "26W49"])
+    manifest = dict(**scope, files=hashes, batch_id="4" * 64, weekly=dict(groups=len(nodes)))
+    save(directory / "manifest.json", manifest)
+    seal = root / "metric-release.json"
+    files = {"accepted/" + p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in directory.iterdir()}
+    save(seal, dict(**scope, files=files, purpose="metric_graph_release", status="verified",
+                    version=manifest["batch_id"], instance=plan["instance"], source_id=plan["source"],
+                    publication=dict(metrics="accepted"), metrics=dict(weekly=manifest["weekly"])))
+    plan.update(metric_release=str(seal), metric_release_sha256=hashlib.sha256(seal.read_bytes()).hexdigest())
+
+
+def test_metric_contract(release):
+    plan, stage, pointers = fixture(release)
+    add_metrics(plan, release.parent)
+    export.export(plan, stage, pointers.__getitem__)
+    config = stage / "release.json"
+    snap = load_release(config)
+    assert set(snap.catalog.retail) == {"A", "X"}  # No data for B, C outside the grant.
+    assert snap.catalog.retail["A"][0].quantity == 10
+    pair = compare(snap, PairRequest(own="A", competitor="X"))
+    assert pair.provenance.weekly_version == snap.weekly_edition.version
+    assert any("缺少 26W49" in gap for gap in pair.gaps)
+    assert pair.own.retail.totals[-1].growth_rate == 40
+    path = stage / "metric-weekly.json"
+    raw = path.read_bytes()
+    assert b'"model_code":"C"' not in raw
+    path.write_bytes(raw + b" ")
+    with pytest.raises(ValueError, match="摘要"):
+        load_release(config)
+    data = json.loads(raw)
+    data["nodes"].append(data["nodes"][0])
+    save(path, data)
+    save(config, dict(export.read(config), metric_weekly_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+    with pytest.raises(ValueError, match="重复"):
+        load_release(config)
+    data["roster"][0]["own"] = False
+    save(path, data)
+    save(config, dict(export.read(config), metric_weekly_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+    with pytest.raises(ValueError, match="角色"):
+        load_release(config)
+
+
+@pytest.mark.parametrize("fault", ["release", "weekly", "instance"])
+def test_metric_fail_closed(release, fault):
+    plan, stage, pointers = fixture(release)
+    add_metrics(plan, release.parent)
+    if fault == "release":
+        plan["metric_release_sha256"] = "0" * 64
+    elif fault == "weekly":
+        (release.parent / "accepted/weekly.jsonl").write_bytes(b"")
+    else:
+        seal = release.parent / "metric-release.json"
+        save(seal, dict(export.read(seal), instance="wrong"))
+        plan["metric_release_sha256"] = hashlib.sha256(seal.read_bytes()).hexdigest()
+    with pytest.raises(ValueError):
+        export.export(plan, stage, pointers.__getitem__)
+    assert not (stage / "release.json").exists()
+
+
 def test_publish_and_client(release, monkeypatch):
     plan, stage, pointers = fixture(release)
+    add_metrics(plan, release.parent)
     export.export(plan, stage, pointers.__getitem__)
     snapshot = load_release(stage / "release.json")
     app = application(snapshot, "probe")
@@ -54,7 +164,8 @@ def test_publish_and_client(release, monkeypatch):
     async def run():
         async with app.router.lifespan_context(app):
             result = await client.request("http://127.0.0.1:8765/mcp/gtm", "probe",
-                                          {"competitor": "X型-1", "lookup": "model"}, verify=True)
+                                          {"competitor": "X型-1", "lookup": "model"}, verify_weekly=True)
+            assert result["checks"]["weekly_edition"]["weeks"][-1] == "26W49"
             assert result["structuredContent"]["coverage"]["distinct_hits"] == 1
             assert result["checks"]["invalid_auth"] == 401
             assert result["checks"]["outside_grant"] == "rejected"
@@ -85,6 +196,37 @@ def test_failed_export_never_finalizes(release, fault):
     assert not (stage / "release.json").exists()
 
 
+async def check_sampling(port):
+    calls = []
+
+    async def sample(context, params):
+        calls.append(params)
+        evidence = json.loads(params.messages[0].content.text)["证据"]
+        assert "E1" in evidence
+        questions = ["怎么选？", "何时复盘？", "缺什么资料？"] if len(calls) == 1 else ["还要看什么？"]
+        data = {"answers": [dict(question=q, answer="先核实安装条件。", evidence_refs=["E1"]) for q in questions]}
+        return types.CreateMessageResult(role="assistant", model="deterministic-test",
+                                         content=types.TextContent(type="text", text=json.dumps(data)))
+
+    headers = {"Authorization": "Bearer fixture-only"}
+    url = f"http://127.0.0.1:{port}/mcp/gtm/ai"
+    async with httpx.AsyncClient(headers=headers, trust_env=False) as http:
+        async with streamable_http_client(url, http_client=http) as (read, write, _):
+            async with ClientSession(read, write, sampling_callback=sample) as session:
+                await session.initialize()
+                args = {"competitor": "X", "ai": True}
+                result = await session.call_tool(client.TOOL, args)
+                data = result.structuredContent
+                assert data["generation"] == "client_ai", (result, len(calls))
+                args.update(version=data["version"], follow_up=dict(analysis_id=data["analysis_id"],
+                                                                     question="还要看什么？"))
+                follow = await session.call_tool(client.TOOL, args)
+                assert follow.structuredContent["reply"]["answer"] == "先核实安装条件。"
+                args["ai"] = False
+                refused = await session.call_tool(client.TOOL, args)
+                assert refused.structuredContent["generation"] == "fallback" and len(calls) == 2
+
+
 def test_service_module_binds_loopback_and_runs_client(release):
     bundle(release, ("AX",), ranked=True)
     # Exercise the same module invocation and credential lookup as the installed systemd unit.
@@ -113,6 +255,11 @@ def test_service_module_binds_loopback_and_runs_client(release):
             assert payload["server"] == "catforge-gtm"
             assert payload["structuredContent"]["matches"][0]["own"]["sku"] == "A"
             assert payload["checks"]["narrowed"]["rankings"]["coverage"]["own_count"] == 1
+            for args in (["X型-1"], ["--own", "A型-1"], ["--own", "A型-1", "X型-1"]):
+                text = subprocess.check_output([sys.executable, "-B", "-I", client.__file__, *args,
+                                                "--port", address[1], "--report"], env=env, text=True, timeout=25)
+                assert "下一步" in text and "manifest_sha256" not in text
+            asyncio.run(asyncio.wait_for(check_sampling(address[1]), timeout=32))
         finally:
             proc.terminate()
             proc.wait(timeout=10)

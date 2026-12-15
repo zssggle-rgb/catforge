@@ -8,8 +8,8 @@ import uvicorn
 from mcp import types
 from pydantic import TypeAdapter
 
-from .analysis import Report
-from .impact import Impact, ImpactQuery, impact
+from .impact_report import ChoiceReport, ImpactRequest, RankingReport, explain_impact
+from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .release import Snapshot, load_release
 from .sample import sample
 from .transport import create_app
@@ -17,16 +17,33 @@ from .transport import create_app
 TOOL = types.Tool(
     name="analyze_new_competitor_impact",
     description="反查竞品与授权我品的双向选购关系、类型、购买条件和覆盖。可另查品牌原榜。适用新品及在售款。",
-    inputSchema=ImpactQuery.model_json_schema(),
-    outputSchema={"type": "object", **TypeAdapter(Impact | Report).json_schema(mode="serialization")},
+    inputSchema=ImpactRequest.model_json_schema(),
+    outputSchema={"type": "object", **TypeAdapter(ChoiceReport | RankingReport).json_schema(mode="serialization")},
     annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
 )
 
 
+def _product_tool(name, description, request):
+    return types.Tool(name=name, description=description, inputSchema=request.model_json_schema(),
+                      outputSchema=ProductReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
+
+
+PERFORMANCE = _product_tool("analyze_key_product_performance", "复盘我品近期成交、渠道变化、卖点与同门差异。",
+                            PerformanceRequest)
+PAIR = _product_tool("compare_products", "指定我品和竞品，对照入选条件、产品主张、同渠道量价和用户取舍。", PairRequest)
+
+
 def application(snapshot: Snapshot, token: str):
-    if snapshot.rankings is None and snapshot.choices is None:
-        raise ValueError("当前 MCP 工具需要已发布的竞品榜")
-    return create_app(token, TOOL, lambda args: impact(snapshot, ImpactQuery.model_validate(args)))
+    handlers = {}
+    if snapshot.rankings or snapshot.choices:
+        handlers[TOOL.name] = TOOL, ImpactRequest, lambda q: explain_impact(snapshot, q)
+    if snapshot.catalog.grant.evidence:
+        handlers[PERFORMANCE.name] = PERFORMANCE, PerformanceRequest, lambda q: performance(snapshot, q)
+        if snapshot.catalog.grant.competitors:
+            handlers[PAIR.name] = PAIR, PairRequest, lambda q: compare(snapshot, q)
+    if not handlers:
+        raise ValueError("当前快照没有可授权的分析工具")
+    return create_app(token, workflows=handlers, check_current=snapshot.check_current)
 
 
 def main():

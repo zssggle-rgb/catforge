@@ -116,7 +116,7 @@ def test_choice_only_real_sdk_and_scope(release):
 
     async def run():
         async with client(application(snap, "fixture")) as session:
-            tool, = (await session.list_tools()).tools
+            tool, *_ = (await session.list_tools()).tools
             assert tool.name == TOOL.name
             reply = await session.call_tool(tool.name, {"competitor": "X型-1", "lookup": "model"})
             assert not reply.isError
