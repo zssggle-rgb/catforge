@@ -48,6 +48,11 @@ def audit(result, frozen, report):
     weekly = {r["sku"] for r in ledger if r["units"] is not None}
     roster = {r["model_code"]: [r["own"], r["in_pool"]] for r in frozen.roster}
     missing = {k: OUTPUTS[k] for k in OUTPUTS if not sources.get(k, {}).get("rows")}
+    if "pool" in report:
+        for key in ("voc", "voc_scope"):
+            missing.pop(key, None)
+        sources["profiles"] = _source([n["data"] for n in nodes if n["kind"] == "profile"],
+                                      max(n["data"]["period"] for n in nodes if n["kind"] == "profile"))
     gaps = Counter(r["reason"] for r in report.get("gaps", []))
     return dict(project_id=manifest["project_id"], category_code=manifest["category_code"],
                 batch_id=manifest["batch_id"], manifest_digest=hash_of(manifest), sources=sources,

@@ -43,7 +43,7 @@ def row(audit, evidence, replay=None):
     status = []
     if summary["no_units"]:
         status.append("missing_weekly_units")
-    if not summary["voc_skus"]:
+    if not summary["voc_skus"] and not evidence.get("pool"):
         status.append("voc_unavailable")
     if any(v.get("unknown", 0) for v in summary["daily"].values()):
         status.append("shop_unverified")
@@ -52,7 +52,7 @@ def row(audit, evidence, replay=None):
     if domain:
         require(sources["ranks"]["purchase_manifest"] == domain["manifest"] and
                 sources["ranks"]["digest"] == hash_of(domain["ranks"]), "Purchase edition mismatch")
-        if summary["domain"]["missing"]:
+        if summary["domain"]["missing"] and not evidence.get("pool"):
             status.append("partial_graph_coverage")
         if summary["domain"]["changed_skus"]:
             status.append("review_changed_inputs")

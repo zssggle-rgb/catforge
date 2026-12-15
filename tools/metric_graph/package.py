@@ -10,6 +10,7 @@ from .availability import attach_availability
 from .bindings import tool_refs
 from .evidence import Evidence, attach
 from .graph import SIGNATURES, build_graph, coverage, trace
+from .pool import attach_profiles
 from .sources import identities, require
 from .weekly import observations
 
@@ -27,6 +28,9 @@ def compile_files(cfg, frozen, receipt=None, evidence: Evidence | None = None):
     digest = evidence.digest if evidence else None
     graph = build_graph(cfg, frozen, roster, weekly, tools, digest)
     supplement = attach(graph, cfg, roster, ledger, evidence) if evidence else None
+    if evidence and evidence.pool is not None:
+        attach_profiles(graph, cfg, roster, evidence)
+        supplement["pool"] = evidence.pool["summary"]
     if evidence and evidence.inventory is not None:
         supplement["sources"]["inventory"] = attach_availability(
             graph, cfg, roster, ledger, evidence.inventory, frozen.weeks, bool(evidence.domain))
