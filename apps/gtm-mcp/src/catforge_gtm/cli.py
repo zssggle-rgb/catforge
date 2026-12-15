@@ -8,9 +8,10 @@ import uvicorn
 from mcp import types
 from pydantic import TypeAdapter
 
+from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .impact_report import ChoiceReport, ImpactRequest, RankingReport, explain_impact
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
-from .release import Snapshot, load_release
+from .release import Snapshot, load_collection
 from .sample import sample
 from .transport import create_app
 
@@ -46,6 +47,50 @@ def application(snapshot: Snapshot, token: str):
     return create_app(token, workflows=handlers, check_current=snapshot.check_current)
 
 
+class CategoryImpact(ImpactRequest, CategoryInput):
+    pass
+
+
+class CategoryPerformance(PerformanceRequest, CategoryInput):
+    pass
+
+
+class CategoryPair(PairRequest, CategoryInput):
+    pass
+
+
+def collection_application(snapshots: dict[str, Snapshot], token: str):
+    if len(snapshots) == 1:
+        return application(next(iter(snapshots.values())), token)
+
+    def routed(query, base, execute):
+        snapshot = select(snapshots, query)
+        original = base.model_validate(query.model_dump(exclude={"category_code"}))
+        return execute(snapshot, original)
+
+    def handler(tool, request, base, execute):
+        spec = tool.model_copy(update={"inputSchema": request.model_json_schema(),
+                                       "description": tool.description + " 可用 category_code 指定品类。"})
+        return spec, request, lambda q: routed(q, base, execute)
+
+    def check_current():
+        for snapshot in snapshots.values():
+            snapshot.check_current()
+
+    overview = types.Tool(
+        name=MONITOR, description="不传参列出已开放品类。传 category_code 查询授权机型、分渠道周销量、销额和成交均价。"
+                                  "可按编码或完整型号查询单款，包含没有池内本品的品类。",
+        inputSchema=MonitorRequest.model_json_schema(), annotations=TOOL.annotations,
+        outputSchema=MonitorResult.model_json_schema(mode="serialization"))
+    handlers = {
+        TOOL.name: handler(TOOL, CategoryImpact, ImpactRequest, explain_impact),
+        PERFORMANCE.name: handler(PERFORMANCE, CategoryPerformance, PerformanceRequest, performance),
+        PAIR.name: handler(PAIR, CategoryPair, PairRequest, compare),
+        MONITOR: (overview, MonitorRequest, lambda q: monitor(snapshots, q)),
+    }
+    return create_app(token, workflows=handlers, check_current=check_current)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -59,8 +104,8 @@ def main():
     if not token:
         parser.error("请设置 CATFORGE_GTM_TOKEN")
     try:
-        snapshot = sample() if args.sample else load_release(args.release)
-        app = application(snapshot, token)
+        app = (application(sample(), token) if args.sample else
+               collection_application(load_collection(args.release), token))
     except (ValueError, OSError, TypeError, KeyError):
         parser.error("无法载入已授权数据，请核对发布清单、凭据和图包")
     uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)

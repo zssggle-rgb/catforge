@@ -17,6 +17,7 @@ from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
 from .brief import Presentation
+from .categories import RoutingError
 from .follow_up import personalize
 from .impact_report import ChoiceReport, RankingReport
 
@@ -55,8 +56,9 @@ def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[di
             if registry:
                 _, request, analyze = registry[name]
                 query = request.model_validate(arguments)
-                result: Presentation = await run_in_threadpool(analyze, query)
-                result = await personalize(server.request_context.session, result, query)
+                result = await run_in_threadpool(analyze, query)
+                if isinstance(result, Presentation):
+                    result = await personalize(server.request_context.session, result, query)
                 await run_in_threadpool(check_current)
                 return types.CallToolResult(
                     content=[types.TextContent(type="text", text=result.text())],
@@ -64,6 +66,8 @@ def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[di
                         result, (ChoiceReport, RankingReport))))
             result = await run_in_threadpool(execute, arguments)
             return result.model_dump(mode="json", exclude_none=True)
+        except RoutingError as exc:
+            raise ValueError(str(exc)) from None
         except PermissionError:
             raise ValueError("请求超出授权范围") from None
         except Exception:
