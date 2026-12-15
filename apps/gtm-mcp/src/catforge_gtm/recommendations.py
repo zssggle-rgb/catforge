@@ -28,6 +28,7 @@ class Suggestions:
         self.seen = _key(summary)
         self.clauses = [_key(s) for s in re.split(r"[，。；！？\n]|,(?!\d)", summary)]
         self.options: list[Candidate] = []
+        self.visible_rules: set[str] = set()
 
     def contains(self, text: str) -> bool:
         return _key(text) in self.seen

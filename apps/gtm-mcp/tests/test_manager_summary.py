@@ -99,7 +99,11 @@ def test_equal_contributions_offsets_and_missing_channel():
 
 def test_direction_change_and_channel_price_divergence():
     s = weekly()
-    items = selected(pair(s))
+    report = pair(s)
+    items = selected(report)
+    assert all("哪个渠道对销量差" not in q.question for q in report.follow_ups)
+    assert any("各自多卖或少卖" in q.question for q in report.follow_ups)
+    assert any("渠道构成" in q.question for q in report.follow_ups)
     assert "价差收窄 5.00 元" in items["pair_price"]
     assert "价差扩大 10.00 元" in items["pair_price"]
     assert "专业增加 22 台" in items["pair_channel"]

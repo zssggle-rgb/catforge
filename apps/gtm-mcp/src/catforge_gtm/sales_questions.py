@@ -112,7 +112,7 @@ def single_sales(pool: Suggestions, w: Writer, series: Series, end: str | None):
         within, mix = split
         claim = f"按前周渠道占比，渠道内价格变化使均价{_move(within)}"
         detail = f"{period}，成交均价{_move(diff)}。{claim}。按当周价格，渠道占比变化使均价{_move(mix)}。"
-        title = ("如果销量构成保持上周不变，成交均价会变动多少？" if pool.contains("销量构成变化则") else
+        title = ("如果销量构成保持上周不变，成交均价会变动多少？" if "unit_price" in pool.visible_rules else
                  "均价回落，是低价渠道占比提高了吗？" if diff < 0 else
                  "均价上涨，是高价渠道占比提高了吗？" if diff > 0 else "均价没变，渠道内价格也没变吗？")
         split_ref = w.cite(detail, "/own/retail", "渠道均价和销量构成分解")
@@ -176,8 +176,10 @@ def paired_sales(pool: Suggestions, w: Writer, own: Series, other: Series, rows:
                  f"和{role}相比，这周的销量差怎么变了？")
         if event in ("反超", "追平"):
             title = f"和{role}相比，这周是怎样{event}的？" if event == "追平" else "哪款实现了反超，差距有多大？"
-        pool.offer("pair_gap", 3, title, detail + "销量差不能证明订单转移。",
-                   w.cite(detail, "/differences", "相邻两周同渠道销量差"), anchors=("销量", "台"), conclusion=claim)
+        if "pair_channel" not in pool.visible_rules:
+            pool.offer("pair_gap", 3, title, detail + "销量差不能证明订单转移。",
+                       w.cite(detail, "/differences", "相邻两周同渠道销量差"), anchors=("销量", "台"), conclusion=claim,
+                       addressed="pair_units" in pool.visible_rules and len(pairs)==1)
     if all(r.other_minus_own_cny is not None for pair in pairs for r in pair):
         moves = [b.other_minus_own_cny - a.other_minus_own_cny for a, b in pairs]
         parity = not any(moves) and all(b.other_minus_own_cny == 0 for _, b in pairs)
@@ -188,7 +190,8 @@ def paired_sales(pool: Suggestions, w: Writer, own: Series, other: Series, rows:
         if oppose:
             detail = "不同渠道的相对价格变化方向相反。" + detail
         title = "各渠道的相对价格在往同一个方向变吗？" if len(pairs) > 1 else f"我品和{role}的成交价差变了多少？"
-        if pool.contains("价差扩大") and pool.contains("价差收窄"):
+        split_visible = "pair_price" in pool.visible_rules and pool.contains("价差扩大") and pool.contains("价差收窄")
+        if split_visible:
             title = "分渠道看，前后两周各自的实际价差是多少？"
         if not parity:
             pool.offer("pair_price", 4 if oppose else 7, title, detail,
@@ -204,7 +207,6 @@ def paired_sales(pool: Suggestions, w: Writer, own: Series, other: Series, rows:
             detail = (f"{current_gap}{period}，按{role}减我品计算，渠道内价格使均价差{_move(inner)}，"
                       f"销量构成使均价差{_move(mix)}。")
             title = "各渠道同价，两款的整体均价也相同吗？" if parity else "两款均价差的变化，有多少来自渠道构成？"
-            split_visible = pool.contains("价差扩大") and pool.contains("价差收窄")
             pool.offer("pair_mix", 1 if split_visible else 3 if parity or oppose else 10, title, detail,
                        w.cite(detail, "/own/retail", "双方均价分解之差"),
                        w.cite("对照方各渠道同期销量与销额。", "/other/retail", "对照方周成交"))

@@ -277,6 +277,7 @@ def offer_details(pool, report):
     for item in report.summary_items:
         if not pool.contains(item.detail):
             continue
+        pool.visible_rules.add(item.rule)
         layer = report.layer1
         if item.rule == "channel":
             top = max(layer.own.distribution, key=lambda x: abs(x.change_units))
@@ -310,5 +311,5 @@ def offer_details(pool, report):
                 "销量差的变化中，两款各自多卖或少卖了多少台？",
                 detail,
                 *ref.evidence_refs,
-                anchors=("销量",),
+                anchors=("销量", "台"),
             )
