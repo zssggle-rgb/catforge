@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,11 +32,20 @@ class Binding(GraphBinding):
     audit: Audit | None = None
 
 
+class MonitorGrant(Grant):
+    """Explicit opt-in for a pool with no authorized own SKU. Never invent an anchor."""
+    own: frozenset[Text] = Field(max_length=0)
+    competitors: frozenset[Text] = Field(min_length=1)
+    evidence: Literal[True]
+    monitor_only: Literal[True]
+
+
 class Release(Record):
     mode: Literal["ranked", "products", "choices"] = "ranked"
     scope: Scope | ChoiceScope | ProductScope
     choices: ChoiceBinding | None = None
-    grant: Grant
+    grant: Grant | MonitorGrant
+    category_releases: dict[Text, Digest] = {}
     facts: Path
     facts_verify: Path
     rankings: list[Binding] = []
@@ -46,6 +56,9 @@ class Release(Record):
 
     @model_validator(mode="after")
     def capabilities(self):
+        if isinstance(self.grant, MonitorGrant):
+            require(self.mode == "choices" and self.metric_weekly_sha256 and not self.rankings
+                    and not self.category_releases, "仅监控品类必须绑定授权周表和选购图")
         require((self.mode == "choices") == bool(self.choices), "选购图与服务模式不符")
         if self.mode == "choices":
             require(isinstance(self.scope, (ChoiceScope, Scope)) and self.grant.competitors
@@ -240,3 +253,25 @@ def load_release(file: Path) -> Snapshot:
                         observations=observations, weekly_edition=metrics.edition if metrics else None)
     snapshot.check_current()
     return snapshot
+
+
+def load_collection(file: Path) -> dict[str, Snapshot]:
+    primary = load_release(file)
+    require(primary.catalog.grant.own, "默认品类需要获准的本品")
+    loaded = {primary.scope.category_code: primary}
+    children = Release.model_validate_json(checked(file, primary.version)).category_releases
+    for code, digest in children.items():
+        require(re.fullmatch("[A-Z][A-Z_]{0,63}", code) and code not in loaded, "品类目录冲突")
+        path = file.parent / code / "release.json"
+        require(not path.parent.is_symlink() and not path.is_symlink(), "不支持链接目录")
+        meta = Release.model_validate_json(checked(path, digest))
+        require(not meta.category_releases and meta.scope.category_code == code
+                and meta.scope.project_id == primary.scope.project_id
+                and meta.scope.source_id == primary.scope.source_id, "品类来源不匹配")
+        snap = load_release(path)
+        require(snap.version == digest, "品类版本已切换")
+        loaded[code] = snap
+    if children:
+        require(all(s.weekly_edition and s.catalog.grant.evidence and s.choices for s in loaded.values()),
+                "缺少品类上游资料")
+    return loaded

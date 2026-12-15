@@ -22,9 +22,11 @@ validate_bundle() {
     runuser -u "$unit" -- env PYTHONPATH="$1/app/src" "$runtime" -B -s -c '
 from pathlib import Path
 import sys
-from catforge_gtm.release import load_release
+from catforge_gtm import release
 from catforge_gtm.impact import ImpactQuery, impact
-snap = load_release(Path(sys.argv[1]))
+path = Path(sys.argv[1])
+snap = (next(iter(release.load_collection(path).values())) if hasattr(release, "load_collection")
+        else release.load_release(path))
 if "--verify-weekly" in sys.argv[3:] and not getattr(snap, "weekly_edition", None):
     raise SystemExit("missing verified weekly metrics")
 result = impact(snap, ImpactQuery(competitor=sys.argv[2], lookup="model"))
@@ -35,7 +37,7 @@ print("bundle", snap.version, result.edition.manifest_sha256)
 }
 
 smoke() {
-    for attempt in {1..30}; do
+    for attempt in {1..90}; do
         if curl --noproxy '*' --max-time 2 -so /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8765/mcp/gtm | grep -qx 401; then
             systemd-run --wait --quiet --pipe --collect -p User="$unit" -p LoadCredential=gtm-token:"$config/token" \
                 "$runtime" -B -I "$base/active/app/ops/client.py" "$probe" --verify "$@" >/dev/null || return 1

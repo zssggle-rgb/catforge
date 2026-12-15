@@ -13,6 +13,7 @@ from mcp.client.streamable_http import streamable_http_client
 TOOL = "analyze_new_competitor_impact"
 PERFORMANCE = "analyze_key_product_performance"
 COMPARE = "compare_products"
+MONITOR = "query_monitored_products"
 
 
 def require(ok, message):
@@ -40,6 +41,20 @@ async def request(url, token, arguments, verify=False, *, name=TOOL, verify_week
                     checks["session"] = "established"
                 listing = await session.list_tools()
                 tools = [t.name for t in listing.tools]
+                if verify and MONITOR in tools:
+                    overview = await session.call_tool(MONITOR, {})
+                    require(not overview.isError and overview.structuredContent, "品类目录不可用")
+                    categories = overview.structuredContent["categories"]
+                    checks["categories"] = {}
+                    for category in categories:
+                        code = category["category_code"]
+                        page = await session.call_tool(MONITOR, {"category_code": code, "limit": 1,
+                                                                 "version": category["version"]})
+                        item = page.structuredContent
+                        require(not page.isError and item and item["categories"] == [category]
+                                and item["matches"] == category["own_count"] + category["competitor_count"]
+                                and item["products"], "品类快照不可用")
+                        checks["categories"][code] = category["weekly_version"]
                 require(name in tools, "当前授权服务未提供指定工具")
                 result = await session.call_tool(name, arguments)
                 require(not result.isError and result.structuredContent, "分析未返回结构化结果")
@@ -90,6 +105,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("competitor", nargs="?", help="竞品完整型号或编码。只传 --own 时做单款分析")
     parser.add_argument("--own", help="我品完整型号或编码。与竞品同时传入时做双款对比")
+    parser.add_argument("--category", help="品类代码，例如 RANGE_HOOD、WASHER")
+    parser.add_argument("--monitor", action="store_true", help="列出品类或按品类、机型查询监控池周成交")
     parser.add_argument("--channel", help="仅筛选单款或双款的周成交渠道")
     parser.add_argument("--report", action="store_true", help="打印中文简报和三组问答，省略技术回执")
     parser.add_argument("--port", type=int, default=8765)
@@ -101,17 +118,25 @@ def main():
     options.verify |= options.verify_weekly
     if options.verify and (options.lookup != "model" or options.view != "auto"):
         parser.error("验证模式要求完整型号及默认视图")
-    if not options.own and not options.competitor:
+    if options.monitor and (options.verify or options.own or options.view != "auto"):
+        parser.error("监控查询不接受本品分析或反查选项")
+    if not options.monitor and not options.own and not options.competitor:
         parser.error("请指定竞品或通过 --own 指定我品")
     if options.own and (options.verify or options.view != "auto"):
         parser.error("选购视图和验证模式只适用于竞品反查")
-    if options.channel and not options.own:
+    if options.channel and not (options.own or options.monitor):
         parser.error("筛选周成交需要指定我品")
     name = (COMPARE if options.competitor else PERFORMANCE) if options.own else TOOL
     args = {key: getattr(options, key) for key in ("own", "competitor", "lookup", "channel")
             if getattr(options, key) is not None}
     if options.view != "auto":
         args["view"] = options.view
+    if options.category:
+        args["category_code"] = options.category
+    if options.monitor:
+        name = MONITOR
+        if options.competitor:
+            args["product"] = args.pop("competitor")
     token = os.environ.get("CATFORGE_GTM_TOKEN")
     if not token and os.environ.get("CREDENTIALS_DIRECTORY"):
         token = (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "gtm-token").read_text().strip()
@@ -120,6 +145,9 @@ def main():
     url = f"http://127.0.0.1:{options.port}/mcp/gtm"
     receipt = asyncio.run(request(url, token, args, options.verify, name=name, verify_weekly=options.verify_weekly))
     if options.report:
+        if options.monitor:
+            print(receipt["text"])
+            return
         data = receipt["structuredContent"]
         print(receipt["text"] if data.get("report") else data["summary"])
         for i, item in enumerate(data.get("follow_ups", []), 1):

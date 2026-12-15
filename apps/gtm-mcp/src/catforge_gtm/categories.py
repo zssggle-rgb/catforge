@@ -1,0 +1,189 @@
+"""Category routing and evidence-bounded monitoring on an immutable collection."""
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import Field, model_validator
+
+from .catalog import Record, Selector, Text, require
+from .release import Snapshot
+from .retail import Point, mean, series
+
+MONITOR = "query_monitored_products"
+LABELS = {"AC": "空调", "REFRIGERATOR": "冰箱", "TV": "彩电", "ELECTRIC_WATER_HEATER": "电热水器",
+          "RANGE_HOOD": "油烟机", "FREEZER": "冰柜", "WASHER": "洗衣机"}
+
+
+class RoutingError(ValueError):
+    """Only fixed, safe scope errors cross the transport boundary."""
+
+
+class CategoryInput(Record):
+    category_code: Text | None = Field(default=None, max_length=64,
+                                       description="品类代码。可先用 query_monitored_products 列出当前可用范围。")
+
+
+class MonitorRequest(CategoryInput):
+    product: Text | None = Field(default=None, max_length=256, description="可选，授权 SKU 编码或完整型号")
+    lookup: Literal["sku", "model"] = "sku"
+    channel: Text | None = Field(default=None, max_length=128)
+    offset: int = Field(default=0, ge=0, strict=True)
+    limit: int = Field(default=10, ge=1, le=50, strict=True)
+    version: Text | None = None
+
+    @model_validator(mode="after")
+    def scope(self):
+        if self.category_code is None and (self.product or self.channel or self.version or self.offset):
+            raise ValueError("请先指定品类")
+        return self
+
+
+class CategoryInfo(Record):
+    category_code: Text
+    name: Text
+    own_count: int
+    competitor_count: int
+    weeks: tuple[Text, ...]
+    channels: tuple[Text, ...]
+    version: Text
+    weekly_version: Text
+    analysis: Literal["monitor_only", "monitor_and_compare"]
+
+
+class ChannelWeek(Record):
+    channel: Text
+    week: Text
+    reported_skus: int
+    amount_skus: int
+    units: Decimal | None
+    revenue: Decimal | None
+    weighted_price: Decimal | None
+
+
+class Monitored(Record):
+    sku: Text
+    model: Text
+    brand: str | None
+    own: bool
+    channels: dict[Text, tuple[Point, ...]]
+
+
+class MonitorResult(Record):
+    categories: tuple[CategoryInfo, ...]
+    summary: Text
+    observations: tuple[ChannelWeek, ...] = ()
+    products: tuple[Monitored, ...] = ()
+    matches: int = 0
+    next_offset: int | None = None
+    basis: Literal["authorized_reported_only"] = "authorized_reported_only"
+
+    def text(self):
+        lines = [self.summary]
+        for item in self.categories:
+            lines.append(f"{item.name}（{item.category_code}）本品 {item.own_count} 款，竞品 {item.competitor_count} 款。")
+        for row in self.observations:
+            qty = f"{row.units} 台" if row.units is not None else "销量缺报"
+            lines.append(f"{row.week} {row.channel}，{row.reported_skus} 款有销量记录，合计 {qty}。")
+        for product in self.products:
+            lines.append(f"{product.sku}　{product.brand or ''} {product.model}")
+            if len(self.products) == 1:
+                for channel, points in product.channels.items():
+                    for p in points:
+                        qty = "销量未知" if p.units is None else f"{p.units} 台"
+                        price = "均价未知" if p.average_cny is None else f"均价 {p.average_cny} 元"
+                        lines.append(f"{p.week} {channel}，{qty}，{price}。")
+        return "\n".join(lines)
+
+
+def select(snapshots: dict[str, Snapshot], query) -> Snapshot:
+    """Never infer a category from an unauthorized SKU, substring or brand."""
+    target = query.category_code
+    if target is not None and target not in snapshots:
+        raise RoutingError("当前服务没有开放此品类，请先查询品类目录。")
+    matches = set()
+    for role, value in (("own", getattr(query, "own", None)), ("own", getattr(query, "sibling", None)),
+                        ("competitor", getattr(query, "competitor", None))):
+        if not value:
+            continue
+        selector = Selector(role=role, value=value, lookup=query.lookup)
+        choices = {k for k, s in snapshots.items() if s.catalog.matching(selector)}
+        if target and choices and target not in choices:
+            raise RoutingError("机型与指定品类不一致，不能跨品类分析。")
+        if not target and len(choices) > 1:
+            raise RoutingError("多个品类存在相同型号，请指定 category_code。")
+        matches.update(choices if not target else {target})
+    if len(matches) > 1:
+        raise RoutingError("两个机型不属于同一品类。")
+    if not target and not matches and query.version:
+        target = next((k for k, s in snapshots.items() if s.version == query.version), None)
+    code = target or next(iter(matches), next(iter(snapshots)))
+    snap = snapshots[code]
+    if query.version and query.version != snap.version:
+        raise RoutingError("版本与当前品类不符，请重新查询。")
+    if not snap.catalog.grant.own:
+        raise RoutingError("该品类没有池内本品，请用 query_monitored_products 查询授权机型和周量价。")
+    return snap
+
+
+def _info(code, snap):
+    grant = snap.catalog.grant
+    allowed = grant.competitors | grant.own
+    require(snap.weekly_edition and grant.evidence, "未授权周表")
+    channels = sorted({r.channel for sku in allowed for r in snap.catalog.retail.get(sku, ())})
+    return CategoryInfo(category_code=code, name=LABELS.get(code, code), version=snap.version,
+                        own_count=len(grant.own), competitor_count=len(grant.competitors), channels=channels,
+                        weeks=snap.weekly_edition.weeks, weekly_version=snap.weekly_edition.version,
+                        analysis="monitor_and_compare" if grant.own else "monitor_only")
+
+
+def _aggregate(snap, info, channel):
+    grant = snap.catalog.grant
+    records = [r for sku in sorted(grant.competitors | grant.own) for r in snap.catalog.retail.get(sku, ())]
+    for key in info.channels:
+        if channel and key != channel:
+            continue
+        for week in info.weeks:
+            rows = [r for r in records if r.channel == key and r.week == week]
+            quantities = {r.sku: r.quantity for r in rows if r.quantity is not None}
+            amounts = {r.sku: r.amount for r in rows if r.amount is not None}
+            qty = sum(quantities.values()) if quantities else None
+            amount = sum(amounts.values()) if amounts else None
+            yield ChannelWeek(channel=key, week=week, reported_skus=len(quantities), amount_skus=len(amounts),
+                              units=qty, revenue=amount,
+                              weighted_price=mean(qty, amount) if quantities.keys() == amounts.keys() else None)
+
+
+def monitor(snapshots, query: MonitorRequest):
+    code = query.category_code
+    if code is None:
+        return MonitorResult(categories=[_info(k, s) for k, s in snapshots.items()],
+                             summary="以下为已开放品类和获准的机型数。指定品类可查机型及渠道周量价。")
+    if code not in snapshots:
+        raise RoutingError("该品类未开放。")
+    snap = snapshots[code]
+    info = _info(code, snap)
+    if query.version and query.version != snap.version:
+        raise RoutingError("版本已变化，请重新查询品类。")
+    if query.channel and query.channel not in info.channels:
+        raise RoutingError("所选渠道没有可用的周成交记录，请检查品类目录。")
+    catalog = snap.catalog
+    if query.product:
+        codes = [sku for role in ("own", "competitor") for sku in
+                 catalog.matching(Selector(role=role, value=query.product, lookup=query.lookup))]
+        if len(codes) > 1:
+            raise RoutingError("完整型号有歧义，请使用 SKU 编码。")
+    else:
+        codes = sorted(catalog.grant.own | catalog.grant.competitors)
+    stop = query.offset + query.limit
+    rows = []
+    for sku in codes[query.offset:stop]:
+        item = catalog.view(sku)
+        rows.append(Monitored(sku=sku, brand=item.brand, model=item.model, own=sku in catalog.grant.own,
+                              channels=series(snap, sku, query.channel).channels))
+    note = "仅统计本次授权机型的实报周量价，缺报保留未知。"
+    if not catalog.grant.own:
+        note += "该品类没有池内本品，暂不提供本品分析。"
+    if not codes:
+        note += "在本品类的授权范围内未找到该机型。"
+    return MonitorResult(categories=[info], products=rows, matches=len(codes), summary=note,
+                         observations=() if query.product else tuple(_aggregate(snap, info, query.channel)),
+                         next_offset=stop if stop < len(codes) else None)

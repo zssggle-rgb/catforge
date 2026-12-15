@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import NotRequired, TypedDict
@@ -24,6 +25,7 @@ class Plan(TypedDict):
     field_dictionary: NotRequired[str]
     metric_release: NotRequired[str]
     metric_release_sha256: NotRequired[str]
+    monitor_only: NotRequired[bool]
 
 
 def read(path):
@@ -79,9 +81,12 @@ def export_weekly(plan, destination, grant, purchase_manifest):
     allowed = set(grant["own"]) | set(grant["competitors"])
     roster = []
     pooled = "pool" in manifest
+    require(not plan.get("monitor_only") or pooled)
+    pool_has_own = False
     for row in map(json.loads, checked("roster.jsonl").splitlines()):
         if pooled:
             require(row["in_pool"] is True)
+            pool_has_own |= row["own"] is True
         if row["model_code"] in allowed:
             require(row["status"] == "matched" and row["category_code"] == plan["category"]
                     and row["project_id"] == plan["project"])
@@ -92,7 +97,11 @@ def export_weekly(plan, destination, grant, purchase_manifest):
         allowed = {r["model_code"] for r in roster}
         for key in ("own", "competitors"):
             grant[key] = sorted(allowed.intersection(grant[key]))
-        require(grant["own"] and grant["competitors"])
+        if plan.get("monitor_only") is True:
+            require(not grant["own"] and not pool_has_own and grant["competitors"])
+            grant["monitor_only"] = True
+        else:
+            require(grant["own"] and grant["competitors"])
         pairs = []
         for node in map(json.loads, checked("nodes.jsonl").splitlines()):
             if node["kind"] == "choice":
@@ -202,14 +211,38 @@ def export(plan: Plan, destination: Path, current):
     write(destination / "release.json", release)
 
 
-def main():
-    from tools.team_brain.team_mcp import connect_team
+def export_collection(plan, destination, connect):
+    """One configured principal, independent immutable releases, no user-supplied paths."""
+    extra = plan.get("additional_categories", [])
+    require(isinstance(extra, list) and not plan.get("monitor_only"))
+    publish = [plan, *extra]
+    codes = set()
+    for item in publish:
+        code = item["category"]
+        require(re.fullmatch("[A-Z][A-Z_]{0,63}", code) and code not in codes
+                and (item["project"], item["source"]) == (plan["project"], plan["source"]))
+        require(item is plan or "additional_categories" not in item)
+        if extra:
+            require(item.get("metric_release_sha256") and item["evidence"] is True)
+        codes.add(code)
+    export(plan, destination, connect(plan))
+    if not extra:
+        return
+    digests = {}
+    for item in extra:
+        path = destination / item["category"]
+        path.mkdir()
+        export(item, path, connect(item))
+        digests[item["category"]] = hashlib.sha256((path / "release.json").read_bytes()).hexdigest()
+    root = destination / "release.json"
+    value = dict(read(root), category_releases=digests)
+    staged = destination / "collection.json"
+    write(staged, value)
+    staged.replace(root)
 
-    parser = argparse.ArgumentParser()
-    parser.add_argument("plan", type=Path)
-    parser.add_argument("destination", type=Path)
-    args = parser.parse_args()
-    plan = read(args.plan)
+
+def connect_plan(plan):
+    from tools.team_brain.team_mcp import connect_team
     config = read(Path(plan["brain"]) / "target.json")
     require(config["brain_id"] == plan["instance"])
     client = connect_team(f"http://127.0.0.1:{config['config']['mcp_port']}/mcp",
@@ -220,7 +253,15 @@ def main():
         require(page["slug"] == slug and page["source_id"] == plan["source"])
         return json.loads(page["compiled_truth"].strip().splitlines()[-1])
 
-    export(plan, args.destination, current)
+    return current
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("plan", type=Path)
+    parser.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    export_collection(read(args.plan), args.destination, connect_plan)
 
 
 if __name__ == "__main__":
