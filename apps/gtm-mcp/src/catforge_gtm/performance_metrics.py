@@ -171,6 +171,7 @@ class Distribution(Record):
     previous_units: Decimal | None
     units: Decimal | None
     change_units: Decimal | None
+    net_contribution_pct: Decimal | None
     previous_share_pct: Decimal | None
     share_pct: Decimal | None
     change_pp: Decimal | None
@@ -200,12 +201,14 @@ def channels(series, weeks, expected):
         prev, now = a.units if a else None, b.units if b else None
         before = _ratio(prev, old.units) if complete and old and len(expected) > 1 else None
         after = _ratio(now, new.units) if complete and new and len(expected) > 1 else None
+        net = new.change_units if complete and new and old and len(expected) > 1 else None
         rows.append(
             Distribution(
                 channel=c,
                 previous_units=prev,
                 units=now,
                 change_units=_delta(prev, now),
+                net_contribution_pct=_display(_ratio(_delta(prev, now), net)),
                 previous_share_pct=_display(before),
                 share_pct=_display(after),
                 change_pp=_display(_delta(before, after)),

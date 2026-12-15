@@ -47,6 +47,7 @@ class Response(Record):
 class Topic(Record):
     number: str
     node: str
+    text: str
     factor: str
     role: str
     paths: tuple[Response, ...]
@@ -139,6 +140,7 @@ def _topic(question, paths):
     return Topic(
         number=question.number,
         node=question.node,
+        text=question.text,
         factor=question.factor,
         role=question.role,
         paths=paths,

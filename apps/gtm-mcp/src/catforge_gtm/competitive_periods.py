@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Literal
 
 from .catalog import Record
-from .performance_metrics import Run, adjacent, runs
+from .performance_metrics import Run, adjacent, price, rounded, runs
 from .retail import Series, compare_series, series
 
 
@@ -77,6 +77,9 @@ def _period(channel, weeks, left, right, differences):
     for week in weeks:
         lhs, rhs = a.get(week), b.get(week)
         gap = differences.get((channel, week))
+        price_gap = gap.other_minus_own_cny if gap else None
+        if channel is None and price(lhs) is not None and price(rhs) is not None:
+            price_gap = rounded(price(rhs) - price(lhs))
         gaps = []
         for label, p in (("我品", lhs), ("竞品", rhs)):
             if p is None:
@@ -98,7 +101,7 @@ def _period(channel, weeks, left, right, differences):
                 ),
                 own_average_cny=lhs.average_cny if lhs else None,
                 other_average_cny=rhs.average_cny if rhs else None,
-                other_minus_own_cny=gap.other_minus_own_cny if gap else None,
+                other_minus_own_cny=price_gap,
                 own_minus_other_revenue=(
                     lhs.revenue - rhs.revenue if lhs and rhs and None not in (lhs.revenue, rhs.revenue) else None
                 ),
@@ -114,7 +117,7 @@ def _period(channel, weeks, left, right, differences):
         comparison_weeks=period,
         common_units=[p.week for p in rows if p.own_minus_other_units is not None],
         common_revenue=[p.week for p in rows if p.own_minus_other_revenue is not None],
-        leaders=runs(((rhs.week, rhs.own_minus_other_units) for rhs in rows), gap=True),
+        leaders=runs(((point.week, point.own_minus_other_units) for point in rows), gap=True),
         units=_change(*sides, "units") if period else None,
         revenue=_change(*sides, "revenue") if period else None,
     )

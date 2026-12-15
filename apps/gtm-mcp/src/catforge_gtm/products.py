@@ -84,13 +84,17 @@ def _profile(snapshot, sku, channel):
         feedback=extra.feedback(sku) if extra else ())
 
 
+def _quantity(q):
+    return f"{q:,.0f}" if q == q.to_integral() else f"{q:,}"
+
+
 def _sales(w, own):
     points = own.retail.totals
     if not points:
         w.gaps.append("所选范围没有本款周成交记录，销量未知。")
         return None
     last = points[-1]
-    detail = "、".join(f"{r.week} {r.units:,} 台" if r.units is not None else f"{r.week} 总量待核"
+    detail = "、".join(f"{r.week} {_quantity(r.units)} 台" if r.units is not None else f"{r.week} 总量待核"
                       for r in points[-3:])
     if last.change_units is not None:
         detail += f"。{last.week} 比前周{_change(last.change_units)}，{_growth(last.growth_rate)}"
@@ -106,7 +110,7 @@ def _sales(w, own):
         row = rows[-1]
         if monday(row.week) != monday(last.week) or row.units is None:
             continue
-        note = f"{channel} {row.units:,} 台"
+        note = f"{channel} {_quantity(row.units)} 台"
         if row.change_units is not None:
             note += "，比前周" + _change(row.change_units) + "，" + _growth(row.growth_rate)
         parts.append(note)
@@ -129,7 +133,7 @@ def _growth(rate):
 def _change(delta):
     if not delta:
         return "持平"
-    return f"{'增加' if delta > 0 else '减少'} {abs(delta):,} 台"
+    return f"{'增加' if delta > 0 else '减少'} {_quantity(abs(delta))} 台"
 
 
 def _product(w, profile, side):
@@ -145,7 +149,7 @@ def _product(w, profile, side):
         w.add(model + " 的主张", str(col.label or col.value)[:120], f"/{side}/highlights", "厂家资料")
     if profile.markets:
         markets = "、".join(dict.fromkeys(m.name or m.market for m in profile.markets[:3]))
-        w.add(model + " 的市场", markets + "。仅说明图谱归属，未计算市场份额。", f"/{side}/markets", "图谱归属")
+        w.add(model + " 的市场", markets + "。仅说明图谱归属。授权样本占比不能代表全市场。", f"/{side}/markets", "图谱归属")
     revisions = defaultdict(list)
     for revision in profile.revisions:
         revisions[revision.source].append(revision)
@@ -171,7 +175,7 @@ def _difference(w, differences, role):
         delta, price = row.own_minus_other_units, row.other_minus_own_cny
         detail = f"{row.week} {row.channel}，"
         if delta is not None:
-            detail += f"我品比{role}{'多' if delta > 0 else '少'}卖 {abs(delta):,} 台" if delta else "两款销量相同"
+            detail += f"我品比{role}{'多' if delta > 0 else '少'}卖 {_quantity(abs(delta))} 台" if delta else "两款销量相同"
         else:
             detail += "销量差未知"
         if price is not None:
@@ -228,6 +232,17 @@ def _pair_questions(pool, w, data):
         pool.offer("fit", 0 if checks else 9, f"「{scenario.name}」还要核对哪条要求？",
                    extra + "。缺资料时不能把待核当作不符合。", ref, anchors=("条件", "限制"))
     for i, axis in enumerate(data.layer1.products.axes):
+        # Keep both claims on their original paths. Never infer comparable measurements from units alone.
+        if axis.own.role.startswith("核心") and axis.other.role.startswith("核心"):
+            claims = [next((p.claim for p in topic.paths if p.claim and p.sources), None)
+                      for topic in (axis.own, axis.other)]
+            if all(claims) and claims[0] != claims[1]:
+                detail = (f"我品资料写“{claims[0]}”，竞品资料写“{claims[1]}”。"
+                          "两侧都回应了同一选购问题，还要核对测量对象和适用条件，不能直接判定效果或适配性相同。")
+                pool.offer("claims", 1, f"两款都讲“{axis.own.factor}”，能直接比较吗？",
+                           detail, w.cite(detail, f"/layer1/products/axes/{i}", "同题厂家依据"),
+                           anchors=(axis.own.factor,))
+
         a, b = axis.own, axis.other
         if position(a) == position(b) and a.role == b.role:
             continue
@@ -412,6 +427,10 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=(), place
         if not snapshot.weekly_edition or last.week == snapshot.weekly_edition.weeks[-1]:
             latest = {f"/differences/{i}" for i, row in enumerate(differences) if row.week == last.week}
             summary = "".join(e.excerpt for e in w.evidence if e.field_path in latest) or summary
+    if pair and not pair.scenarios and layer.aggregate and layer.aggregate.units:
+        summary = "".join(f.detail for f in facts if f.label in ("同渠道合计", "均价分解"))
+        if not layer.products.axes:
+            summary += "".join(f.detail for f in facts if f.label=="竞品对照" and layer.weeks[-1] in f.detail)
     if headline and headline != summary:
         summary = headline + summary
     data = ProductData(layer1=layer, version=snapshot.version, scope=snapshot.scope,

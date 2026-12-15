@@ -1,9 +1,16 @@
 """First-layer release contract. All SKUs and comparisons here are synthetic."""
 
+import asyncio
+import json
 from dataclasses import replace
+from types import SimpleNamespace
 from decimal import Decimal as D
 
-from catforge_gtm.catalog import Grant
+from mcp import types
+
+from catforge_gtm.catalog import Grant, Material
+from catforge_gtm.cli import application, PAIR, PERFORMANCE
+from catforge_gtm.follow_up import personalize
 from catforge_gtm.performance_metrics import runs
 from catforge_gtm.products import PairRequest, PerformanceRequest, compare, performance
 from catforge_gtm.ranking import Pair
@@ -13,8 +20,6 @@ from test_knowledge import bundle, load
 from test_retail import period
 from test_suggestions import weekly
 from test_transport import client
-from catforge_gtm.cli import application, PAIR, PERFORMANCE
-import asyncio
 
 
 def single(s, **kw):
@@ -42,7 +47,7 @@ def test_sdk_indexes_are_resolvable_and_deterministic():
                 data = first.structuredContent
                 index = data["layer1"]["questions"]
                 assert set(index) == set(keys.split())
-                paths = {r["evidence_id"]: r["field_path"] for r in data["provenance"]["evidence"]}
+                paths = {right["evidence_id"]: right["field_path"] for right in data["provenance"]["evidence"]}
                 for a in index.values():
                     assert a["status"] == "answered" or a["gaps"]
                     assert [paths[i] for i in a["evidence_refs"]] == a["result_refs"]
@@ -60,24 +65,24 @@ def test_sdk_indexes_are_resolvable_and_deterministic():
 
 def test_one_pair_two_tools_and_independent_revenue():
     s = weekly()
-    l, r = single(s), double(s)
-    assert l.products.own == r.products.own and l.own == r.own
-    assert l.board.peers[0].channels == r.pair
-    assert r.aggregate.units.net_change == 24
-    assert r.aggregate.units.own_change == 25 and r.aggregate.units.other_change == 1
-    assert r.aggregate.revenue.net_change == 1850 - (-210)
-    assert r.own.split.within == -10 and r.own.split.mix == D("6.67")
-    assert r.own.change_units == 25 and r.own.largest == ("专业",)
-    assert sum(c.change_units for c in r.own.distribution) == 25
-    for split in (r.own.split, r.other.split, r.price_gap):
+    left, right = single(s), double(s)
+    assert left.products.own == right.products.own and left.own == right.own
+    assert left.board.peers[0].channels == right.pair
+    assert right.aggregate.units.net_change == 24
+    assert right.aggregate.units.own_change == 25 and right.aggregate.units.other_change == 1
+    assert right.aggregate.revenue.net_change == 1850 - (-210)
+    assert right.own.split.within == -10 and right.own.split.mix == D("6.67")
+    assert right.own.change_units == 25 and right.own.largest == ("专业",)
+    assert sum(c.change_units for c in right.own.distribution) == 25
+    for split in (right.own.split, right.other.split, right.price_gap):
         assert split.within + split.mix + split.rounding_residual == split.change_cny
     assert double(s, channel="专业").price_gap.mix is None
     rows = s.catalog.retail["X"]
     s.catalog.retail["X"] = (*rows[:-1], rows[-1].model_copy(update={"amount": None}))
-    r = double(s)
-    assert r.aggregate.units.net_change == 24 and r.aggregate.revenue is None and not r.price_gap
-    assert r.questions["8A10"].status == "partial"
-    assert r.pair[-1].weeks[-1].gaps
+    right = double(s)
+    assert right.aggregate.units.net_change == 24 and right.aggregate.revenue is None and not right.price_gap
+    assert right.questions["8A10"].status == "partial"
+    assert right.pair[-1].weeks[-1].gaps
 
 
 def test_authorized_intersection_equal_counts_and_member_swap():
@@ -106,7 +111,7 @@ def test_lead_ties_cross_year_breaks_and_sign_changes():
         [("25W52", 3), ("26W01", 0), ("26W02", -2), ("26W03", -4), ("26W04", None), ("26W05", 1), ("26W07", -1)],
         gap=True,
     )
-    assert [r.event for r in path] == [None, "tied", "overtook", None, None]
+    assert [right.event for right in path] == [None, "tied", "overtook", None, None]
     assert path[2].weeks == 2
     s = weekly()
     s.catalog.retail["A"] = tuple(
@@ -116,9 +121,9 @@ def test_lead_ties_cross_year_breaks_and_sign_changes():
     assert d.trend.units[0].weeks == 2
     assert d.trend.prices[1].event == "turned" and d.trend.prices[1].start == "26W03"
     assert d.questions["A06"].status == "answered"
-    r = double(edition(s, ["26W01", "26W02", "26W03"]))
-    assert all(p.units is None for p in r.pair)
-    assert r.questions["8A10"].status == "unavailable"
+    right = double(edition(s, ["26W01", "26W02", "26W03"]))
+    assert all(p.units is None for p in right.pair)
+    assert right.questions["8A10"].status == "unavailable"
 
 
 def test_zero_and_incomplete_windows():
@@ -156,12 +161,12 @@ def test_product_paths_do_not_borrow_ranks(tmp_path, bundle):
     second = first.model_copy(update={"position": 2, "common": ("CR2",)})
     missing = first.model_copy(update={"evidence_ids": ("missing",)})
     profile.questions[0] = q.model_copy(update={"paths": (missing, second)})
-    r = double(s)
-    assert r.products.own == single(s).products.own
-    assert r.products.own.topics[0].ranks == (1,)
-    (item,) = r.products.axes
+    right = double(s)
+    assert right.products.own == single(s).products.own
+    assert right.products.own.topics[0].ranks == (1,)
+    (item,) = right.products.axes
     assert not item.own.ranks and item.own.status == "incomplete" and item.other.ranks == (1,)
-    assert r.questions["8X03"].status == "partial"
+    assert right.questions["8X03"].status == "partial"
     assert item.own.paths[0].unresolved == ("missing",)
     profile.questions[0] = q
     s.catalog.materials["A"] = tuple(
@@ -171,3 +176,53 @@ def test_product_paths_do_not_borrow_ranks(tmp_path, bundle):
     result = performance(s, PerformanceRequest(own="A"))
     assert result.layer1.products.own.topics[0].status == "outside_ranked_copy"
     assert "其他厂家卖点" in result.summary and "未定位到有序商详" in result.summary
+
+
+def test_contribution_rounding_ties_and_no_spurious_aggregate():
+    s = weekly()
+    left = single(s)
+    assert left.own.distribution[0].net_contribution_pct == 80
+    assert double(s).aggregate.weeks[-1].other_minus_own_cny == D("-23.33")
+    rows = s.catalog.retail["A"]
+    s.catalog.retail["A"] = (*rows[:2], period("A", "26W02", 10, 800), period("A", "26W02", 10, 800, "平台"))
+    d = single(s).own
+    assert d.largest == ("专业", "平台") and all(c.net_contribution_pct is None for c in d.distribution)
+    assert single(s, channel="专业").own.distribution[0].share_pct is None
+
+
+def test_campaign_material_periods_and_direct_placement(tmp_path, bundle):
+    snap = load(tmp_path, bundle())
+    for sku, month in (("A", "2026-09"), ("X", "2026-10")):
+        cols = snap.catalog.materials[sku]
+        snap.catalog.materials[sku] = tuple(i.model_copy(update={"period": month}) for i in cols) + (
+            Material(
+                evidence_id="text-" + sku, kind="audience_text", period=month, source="demo", value="目标家庭"
+            ),
+        )
+    report = compare(snap, PairRequest(own="A", competitor="X"))
+    assert "2026-09、2026-10" in report.summary
+    assert "目标家庭" in report.text()
+    assert report.layer1.products.axes[0].own.ranks == (1,)
+    assert report.layer1.questions["8A04"].status == "partial"
+    assert any("资料期" in s for s in report.layer1.questions["8A01"].gaps)
+
+
+def test_untrusted_followup_cannot_invent_cause_number_or_reference():
+    s = weekly()
+    report = performance(s, PerformanceRequest(own="A"))
+    request = PerformanceRequest(
+        own="A",
+        ai=True,
+        version=report.version,
+        follow_up={"analysis_id": report.analysis_id, "question": "观察到了什么？"},
+    )
+
+    async def sample_reply(**kwargs):
+        payload = {"answers": [{"question": request.follow_up.question, "answer": answer, "evidence_refs": [ref]}]}
+        return SimpleNamespace(content=types.TextContent(type="text", text=json.dumps(payload)))
+
+    session = SimpleNamespace(create_message=sample_reply, check_client_capability=lambda _: True)
+    for answer, ref in [("竞品导致销量下降。", "E1"), ("多卖了 987654 台。", "E1"), ("某一款", "FAKE")]:
+        result = asyncio.run(personalize(session, report, request))
+        assert result.generation == "fallback" and result.layer1 == report.layer1
+        assert answer not in result.reply.answer

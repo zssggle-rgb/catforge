@@ -44,7 +44,7 @@ class LayerOne(Record):
 def _product_index(product, put):
     two = product.other is not None
     stories = (product.own, product.other) if two else (product.own,)
-    gaps = [g for s in stories for g in s.gaps]
+    gaps = [f"{s.sku} {g}" for s in stories for g in s.gaps]
     identified = any(s.audiences or s.columns or s.concepts for s in stories)
     put("8A01" if two else "A01", "产品定位、人群与任务", ["products"], identified, gaps + list(product.gaps))
     topics = [t for s in stories for t in s.topics]
@@ -172,7 +172,7 @@ def build_layer(w: Writer, snap, query, products, own, other, pair):
     put(
         "8C01" if two else "C01",
         "渠道销量与占比",
-        ["own", "other"] if two else ["own"],
+        ["own", "other", "pair"] if two else ["own"],
         any(r.units is not None for r in rows),
         gaps,
     )
@@ -217,6 +217,14 @@ def _qty(value):
     return format(value.quantize(1), ",") if value == value.to_integral() else format(value, ",f")
 
 
+def _move(value):
+    return ("增加 " if value > 0 else "减少 ") + _qty(abs(value)) + " 台" if value else "持平"
+
+
+def _lead(value):
+    return ("领先 " if value > 0 else "落后 ") + _qty(abs(value)) + " 台" if value else "持平"
+
+
 def _headline(info):
     sides = [info.own, info.other] if info.other else [info.own]
     periods = "、".join(" / ".join(s.periods) or "待核" for s in sides)
@@ -224,11 +232,25 @@ def _headline(info):
         axes = sorted(info.axes, key=lambda a: (a.own.role == a.other.role, a.own.ranks == a.other.ranks))
         if not axes:
             return ""
-        lines = [
-            f"{a.own.factor}（对方归为{a.other.factor}），我品为{a.own.role}，{position(a.own)}。"
-            f"竞品为{a.other.role}，{position(a.other)}。"
-            for a in axes[:2]
-        ]
+        lines = []
+        for a in axes[:2]:
+            if a.own.ranks and a.other.ranks:
+                lines.append(
+                    f"围绕“{a.own.factor}”，我品列为{a.own.role}，商详第 {a.own.ranks[0]} 项。"
+                    f"竞品列为{a.other.role}，商详第 {a.other.ranks[0]} 项。"
+                )
+            else:
+                lines.append(f"围绕“{a.own.factor}”，我品见{position(a.own)}，竞品见{position(a.other)}。")
+        joint = next(
+            (
+                a
+                for a in axes
+                if a.own.ranks and a.own.ranks == a.other.ranks and a.own.ranks[0] <= 3 and a not in axes[:2]
+            ),
+            None,
+        )
+        if joint:
+            lines.append(f"双方都在商详第 {joint.own.ranks[0]} 项讲到“{joint.own.factor}”。")
         return f"双方资料期依次为 {periods}，仅比较所见版本。" + "".join(lines)
     story = info.own
     core = [t for t in story.topics if t.role.startswith("核心")]
@@ -249,34 +271,58 @@ def present(w, layer):
     headline = _headline(info)
     if headline:
         w.add("产品表达", headline, "/layer1/products", "同版选购问题和厂家原文", "conditional")
-    if info.own.audiences:
+    if info.own.audiences or (info.other and info.other.audiences):
         lines = []
         for label, story in (("我品", info.own), ("竞品", info.other)):
             if story and story.audiences:
                 item = story.audiences[0]
-                lines.append(f"{label}厂家定位人群“{item.value or item.label}”")
-        w.add("产品人群", "。".join(lines) + "。", "/layer1/products", "厂家目标人群原文")
+                quote = str(item.value or item.label or "").rstrip("。")
+                if quote:
+                    lines.append(f"{label}面向“{quote}”")
+        if lines:
+            w.add("产品人群", "。".join(lines) + "。", "/layer1/products", "厂家目标人群原文")
     if layer.aggregate and layer.aggregate.units:
         row = layer.aggregate
         change = row.units
         text = (
-            f"{' 至 '.join(row.comparison_weeks)}，我品减竞品的销量差从 {_qty(change.before)} 台"
-            f"变为 {_qty(change.after)} 台。我品变化 {_qty(change.own_change)} 台，竞品变化 {_qty(change.other_change)} 台。"
+            f"{' 至 '.join(row.comparison_weeks)}，我品从{_lead(change.before)}变为{_lead(change.after)}。"
+            f"我品销量{_move(change.own_change)}，竞品销量{_move(change.other_change)}。"
         )
         if row.revenue:
             text += f"销额差变化 {row.revenue.net_change:+,.2f} 元。"
         w.add("同渠道合计", text, "/layer1/aggregate", "共同周成交")
     if layer.own.largest and not layer.other:
         values = "、".join(f"{r.channel}占 {r.share_pct:.2f}%" for r in layer.own.distribution)
+        if layer.own.change_units and all(
+            r.change_units * layer.own.change_units >= 0 for r in layer.own.distribution
+        ):
+            top = max(layer.own.distribution, key=lambda r: abs(r.change_units))
+            name = "增量" if layer.own.change_units > 0 else "减量"
+            values += f"。{top.channel}占本周{name}的 {top.net_contribution_pct:.2f}%"
         w.add("当周销量构成", f"{layer.weeks[-1]} {values}。", "/layer1/own", "同范围销量")
     split = layer.price_gap if layer.other else layer.own.split
     if split and split.mix is not None:
         label = "竞品减我品的成交均价差" if layer.other else "本款成交均价"
         msg = (
-            f"{' 至 '.join(layer.own.weeks)}，{label}变化 {split.change_cny:+,.2f} 元，"
+            f"{' 至 '.join(layer.own.weeks)}，{label}从 {split.previous_cny:,.2f} 元变为 {split.current_cny:,.2f} 元，变化 {split.change_cny:+,.2f} 元，"
             f"其中渠道内价格贡献 {split.within:+,.2f} 元，渠道构成贡献 {split.mix:+,.2f} 元。"
         )
         w.add("均价分解", msg, "/layer1/price_gap" if layer.other else "/layer1/own/split", "周量价分解")
+    if layer.weeks:
+        recent = [s for s in layer.sample.reported if s.week == layer.weeks[-1] and s.own.share_pct is not None]
+        if recent:
+            brief = []
+            for s in recent:
+                item = f"{s.channel}实报 {s.reported}/{s.authorized} 款，共 {_qty(s.sample_units)} 台，我品占 {s.own.share_pct}%"
+                if s.other and s.other.share_pct is not None:
+                    item += f"，竞品占 {s.other.share_pct}%"
+                brief.append(item)
+            w.add(
+                "授权样本",
+                layer.weeks[-1] + " " + "。".join(brief) + "。仅限本周实报范围。",
+                "/layer1/sample/reported",
+                "授权周成交",
+            )
     if layer.board and layer.board.status != "available":
         w.gaps.append(layer.questions["X02"].gaps[0] + "，不以替代选择代替原榜。")
     return headline
