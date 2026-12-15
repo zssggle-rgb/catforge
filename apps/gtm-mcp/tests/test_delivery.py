@@ -96,7 +96,7 @@ def add_metrics(plan, root):
                  input_sha256="3" * 64, weeks=["26W47", "26W48", "26W49"])
     manifest = dict(**scope, files=hashes, batch_id="4" * 64, weekly=dict(groups=len(nodes)))
     save(directory / "manifest.json", manifest)
-    seal = directory / "release.json"
+    seal = root / "metric-release.json"
     files = {"accepted/" + p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in directory.iterdir()}
     save(seal, dict(**scope, files=files, purpose="metric_graph_release", status="verified",
                     version=manifest["batch_id"], instance=plan["instance"], source_id=plan["source"],
@@ -140,7 +140,7 @@ def test_metric_fail_closed(release, fault):
     elif fault == "weekly":
         (release.parent / "accepted/weekly.jsonl").write_bytes(b"")
     else:
-        seal = release.parent / "accepted/release.json"
+        seal = release.parent / "metric-release.json"
         save(seal, dict(export.read(seal), instance="wrong"))
         plan["metric_release_sha256"] = hashlib.sha256(seal.read_bytes()).hexdigest()
     with pytest.raises(ValueError):
