@@ -37,7 +37,7 @@ def test_sdk_three_workflows_and_continuation():
                 assert not reply.isError, reply.content
                 data = reply.structuredContent
                 verify(data, t)
-                assert "可以继续问" in reply.content[0].text
+                assert "你可能还想问" in reply.content[0].text
                 if t.name in (PERFORMANCE.name, PAIR.name):
                     assert "销量环比 +40.00%" in reply.content[0].text
                 results.append(data)
@@ -100,12 +100,17 @@ def test_history_trend_and_unavailable():
 
 def test_pair_reuses_graph_and_conditions(tmp_path, bundle):
     snap = load(tmp_path, bundle())
+    single = performance(snap, PerformanceRequest(own="A"))
+    assert single.placements[0].confidence == "direct"
+    assert any("节能" in q.question and "第 1 项" in q.answer for q in single.follow_ups)
+    verify(single.model_dump(mode="json"), PERFORMANCE)
     request = PairRequest(own="A", competitor="X", scenarios=[
         {"name": "抽屉", "conditions": [{"metric": "drawer_removal_90"}]}])
     result = compare(snap, request)
     assert result.comparison.rows[0].basis == "shared_axis"
     assert result.comparison.scenarios[0].eligible == "unknown"
     assert "不能确定" in result.summary and result.status == "partial"
+    assert any("抽屉" in q.question and "资料缺失" in q.answer for q in result.follow_ups)
     verify(result.model_dump(mode="json"), PAIR)
 
 

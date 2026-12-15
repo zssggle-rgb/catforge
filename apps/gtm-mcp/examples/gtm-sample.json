@@ -8,7 +8,7 @@
   },
   "structuredContent": {
     "schema_version": "1.2",
-    "analysis_id": "39ef94bc7471a265ab55f193864bb98b7c42a0062118b458f18b0a92fb006340",
+    "analysis_id": "33f5036fb65d8eda46621e03c9e32231ad507ac4d21029b66af5e6c0a6556b2d",
     "report": {
       "title": "样例竞品 样例-冰箱-X 会和哪些我品争取顾客？",
       "context": "选购关系观察期 sample-W1",
@@ -45,22 +45,22 @@
     ],
     "follow_ups": [
       {
-        "question": "本次按多大范围反查？",
-        "answer": "原榜前 10 名及并列覆盖的关联中，2 款我品命中 2 款。",
+        "question": "顾客比较「齐平嵌入」时，具体看什么？",
+        "answer": "围绕“齐平嵌入”，比较标准是“安装侧隙”，适用条件是“按双方说明核对柜体净宽与侧隙”。对照各款在「齐平嵌入」上的差异和适用条件，检查顾客能否区分。",
         "evidence_refs": [
-          "E1"
+          "E4"
         ]
       },
       {
-        "question": "名次靠前说明威胁大吗？",
-        "answer": "名次只反映本期榜单相关性。判断动态威胁还需要多期成交和实际取舍。",
+        "question": "样例-冰箱-A 和竞品分别在哪边入榜？",
+        "answer": "我品榜第 1 名，竞品榜第 1 名。保留各自原榜名次，不能跨榜比较分数。",
         "evidence_refs": [
-          "E1"
+          "E2"
         ]
       },
       {
-        "question": "没入榜就没有竞争吗？",
-        "answer": "本次有 0 款判断不完整。缺榜、截断或落在范围外都不能排除竞争。",
+        "question": "名次靠前就意味着威胁更大吗？",
+        "answer": "名次只反映本期相关性。判断动态威胁还需要多期成交和实际取舍。",
         "evidence_refs": [
           "E1"
         ]
@@ -86,6 +86,18 @@
           "field_path": "/comparisons/1",
           "excerpt": "我品榜第 2 名。",
           "source": "已发布原榜"
+        },
+        {
+          "evidence_id": "E4",
+          "field_path": "/purchase_questions/0",
+          "excerpt": "围绕“齐平嵌入”，比较标准是“安装侧隙”，适用条件是“按双方说明核对柜体净宽与侧隙”。",
+          "source": "双方购买依据"
+        },
+        {
+          "evidence_id": "E5",
+          "field_path": "/coverage",
+          "excerpt": "本次有 0 款判断不完整。缺榜、截断或落在范围外都不能排除竞争。",
+          "source": "原榜完整性"
         }
       ]
     },

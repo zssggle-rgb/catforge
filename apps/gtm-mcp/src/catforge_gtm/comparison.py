@@ -69,7 +69,7 @@ def _rank(column: Material) -> int | None:
     return None
 
 
-def _side(product: Knowledge):
+def product_side(product: Knowledge):
     columns = tuple(m for m in product.materials if m.kind in ("positioning", "selling_point"))
     # T2 verified question -> parsed point -> material. Resolve by the original fact node,
     # not by column number, ordering, a phrase, or a point identifier on a different SKU.
@@ -178,8 +178,8 @@ def compare_products(snapshot: Snapshot, own: Selector, other: Selector, *, vers
     require(len(pair.products) == 2, "请指定两个不同型号")
     require(len({s.name for s in scenarios}) == len(scenarios), "情景名称重复")
     a, b = pair.products.values()
-    left, left_shown = _side(a)
-    right, right_shown = _side(b)
+    left, left_shown = product_side(a)
+    right, right_shown = product_side(b)
     offers = snapshot.catalog.offers
     result = ProductComparison(
         version=pair.version, scope=pair.scope, editions=pair.editions, other_role=other.role,

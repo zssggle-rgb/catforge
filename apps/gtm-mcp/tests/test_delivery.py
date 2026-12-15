@@ -223,8 +223,10 @@ async def check_sampling(port, path):
         calls.append(params)
         evidence = json.loads(params.messages[0].content.text)["证据"]
         assert "E1" in evidence
-        questions = ["怎么选？", "何时复盘？", "缺什么资料？"] if len(calls) == 1 else ["还要看什么？"]
-        data = {"answers": [dict(question=q, answer="先核实安装条件。", evidence_refs=["E1"]) for q in questions]}
+        if len(calls) == 1:
+            data = {"choices": [dict(key=f"Q{i}", style="direct") for i in range(1, 4)]}
+        else:
+            data = {"answers": [dict(question="还要看什么？", answer="先核实安装条件。", evidence_refs=["E1"])]}
         return types.CreateMessageResult(role="assistant", model="deterministic-test",
                                          content=types.TextContent(type="text", text=json.dumps(data)))
 
@@ -248,6 +250,8 @@ async def check_sampling(port, path):
                 result = await session.call_tool(client.TOOL, args)
                 data = result.structuredContent
                 assert data["generation"] == "client_ai", (result, len(calls))
+                assert data["follow_ups"] == report["follow_ups"]
+                assert data["analysis_id"] == report["analysis_id"]
                 # A free question can refer back to the original report generated without sampling.
                 args.update(version=report["version"], follow_up=dict(analysis_id=report["analysis_id"],
                                                                       question="还要看什么？"))

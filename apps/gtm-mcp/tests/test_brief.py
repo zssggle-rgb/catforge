@@ -33,34 +33,28 @@ def test_context_and_sampling():
     snapshot = sample()
     query = ImpactRequest(competitor="X", version=snapshot.version, ai=True)
     data = explain_impact(snapshot, query)
-    qa = [a.model_dump(mode="json") for a in data.follow_ups]
-    for i, item in enumerate(qa):
-        item.update(question=f"看{'甲乙丙'[i]}吗？", answer="先查证据。")
+    qa = [dict(question="看什么？", answer="先查证据。", evidence_refs=["E1"])]
+    choices = [dict(key=f"Q{i}", style="direct") for i in range(1, 4)]
+    reply = {"choices": choices}
     async def create(**kwargs):
-        assert "evidence_refs" in kwargs["system_prompt"]
-        return SimpleNamespace(content=types.TextContent(type="text", text=json.dumps({"answers": qa})))
+        return SimpleNamespace(content=types.TextContent(type="text", text=json.dumps(reply)))
     session = SimpleNamespace(create_message=create, check_client_capability=lambda _: True)
     def run(q):
         return asyncio.run(personalize(session, data, q))
     assert run(query).generation == "client_ai"
-    from catforge_gtm.products import PerformanceRequest, performance
-    sales_query = PerformanceRequest(own="A", ai=True)
-    sales = performance(snapshot, sales_query)
-    for item in qa:
-        item.update(evidence_refs=["E1"], answer="销量环比 +40.00%")
-    assert asyncio.run(personalize(session, sales, sales_query)).generation == "client_ai"
-    qa[0]["answer"] = "销量环比 -40.00%"
-    assert asyncio.run(personalize(session, sales, sales_query)).generation == "fallback"
-    for item in qa:
-        item.update(answer="先查证据。")
-    qa[1]["evidence_refs"] = ["not-in-this-report"]
+    assert run(query).follow_ups == data.follow_ups
+    choices[0]["key"] = "Q2"
     assert run(query).generation == "fallback"
-    qa.pop()
-    qa.pop()
+    reply = {"answers": qa * 3}
+    assert run(query).generation == "fallback"
+    reply = {"answers": qa}
     follow = dict(question=qa[0]["question"], analysis_id=data.analysis_id)
     new = ImpactRequest(competitor="X", version=query.version, follow_up=follow, ai=True)
     assert run(new.model_copy(update={"ai": False})).generation == "fallback"
     assert run(new).reply.answer == "先查证据。"
+    qa[0]["evidence_refs"] = ["not-in-this-report"]
+    assert run(new).generation == "fallback"
+    qa[0]["evidence_refs"] = ["E1"]
     qa[0]["answer"] = "已转单 888 台"
     assert run(new).generation == "fallback"
     follow["question"] = data.follow_ups[1].question
