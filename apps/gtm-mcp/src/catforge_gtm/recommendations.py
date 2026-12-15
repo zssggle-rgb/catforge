@@ -20,17 +20,26 @@ class Candidate:
     anchors: tuple[str, ...]
     conclusion: str
     item: Answer
+    addressed: bool
 
 
 class Suggestions:
     def __init__(self, summary: str):
         self.seen = _key(summary)
+        self.clauses = [_key(s) for s in re.split(r"[，。；！？\n]|,(?!\d)", summary)]
         self.options: list[Candidate] = []
 
-    def offer(self, intent, priority, title, body, *refs, anchors=(), conclusion=""):
+    def covers_share(self, channel: str, percentage: str) -> bool:
+        # A growth rate, a channel's share of all units and its share of the change are different facts.
+        rate = re.compile(r"(?<![\d.])" + re.escape(_key(percentage) + "%"))
+        return any(_key(channel) in part and rate.search(part) and
+                   any(word in part for word in ("贡献", "增量", "新增", "增销", "减量", "减少量", "降幅中"))
+                   for part in self.clauses)
+
+    def offer(self, intent, priority, title, body, *refs, anchors=(), conclusion="", addressed=False):
         # Omit an overlong source-dependent option. Never cut a caveat off its answer.
         if len(title) <= 500 and len(body) <= 1200 and refs:
-            self.options.append(Candidate(intent, priority, anchors, conclusion, answer(title, body, *refs)))
+            self.options.append(Candidate(intent, priority, anchors, conclusion, answer(title, body, *refs), addressed))
 
     def _order(self, option: Candidate):
         connected = any(_key(word) in self.seen for word in option.anchors if word)
@@ -40,9 +49,10 @@ class Suggestions:
     def choose(self) -> list[Answer]:
         picked: list[Answer] = []
         intents = set()
+
         def order(option):
             claim = _key(option.conclusion)
-            covered = (_key(option.item.answer) in self.seen or
+            covered = (option.addressed or _key(option.item.answer) in self.seen or
                        bool(claim and claim in self.seen))
             return covered, self._order(option)
 

@@ -9,11 +9,12 @@ from mcp import types
 
 from catforge_gtm.follow_up import personalize
 from catforge_gtm.impact_report import ImpactRequest, explain_impact
+from catforge_gtm.observations import Selection
 from catforge_gtm.products import PairRequest, PerformanceRequest, compare, performance
 from catforge_gtm.sample import sample
 from test_choices import bundle
 from test_release import release
-from test_retail import period
+from test_retail import extra, period
 
 
 def weekly():
@@ -54,6 +55,10 @@ def test_follow_the_displayed_summary_without_trusting_it():
     assert "80.00%" in answers(same_number)
     reformatted = performance(snap, PerformanceRequest(own="A", displayed_summary="专业电商占新增量的80%。"))
     assert "80.00%" not in answers(reformatted)
+    paraphrased = performance(snap, PerformanceRequest(own="A", displayed_summary="专业电商贡献了80%的增量。"))
+    assert "80.00%" not in answers(paraphrased)
+    unrelated = performance(snap, PerformanceRequest(own="A", displayed_summary="专业电商销量增长80%。"))
+    assert "80.00%" in answers(unrelated)
     old = dict(analysis_id=original.analysis_id, question=original.follow_ups[0].question)
     with pytest.raises(ValueError):
         asyncio.run(personalize(None, new, PerformanceRequest(
@@ -142,3 +147,23 @@ def test_ai_cannot_replace_questions_or_receive_custom_summary():
     for first, second in zip(data.follow_ups, result.follow_ups):
         assert (first.question, first.evidence_refs) == (second.question, second.evidence_refs)
         assert sorted(first.answer) == sorted(second.answer.replace("\n", ""))
+
+
+def test_named_choice_follow_up_does_not_infer_transfer_or_ignore_price_conflict():
+    event = Selection(event="one", own="A", competitor="X", evidence_id="s1", source="test",
+                      quote="样例-冰箱-A 和样例-冰箱-X 之间，因为取放方便选样例-冰箱-A",
+                      day="2026-02-04", chosen="A", choice_quote="选样例-冰箱-A", reason="取放方便",
+                      own_cny=3200, competitor_cny=3000, comparable=True, terms_evidence="same", stated_delta=100)
+    result = compare(extra(sample(), selections=[event]), PairRequest(own="A", competitor="X"))
+    text = answers(result)
+    assert "取放方便" in text and "价格证据冲突" in text and "单条记录" in text
+
+
+def test_original_question_does_not_need_ai_after_summary_filter():
+    request = PerformanceRequest(own="A", displayed_summary="专业电商贡献了80%的增量。")
+    result = performance(weekly(), request)
+    follow = dict(analysis_id=result.analysis_id, question=result.follow_ups[0].question)
+    replay = PerformanceRequest(own="A", displayed_summary=request.displayed_summary,
+                                ai=True, version=result.version, follow_up=follow)
+    same = performance(weekly(), replay)
+    assert asyncio.run(personalize(None, same, replay)).reply == result.follow_ups[0]
