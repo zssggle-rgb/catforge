@@ -47,7 +47,7 @@ class PoolTests(unittest.TestCase):
         return select_pool(self.cfg, self.base, self.ev, self.materials, self.replay)[0]
 
     def test_scoped_package_and_history(self):
-        self.rows[1]["row"]["in_pool"] = False
+        self.rows[1]["row"].update(in_pool=False, own=False)
         save_input(self.root/"base", self.rows)
         self.root.joinpath("ev").write_text(canonical(self.ev.payload()))
         self.root.joinpath("replay").write_text(canonical(self.replay))
@@ -56,7 +56,7 @@ class PoolTests(unittest.TestCase):
               "--replay", str(self.root/"replay"), "--materials", str(self.root/"raw"), "--out", str(self.root/"p")])
         ev = Evidence.read(self.root/"p/pool.ev")
         frozen = read_extract(self.root/"p/input.jsonl", self.cfg)
-        self.assertEqual(ev.pool["summary"]["excluded"], {"not_in_pool": 1})
+        self.assertEqual(ev.pool["summary"]["excluded"], {"outside_scope": 1})
         self.assertEqual((ev.voc, ev.domain["ranks"], ev.daily), ([], [], []))
         files = compile_files(self.cfg, frozen, evidence=ev)
         write_package(self.root/"graph", files)
@@ -76,8 +76,26 @@ class PoolTests(unittest.TestCase):
         self.assertFalse(any(n["id"] == "sku:A" for n in result[1]))
         self.assertTrue(all(n["data"]["denominator"] == 1 for n in result[1] if n["kind"] == "market"))
         self.assertTrue(all(r["sku"] == "X" for r in result[3]))
-        self.assertIn("in_pool IS TRUE", material_sql(self.cfg))
+        self.assertIn("(own IS TRUE OR in_pool IS TRUE)", material_sql(self.cfg))
         self.assertNotIn("slot3_title", material_sql(self.cfg))
+
+    def test_own_outside_monitoring_and_overlap(self):
+        for monitored in (False, True):
+            self.rows[1]["row"]["in_pool"] = monitored
+            save_input(self.root/"base", self.rows)
+            self.base = read_extract(self.root/"base", self.cfg)
+            ev = self.select()
+            self.assertEqual(ev.pool["summary"]["scope_rule"], "own_or_in_pool")
+            files = compile_files(self.cfg, self.base, evidence=ev)
+            roster = [json.loads(line) for line in files["roster.jsonl"].splitlines()]
+            self.assertEqual([(r["model_code"], r["in_pool"]) for r in roster if r["own"]], [("A", monitored)])
+            self.assertEqual(len(files["weekly.jsonl"].splitlines()), 4)
+            if not monitored:
+                ev.pool["summary"].pop("scope_rule")
+                with self.assertRaisesRegex(ValueError, "Invalid analysis scope"):
+                    compile_files(self.cfg, self.base, evidence=ev)
+        self.ev.inventory[0]["claims"] = []
+        self.assertEqual(set(self.select().pool["profiles"]), {"X"})
 
     def test_no_claim_or_removed_peer(self):
         self.replay["packets"][0]["corrected"]["A"] = []
