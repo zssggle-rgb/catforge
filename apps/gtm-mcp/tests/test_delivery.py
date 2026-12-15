@@ -264,6 +264,48 @@ async def check_sampling(port, path):
                 assert refused.structuredContent["generation"] == "fallback" and len(calls) == 2
 
 
+async def check_developer_access(port, grant):
+    url = f"http://127.0.0.1:{port}/mcp/gtm"
+    token = "gtm_dev_" + "a" * 43
+    primary = {"Authorization": "Bearer fixture-only"}
+    developer = {"Authorization": "Bearer " + token}
+    valid = dict(token_sha256=hashlib.sha256(token.encode()).hexdigest(), expires_at="2099-01-01T00:00:00Z")
+    async with httpx.AsyncClient(headers=primary, trust_env=False) as http, \
+            httpx.AsyncClient(headers=developer, trust_env=False) as dev:
+        assert (await dev.post(url)).status_code == 401
+        grant.write_text(json.dumps(valid))
+        async with streamable_http_client(url, http_client=http) as (r, w, main_id), \
+                streamable_http_client(url, http_client=dev) as (dr, dw, dev_id), \
+                ClientSession(r, w) as main, ClientSession(dr, dw) as other:
+            await main.initialize()
+            await other.initialize()
+            assert main_id() and dev_id() and main_id() != dev_id()
+            assert (await main.list_tools()).tools == (await other.list_tools()).tools
+            params = {"competitor": "X"}
+            report = await other.call_tool(client.TOOL, params)
+            assert not report.isError
+            assert report.structuredContent == (await main.call_tool(client.TOOL, params)).structuredContent
+            for visitor, foreign in [(http, dev_id()), (dev, main_id())]:
+                response = await visitor.delete(url, headers={"Mcp-Session-Id": foreign})
+                assert response.status_code == 404
+            for invalid in ("{", json.dumps(dict(valid, expires_at="2001-01-01T00:00:00Z")),
+                            json.dumps(dict(valid, expires_at="2099-01-01T00:00:00")),
+                            json.dumps(dict(valid, token_sha256="b" * 64))):
+                grant.write_text(invalid)
+                for method in ("POST", "GET", "DELETE"):
+                    res = await dev.request(method, url + "/ai", headers={"Mcp-Session-Id": dev_id()})
+                    assert res.status_code == 401 and not res.content
+            grant.unlink()
+            assert (await dev.post(url, headers={"Mcp-Session-Id": dev_id()})).status_code == 401
+            assert (await main.list_tools()).tools
+            grant.write_text(json.dumps(valid))
+            assert (await other.list_tools()).tools
+        headers = list(primary.items()) + list(developer.items())
+        assert (await http.post(url, headers=headers)).status_code == 401
+        for bad in (token[:-1], token + "a", token[:-1] + "b"):
+            assert (await dev.post(url, headers={"Authorization": "Bearer " + bad})).status_code == 401
+
+
 def test_service_module_binds_loopback_and_runs_client(release):
     bundle(release, ("AX",), ranked=True)
     # Exercise the same module invocation and credential lookup as the installed systemd unit.
@@ -271,6 +313,8 @@ def test_service_module_binds_loopback_and_runs_client(release):
     secret.write_text("fixture-only\n")
     env = dict(os.environ, CREDENTIALS_DIRECTORY=str(release.parent))
     env.pop("CATFORGE_GTM_TOKEN", None)
+    grant = release.parent / "developer.json"
+    env["CATFORGE_GTM_DEVELOPER_GRANT"] = str(grant)
     log = release.parent / "service.log"
     with log.open("w") as output:
         proc = subprocess.Popen([sys.executable, "-B", "-s", "-m", "catforge_gtm.cli",
@@ -298,6 +342,7 @@ def test_service_module_binds_loopback_and_runs_client(release):
                 assert "下一步" in text and "manifest_sha256" not in text
             for path in ("/mcp/gtm", "/mcp/gtm/ai"):
                 asyncio.run(asyncio.wait_for(check_sampling(address[1], path), timeout=32))
+            asyncio.run(asyncio.wait_for(check_developer_access(address[1], grant), timeout=25))
         finally:
             proc.terminate()
             proc.wait(timeout=10)
