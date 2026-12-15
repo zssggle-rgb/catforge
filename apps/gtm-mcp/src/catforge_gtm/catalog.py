@@ -210,6 +210,20 @@ def _offer(node, scope):
     return offer if offer.collected_at.date() == offer.day else None
 
 
+def weekly_fact(node, scope: ProductScope) -> Weekly:
+    data, evidence = node["data"], node["evidence"]
+    sku, week, channel = data["model_code"], data["period_label"], data["channel"]
+    key = [scope.project_id, scope.category_code, sku, week, channel]
+    require(node["kind"] == "weekly_retail" and node["key"] == key
+            and node["id"] == "weekly_retail-" + canonical_hash(key), "周表节点身份错误")
+    row = Weekly(sku=sku, week=week, channel=channel, quantity=known(data["quantity_units"]),
+                 amount=known(data["amount_cny"]), source=evidence["table"], evidence_id=node["id"],
+                 row_ids=tuple(map(str, evidence.get("row_ids", ()))),
+                 content_sha256_counts=evidence.get("content_sha256_counts", {}))
+    require(row.row_ids or row.content_sha256_counts, "周表缺少来源行")
+    return row
+
+
 def read_facts(directory: Path, scope: ProductScope, grant: Grant) -> Catalog:
     manifest = json.loads((directory / "manifest.json").read_bytes())
     require(canonical_hash(manifest) == scope.fact_manifest_hash
@@ -223,19 +237,10 @@ def read_facts(directory: Path, scope: ProductScope, grant: Grant) -> Catalog:
     for node in verified_lines(directory / "nodes.jsonl", manifest["output_sha256"]["nodes"]):
         kind = node["kind"]
         if kind == "weekly_retail" and grant.evidence:
-            data, evidence = node["data"], node["evidence"]
-            sku = data["model_code"]
-            if sku in requested:
-                key = [scope.project_id, scope.category_code, sku, data["period_label"], data["channel"]]
+            if node["data"]["model_code"] in requested:
                 uid = node["id"]
-                require(node["key"] == key and uid == kind + "-" + canonical_hash(key)
-                        and uid not in weekly, "周表节点身份错误或重复")
-                weekly[uid] = Weekly(sku=sku, week=data["period_label"], channel=data["channel"],
-                                     quantity=known(data["quantity_units"]), amount=known(data["amount_cny"]),
-                                     source=evidence["table"], evidence_id=uid,
-                                     row_ids=tuple(map(str, evidence.get("row_ids", ()))),
-                                     content_sha256_counts=evidence.get("content_sha256_counts", {}))
-                require(weekly[uid].row_ids or weekly[uid].content_sha256_counts, "周表缺少来源行")
+                require(uid not in weekly, "周表节点重复")
+                weekly[uid] = weekly_fact(node, scope)
             continue
         if kind == "competitor_prices" and grant.evidence:
             row = node["data"]

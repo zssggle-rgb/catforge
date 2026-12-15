@@ -46,7 +46,7 @@ async def personalize(session, data: Presentation, query: Options) -> Presentati
         require(isinstance(result.content, types.TextContent), "需要文字回答")
         answers = Generated.model_validate_json(result.content.text).answers
         require(len(answers) == (1 if follow else 3), "追问数量错误")
-        numbers = re.compile(r"\d+(?:\.\d+)?")
+        numbers = re.compile(r"[+\-−]?\d+(?:\.\d+)?(?:\s*[%％])?")
         for item in answers:
             sources = " ".join(evidence[r] for r in item.evidence_refs) + " " + data.report.context
             text = item.answer if follow else item.question + " " + item.answer

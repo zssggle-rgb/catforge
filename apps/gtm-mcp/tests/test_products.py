@@ -38,6 +38,8 @@ def test_sdk_three_workflows_and_continuation():
                 data = reply.structuredContent
                 verify(data, t)
                 assert "可以继续问" in reply.content[0].text
+                if t.name in (PERFORMANCE.name, PAIR.name):
+                    assert "销量环比 +40.00%" in reply.content[0].text
                 results.append(data)
                 follow = dict(analysis_id=data["analysis_id"], question=data["follow_ups"][0]["question"])
                 again = await session.call_tool(t.name, dict(args, version=data["version"], follow_up=follow))
@@ -48,6 +50,9 @@ def test_sdk_three_workflows_and_continuation():
             assert impact["version"] == single["version"] == pair["version"]
             assert single["own"] == pair["own"]
             assert pair["differences"][-1]["own_minus_other_units"] == "2"
+            assert single["own"]["retail"]["totals"][-1]["growth_rate"] == "40.00"
+            assert pair["other"]["retail"]["channels"]["样例电商"][-1]["growth_rate"] == "-7.69"
+            assert pair["differences"][-1]["other_growth_rate"] == "-7.69"
             assert not impact.get("own")
             for t, args in [(PERFORMANCE, {"own": "X"}), (PAIR, {"own": "A", "competitor": "B"}),
                             (PERFORMANCE, {"own": "A", "sibling": "A"}),

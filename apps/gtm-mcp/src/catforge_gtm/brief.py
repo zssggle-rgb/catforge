@@ -46,6 +46,7 @@ class Evidence(Record):
 
 class Provenance(Record):
     snapshot_id: Text
+    weekly_version: Text | None = None
     evidence: tuple[Evidence, ...]
 
 
@@ -104,7 +105,8 @@ class Writer:
         identity = canonical_hash([data.__class__.__name__, data.model_dump(mode="json"), report.model_dump(mode="json")])
         return dict(analysis_id=identity, report=report, gaps=tuple(dict.fromkeys(self.gaps)),
                     follow_ups=questions if self.findings else (),
-                    provenance=Provenance(snapshot_id=data.scope.snapshot, evidence=self.evidence))
+                    provenance=Provenance(snapshot_id=data.scope.snapshot, evidence=self.evidence,
+                                          weekly_version=getattr(getattr(data, "weekly_edition", None), "version", None)))
 
 
 def answer(question, body, *refs):

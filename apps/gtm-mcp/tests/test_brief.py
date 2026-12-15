@@ -43,6 +43,16 @@ def test_context_and_sampling():
     def run(q):
         return asyncio.run(personalize(session, data, q))
     assert run(query).generation == "client_ai"
+    from catforge_gtm.products import PerformanceRequest, performance
+    sales_query = PerformanceRequest(own="A", ai=True)
+    sales = performance(snapshot, sales_query)
+    for item in qa:
+        item.update(evidence_refs=["E1"], answer="销量环比 +40.00%")
+    assert asyncio.run(personalize(session, sales, sales_query)).generation == "client_ai"
+    qa[0]["answer"] = "销量环比 -40.00%"
+    assert asyncio.run(personalize(session, sales, sales_query)).generation == "fallback"
+    for item in qa:
+        item.update(answer="先查证据。")
     qa[1]["evidence_refs"] = ["not-in-this-report"]
     assert run(query).generation == "fallback"
     qa.pop()

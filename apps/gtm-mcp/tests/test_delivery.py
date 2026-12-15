@@ -73,8 +73,84 @@ def test_semantic_publication(release, knowledge_bundle):
     assert pair.comparison.rows[0].basis == "shared_axis"
 
 
+def add_metrics(plan, root):
+    directory = root / "accepted"
+    directory.mkdir()
+    roster = [dict(project_id=plan["project"], category_code=plan["category"], model_code=k,
+                   model_name=k + "型-1", brand_name=k, status="matched", own=k in "AB")
+              for k in "ABXC"]
+    nodes = []
+    for sku in "AXC":
+        for week in ("26W47", "26W48"):
+            key = [plan["project"], plan["category"], sku, week, "渠道"]
+            nodes.append(dict(id="weekly_retail-" + canonical_hash(key), key=key, kind="weekly_retail",
+                              data=dict(model_code=sku, period_label=week, channel="渠道",
+                                        quantity_units=10 if week == "26W47" else 14, amount_cny=1000),
+                              evidence=dict(table="test", content_sha256_counts={"1" * 64: 2})))
+    hashes = {}
+    for filename, rows in (("weekly.jsonl", nodes), ("roster.jsonl", roster)):
+        path = directory / filename
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        hashes[filename] = hashlib.sha256(path.read_bytes()).hexdigest()
+    scope = dict(project_id=plan["project"], category_code=plan["category"],
+                 input_sha256="3" * 64, weeks=["26W47", "26W48", "26W49"])
+    manifest = dict(**scope, files=hashes, batch_id="4" * 64, weekly=dict(groups=len(nodes)))
+    save(directory / "manifest.json", manifest)
+    seal = directory / "release.json"
+    files = {"accepted/" + p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in directory.iterdir()}
+    save(seal, dict(**scope, files=files, purpose="metric_graph_release", status="verified",
+                    version=manifest["batch_id"], instance=plan["instance"], source_id=plan["source"],
+                    publication=dict(metrics="accepted"), metrics=dict(weekly=manifest["weekly"])))
+    plan.update(metric_release=str(seal), metric_release_sha256=hashlib.sha256(seal.read_bytes()).hexdigest())
+
+
+def test_metric_contract(release):
+    plan, stage, pointers = fixture(release)
+    add_metrics(plan, release.parent)
+    export.export(plan, stage, pointers.__getitem__)
+    config = stage / "release.json"
+    snap = load_release(config)
+    assert set(snap.catalog.retail) == {"A", "X"}  # No data for B, C outside the grant.
+    assert snap.catalog.retail["A"][0].quantity == 10
+    path = stage / "metric-weekly.json"
+    raw = path.read_bytes()
+    assert b'"model_code":"C"' not in raw
+    path.write_bytes(raw + b" ")
+    with pytest.raises(ValueError, match="摘要"):
+        load_release(config)
+    data = json.loads(raw)
+    data["nodes"].append(data["nodes"][0])
+    save(path, data)
+    save(config, dict(export.read(config), metric_weekly_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+    with pytest.raises(ValueError, match="重复"):
+        load_release(config)
+    data["roster"][0]["own"] = False
+    save(path, data)
+    save(config, dict(export.read(config), metric_weekly_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+    with pytest.raises(ValueError, match="角色"):
+        load_release(config)
+
+
+@pytest.mark.parametrize("fault", ["release", "weekly", "instance"])
+def test_metric_fail_closed(release, fault):
+    plan, stage, pointers = fixture(release)
+    add_metrics(plan, release.parent)
+    if fault == "release":
+        plan["metric_release_sha256"] = "0" * 64
+    elif fault == "weekly":
+        (release.parent / "accepted/weekly.jsonl").write_bytes(b"")
+    else:
+        seal = release.parent / "accepted/release.json"
+        save(seal, dict(export.read(seal), instance="wrong"))
+        plan["metric_release_sha256"] = hashlib.sha256(seal.read_bytes()).hexdigest()
+    with pytest.raises(ValueError):
+        export.export(plan, stage, pointers.__getitem__)
+    assert not (stage / "release.json").exists()
+
+
 def test_publish_and_client(release, monkeypatch):
     plan, stage, pointers = fixture(release)
+    add_metrics(plan, release.parent)
     export.export(plan, stage, pointers.__getitem__)
     snapshot = load_release(stage / "release.json")
     app = application(snapshot, "probe")
@@ -84,7 +160,8 @@ def test_publish_and_client(release, monkeypatch):
     async def run():
         async with app.router.lifespan_context(app):
             result = await client.request("http://127.0.0.1:8765/mcp/gtm", "probe",
-                                          {"competitor": "X型-1", "lookup": "model"}, verify=True)
+                                          {"competitor": "X型-1", "lookup": "model"}, verify_weekly=True)
+            assert result["checks"]["weekly_edition"]["weeks"][-1] == "26W49"
             assert result["structuredContent"]["coverage"]["distinct_hits"] == 1
             assert result["checks"]["invalid_auth"] == 401
             assert result["checks"]["outside_grant"] == "rejected"

@@ -20,7 +20,8 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-async def request(url, token, arguments, verify=False, *, name=TOOL):
+async def request(url, token, arguments, verify=False, *, name=TOOL, verify_weekly=False):
+    verify = verify or verify_weekly
     require(not verify or name == TOOL, "验证模式需要反查工具")
     checks = {}
     if verify:
@@ -56,6 +57,8 @@ async def request(url, token, arguments, verify=False, *, name=TOOL):
                     unknown = await session.call_tool(TOOL, dict(base, competitor="__not_a_registered_sku__"))
                     require(unknown.structuredContent["status"] == "unavailable", "未知型号误命中")
                     checks["unknown_sku"] = "unavailable"
+                    if verify_weekly:
+                        require(data["matches"] and {PERFORMANCE, COMPARE} <= set(tools), "缺少联验对象或工具")
                     if data["matches"]:
                         own = data["matches"][0]["own"]["sku"]
                         narrow = await session.call_tool(TOOL, dict(base, own_skus=[own], view="both"))
@@ -63,6 +66,18 @@ async def request(url, token, arguments, verify=False, *, name=TOOL):
                         require(reply["coverage"]["own_count"] == 1 and reply["matches"] == [data["matches"][0]]
                                 and not reply["uncovered_own"] and not reply["no_link_own"], "收窄查询范围异常")
                         checks["narrowed"] = reply
+                        if verify_weekly:
+                            one = await session.call_tool(PERFORMANCE, dict(own=own, version=data["version"]))
+                            two = await session.call_tool(COMPARE, dict(base, own=own))
+                            require(not one.isError and not two.isError, "单品或双品探测失败")
+                            a, b = one.structuredContent, two.structuredContent
+                            require(a["version"] == b["version"] == data["version"]
+                                    and a["weekly_edition"] and a["weekly_edition"] == b["weekly_edition"]
+                                    and a["own"] == b["own"] and a["own"]["identity"]["sku"] == own
+                                    and b["other"]["identity"]["sku"] == target
+                                    and any("growth_rate" in p for p in a["own"]["retail"]["totals"])
+                                    and b["differences"], "三工具周成交核验失败")
+                            checks["weekly_edition"] = a["weekly_edition"]
                 return dict(protocol=info.protocolVersion, server=info.serverInfo.name, tools=tools,
                             request=dict(name=name, arguments=arguments), structuredContent=data, checks=checks,
                             text=result.content[0].text)
@@ -78,7 +93,9 @@ def main():
     parser.add_argument("--lookup", default="model", choices=["model", "sku"])
     parser.add_argument("--view", default="auto", choices=["auto", "choices", "rankings", "both"])
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument("--verify-weekly", action="store_true", help="核验三工具及正式周成交")
     options = parser.parse_args()
+    options.verify |= options.verify_weekly
     if options.verify and (options.lookup != "model" or options.view != "auto"):
         parser.error("验证模式要求完整型号及默认视图")
     if not options.own and not options.competitor:
@@ -98,7 +115,7 @@ def main():
     if not token:
         parser.error("缺少客户端凭据")
     url = f"http://127.0.0.1:{options.port}/mcp/gtm"
-    receipt = asyncio.run(request(url, token, args, options.verify, name=name))
+    receipt = asyncio.run(request(url, token, args, options.verify, name=name, verify_weekly=options.verify_weekly))
     if options.report:
         data = receipt["structuredContent"]
         print(receipt["text"] if data.get("report") else data["summary"])

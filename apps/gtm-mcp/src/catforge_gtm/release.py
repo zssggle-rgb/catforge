@@ -16,6 +16,7 @@ from .choices import ChoiceBinding, ChoiceScope, Choices, load_choices
 from .semantic import Domain, GraphBinding, Index, load_index
 from .ranking import Board, Rankings
 from .observations import Observations
+from .retail import MetricWeekly, WeeklyEdition
 
 
 class Audit(Record):
@@ -41,6 +42,7 @@ class Release(Record):
     knowledge: dict[Domain, GraphBinding] = {}
     field_dictionary: Path | None = None
     observations_sha256: Digest | None = None
+    metric_weekly_sha256: Digest | None = None
 
     @model_validator(mode="after")
     def capabilities(self):
@@ -68,6 +70,7 @@ class Snapshot:
     sample: bool = False
     choices: Choices | None = None
     observations: Observations | None = None
+    weekly_edition: WeeklyEdition | None = None
 
     def check_current(self):
         for path, digest in self.watched:
@@ -176,11 +179,17 @@ def load_release(file: Path) -> Snapshot:
     scope = release.scope
     check_receipt(json.loads(watch(root / release.facts_verify)), scope, scope.fact_manifest_hash)
     catalog = read_facts(root / release.facts, scope, release.grant)
+    metrics = None
+    if release.metric_weekly_sha256:
+        raw = checked(root / "metric-weekly.json", release.metric_weekly_sha256)
+        metrics = MetricWeekly.model_validate_json(raw)
+        metrics.bind(catalog, scope)
     observations = None
     if release.observations_sha256:
         raw = (root / "observations.json").read_bytes()
         require(hashlib.sha256(raw).hexdigest() == release.observations_sha256, "补充资料摘要不符")
         observations = Observations.model_validate_json(raw)
+        require(not metrics or not observations.weekly, "已绑定正式周成交，不接受补充周表")
         observations.bind(catalog, scope)
     rankings = Rankings(catalog) if release.rankings else None
     facts = json.loads(watch(root / release.facts / "manifest.json"))
@@ -222,6 +231,6 @@ def load_release(file: Path) -> Snapshot:
             json.loads(watch(root / path))["manifest_sha256"] for path in release.choices.upstream.values()
         }, "产品知识与选购图不在同一版本")
     snapshot = Snapshot(scope, watched[0][1], catalog, rankings, knowledge, tuple(watched), choices=choices,
-                        observations=observations)
+                        observations=observations, weekly_edition=metrics.edition if metrics else None)
     snapshot.check_current()
     return snapshot

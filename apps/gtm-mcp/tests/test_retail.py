@@ -39,6 +39,8 @@ def test_gap_zero_and_same_channel():
     assert own.totals[1].missing_channels == ("平台",) and own.totals[1].units is None
     a, b, c = series(snap, "A", "专业").totals
     assert b.units == 0 and b.average_cny is None and b.change_units == -2
+    assert b.growth_rate == -100 and c.growth_rate is None
+    assert own.totals[1].growth_rate is None
     assert c.units == 4 and c.revenue is None and c.change_units is None
     rows = compare_series(own, series(snap, "X"))
     assert len(rows) == 2 and rows[0].other_minus_own_cny == -17
@@ -49,6 +51,31 @@ def test_gap_zero_and_same_channel():
         extra(snap, weekly=[period("A", "2026W47", 2, 20)])
     with pytest.raises(PermissionError):
         extra(sample(), weekly=[period("unlisted", "26W47", 2, 20)])
+
+
+def test_growth_requires_adjacent_complete_base():
+    from catforge_gtm.products import PerformanceRequest, performance
+    snap = sample()
+    snap.catalog.retail["A"] = tuple(period("A", week, q, None) for week, q in zip(
+        ("26W53", "27W01", "27W02", "27W03", "27W04", "27W05", "27W07", "27W08", "27W09"),
+        (32, 33, 33, None, 9, 6, 6, 0, 1)))
+    report = performance(snap, PerformanceRequest(own="A"))
+    points = report.own.retail.totals
+    assert [p.growth_rate for p in points] == [
+        None, Decimal("3.13"), 0, None, None, Decimal("-33.33"), None, -100, None]
+    assert points[1].previous_evidence_ids == points[0].evidence_ids
+    assert not points[6].previous_evidence_ids
+    assert points[-1].change_units == 1 and "前周为零，不计算增长率" in report.text()
+
+
+def test_total_growth_uses_total_units():
+    snap = sample()
+    snap.catalog.retail["A"] = tuple(period("A", week, q, None, channel)
+                                    for week, quantities in (("26W01", (1, 9)), ("26W02", (2, 9)))
+                                    for channel, q in zip(("a", "b"), quantities))
+    s = series(snap, "A")
+    assert s.totals[-1].growth_rate == 10
+    assert s.channels["a"][-1].growth_rate == 100 and s.channels["b"][-1].growth_rate == 0
 
 
 def test_release_observations_digest(release):

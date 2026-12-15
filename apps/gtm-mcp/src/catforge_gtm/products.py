@@ -13,7 +13,7 @@ from .conditions import Scenario
 from .knowledge import read_t7
 from .observations import CopyRevision, Feedback, PriceChoice, Window
 from .release import Snapshot
-from .retail import Difference, Series, compare_series, monday, series
+from .retail import Difference, Series, WeeklyEdition, compare_series, monday, series
 from .semantic import Membership
 
 
@@ -48,6 +48,7 @@ class Profile(Record):
 class ProductData(Record):
     version: Text
     scope: ProductScope
+    weekly_edition: WeeklyEdition | None = None
     source: Literal["published", "sample"]
     status: Literal["partial", "unavailable"]
     summary: Text
@@ -86,7 +87,7 @@ def _sales(w, own):
     detail = "、".join(f"{r.week} {r.units:,} 台" if r.units is not None else f"{r.week} 总量待核"
                       for r in points[-3:])
     if last.change_units is not None:
-        detail += f"。最近一周比前周{_change(last.change_units)}"
+        detail += f"。{last.week} 比前周{_change(last.change_units)}，{_growth(last.growth_rate)}"
     if last.average_cny is not None:
         detail += f"。{last.week} 成交均价 {last.average_cny:,.2f} 元"
     if len(points) < 2 or last.change_units is None:
@@ -101,7 +102,7 @@ def _sales(w, own):
             continue
         note = f"{channel} {row.units:,} 台"
         if row.change_units is not None:
-            note += "，比前周" + _change(row.change_units)
+            note += "，比前周" + _change(row.change_units) + "，" + _growth(row.growth_rate)
         parts.append(note)
     if parts:
         w.add("渠道分布", last.week + " " + "。".join(parts) + "。", "/own/retail/channels", "渠道周表")
@@ -111,6 +112,12 @@ def _sales(w, own):
         w.add("半年趋势", f"最近十三周周均 {recent:,.1f} 台，前十三周周均 {previous:,.1f} 台。",
               "/own/retail/totals", "连续二十六周")
     return ref
+
+
+def _growth(rate):
+    if rate is None:
+        return "前周为零，不计算增长率"
+    return f"销量环比 {rate:+.2f}%" if rate else "销量环比 0.00%"
 
 
 def _change(delta):
@@ -165,6 +172,8 @@ def _difference(w, differences, role):
             detail += f"，{role}均价比我品{'高' if price > 0 else '低'} {abs(price):,.2f} 元" if price else "，均价相同"
         else:
             detail += "，均价差未知"
+        for name, rate in (("我品", row.own_growth_rate), (role, row.other_growth_rate)):
+            detail += f"，{name}" + (_growth(rate) if rate is not None else "缺可比基数，不计算增长率")
         w.add(role + "对照", detail + "。", f"/differences/{i}", "同渠道同周成交")
 
 
@@ -248,6 +257,11 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=()):
         _comparison(w, pair)
     if single:
         _sales(w, own)
+    if snapshot.weekly_edition:
+        end = snapshot.weekly_edition.weeks[-1]
+        for label, profile in (("我品", own), (role, other)):
+            if profile and (not profile.retail.totals or profile.retail.totals[-1].week != end):
+                w.gaps.append(f"{label}在所选渠道缺少 {end} 成交，不能判断该周变化。")
     _product(w, own, "own")
     if other:
         _product(w, other, "other")
@@ -282,11 +296,17 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=()):
     summary = facts[0].detail if facts else "当前可用资料不足，尚无法形成分析。"
     data = ProductData(version=snapshot.version, scope=snapshot.scope, source="sample" if snapshot.sample else "published",
                        status="partial" if facts else "unavailable", summary=summary, own=own, other=other,
+                       weekly_edition=snapshot.weekly_edition,
                        differences=differences, comparison=pair, selections=selections, alternatives=alternatives,
                        windows=snapshot.observations.windows if snapshot.observations else {})
     qa = _questions(facts, single, focus)
     snapshot.check_current()
     context = "成交范围 · " + (query.channel or "各可用渠道")
+    if snapshot.weekly_edition:
+        weeks = snapshot.weekly_edition.weeks
+        context += f" · 周成交 {weeks[0]} 至 {weeks[-1]}（图谱已去重）"
+        if snapshot.choices:
+            context += f" · 选购关系 {snapshot.scope.period}"
     return ProductReport(**data.model_dump(), **w.finish(data, title, context, focus, qa))
 
 
