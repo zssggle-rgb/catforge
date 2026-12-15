@@ -41,6 +41,7 @@ class MetricWeekly(Record):
     edition: WeeklyEdition
     roster: tuple[MetricIdentity, ...]
     nodes: tuple[dict, ...]
+    pool_pairs: frozenset[tuple[Text, Text]] | None = None
 
     def bind(self, catalog: Catalog, scope: ProductScope):
         grant = catalog.grant

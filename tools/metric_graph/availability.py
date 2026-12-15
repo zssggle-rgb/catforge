@@ -108,6 +108,8 @@ def attach_availability(graph, cfg, roster, ledger, rows, weeks, domain_loaded):
             product = "graph_not_checked"
         elif counts["has_product_group"]:
             product = "linked"
+        elif counts["has_profile"] and raw == "available":
+            product = "manufacturer_only"
         elif raw == "available":
             product = "pending_graph"
         else:

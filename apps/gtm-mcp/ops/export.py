@@ -49,7 +49,7 @@ def copy_files(source, destination, names):
         shutil.copyfile(src, destination / name)
 
 
-def export_weekly(plan, destination, grant):
+def export_weekly(plan, destination, grant, purchase_manifest):
     """Only the authorized subset of the published G2 ledger crosses into the service."""
     pointer = Path(plan["metric_release"])
     seal = pointer.resolve(strict=True)
@@ -78,17 +78,34 @@ def export_weekly(plan, destination, grant):
             and manifest["weekly"] == info["metrics"]["weekly"])
     allowed = set(grant["own"]) | set(grant["competitors"])
     roster = []
+    pooled = "pool" in manifest
     for row in map(json.loads, checked("roster.jsonl").splitlines()):
+        if pooled:
+            require(row["in_pool"] is True)
         if row["model_code"] in allowed:
             require(row["status"] == "matched" and row["category_code"] == plan["category"]
                     and row["project_id"] == plan["project"])
             roster.append({k: row[k] for k in ("model_code", "own", "brand_name", "model_name")})
+    if pooled:
+        # The graph is an additional restriction, never an access grant.
+        require(manifest["purchase_manifest"] == purchase_manifest)
+        allowed = {r["model_code"] for r in roster}
+        for key in ("own", "competitors"):
+            grant[key] = sorted(allowed.intersection(grant[key]))
+        require(grant["own"] and grant["competitors"])
+        pairs = []
+        for node in map(json.loads, checked("nodes.jsonl").splitlines()):
+            if node["kind"] == "choice":
+                pair = [node["data"][key] for key in ("anchor", "peer")]
+                if set(pair) <= allowed and len(set(pair) & set(grant["own"])) == 1:
+                    pairs.append(pair)
+        require(len(pairs) == len(set(map(tuple, pairs))))
     nodes = checked("weekly.jsonl").splitlines()
     require(len(nodes) == manifest["weekly"]["groups"])
     edition = dict(version=info["version"], weeks=info["weeks"], release_sha256=digest,
                    weekly_sha256=manifest["files"]["weekly.jsonl"], input_sha256=info["input_sha256"])
     target = destination / "metric-weekly.json"
-    write(target, dict(edition=edition, roster=roster,
+    write(target, dict(edition=edition, roster=roster, **({"pool_pairs": pairs} if pooled else {}),
                        nodes=[n for n in map(json.loads, nodes) if n["data"]["model_code"] in allowed]))
     require(pointer.resolve(strict=True) == seal and pointer.read_bytes() == raw)
     return hashlib.sha256(target.read_bytes()).hexdigest()
@@ -180,7 +197,7 @@ def export(plan: Plan, destination: Path, current):
         (destination / "observations.json").write_bytes(raw)
         release["observations_sha256"] = plan["observations_sha256"]
     if "metric_release" in plan or "metric_release_sha256" in plan:
-        release["metric_weekly_sha256"] = export_weekly(plan, destination, grant)
+        release["metric_weekly_sha256"] = export_weekly(plan, destination, grant, choice["manifest_sha256"])
     require(all(current(slug) == expected for slug, expected in observed.items()))
     write(destination / "release.json", release)
 

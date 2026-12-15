@@ -22,6 +22,7 @@ class Evidence:
     voc_project: str | None
     checker_policy: dict | None = None
     inventory: list[dict] | None = None
+    pool: dict | None = None
 
     @classmethod
     def select(cls, cfg, daily, operators, domain, voc, voc_project, checker_policy=None, inventory=None):
@@ -36,6 +37,8 @@ class Evidence:
 
     def payload(self):
         data = asdict(self)
+        if self.pool is None:
+            del data["pool"]
         if self.inventory is None:
             del data["inventory"]
         if self.checker_policy is None:

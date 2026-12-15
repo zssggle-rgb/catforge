@@ -1,0 +1,138 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.fact_graph.review import canonical, hash_of
+from .evidence import Evidence
+from .package import compile_files, verify, write_package
+from .indicators import CODES
+from .measures import quotes, share, trend
+from .pool import fields, main, material_sql, select_pool
+from .published import read_current, read_metric, seal
+from .release import activate, audit
+from .sources import configuration, read_extract
+from .test_availability import inventory
+from .test_checker_policy import rules
+from .test_evidence import feedback, listing, upstream
+from .test_sources import example, save_input
+
+
+class PoolTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        cfg = self.cfg = configuration("REFRIGERATOR")
+        self.rows = example(cfg)
+        save_input(self.root/"base", self.rows)
+        self.base = read_extract(self.root/"base", cfg)
+        self.ev = Evidence(cfg.project, cfg.category, [listing()], [], upstream(), [feedback()], "p",
+                           rules(), [inventory("A"), inventory("X")])
+        params, slots = fields(cfg)
+        self.materials = []
+        for i, (item, attrs) in enumerate(zip(self.ev.inventory, self.base.attributes)):
+            row = dict(model_name=item["model_name"], model_code=item["model_code"], id=i, category="冰箱",
+                       brand="example", data_period="2026-01", updated_at="2026-01-11")
+            item["claims"] = [dict(model=row["model_name"], brand="example", category="冰箱", filled=True,
+                                   id=i, period="2026-01")]
+            row.update({v: None for s in slots.values() for v in s.values()})
+            row["slot4_title"] = "节能"
+            self.materials.extend([dict(source="manufacturer", row=row),
+                                   dict(source="attributes", row=dict(attrs, **dict.fromkeys(params, str(i))))])
+        self.replay = dict(category_code=cfg.category, manifest="a"*64, weekly=hash_of(self.base.retail),
+                           packets=[dict(archived={"A": ["X"]}, baseline={"A": ["X"]}, corrected={"A": ["X"]})])
+
+    def select(self):
+        return select_pool(self.cfg, self.base, self.ev, self.materials, self.replay)[0]
+
+    def test_scoped_package_and_history(self):
+        self.rows[1]["row"]["in_pool"] = False
+        save_input(self.root/"base", self.rows)
+        self.root.joinpath("ev").write_text(canonical(self.ev.payload()))
+        self.root.joinpath("replay").write_text(canonical(self.replay))
+        save_input(self.root/"raw", self.materials)
+        main([self.cfg.category, "--input", str(self.root/"base"), "--evidence", str(self.root/"ev"),
+              "--replay", str(self.root/"replay"), "--materials", str(self.root/"raw"), "--out", str(self.root/"p")])
+        ev = Evidence.read(self.root/"p/pool.ev")
+        frozen = read_extract(self.root/"p/input.jsonl", self.cfg)
+        self.assertEqual(ev.pool["summary"]["excluded"], {"not_in_pool": 1})
+        self.assertEqual((ev.voc, ev.domain["ranks"], ev.daily), ([], [], []))
+        files = compile_files(self.cfg, frozen, evidence=ev)
+        write_package(self.root/"graph", files)
+        result = verify(self.root/"graph", self.cfg, frozen, evidence=ev)
+        report = json.loads(files["evidence.json"])
+        self.assertEqual(report["sources"]["inventory"]["product"], {"manufacturer_only": 1})
+        self.assertNotIn("voc", audit(result, frozen, report)["missing"])
+        summary = audit(result, frozen, report)
+        approval = dict(action="publish", review_status="approved", previous=None,
+                        audit_sha256=hash_of(summary), reviewer="test", reference="fixture")
+        event = activate(self.root, self.root/"graph", summary, approval, None, "publish")
+        history, package = read_current(self.root, self.cfg.category)
+        self.assertEqual(seal(history, package)["event"], event)
+        self.assertEqual(read_metric(package, "period_units", {"sku": "X"})["matches"], 1)
+        self.assertEqual(read_metric(package, "period_units", {"sku": "A"})["matches"], 0)
+        self.assertEqual(len([n for n in result[1] if n["kind"] == "source_claim"]), 1)
+        self.assertFalse(any(n["id"] == "sku:A" for n in result[1]))
+        self.assertTrue(all(n["data"]["denominator"] == 1 for n in result[1] if n["kind"] == "market"))
+        self.assertTrue(all(r["sku"] == "X" for r in result[3]))
+        self.assertIn("in_pool IS TRUE", material_sql(self.cfg))
+        self.assertNotIn("slot3_title", material_sql(self.cfg))
+
+    def test_no_claim_or_removed_peer(self):
+        self.replay["packets"][0]["corrected"]["A"] = []
+        self.assertEqual(self.select().domain["ranks"], [])
+        self.ev.inventory[1]["claims"] = []
+        self.assertEqual(set(self.select().pool["profiles"]), {"A"})
+        self.ev.inventory[0]["claims"][0]["filled"] = False
+        with self.assertRaisesRegex(ValueError, "No eligible"):
+            self.select()
+
+    def test_reject_changed_evidence(self):
+        self.materials[0]["row"]["model_name"] = "wrong"
+        with self.assertRaisesRegex(ValueError, "identity"):
+            self.select()
+        self.materials[0]["row"]["model_name"] = "example-A"
+        self.materials[1]["row"]["write_time"] = "changed"
+        with self.assertRaisesRegex(ValueError, "Configuration"):
+            self.select()
+        self.materials[1]["row"]["write_time"] = "2026-01-01"
+        self.replay["weekly"] = "other"
+        with self.assertRaisesRegex(ValueError, "replay"):
+            self.select()
+
+    def test_measures_and_denominators(self):
+        self.ev.daily.append(listing(id=2, shop="自营店", page="70"))
+        ev = self.select()
+        ev.operators.append(dict(platform="京东商城", shop="示例旗舰店", shop_id="1", operator="hisense",
+                                 start="2026-01-01", end="2026-01-31", evidence_id="proof"))
+        files = compile_files(self.cfg, self.base, evidence=ev)
+        rows = list(map(json.loads, files["measures.jsonl"].splitlines()))
+        self.assertEqual({k for r in rows for k in r["values"]}, CODES)
+        by = {r["family"]: r["values"] for r in rows}
+        self.assertEqual(by["market"]["sample_units"], "26.00")
+        self.assertEqual(by["market"]["unit_rank"], {"A": 1, "X": 2})
+        self.assertEqual(by["market"]["rank_change"]["A"], 1)
+        self.assertEqual(by["battle"]["battle_share"], "53.85")
+        self.assertEqual(by["products"]["config_similarity"], "0.00")
+        self.assertEqual(by["products"]["claim_difference"]["anchor"], [])
+        self.assertEqual(by["competition"]["pair_volume"], "2.00")
+        self.assertEqual(by["competition"]["pair_price"], "200.00")
+        self.assertEqual(by["competition"]["pair_shift"], "5.00")
+        self.assertEqual(by["quality"]["duplicate_rows"], 1)
+        self.assertEqual(by["trend"]["period_units"], "25.00")
+        self.assertEqual(by["trend"]["weighted_price"], "3200.00")
+        self.assertTrue(by["quotes"]["inversion"])
+        self.assertEqual(by["quotes"]["channel_gap"], "-29.00")
+        self.assertTrue(all(r["evidence_id"] for r in rows))
+
+    def test_no_invented_quotes_or_zeros(self):
+        record = dict(conflicting_quotes=False, role="official", active=None, stock=None, platform="京东",
+                      shop="旗舰店", sku="A", page_cny="90", monitored_hand_cny=None, evidence_id="1", day="2026-01-01")
+        rows = list(quotes([record, dict(record, day="2026-01-10", page_cny="99"),
+                            dict(record, stock="0", page_cny="10"), dict(record, conflicting_quotes=True)]))
+        self.assertEqual(len(rows), 2)
+        self.assertIsNone(rows[0].values["inversion"])
+        self.assertEqual(rows[1].values["quote_change"]["official"]["delta"], "9.00")
+        self.assertIsNone(share(2, 0))
+        self.assertIsNone(trend("A", "JD", ["26W02"], {}).values["period_units"])

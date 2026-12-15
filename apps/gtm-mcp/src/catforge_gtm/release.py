@@ -227,6 +227,11 @@ def load_release(file: Path) -> Snapshot:
             rankings.add(sku, board, group, pool)
     choices = (load_choices(root, release.choices, scope, catalog, watch, check_receipt)
                if release.choices else None)
+    if metrics and metrics.pool_pairs is not None:
+        require(choices and metrics.pool_pairs <= choices.edges.keys(), "监控池引用了未批准的选购关系")
+        allowed = release.grant.own | release.grant.competitors
+        choices = Choices(choices.edition, choices.members & allowed,
+                          {k: v for k, v in choices.edges.items() if k in metrics.pool_pairs})
     if choices:
         require({v.manifest_sha256 for v in knowledge.versions.values()} <= {
             json.loads(watch(root / path))["manifest_sha256"] for path in release.choices.upstream.values()

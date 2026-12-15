@@ -1,1 +1,1 @@
-"""Offline, review-only metric graph. No serving or MCP registration."""
+"""Metric graph construction, review, controlled publication and local readback."""

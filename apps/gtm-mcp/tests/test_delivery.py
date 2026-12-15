@@ -73,7 +73,7 @@ def test_semantic_publication(release, knowledge_bundle):
     assert pair.comparison.rows[0].basis == "shared_axis"
 
 
-def add_metrics(plan, root):
+def add_metrics(plan, root, pool=False):
     directory = root / "accepted"
     directory.mkdir()
     roster = [dict(project_id=plan["project"], category_code=plan["category"], model_code=k,
@@ -95,6 +95,14 @@ def add_metrics(plan, root):
     scope = dict(project_id=plan["project"], category_code=plan["category"],
                  input_sha256="3" * 64, weeks=["26W47", "26W48", "26W49"])
     manifest = dict(**scope, files=hashes, batch_id="4" * 64, weekly=dict(groups=len(nodes)))
+    if pool:
+        manifest["pool"] = {"eligible": 3}
+        manifest["purchase_manifest"] = export.read(root / "verified.json")["manifest_sha256"]
+        rows = [dict(r, in_pool=True) for r in roster if r["model_code"] != "B"]
+        for name, data in (("nodes.jsonl", []), ("roster.jsonl", rows)):
+            path = directory / name
+            path.write_text("".join(json.dumps(r) + "\n" for r in data))
+            hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
     save(directory / "manifest.json", manifest)
     seal = root / "metric-release.json"
     files = {"accepted/" + p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in directory.iterdir()}
@@ -102,6 +110,17 @@ def add_metrics(plan, root):
                     version=manifest["batch_id"], instance=plan["instance"], source_id=plan["source"],
                     publication=dict(metrics="accepted"), metrics=dict(weekly=manifest["weekly"])))
     plan.update(metric_release=str(seal), metric_release_sha256=hashlib.sha256(seal.read_bytes()).hexdigest())
+
+
+def test_pool_restricts_original_grant_and_edges(release):
+    plan, stage, pointers = fixture(release)
+    add_metrics(plan, release.parent, pool=True)
+    export.export(plan, stage, pointers.__getitem__)
+    snap = load_release(stage / "release.json")
+    assert snap.catalog.grant.own == {"A"}
+    assert snap.catalog.grant.competitors == {"X"}
+    assert not snap.choices.edges
+    assert set(snap.catalog.retail) == {"A", "X"}
 
 
 def test_metric_contract(release):
