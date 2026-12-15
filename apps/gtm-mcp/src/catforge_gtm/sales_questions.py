@@ -207,7 +207,10 @@ def paired_sales(pool: Suggestions, w: Writer, own: Series, other: Series, rows:
             inner, mix = (b - a for a, b in zip(*splits))
             if not _rounded(inner) and not _rounded(mix):
                 return
-            detail = (f"{period}，按{role}减我品计算，渠道内价格使均价差{_move(inner)}，"
+            gap = _rounded(_price(other.totals[-1]) - _price(own.totals[-1]))
+            current_gap = f"{current} 两款整体均价相同。" if not gap else (
+                f"{current} {role}整体均价比我品{'高' if gap > 0 else '低'} {_money(abs(gap))} 元。")
+            detail = (f"{current_gap}{period}，按{role}减我品计算，渠道内价格使均价差{_move(inner)}，"
                       f"销量构成使均价差{_move(mix)}。")
             title = "各渠道同价，两款的整体均价也相同吗？" if parity else "两款均价差的变化，有多少来自渠道构成？"
             pool.offer("pair_mix", 3 if parity else 10, title, detail,

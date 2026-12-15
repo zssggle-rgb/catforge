@@ -109,6 +109,7 @@ def test_same_prices_can_hide_a_shift_in_channel_mix():
             for i, qty in enumerate(quantities))
     report = compare(snap, PairRequest(own="A", competitor="X"))
     assert "销量构成使均价差下降 20.00 元" in answers(report)
+    assert "竞品整体均价比我品低 20.00 元" in answers(report)
     assert report.text().count("26W02 平台，") == 1
 
 
