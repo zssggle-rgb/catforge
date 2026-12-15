@@ -164,6 +164,7 @@ class Catalog:
         self.materials: dict[str, tuple[Material, ...]] = materials or {}
         self.offers: dict[str, tuple[Offer, ...]] = offers or {}
         self.retail: dict[str, tuple[Weekly, ...]] = retail or {}
+        self.in_pool: dict[str, bool] = {}
 
     def matching(self, selector: Selector) -> list[str]:
         allowed = self.grant.own if selector.role == "own" else self.grant.competitors
@@ -224,7 +225,8 @@ def weekly_fact(node, scope: ProductScope) -> Weekly:
     return row
 
 
-def read_facts(directory: Path, scope: ProductScope, grant: Grant) -> Catalog:
+def read_facts(directory: Path, scope: ProductScope, grant: Grant, *,
+               supplemental: dict[str, tuple[Product, tuple[Material, ...]]] | None = None) -> Catalog:
     manifest = json.loads((directory / "manifest.json").read_bytes())
     require(canonical_hash(manifest) == scope.fact_manifest_hash
             and manifest["scope"] == "selling_point_cohort_with_prices" and not manifest["omitted_inputs"]
@@ -304,6 +306,11 @@ def read_facts(directory: Path, scope: ProductScope, grant: Grant) -> Catalog:
     for sku, facts in links.items():
         old = tuple(Fact(**f.model_dump(include=set(Fact.model_fields))) for f in facts if f.kind != "audience_text")
         products[sku] = products[sku].model_copy(update={"facts": old})
+    for sku, (product, claims) in (supplemental or {}).items():
+        require(sku in grant.own and sku not in products and product.sku == sku and claims,
+                "厂家补充身份未获授权或与事实图冲突")
+        products[sku] = product
+        links[sku] = claims
     return Catalog(grant, products, {sku: tuple(facts) for sku, facts in links.items()},
                    {sku: tuple(rows) for sku, rows in offers.items()},
                    {sku: tuple(rows) for sku, rows in retail.items()})

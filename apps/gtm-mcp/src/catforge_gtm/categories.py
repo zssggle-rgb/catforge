@@ -64,6 +64,7 @@ class Monitored(Record):
     model: Text
     brand: str | None
     own: bool
+    in_pool: bool | None = None
     channels: dict[Text, tuple[Point, ...]]
 
 
@@ -84,7 +85,9 @@ class MonitorResult(Record):
             qty = f"{row.units} 台" if row.units is not None else "销量缺报"
             lines.append(f"{row.week} {row.channel}，{row.reported_skus} 款有销量记录，合计 {qty}。")
         for product in self.products:
-            lines.append(f"{product.sku}　{product.brand or ''} {product.model}")
+            role = "本品" if product.own else "非本品"
+            membership = "" if product.in_pool is None else ("，在价格监控池" if product.in_pool else "，未入价格监控池")
+            lines.append(f"{product.sku}　{product.brand or ''} {product.model}（{role}{membership}）")
             if len(self.products) == 1:
                 for channel, points in product.channels.items():
                     for p in points:
@@ -120,7 +123,7 @@ def select(snapshots: dict[str, Snapshot], query) -> Snapshot:
     if query.version and query.version != snap.version:
         raise RoutingError("版本与当前品类不符，请重新查询。")
     if not snap.catalog.grant.own:
-        raise RoutingError("该品类没有池内本品，请用 query_monitored_products 查询授权机型和周量价。")
+        raise RoutingError("该品类没有获准分析的本品，请用 query_monitored_products 查询授权机型和周量价。")
     return snap
 
 
@@ -178,10 +181,11 @@ def monitor(snapshots, query: MonitorRequest):
     for sku in codes[query.offset:stop]:
         item = catalog.view(sku)
         rows.append(Monitored(sku=sku, brand=item.brand, model=item.model, own=sku in catalog.grant.own,
+                              in_pool=catalog.in_pool.get(sku),
                               channels=series(snap, sku, query.channel).channels))
-    note = "仅统计本次授权机型的实报周量价，缺报保留未知。"
+    note = "仅统计本次授权机型的实报周量价，缺报保留未知。本品身份与价格监控入池状态分别列示。"
     if not catalog.grant.own:
-        note += "该品类没有池内本品，暂不提供本品分析。"
+        note += "该品类没有获准分析的本品，暂不提供本品分析。"
     if not codes:
         note += "在本品类的授权范围内未找到该机型。"
     return MonitorResult(categories=[info], products=rows, matches=len(codes), summary=note,

@@ -79,7 +79,7 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
 
     overview = types.Tool(
         name=MONITOR, description="不传参列出已开放品类。传 category_code 查询授权机型、分渠道周销量、销额和成交均价。"
-                                  "可按编码或完整型号查询单款，包含没有池内本品的品类。",
+                                  "可按编码或完整型号查询单款。own 表示本品，in_pool 表示价格监控池成员。",
         inputSchema=MonitorRequest.model_json_schema(), annotations=TOOL.annotations,
         outputSchema=MonitorResult.model_json_schema(mode="serialization"))
     handlers = {

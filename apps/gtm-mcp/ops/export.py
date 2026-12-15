@@ -26,6 +26,7 @@ class Plan(TypedDict):
     metric_release: NotRequired[str]
     metric_release_sha256: NotRequired[str]
     monitor_only: NotRequired[bool]
+    supplemental_own: NotRequired[list[str]]
 
 
 def read(path):
@@ -49,6 +50,24 @@ def copy_files(source, destination, names):
         src = source / name
         require(src.is_file() and not src.is_symlink())
         shutil.copyfile(src, destination / name)
+
+
+def add_manufacturer_claims(rows, nodes, selected):
+    """Only pin explicitly named, source-only own models. No inferred choice edges."""
+    pending = set()
+    for node in nodes:
+        data = node["data"]
+        sku = data.get("sku")
+        if sku not in selected:
+            continue
+        if node["kind"] == "availability" and data["product"] == "manufacturer_only":
+            pending.add(sku)
+        if node["kind"] == "source_claim":
+            require(data["status"] == "manufacturer_source" and data["semantic_approval"] is False
+                    and node["id"] == "source_claim:" + data["evidence_id"])
+            rows[sku].setdefault("claims", []).append({k: data[k] for k in
+                ("slot", "title", "description", "tag", "row_id", "period", "evidence_id")})
+    require(pending == selected and all(rows[sku].get("claims") for sku in selected))
 
 
 def export_weekly(plan, destination, grant, purchase_manifest):
@@ -81,20 +100,36 @@ def export_weekly(plan, destination, grant, purchase_manifest):
     allowed = set(grant["own"]) | set(grant["competitors"])
     roster = []
     pooled = "pool" in manifest
+    rule = manifest.get("pool", {}).get("scope_rule", "monitored")
+    require(rule in ("monitored", "own_or_in_pool"))
+    supplement = plan.get("supplemental_own", [])
+    require(isinstance(supplement, list) and len(set(supplement)) == len(supplement))
+    selected = set(supplement)
+    if selected:
+        require(pooled and rule == "own_or_in_pool" and selected.isdisjoint(allowed)
+                and not plan.get("monitor_only"))
+        grant["own"] = sorted(set(grant["own"]) | selected)
+        allowed.update(selected)
     require(not plan.get("monitor_only") or pooled)
     pool_has_own = False
     for row in map(json.loads, checked("roster.jsonl").splitlines()):
         if pooled:
-            require(row["in_pool"] is True)
+            require(type(row["own"]) is bool and type(row["in_pool"]) is bool
+                    and (row["in_pool"] or (rule == "own_or_in_pool" and row["own"])))
             pool_has_own |= row["own"] is True
         if row["model_code"] in allowed:
             require(row["status"] == "matched" and row["category_code"] == plan["category"]
                     and row["project_id"] == plan["project"])
-            roster.append({k: row[k] for k in ("model_code", "own", "brand_name", "model_name")})
+            require(row["own"] is (row["model_code"] in grant["own"]))
+            item = {k: row[k] for k in ("model_code", "own", "brand_name", "model_name")}
+            if pooled:
+                item["in_pool"] = row["in_pool"]
+            roster.append(item)
     if pooled:
         # The graph is an additional restriction, never an access grant.
         require(manifest["purchase_manifest"] == purchase_manifest)
         allowed = {r["model_code"] for r in roster}
+        require(len(roster) == len(allowed) and selected <= allowed)
         for key in ("own", "competitors"):
             grant[key] = sorted(allowed.intersection(grant[key]))
         if plan.get("monitor_only") is True:
@@ -103,10 +138,15 @@ def export_weekly(plan, destination, grant, purchase_manifest):
         else:
             require(grant["own"] and grant["competitors"])
         pairs = []
-        for node in map(json.loads, checked("nodes.jsonl").splitlines()):
+        raw = checked("nodes.jsonl")
+        if selected:
+            by_code = {r["model_code"]: r for r in roster}
+            require(not any(by_code[k]["in_pool"] for k in selected))
+            add_manufacturer_claims(by_code, map(json.loads, raw.splitlines()), selected)
+        for node in map(json.loads, raw.splitlines()):
             if node["kind"] == "choice":
                 pair = [node["data"][key] for key in ("anchor", "peer")]
-                if set(pair) <= allowed and len(set(pair) & set(grant["own"])) == 1:
+                if set(pair) <= allowed - selected and len(set(pair) & set(grant["own"])) == 1:
                     pairs.append(pair)
         require(len(pairs) == len(set(map(tuple, pairs))))
     nodes = checked("weekly.jsonl").splitlines()
@@ -207,6 +247,9 @@ def export(plan: Plan, destination: Path, current):
         release["observations_sha256"] = plan["observations_sha256"]
     if "metric_release" in plan or "metric_release_sha256" in plan:
         release["metric_weekly_sha256"] = export_weekly(plan, destination, grant, choice["manifest_sha256"])
+    if plan.get("supplemental_own"):
+        require("metric_weekly_sha256" in release)
+        release["supplemental_own"] = sorted(plan["supplemental_own"])
     require(all(current(slug) == expected for slug, expected in observed.items()))
     write(destination / "release.json", release)
 
