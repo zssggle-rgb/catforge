@@ -4,6 +4,12 @@
 
 ## 补充来源与逐类验收
 
+### 按机型查看可用证据
+
+保留名单中的机型和已核实的周成交。使用 `inventory-sql --through 26W49` 生成只读 SQL，用与周数据相同的品类和名单版本执行，并将 JSONL 结果通过 `evidence --inventory` 一并冻结。截止周须等于分析窗口末周。复核后沿 `sku → has_availability → availability` 查看证据，或使用 `trace --start sku:机型码 --sku 机型码`。年内有记录周数、有正销量周数和最后有正销量周仅供覆盖核查。分析窗口内销量、销额和均价各自的可用周见 `metric_weeks`，逐渠道缺报仍查 coverage.json。缺记录与报零分开处理。
+
+产品组已关联时标记 `linked`。有同款厂家卖点、还未关联产品组时标记 `pending_graph`。无原始行、只有空栏、身份冲突和未核验上游图分别标记 `no_source_row`、`empty_claim_fields`、`identity_review` 和 `graph_not_checked`。未附清查文件的历史包仍按原输入回放。原表行只能用于核对，不能直接生成已批准主张。选购、市场成员和厂家卖点各自使用上游图的实际关联，缺失时不补造关系，亦不把缺口解释成产品没有该能力。
+
 竞品日价分类采用冻结的业务名单。使用 `evidence` 时附加 `--checker-policy "$WORK/checker-policy.json"`。业务文件由受控存储提供，格式见 [CheckerPolicy](checker_policy.py)。旧批次未附此文件时维持原有摘要和分类，禁止把新名单反推为旧批准记录。新名单或匹配原则变更需要新版本，并按来源重新验收。
 
 - 先排除 `own=true` 机型和已确认的本品京东店名。名单外、身份不明、品牌归属冲突和非池内记录不参与竞品报价。排除原因和原行证据保留在审计明细中。品牌冲突仅待核，不修改本品标记。

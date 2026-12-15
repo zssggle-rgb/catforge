@@ -23,7 +23,7 @@ OUTPUTS = {
     "retail": WEEKLY, "manufacturer": ["claim"], "members": ["market_coverage"],
     "product": ["product_group"], "ranks": ["directed_choice"], "voc": ["feedback"],
     "voc_scope": ["feedback"], "identity": ["official_price"], "market_order": ["own_listing"],
-    "checker": ["competitor_listing"], "tools": ["tool_bindings"],
+    "checker": ["competitor_listing"], "tools": ["tool_bindings"], "inventory": ["sku_availability"],
 }
 
 

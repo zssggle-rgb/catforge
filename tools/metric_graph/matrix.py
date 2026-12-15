@@ -67,6 +67,7 @@ def row(audit, evidence, replay=None):
     elif domain:
         status.append("no_replay")
     return dict(category_code=summary["category_code"], batch_id=summary["batch_id"],
+                product_coverage=sources.get("inventory", {}).get("product"),
                 project_id=summary["project_id"], weeks=summary["weeks"], audit_sha256=audit["audit_sha256"],
                 roster=len(summary["roster"]), weekly_skus=len(summary["roster"])-len(summary["no_units"]),
                 price_coverage={k: len(v) for k, v in summary["price_skus"].items()},

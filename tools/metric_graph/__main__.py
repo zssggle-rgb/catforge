@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from tools.fact_graph.review import canonical
+from .availability import inventory_sql
 from .bindings import read_receipt
 from .daily import daily_sql
 from .evidence import Evidence
@@ -16,9 +17,10 @@ def main(argv=None):
     parser.add_argument("--category", required=True)
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("sql").add_argument("--weeks", nargs="+", required=True)
+    actions.add_parser("inventory-sql").add_argument("--through", required=True)
     actions.add_parser("daily-sql").add_argument("--days", nargs="+", required=True)
     freeze = actions.add_parser("evidence")
-    for name in ("daily", "operators", "domain", "voc", "checker-policy"):
+    for name in ("daily", "operators", "domain", "voc", "checker-policy", "inventory"):
         freeze.add_argument("--"+name, type=Path)
     freeze.add_argument("--voc-project")
     for name in ("build", "verify", "trace"):
@@ -34,6 +36,9 @@ def main(argv=None):
             cmd.add_argument("--sku")
     args = parser.parse_args(argv)
     cfg = configuration(args.category)
+    if args.action == "inventory-sql":
+        print(inventory_sql(cfg, args.through))
+        return
     if args.action == "daily-sql":
         print(daily_sql(cfg, args.days))
         return
@@ -43,7 +48,8 @@ def main(argv=None):
         data = Evidence.select(cfg, lines(args.daily), lines(args.operators),
                                json.loads(args.domain.read_bytes()) if args.domain else None,
                                lines(args.voc), args.voc_project,
-                               json.loads(args.checker_policy.read_bytes()) if args.checker_policy else None)
+                               json.loads(args.checker_policy.read_bytes()) if args.checker_policy else None,
+                               lines(args.inventory) if args.inventory else None)
         print(canonical(data.payload()))
         return
     if args.action == "sql":

@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 from tools.fact_graph.review import canonical, hash_of
+from .availability import attach_availability
 from .bindings import tool_refs
 from .evidence import Evidence, attach
 from .graph import SIGNATURES, build_graph, coverage, trace
@@ -26,6 +27,9 @@ def compile_files(cfg, frozen, receipt=None, evidence: Evidence | None = None):
     digest = evidence.digest if evidence else None
     graph = build_graph(cfg, frozen, roster, weekly, tools, digest)
     supplement = attach(graph, cfg, roster, ledger, evidence) if evidence else None
+    if evidence and evidence.inventory is not None:
+        supplement["sources"]["inventory"] = attach_availability(
+            graph, cfg, roster, ledger, evidence.inventory, frozen.weeks, bool(evidence.domain))
     nodes, edges = graph.records()
     report = coverage(roster, frozen.weeks, ledger)
     records = {
@@ -108,4 +112,7 @@ def lineage(result, start, reverse=False, sku=None):
         require(any(n["id"] == "sku:" + sku for n in nodes), "Unknown SKU")
         graph["observations"] = [r for r in ledger if r["sku"] == sku]
         graph["requested_weeks"] = manifest["weeks"]
+        status = next((n for n in nodes if n["id"] == "availability:" + sku), None)
+        if status:
+            graph["availability"] = status["data"]
     return graph

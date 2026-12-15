@@ -21,13 +21,14 @@ class Evidence:
     voc: list[dict]
     voc_project: str | None
     checker_policy: dict | None = None
+    inventory: list[dict] | None = None
 
     @classmethod
-    def select(cls, cfg, daily, operators, domain, voc, voc_project, checker_policy=None):
+    def select(cls, cfg, daily, operators, domain, voc, voc_project, checker_policy=None, inventory=None):
         """Only include category-labelled rows. Keep unassigned hits in the source extract."""
         labels = cfg.facts["category"]["price_labels"]
         return cls(cfg.project, cfg.category, [r for r in daily if r["category"] in labels], operators, domain,
-                   [r for r in voc if r["category_code"] == cfg.category], voc_project, checker_policy)
+                   [r for r in voc if r["category_code"] == cfg.category], voc_project, checker_policy, inventory)
 
     @classmethod
     def read(cls, path):
@@ -35,6 +36,8 @@ class Evidence:
 
     def payload(self):
         data = asdict(self)
+        if self.inventory is None:
+            del data["inventory"]
         if self.checker_policy is None:
             del data["checker_policy"]  # preserve historical frozen digests
         return data
