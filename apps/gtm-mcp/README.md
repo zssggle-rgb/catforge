@@ -38,6 +38,8 @@ T4 的原始选购边可能保留历史报价，供回查。推荐答案不把�
 
 T7、T8 的 `lookup` 默认按编码，传 `model` 时所有型号均传全称。`channel` 仅筛成交记录。两者要求有证据权限，T8 还需竞品清单。未覆盖六维四层全部问题时使用 `partial`，无可读发现使用 `unavailable`。多期成交按渠道周汇总，缺渠道不拼总量，缺周不算环比，零销量不算均价。成交均价按总额除总量，监测价仅用于指定链接和日期的情景。详见[分批验收范围](reports-plan.md)。
 
+T7 和 T8 的 `structuredContent.layer1` 提供[第一层的 17 道题、字段位置和计算边界](layer-one.md)。旧版服务可能不含该对象。读取新增字段时应先检查对象是否存在。
+
 ## 调用
 
 应用只绑定本机回环地址。使用 systemd 凭据或私有环境变量 `CATFORGE_GTM_TOKEN`。客户端每次请求发送 `Authorization: Bearer <token>`，通过 Streamable HTTP 连接本机 `http://127.0.0.1:8765/mcp/gtm` 或网关的同一路径。每个实例使用单独的凭据和只读授权清单。见[部署、同步和真实客户端验证](ops/README.md)。

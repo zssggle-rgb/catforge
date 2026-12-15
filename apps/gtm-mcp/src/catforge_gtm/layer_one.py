@@ -261,8 +261,10 @@ def _headline(info):
     if not core:
         return ""
     names = "、".join(t.factor + "（" + position(t) + "）" for t in core[:2])
-    lead = "。商详前列依次为" + "、".join(c.label for c in first) if first else ""
-    return f"{periods} 资料中，核心选购问题为{names}{lead}。"
+    claims = [p.claim for t in core[:2] for p in t.paths if p.claim and p.sources]
+    claim = f"。厂家写明“{claims[0]}”" if claims else ""
+    lead = "。商详前列依次写着" + "、".join(f"“{c.label}”" for c in first) if first else ""
+    return f"{periods} 资料中，核心选购问题为{names}{claim}{lead}。"
 
 
 def present(w, layer):
@@ -325,6 +327,16 @@ def present(w, layer):
             )
     if layer.board and layer.board.status != "available":
         w.gaps.append(layer.questions["X02"].gaps[0] + "，不以替代选择代替原榜。")
+    if layer.board and layer.board.peers and layer.weeks and layer.channels:
+        count = len(layer.board.peers)
+        complete = sum(
+            all(len(p.common_units) == len(layer.weeks) for p in item.channels) for item in layer.board.peers
+        )
+        detail = (
+            f"按本款原榜前十含并列，授权范围内有 {count} 款。"
+            f"其中 {complete} 款在所选 {len(layer.channels)} 个渠道、{len(layer.weeks)} 周均有可比销量。"
+        )
+        w.add("外部竞争覆盖", detail, "/layer1/board", "原榜及逐周成交")
     return headline
 
 
@@ -348,9 +360,11 @@ def offer_sample(pool, w, layer):
             f"固定两周都有记录的 {r.members} 款，销量从 {_qty(a)} 变为 {_qty(b)} 台，"
             f"我品从 {_qty(own[0])} 变为 {_qty(own[1])} 台。仅代表该样本。"
         )
+        # Prefer material coverage effects over re-asking the visible summary.
+        different = abs((z - y) - (b - a)) > abs(z - y)
         pool.offer(
             "sample",
-            3,
+            1 if different else 5,
             f"{r.channel}换成两周都有记录的型号，销量如何变化？",
             msg,
             w.cite(msg, "/layer1/sample", "授权范围和共同实报分母"),

@@ -266,7 +266,7 @@ def understanding(products, pair: ProductComparison | None):
 def position(topic):
     parts = list(topic.positioning)
     if topic.ranks:
-        parts.append("商详第" + "、".join(map(str, topic.ranks)) + "项")
+        parts.append("商详第 " + "、".join(map(str, topic.ranks)) + " 项")
     parts.extend(topic.other_columns)
     if topic.status == "outside_ranked_copy":
         parts.append("未定位到有序商详")
