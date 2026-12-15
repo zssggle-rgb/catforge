@@ -6,6 +6,8 @@ from pathlib import Path
 from tools.fact_graph.review import canonical, hash_of
 from .evidence import Evidence
 from .package import compile_files, verify, write_package
+from .indicators import CODES
+from .measures import quotes, share, trend
 from .pool import fields, main, material_sql, select_pool
 from .release import audit
 from .sources import configuration, read_extract
@@ -88,3 +90,39 @@ class PoolTests(unittest.TestCase):
         self.replay["weekly"] = "other"
         with self.assertRaisesRegex(ValueError, "replay"):
             self.select()
+
+    def test_measures_and_denominators(self):
+        self.ev.daily.append(listing(id=2, shop="自营店", page="70"))
+        ev = self.select()
+        ev.operators.append(dict(platform="京东商城", shop="示例旗舰店", shop_id="1", operator="hisense",
+                                 start="2026-01-01", end="2026-01-31", evidence_id="proof"))
+        files = compile_files(self.cfg, self.base, evidence=ev)
+        rows = list(map(json.loads, files["measures.jsonl"].splitlines()))
+        self.assertEqual({k for r in rows for k in r["values"]}, CODES)
+        by = {r["family"]: r["values"] for r in rows}
+        self.assertEqual(by["market"]["sample_units"], "26.00")
+        self.assertEqual(by["market"]["unit_rank"], {"A": 1, "X": 2})
+        self.assertEqual(by["market"]["rank_change"]["A"], 1)
+        self.assertEqual(by["battle"]["battle_share"], "53.85")
+        self.assertEqual(by["products"]["config_similarity"], "0.00")
+        self.assertEqual(by["products"]["claim_difference"]["anchor"], [])
+        self.assertEqual(by["competition"]["pair_volume"], "2.00")
+        self.assertEqual(by["competition"]["pair_price"], "200.00")
+        self.assertEqual(by["competition"]["pair_shift"], "5.00")
+        self.assertEqual(by["quality"]["duplicate_rows"], 1)
+        self.assertEqual(by["trend"]["period_units"], "25.00")
+        self.assertEqual(by["trend"]["weighted_price"], "3200.00")
+        self.assertTrue(by["quotes"]["inversion"])
+        self.assertEqual(by["quotes"]["channel_gap"], "-29.00")
+        self.assertTrue(all(r["evidence_id"] for r in rows))
+
+    def test_no_invented_quotes_or_zeros(self):
+        record = dict(conflicting_quotes=False, role="official", active=None, stock=None, platform="京东",
+                      shop="旗舰店", sku="A", page_cny="90", monitored_hand_cny=None, evidence_id="1", day="2026-01-01")
+        rows = list(quotes([record, dict(record, day="2026-01-10", page_cny="99"),
+                            dict(record, stock="0", page_cny="10"), dict(record, conflicting_quotes=True)]))
+        self.assertEqual(len(rows), 2)
+        self.assertIsNone(rows[0].values["inversion"])
+        self.assertEqual(rows[1].values["quote_change"]["official"]["delta"], "9.00")
+        self.assertIsNone(share(2, 0))
+        self.assertIsNone(trend("A", "JD", ["26W02"], {}).values["period_units"])

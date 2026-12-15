@@ -78,17 +78,33 @@ def export_weekly(plan, destination, grant):
             and manifest["weekly"] == info["metrics"]["weekly"])
     allowed = set(grant["own"]) | set(grant["competitors"])
     roster = []
+    pooled = "pool" in manifest
     for row in map(json.loads, checked("roster.jsonl").splitlines()):
+        if pooled:
+            require(row["in_pool"] is True)
         if row["model_code"] in allowed:
             require(row["status"] == "matched" and row["category_code"] == plan["category"]
                     and row["project_id"] == plan["project"])
             roster.append({k: row[k] for k in ("model_code", "own", "brand_name", "model_name")})
+    if pooled:
+        # The graph is an additional restriction, never an access grant.
+        allowed = {r["model_code"] for r in roster}
+        for key in ("own", "competitors"):
+            grant[key] = sorted(allowed.intersection(grant[key]))
+        require(grant["own"] and grant["competitors"])
+        pairs = []
+        for node in map(json.loads, checked("nodes.jsonl").splitlines()):
+            if node["kind"] == "choice":
+                pair = [node["data"][key] for key in ("anchor", "peer")]
+                if set(pair) <= allowed and len(set(pair) & set(grant["own"])) == 1:
+                    pairs.append(pair)
+        require(len(pairs) == len(set(map(tuple, pairs))))
     nodes = checked("weekly.jsonl").splitlines()
     require(len(nodes) == manifest["weekly"]["groups"])
     edition = dict(version=info["version"], weeks=info["weeks"], release_sha256=digest,
                    weekly_sha256=manifest["files"]["weekly.jsonl"], input_sha256=info["input_sha256"])
     target = destination / "metric-weekly.json"
-    write(target, dict(edition=edition, roster=roster,
+    write(target, dict(edition=edition, roster=roster, **({"pool_pairs": pairs} if pooled else {}),
                        nodes=[n for n in map(json.loads, nodes) if n["data"]["model_code"] in allowed]))
     require(pointer.resolve(strict=True) == seal and pointer.read_bytes() == raw)
     return hashlib.sha256(target.read_bytes()).hexdigest()

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 
 from tools.fact_graph.review import canonical, hash_of
@@ -11,6 +12,8 @@ from .bindings import tool_refs
 from .evidence import Evidence, attach
 from .graph import SIGNATURES, build_graph, coverage, trace
 from .pool import attach_profiles
+from .indicators import CODES, SPECS, register
+from .measures import results
 from .sources import identities, require
 from .weekly import observations
 
@@ -26,11 +29,15 @@ def compile_files(cfg, frozen, receipt=None, evidence: Evidence | None = None):
     weekly, ledger, counts = observations(cfg, frozen, roster)
     tools = tool_refs(cfg, frozen, roster, ledger, receipt)
     digest = evidence.digest if evidence else None
+    pooled = evidence is not None and evidence.pool is not None
+    if pooled:
+        digest = hash_of([digest, [asdict(s) for s in SPECS]])
     graph = build_graph(cfg, frozen, roster, weekly, tools, digest)
     supplement = attach(graph, cfg, roster, ledger, evidence) if evidence else None
     if evidence and evidence.pool is not None:
         attach_profiles(graph, cfg, roster, evidence)
         supplement["pool"] = evidence.pool["summary"]
+        register(graph)
     if evidence and evidence.inventory is not None:
         supplement["sources"]["inventory"] = attach_availability(
             graph, cfg, roster, ledger, evidence.inventory, frozen.weeks, bool(evidence.domain))
@@ -43,6 +50,8 @@ def compile_files(cfg, frozen, receipt=None, evidence: Evidence | None = None):
     }
     if supplement:
         records["evidence.json"] = supplement
+    if pooled:
+        records["measures.jsonl"] = results(graph, roster, ledger, evidence, frozen.weeks, supplement["sources"])
     files = {name: _encode(name, data) for name, data in records.items()}
     manifest = dict(**graph.scope, input_sha256=frozen.digest, catalog_digest=hash_of(cfg.catalog),
                     receipt_digest=hash_of(receipt) if receipt else None, weeks=frozen.weeks,
@@ -50,7 +59,10 @@ def compile_files(cfg, frozen, receipt=None, evidence: Evidence | None = None):
                     evidence_id=frozen.digest, confidence_basis="identity_match_and_sql_reconciliation",
                     files={name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()})
     if digest:
-        manifest["supplement_digest"] = digest
+        manifest["supplement_digest"] = evidence.digest
+    if pooled:
+        manifest["pool"] = evidence.pool["summary"]
+        manifest["indicators"] = sorted(CODES)
     files["manifest.json"] = _encode("manifest.json", manifest)
     return files
 
@@ -78,9 +90,13 @@ def validate_links(manifest, nodes, edges, ledger):
     require(len(ids) == len(nodes) == manifest["nodes"] and len(links) == len(edges) == manifest["edges"],
             "Graph count mismatch")
     require(all(a in ids and b in ids for a, _, b in links), "Dangling graph link")
-    require({n["id"] for n in nodes if n["kind"] == "metric"} == {"metric:" + k for k in SIGNATURES},
+    expected = set(SIGNATURES)
+    if "pool" in manifest:
+        require(set(manifest["indicators"]) == CODES, "Incomplete indicators")
+        expected.update(CODES)
+    require({n["id"] for n in nodes if n["kind"] == "metric"} == {"metric:" + k for k in expected},
             "Missing metric")
-    for code in SIGNATURES:
+    for code in expected:
         prefix = "metric:" + code
         require(sum(a == prefix and kind == "defined_by" for a, kind, _ in links) == 1, "Invalid definition")
         lineage = trace(nodes, edges, prefix)

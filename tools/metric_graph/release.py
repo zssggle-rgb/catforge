@@ -14,6 +14,7 @@ from tools.fact_graph.review import canonical, hash_of
 from .bindings import read_receipt
 from .evidence import Evidence
 from .graph import SIGNATURES
+from .indicators import SPECS
 from .package import verify, write_package
 from .sources import configuration, read_extract, require
 
@@ -69,7 +70,11 @@ def changes(before, after):
     require(all(old[k] == new[k] for k in old.keys() & new.keys()), "Definition change needs a new version")
     prior, current = before["sources"], after["sources"]
     changed = sorted(k for k in current.keys() | prior.keys() if prior.get(k) != current.get(k))
-    impacted = {name for k in changed for name in OUTPUTS[k]}
+    impacted = {name for k in changed for name in OUTPUTS.get(k, [k])}
+    if "profiles" in current or "profiles" in prior:
+        for spec in SPECS:
+            if set(changed) & {"scope", "profiles", *spec.sources} or set(spec.dependencies) & impacted or old != new:
+                impacted.add(spec.code)
     if old != new:
         impacted.update(WEEKLY)
     left, right = before["roster"], after["roster"]
