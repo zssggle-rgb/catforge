@@ -145,6 +145,13 @@ def attach_profiles(graph, cfg, roster, ev):
         graph.link("sku:" + sku, "has_profile", key)
         for source in ("attributes", "manufacturer"):
             graph.link(key, "reported_by", "source:" + source)
+        # Link actual, separately dated evidence, never manufacture a semantic review.
+        for claim in profile.claims:
+            ref = hash_of([cfg.project, cfg.category, sku, profile.material_digest, claim])
+            graph.node("source_claim:" + ref, **claim, sku=sku, evidence_id=ref, row_id=profile.row_id,
+                       period=profile.period, status="manufacturer_source", semantic_approval=False)
+            graph.link(key, "has_source_claim", "source_claim:" + ref)
+            graph.link("source_claim:" + ref, "reported_by", "source:manufacturer")
     for key in ("voc", "voc_scope", "benefits", "reviews"):
         graph.nodes["source:" + key]["data"]["status"] = "deferred"
 

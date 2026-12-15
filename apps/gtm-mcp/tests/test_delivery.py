@@ -97,6 +97,7 @@ def add_metrics(plan, root, pool=False):
     manifest = dict(**scope, files=hashes, batch_id="4" * 64, weekly=dict(groups=len(nodes)))
     if pool:
         manifest["pool"] = {"eligible": 3}
+        manifest["purchase_manifest"] = export.read(root / "verified.json")["manifest_sha256"]
         rows = [dict(r, in_pool=True) for r in roster if r["model_code"] != "B"]
         for name, data in (("nodes.jsonl", []), ("roster.jsonl", rows)):
             path = directory / name

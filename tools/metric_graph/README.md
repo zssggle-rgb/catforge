@@ -1,5 +1,28 @@
 # 周成交指标与工具引用图
 
+## 监控池正式发布（G9、G10）
+
+新包先完成下文的取数、逐款清查、店铺决策和上游回放。对照当前实例核实选购图、上游版本、原始周明细摘要与名单。两个端点均须在池内，配置、品牌、完整型号匹配且有厂家卖点。重算退出候选的原批准关系暂停引用，上游历史保留。
+
+```sh
+python3 -B -m tools.metric_graph.pool "$CODE" --sql | psql -XqAt -v ON_ERROR_STOP=1 > "$WORK/$CODE.materials"
+python3 -B -m tools.metric_graph.pool "$CODE" --input "$WORK/$CODE.jsonl" \
+  --evidence "$WORK/$CODE.ev" --replay "$WORK/$CODE.replay" --materials "$WORK/$CODE.materials" \
+  --out "$WORK/$CODE.scoped"
+```
+
+以新目录的 input.jsonl、pool.ev 作为 build、verify、release audit 的输入。检查 impact.json、按机型与渠道周的独立 SQL 对账、市场与战场成员、抽样日价和 MCP 回执。回执固定摘要并对应同一份筛选后的输入。按下文指引审核发布，品类 current.json 指向批准事件，候选文件不可变。manufacturer_only 表示已关联原始资料，未经产品语义审定。卖点按最新有效期的标题或描述取证，保留原栏位。VOC 和活动权益仅留来源位置。
+
+[指标目录](indicators.py) 记录计算条件、依赖和结果字段。[计算程序](measures.py) 写入 measures.jsonl。基础周量价详见 reconciliation.jsonl 及 MCP 引用。市场、份额、集中度和排名均以实报样本为限，500 元价格带左闭右开。战场按成员集合分别计算，未归属机型不补推。日价仅覆盖采样日，倒挂只作为报价信号。
+
+```sh
+python3 -B -m tools.metric_graph.published --store "$STORE" --category "$CODE" \
+  --metric sample_units --where group=pool --where week=26W49 --where channel=平台电商
+python3 -B -m tools.metric_graph.published --store "$STORE" --category "$CODE" --seal
+```
+
+将 --seal 输出置于品类 objects 同级目录。固定摘要后由现有 MCP 发布程序读入，授权与图包取交集。选购版本必须一致。无本品时禁止签发本品服务。图包与 MCP 分别验证回退。发布目录、回执、机型与原材料仅限受控环境。
+
 首批用冰箱验证机型名单、配置身份和周成交。目录位于 [catalog.json](../../configs/metric-graph/catalog.json)。7 套品类配置用于定位来源。只有本次冻结输入中可核实的数据才参与建图，其他来源区分目录登记和待补证据。本包为候选审阅结果，不切换当前业务入口。
 
 ## 补充来源与逐类验收

@@ -49,7 +49,7 @@ def copy_files(source, destination, names):
         shutil.copyfile(src, destination / name)
 
 
-def export_weekly(plan, destination, grant):
+def export_weekly(plan, destination, grant, purchase_manifest):
     """Only the authorized subset of the published G2 ledger crosses into the service."""
     pointer = Path(plan["metric_release"])
     seal = pointer.resolve(strict=True)
@@ -88,6 +88,7 @@ def export_weekly(plan, destination, grant):
             roster.append({k: row[k] for k in ("model_code", "own", "brand_name", "model_name")})
     if pooled:
         # The graph is an additional restriction, never an access grant.
+        require(manifest["purchase_manifest"] == purchase_manifest)
         allowed = {r["model_code"] for r in roster}
         for key in ("own", "competitors"):
             grant[key] = sorted(allowed.intersection(grant[key]))
@@ -196,7 +197,7 @@ def export(plan: Plan, destination: Path, current):
         (destination / "observations.json").write_bytes(raw)
         release["observations_sha256"] = plan["observations_sha256"]
     if "metric_release" in plan or "metric_release_sha256" in plan:
-        release["metric_weekly_sha256"] = export_weekly(plan, destination, grant)
+        release["metric_weekly_sha256"] = export_weekly(plan, destination, grant, choice["manifest_sha256"])
     require(all(current(slug) == expected for slug, expected in observed.items()))
     write(destination / "release.json", release)
 

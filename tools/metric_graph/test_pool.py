@@ -9,7 +9,8 @@ from .package import compile_files, verify, write_package
 from .indicators import CODES
 from .measures import quotes, share, trend
 from .pool import fields, main, material_sql, select_pool
-from .release import audit
+from .published import read_current, read_metric, seal
+from .release import activate, audit
 from .sources import configuration, read_extract
 from .test_availability import inventory
 from .test_checker_policy import rules
@@ -63,6 +64,15 @@ class PoolTests(unittest.TestCase):
         report = json.loads(files["evidence.json"])
         self.assertEqual(report["sources"]["inventory"]["product"], {"manufacturer_only": 1})
         self.assertNotIn("voc", audit(result, frozen, report)["missing"])
+        summary = audit(result, frozen, report)
+        approval = dict(action="publish", review_status="approved", previous=None,
+                        audit_sha256=hash_of(summary), reviewer="test", reference="fixture")
+        event = activate(self.root, self.root/"graph", summary, approval, None, "publish")
+        history, package = read_current(self.root, self.cfg.category)
+        self.assertEqual(seal(history, package)["event"], event)
+        self.assertEqual(read_metric(package, "period_units", {"sku": "X"})["matches"], 1)
+        self.assertEqual(read_metric(package, "period_units", {"sku": "A"})["matches"], 0)
+        self.assertEqual(len([n for n in result[1] if n["kind"] == "source_claim"]), 1)
         self.assertFalse(any(n["id"] == "sku:A" for n in result[1]))
         self.assertTrue(all(n["data"]["denominator"] == 1 for n in result[1] if n["kind"] == "market"))
         self.assertTrue(all(r["sku"] == "X" for r in result[3]))

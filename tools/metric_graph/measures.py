@@ -85,7 +85,9 @@ def markets(roster, groups, obs, weeks, channels):
                     brands[roster[sku]["brand_name"]] += n
                     price = number(data[sku]["average_cny"])
                     bands[str(int(price // 500) * 500) if price is not None else "unknown"] += n
-                order = {n: i for i, n in reversed(list(enumerate(sorted(qty.values(), reverse=True), 1)))}
+                order = {}
+                for i, n in enumerate(sorted(qty.values(), reverse=True), 1):
+                    order.setdefault(n, i)
                 positions = {s: order[q] for s, q in qty.items()}
                 ratios = {s: share(q, size) for s, q in qty.items()}
                 comparable = _previous(week) == previous and ratios.keys() == shares.keys() and bool(qty)

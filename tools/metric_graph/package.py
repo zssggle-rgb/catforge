@@ -63,6 +63,7 @@ def compile_files(cfg, frozen, receipt=None, evidence: Evidence | None = None):
     if pooled:
         manifest["pool"] = evidence.pool["summary"]
         manifest["indicators"] = sorted(CODES)
+        manifest["purchase_manifest"] = evidence.domain["manifest"]
     files["manifest.json"] = _encode("manifest.json", manifest)
     return files
 
