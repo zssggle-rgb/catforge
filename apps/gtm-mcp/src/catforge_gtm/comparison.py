@@ -174,6 +174,11 @@ def compare_products(snapshot: Snapshot, own: Selector, other: Selector, *, vers
                      scenarios: tuple[Scenario, ...] = ()) -> ProductComparison:
     pair = (read_t7(snapshot, own, portfolio=(other,), version=version) if other.role == "own"
             else read_t8(snapshot, own, other, version=version))
+    return compare_read(snapshot, pair, other.role, scenarios)
+
+
+def compare_read(snapshot, pair, role, scenarios):
+    """Use the same authorized T2 read for comparison and the product narrative."""
     require(snapshot.catalog.grant.evidence, "当前授权不允许比较产品证据")
     require(len(pair.products) == 2, "请指定两个不同型号")
     require(len({s.name for s in scenarios}) == len(scenarios), "情景名称重复")
@@ -182,7 +187,7 @@ def compare_products(snapshot: Snapshot, own: Selector, other: Selector, *, vers
     right, right_shown = product_side(b)
     offers = snapshot.catalog.offers
     result = ProductComparison(
-        version=pair.version, scope=pair.scope, editions=pair.editions, other_role=other.role,
+        version=pair.version, scope=pair.scope, editions=pair.editions, other_role=role,
         left=left, right=right, rows=tuple(_rows(left, right, left_shown, right_shown)),
         parameters=_parameters(a, b),
         scenarios=tuple(evaluate(s, a, b, offers.get(a.identity.sku, ()), offers.get(b.identity.sku, ()))

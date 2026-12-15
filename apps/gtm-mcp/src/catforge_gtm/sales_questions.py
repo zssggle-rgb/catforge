@@ -4,6 +4,7 @@ from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 from .brief import Writer
+from .performance_metrics import components
 from .recommendations import Suggestions
 from .retail import Difference, Series, monday
 
@@ -36,21 +37,8 @@ def _move(amount):
 
 
 def _decompose(series):
-    old, new = series.totals[-2:]
-    if len(series.channels) < 2 or not old.units or not new.units or new.change_units is None:
-        return None
-    within = mix = Decimal(0)
-    for points in series.channels.values():
-        if len(points) < 2:
-            return None
-        a, b = points[-2:]
-        if (a.week, b.week) != (old.week, new.week) or any(
-                not p.units or p.revenue is None for p in (a, b)):
-            return None
-        share = a.units / old.units
-        within += share * (_price(b) - _price(a))
-        mix += _price(b) * (b.units / new.units - share)
-    return within, mix
+    parts = components(series)
+    return (sum(p.within for p in parts), sum(p.mix for p in parts)) if parts else None
 
 
 def _channel_changes(pool, w, series, period, total):

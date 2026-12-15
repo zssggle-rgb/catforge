@@ -138,14 +138,28 @@ def _info(code, snap):
                         analysis="monitor_and_compare" if grant.own else "monitor_only")
 
 
-def _aggregate(snap, info, channel):
+def authorized_weeks(snap, channel=None):
+    """One denominator for monitoring and reports. Retain membership until after intersections."""
     grant = snap.catalog.grant
-    records = [r for sku in sorted(grant.competitors | grant.own) for r in snap.catalog.retail.get(sku, ())]
+    require(grant.evidence, "未授权周表")
+    groups = {}
+    for sku in sorted(grant.competitors | grant.own):
+        for row in snap.catalog.retail.get(sku, ()):
+            if channel and row.channel != channel:
+                continue
+            members = groups.setdefault((row.channel, row.week), {})
+            require(row.sku == sku and sku not in members, "机型与周表不一致")
+            members[sku] = row
+    return groups
+
+
+def _aggregate(snap, info, channel):
+    records = authorized_weeks(snap, channel)
     for key in info.channels:
         if channel and key != channel:
             continue
         for week in info.weeks:
-            rows = [r for r in records if r.channel == key and r.week == week]
+            rows = records.get((key, week), {}).values()
             quantities = {r.sku: r.quantity for r in rows if r.quantity is not None}
             amounts = {r.sku: r.amount for r in rows if r.amount is not None}
             qty = sum(quantities.values()) if quantities else None
