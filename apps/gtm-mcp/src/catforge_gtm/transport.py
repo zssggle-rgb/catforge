@@ -1,14 +1,18 @@
-"""Loopback-only MCP adapter. Every process serves a single configured principal."""
+"""Loopback-only MCP adapter. Credentials share the data grant, never session state."""
 
+import hashlib
+import re
 from collections.abc import Callable
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import datetime, timezone
 from hmac import compare_digest
+from pathlib import Path
 
 from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel, ValidationError
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
@@ -17,6 +21,7 @@ from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
 from .brief import Presentation
+from .catalog import Digest, Record
 from .categories import RoutingError
 from .follow_up import personalize
 from .impact_report import ChoiceReport, RankingReport
@@ -24,23 +29,48 @@ from .impact_report import ChoiceReport, RankingReport
 ENDPOINT = "/mcp/gtm"
 
 
+class DeveloperGrant(Record):
+    token_sha256: Digest
+    expires_at: AwareDatetime
+
+
+def _developer_allowed(path: Path, authorization: bytes) -> bool:
+    match = re.fullmatch(rb"Bearer (gtm_dev_[A-Za-z0-9_-]{43})", authorization)
+    if not match:
+        return False
+    try:
+        # Re-read the root-managed grant on each request so revocation needs no restart.
+        grant = DeveloperGrant.model_validate_json(path.read_bytes())
+    except (OSError, ValidationError):
+        return False
+    return (datetime.now(timezone.utc) < grant.expires_at
+            and compare_digest(hashlib.sha256(match[1]).hexdigest(), grant.token_sha256))
+
+
 class ReadOnlyEndpoint:
-    def __init__(self, manager: StreamableHTTPSessionManager, token: str):
+    def __init__(self, manager: StreamableHTTPSessionManager, token: str,
+                 developer: tuple[Path, StreamableHTTPSessionManager] | None = None):
         if not token or not token.isascii() or not token.isprintable() or " " in token:
             raise ValueError("请配置独立服务凭据")
         self.expected = f"Bearer {token}".encode()
         self.manager = manager
+        self.developer = developer
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
         values = Headers(scope=scope).getlist("authorization")
-        if len(values) != 1 or not compare_digest(values[0].encode("latin1"), self.expected):
-            await Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
-            return
-        await self.manager.handle_request(scope, receive, send)
+        if len(values) == 1:
+            value = values[0].encode("latin1")
+            if compare_digest(value, self.expected):
+                return await self.manager.handle_request(scope, receive, send)
+            if self.developer and value.startswith(b"Bearer gtm_dev_"):
+                path, manager = self.developer
+                if await run_in_threadpool(_developer_allowed, path, value):
+                    return await manager.handle_request(scope, receive, send)
+        await Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
 
 
 def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[dict], BaseModel] | None = None, *, workflows=None,
-               check_current=None) -> Starlette:
+               check_current=None, developer_grant: Path | None = None) -> Starlette:
     server = Server("catforge-gtm")
     registry = workflows or {}
 
@@ -80,13 +110,20 @@ def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[di
         allowed_origins=["http://127.0.0.1:*", "http://localhost:*"],
     )
     # The initial report and later sampling requests share the negotiated client capabilities.
-    manager = StreamableHTTPSessionManager(app=server, stateless=False, json_response=False,
-                                           security_settings=settings)
-    endpoint = ReadOnlyEndpoint(manager, token)
+    def session_pool():
+        return StreamableHTTPSessionManager(app=server, stateless=False, json_response=False,
+                                            security_settings=settings)
+
+    manager = session_pool()
+    developer = (developer_grant, session_pool()) if developer_grant is not None else None
+    endpoint = ReadOnlyEndpoint(manager, token, developer)
 
     @asynccontextmanager
     async def lifespan(app):
-        async with manager.run():
+        async with AsyncExitStack() as stack:
+            await stack.enter_async_context(manager.run())
+            if developer:
+                await stack.enter_async_context(developer[1].run())
             yield
 
     # Keep the legacy URL as an alias without redirecting POSTs or creating a second session pool.
