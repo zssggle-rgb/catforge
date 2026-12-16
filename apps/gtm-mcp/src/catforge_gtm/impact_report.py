@@ -162,6 +162,14 @@ def format_impact(data: Impact | Report, query: ImpactRequest):
     if data.coverage:
         if isinstance(data, Impact):
             summary, focus, questions = _choices(w, data, query)
+            if any(edge.peer not in {m.own.sku for m in data.matches} for edge in data.alternatives):
+                count = len(data.alternatives)
+                names = "、".join(e.rationale.peer.model if e.rationale else e.peer for e in data.alternatives[:3])
+                detail = f"从该竞品出发有 {count} 款选购替代，包括 {names}。"
+                w.add("选购替代", detail, "/alternatives", "该竞品出发的有向关系", "conditional")
+                summary += detail
+                if not data.matches:
+                    focus = "按共同购买任务比较这些备选机型，单独核对与我品的关系。"
             if query.view == "both" and not data.rankings:
                 w.gaps.append("未绑定品牌原榜。")
         else:

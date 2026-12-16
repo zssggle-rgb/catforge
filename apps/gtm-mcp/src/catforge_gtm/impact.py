@@ -46,6 +46,7 @@ class Impact(Record):
     competitor: Product | None = None
     coverage: ChoiceCoverage | None = None
     matches: tuple[Match, ...] = ()
+    alternatives: tuple[Alternative, ...] = Field(default=(), description="由该竞品出发的获准选购替代，按指定我品范围过滤")
     uncovered_own: tuple[str, ...] = ()
     no_link_own: tuple[str, ...] = ()
     evidence_visible: bool
@@ -115,7 +116,10 @@ def _choices(snapshot, query):
     if query.view == "both" and not snapshot.rankings:
         summary += "未绑定品牌原榜。"
     partial = bool(missing or (query.view == "both" and not snapshot.rankings))
+    alternatives = tuple(edge for (a, b), edge in graph.edges.items()
+                         if a == sku and (b in own or b in catalog.grant.competitors))
     return Impact(**base, status="partial" if partial else "ok", summary=summary, coverage=coverage,
+                  alternatives=alternatives,
                   matches=matches, uncovered_own=missing, no_link_own=no_link)
 
 

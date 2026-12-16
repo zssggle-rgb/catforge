@@ -73,7 +73,18 @@ async def check(info, root, query):
         require(nxt is None or offset < nxt <= len(members), "Invalid page cursor")
         offset = nxt
     require(seen == data.keys() and skus == members.keys(), "Incomplete MCP projection")
-    edges = read(root / "own-choices.json")["edges"]
+    graph = read(root / "own-choices.json")
+    edges = graph["edges"]
+    if "peer_increment" in graph:
+        expected_peers = graph["peer_increment"]["index"]["outgoing"]
+        require(set(expected_peers) == set(read(root / "release.json")["supplemental_competitors"]),
+                "Changed peer scope")
+        for anchor, peers in expected_peers.items():
+            report = await query(IMPACT, **base, competitor=anchor, view="choices")
+            require(report["competitor"]["sku"] == anchor and
+                    [e["peer"] for e in report["alternatives"] if e["anchor"] == anchor] == peers
+                    and {m["own"]["sku"] for m in report["matches"] if m["competitor_to_own"]}
+                    == {p for p in peers if members[p]["own"]}, "Incomplete peer projection")
     by = defaultdict(set)
     for s, channel, w in seen:
         by[s].add((channel, w))

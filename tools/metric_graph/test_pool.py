@@ -9,7 +9,7 @@ from .package import compile_files, verify, write_package
 from .indicators import CODES
 from .measures import quotes, share, trend
 from .pool import fields, main, material_sql, select_pool
-from .published import choice_index, common_weeks, read_current, read_metric, seal
+from .published import _peer_index, choice_index, common_weeks, read_current, read_metric, seal
 from .release import activate, audit
 from .sources import configuration, read_extract
 from .test_availability import inventory
@@ -19,6 +19,26 @@ from .test_sources import example, save_input
 
 
 class PoolTests(unittest.TestCase):
+    def test_peer_evidence_and_direction(self):
+        members = {k: dict(model_name=k, own=k == "A", in_pool=k != "A", brand_name=k) for k in "PABC"}
+        edges = [dict(anchor="P", peer=k, version="v", category_code="REFRIGERATOR",
+                      sources=dict(anchor=dict(model="P", sku="P"), peer=dict(model=k, sku=k))) for k in "ABC"]
+        scope = dict(category_code="REFRIGERATOR")
+        graph = dict(schema="peer-purchase-v1", edges=edges, scope=scope, version="v",
+                     approval=dict(decision="approved", reference="owner", relations_sha256="x", report_sha256="y"),
+                     index=dict(outgoing={"P": list("ABC")}, incoming={k: ["P"] for k in "ABC"}))
+        group = dict(scope=scope, peer_increment=graph)
+        result, versions = {("B", "P"): "existing"}, {}
+        _peer_index(group, members, result, versions)
+        self.assertEqual(result["B", "P"], "existing")
+        self.assertEqual(result["P", "A"]["evidence_id"], hash_of(graph) + "/P/A")
+        self.assertNotIn(("A", "P"), result)
+        with self.assertRaises(ValueError):
+            _peer_index(group, members, result, {})
+        members["P"]["in_pool"] = False
+        with self.assertRaises(ValueError):
+            _peer_index(group, members, {}, {})
+
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
