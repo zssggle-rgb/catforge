@@ -28,6 +28,10 @@ class Suggestions:
         self.seen = _key(summary)
         self.clauses = [_key(s) for s in re.split(r"[，。；！？\n]|,(?!\d)", summary)]
         self.options: list[Candidate] = []
+        self.visible_rules: set[str] = set()
+
+    def contains(self, text: str) -> bool:
+        return _key(text) in self.seen
 
     def covers_share(self, channel: str, percentage: str) -> bool:
         # A growth rate, a channel's share of all units and its share of the change are different facts.

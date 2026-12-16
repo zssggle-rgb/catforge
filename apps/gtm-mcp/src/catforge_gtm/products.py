@@ -8,9 +8,12 @@ from pydantic import Field
 from .brief import Options, Presentation, Writer
 from .catalog import Material, Product, ProductScope, Record, Selector, Text, require
 from .choices import Alternative
-from .comparison import Placement, ProductComparison, compare_products, product_side
+from .comparison import Placement, ProductComparison, compare_read, product_side
 from .conditions import Scenario
-from .knowledge import read_t7
+from .knowledge import read_t7, read_t8
+from .layer_one import LayerOne, build_layer, offer_sample, present
+from .manager_summary import SummaryItem, offer_details, summary_items
+from .product_evidence import position
 from .observations import CopyRevision, Feedback, PriceChoice, Window
 from .release import Snapshot
 from .recommendations import Suggestions
@@ -48,12 +51,14 @@ class Profile(Record):
 
 
 class ProductData(Record):
+    layer1: LayerOne | None = None
     version: Text
     scope: ProductScope
     weekly_edition: WeeklyEdition | None = None
     source: Literal["published", "sample"]
     status: Literal["partial", "unavailable"]
     summary: Text
+    summary_items: tuple[SummaryItem, ...] = Field(default=(), max_length=4)
     own: Profile
     other: Profile | None = None
     comparison: ProductComparison | None = None
@@ -81,13 +86,17 @@ def _profile(snapshot, sku, channel):
         feedback=extra.feedback(sku) if extra else ())
 
 
+def _quantity(q):
+    return f"{q:,.0f}" if q == q.to_integral() else f"{q:,}"
+
+
 def _sales(w, own):
     points = own.retail.totals
     if not points:
         w.gaps.append("所选范围没有本款周成交记录，销量未知。")
         return None
     last = points[-1]
-    detail = "、".join(f"{r.week} {r.units:,} 台" if r.units is not None else f"{r.week} 总量待核"
+    detail = "、".join(f"{r.week} {_quantity(r.units)} 台" if r.units is not None else f"{r.week} 总量待核"
                       for r in points[-3:])
     if last.change_units is not None:
         detail += f"。{last.week} 比前周{_change(last.change_units)}，{_growth(last.growth_rate)}"
@@ -103,7 +112,7 @@ def _sales(w, own):
         row = rows[-1]
         if monday(row.week) != monday(last.week) or row.units is None:
             continue
-        note = f"{channel} {row.units:,} 台"
+        note = f"{channel} {_quantity(row.units)} 台"
         if row.change_units is not None:
             note += "，比前周" + _change(row.change_units) + "，" + _growth(row.growth_rate)
         parts.append(note)
@@ -126,7 +135,7 @@ def _growth(rate):
 def _change(delta):
     if not delta:
         return "持平"
-    return f"{'增加' if delta > 0 else '减少'} {abs(delta):,} 台"
+    return f"{'增加' if delta > 0 else '减少'} {_quantity(abs(delta))} 台"
 
 
 def _product(w, profile, side):
@@ -142,7 +151,7 @@ def _product(w, profile, side):
         w.add(model + " 的主张", str(col.label or col.value)[:120], f"/{side}/highlights", "厂家资料")
     if profile.markets:
         markets = "、".join(dict.fromkeys(m.name or m.market for m in profile.markets[:3]))
-        w.add(model + " 的市场", markets + "。仅说明图谱归属，未计算市场份额。", f"/{side}/markets", "图谱归属")
+        w.add(model + " 的市场", markets + "。仅说明图谱归属。授权样本占比不能代表全市场。", f"/{side}/markets", "图谱归属")
     revisions = defaultdict(list)
     for revision in profile.revisions:
         revisions[revision.source].append(revision)
@@ -168,7 +177,7 @@ def _difference(w, differences, role):
         delta, price = row.own_minus_other_units, row.other_minus_own_cny
         detail = f"{row.week} {row.channel}，"
         if delta is not None:
-            detail += f"我品比{role}{'多' if delta > 0 else '少'}卖 {abs(delta):,} 台" if delta else "两款销量相同"
+            detail += f"我品比{role}{'多' if delta > 0 else '少'}卖 {_quantity(abs(delta))} 台" if delta else "两款销量相同"
         else:
             detail += "销量差未知"
         if price is not None:
@@ -206,23 +215,6 @@ def _comparison(w, pair):
         shared = sum(row.basis == "shared_axis" for row in pair.rows)
         detail = f"双方购买问题对齐后共 {len(pair.rows)} 行，{shared} 行有共同关注点。相同关注点仍需核对各自的原话。"
         w.add("购买问题", detail, "/comparison/rows", "产品图谱", "conditional")
-        for row in pair.rows:
-            if row.basis != "shared_axis":
-                continue
-            left = next(q for q in pair.left.questions if q.question.number == row.left)
-            right = next(q for q in pair.right.questions if q.question.number == row.right)
-            ltext = _placement(left)
-            rtext = _placement(right)
-            if ltext != rtext:
-                w.add("同一关注点的表达差异", f"我品关注“{left.question.text}”，{ltext}。"
-                      f"竞品关注“{right.question.text}”，{rtext}。", "/comparison", "购买问题与商详位置", "conditional")
-                break
-
-
-def _placement(item):
-    if item.confidence == "incomplete":
-        return "栏目映射不完整"
-    return f"第 {item.ranks[0]} 项" if item.ranks else "尚未定位直接回应的卖点位置"
 
 
 def _pair_questions(pool, w, data):
@@ -241,19 +233,27 @@ def _pair_questions(pool, w, data):
         ref = w.cite(extra, f"/comparison/scenarios/{i}", "逐条筛选依据")
         pool.offer("fit", 0 if checks else 9, f"「{scenario.name}」还要核对哪条要求？",
                    extra + "。缺资料时不能把待核当作不符合。", ref, anchors=("条件", "限制"))
-    left = {x.question.number: x for x in pair.left.questions}
-    right = {x.question.number: x for x in pair.right.questions}
-    for row in pair.rows:
-        if row.basis != "shared_axis":
+    for i, axis in enumerate(data.layer1.products.axes):
+        # Keep both claims on their original paths. Never infer comparable measurements from units alone.
+        if axis.own.role.startswith("核心") and axis.other.role.startswith("核心"):
+            claims = [next((p.claim for p in topic.paths if p.claim and p.sources), None)
+                      for topic in (axis.own, axis.other)]
+            if all(claims) and claims[0] != claims[1]:
+                detail = (f"我品资料写“{claims[0]}”，竞品资料写“{claims[1]}”。"
+                          "两侧都回应了同一选购问题，还要核对测量对象和适用条件，不能直接判定效果或适配性相同。")
+                pool.offer("claims", 1, f"两款都讲“{axis.own.factor}”，能直接比较吗？",
+                           detail, w.cite(detail, f"/layer1/products/axes/{i}", "同题厂家依据"),
+                           anchors=(axis.own.factor,))
+
+        a, b = axis.own, axis.other
+        if position(a) == position(b) and a.role == b.role:
             continue
-        a, b = left[row.left], right[row.right]
-        if _placement(a) == _placement(b) and a.question.role == b.question.role:
-            continue
-        detail = (f"我品的{a.question.role}问题“{a.question.text}”，{_placement(a)}。"
-                  f"竞品的{b.question.role}问题“{b.question.text}”，{_placement(b)}。")
-        pool.offer("placement", 6, "两款分别把哪些购买问题放在前面讲？",
-                   detail + "先核对资料日期和当前页面。共同关注不等于条件相同，未定位也不能判断功能缺失。",
-                   w.cite(detail, "/comparison", "双方原始购买问题与展示位置"), anchors=("购买问题", "关注点"))
+        detail = (f"我品的{a.role}“{a.factor}”见{position(a)}。"
+                  f"竞品的{b.role}“{b.factor}”见{position(b)}。")
+        pool.offer("placement", 5, f"两款对“{a.factor}”的展示位置有何不同？",
+                   detail + "仅对照各自资料期，不能据此判断配置或实际效果相同。",
+                   w.cite(detail, f"/layer1/products/axes/{i}", "同一关注点的直接依据"),
+                   anchors=("购买问题", a.factor))
     for i, item in enumerate(data.selections):
         event = item.event
         if not event.chosen or not event.choice_quote:
@@ -342,6 +342,7 @@ def _product_questions(pool, w, data):
 
 def _questions(w, data, query):
     pool = Suggestions(query.displayed_summary or data.summary)
+    offer_details(pool, data)
     end = data.weekly_edition.weeks[-1] if data.weekly_edition else None
     if not data.comparison:
         single_sales(pool, w, data.own.retail, end)
@@ -350,6 +351,7 @@ def _questions(w, data, query):
     if data.other:
         paired_sales(pool, w, data.own.retail, data.other.retail, data.differences, end, not data.comparison)
     _product_questions(pool, w, data)
+    offer_sample(pool, w, data.layer1)
     scope = f"本次分析{data.own.identity.model}" + (f"与{data.other.identity.model}" if data.other else "") + "。"
     scope_ref = w.cite(scope, "/own/identity", "分析对象")
     identities = [scope_ref]
@@ -376,7 +378,7 @@ def _questions(w, data, query):
     return pool.choose()
 
 
-def _result(w, snapshot, query, own, other=None, pair=None, selections=(), placements=()):
+def _result(w, snapshot, query, own, other=None, pair=None, selections=(), placements=(), *, products):
     single = isinstance(query, PerformanceRequest)
     role = "同门" if single else "竞品"
     differences = compare_series(own.retail, other.retail) if other else ()
@@ -384,6 +386,8 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=(), place
         _comparison(w, pair)
     if single:
         _sales(w, own)
+    layer = build_layer(w, snapshot, query, products, own.retail, other.retail if pair else None, pair)
+    headline = present(w, layer)
     if snapshot.weekly_edition:
         end = snapshot.weekly_edition.weeks[-1]
         for label, profile in (("我品", own), (role, other)):
@@ -426,7 +430,18 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=(), place
         if not snapshot.weekly_edition or last.week == snapshot.weekly_edition.weeks[-1]:
             latest = {f"/differences/{i}" for i, row in enumerate(differences) if row.week == last.week}
             summary = "".join(e.excerpt for e in w.evidence if e.field_path in latest) or summary
-    data = ProductData(version=snapshot.version, scope=snapshot.scope, source="sample" if snapshot.sample else "published",
+    if pair and not pair.scenarios and layer.aggregate and layer.aggregate.units:
+        summary = "".join(f.detail for f in facts if f.label in ("同渠道合计", "均价分解"))
+        if not layer.products.axes:
+            summary += "".join(f.detail for f in facts if f.label=="竞品对照" and layer.weeks[-1] in f.detail)
+    items = summary_items(w, layer, own.retail)
+    if items:
+        summary = "\n".join(item.detail for item in items)
+    elif headline and headline != summary:
+        summary = headline + summary
+    data = ProductData(layer1=layer, version=snapshot.version, scope=snapshot.scope,
+                       summary_items=items,
+                       source="sample" if snapshot.sample else "published",
                        status="partial" if facts else "unavailable", summary=summary, own=own, other=other,
                        weekly_edition=snapshot.weekly_edition,
                        differences=differences, comparison=pair, selections=selections, alternatives=alternatives,
@@ -449,13 +464,15 @@ def performance(snapshot: Snapshot, query: PerformanceRequest):
     own = next(iter(result.products.values()))
     side, _ = product_side(own)
     return _result(Writer(), snapshot, query, *(_profile(snapshot, k, query.channel) for k in result.products),
-                   placements=side.questions)
+                   placements=side.questions, products=(own,))
 
 
 def compare(snapshot: Snapshot, query: PairRequest):
-    pair = compare_products(snapshot, query.selector(query.own), query.selector(query.competitor, "competitor"),
-                            version=query.version, scenarios=query.scenarios)
+    result = read_t8(snapshot, query.selector(query.own), query.selector(query.competitor, "competitor"),
+                     version=query.version)
+    pair = compare_read(snapshot, result, "competitor", query.scenarios)
     own, other = pair.left.identity.sku, pair.right.identity.sku
     selections = snapshot.observations.choices(own, other) if snapshot.observations else ()
     return _result(Writer(), snapshot, query, _profile(snapshot, own, query.channel),
-                   _profile(snapshot, other, query.channel), pair, selections)
+                   _profile(snapshot, other, query.channel), pair, selections,
+                   products=tuple(result.products.values()))

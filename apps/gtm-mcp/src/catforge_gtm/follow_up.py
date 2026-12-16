@@ -95,6 +95,12 @@ async def personalize(session, data: Presentation, query: Options) -> Presentati
         for item in answers:
             sources = " ".join(evidence[r] for r in item.evidence_refs) + " " + data.report.context
             text = item.answer
+            if getattr(data, "layer1", None):
+                # No generated label can turn an observation into an unsupported cause or feature.
+                unsupported = ("导致", "证明了", "抢走", "转单给", "因为", "所以", "不具备", "没有该功能",
+                               "主动调价", "销量反超", "核心选购因素", "重点比较因素", "辅助考虑因素")
+                require(all(term not in text or term in sources for term in unsupported), "结论超出证据")
+                require(not re.search(r"导致|抢走|转单给|证明了|因为.+所以", text), "当前仅能描述观察结果")
             require(set(numbers.findall(text.replace(",", ""))) <= set(numbers.findall(sources.replace(",", ""))),
                     "缺少数字依据")
         require(answers[0].question == follow.question, "问题错位")

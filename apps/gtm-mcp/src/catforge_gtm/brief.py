@@ -68,7 +68,7 @@ class Presentation(Record):
         require(len(refs) == len(self.provenance.evidence), "重复证据")
         require(len({q.question for q in self.follow_ups}) == len(self.follow_ups)
                 == (3 if self.report.findings else 0), "问答数量不正确")
-        for item in (*self.report.findings, *self.follow_ups, self.reply):
+        for item in (*self.report.findings, *getattr(self, "summary_items", ()), *self.follow_ups, self.reply):
             if item:
                 require(set(item.evidence_refs) <= refs, "引用了不可见的证据")
         return self
