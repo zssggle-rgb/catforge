@@ -4,18 +4,38 @@
 
 新包先完成下文的取数、逐款清查、店铺决策和上游回放。对照当前实例核实选购图、上游版本、原始周明细摘要与名单。清单 `pool.scope_rule=own_or_in_pool` 按 `public.sku_pool` 中的本品或价格监控成员取并集。同一机型只计一次，保留两个独立标记。两端均须满足范围条件、配置身份匹配且有厂家卖点。重算退出候选的原批准关系暂停引用，上游历史保留。历史清单无 scope_rule 时仅允许价格监控成员。
 
-新批次的 `group=pool` 以本次关联的并集为样本。与旧批次比较时先对齐名单和实报覆盖。只看价格监控名单时按 `in_pool` 筛选。厂家资料不产生选购关系或监控报价。
+新批次的 `group=pool` 仅统计机型池表中通过上述检查的成员。项目、品类、名单版本、型号或品牌冲突须复核。同一机型在配置、周表、日价或原榜单独出现，只保留核查证据。作为本品主体看 `own`，作为外部对手须同时满足 `in_pool=true` 和 `own=false`，再按当前已批准的方向查关系。名单内没有关联卖点的机型不进入本批分析。原选购图的反向证据和历史版本保留。
+
+## 从年初累计到指定业务周
+
+先按品类核对源表的实际业务周和两类渠道。跨品类取共同连续截止周，各品类多出的周单列。按今年机型池回看过去的销售会受入池时间和选样影响，结果只说明当前名单的历史表现。没有当时的名单与关系证据时，不能声称该机型在当周已经入池、成为竞品或拥有当前卖点。
+
+```sh
+python3 -B -m tools.metric_graph --category "$CODE" sql --year-through "$THROUGH" |
+  psql -XqAt -v ON_ERROR_STOP=1 > "$WORK/$CODE.jsonl"
+python3 -B -m tools.metric_graph.published --store "$STORE" --category "$CODE" \
+  --year-coverage "$WORK/$CODE.jsonl" > "$WORK/$CODE.pairs.json"
+```
+
+`--year-coverage` 只读核验当前已批准的本品关系及其补充批次，按同一周、同一渠道两端销量均为正输出共同销售周。两渠道同时出现只计一周，保留分渠道周次。无共同周仅表示不可同期对比，仍保留关系。此回看不改写原图和 MCP。
+
+构图用同一时间范围生成清查、候选回放及回执。连续从第 1 周开始的输入生成 `window=ytd`，满 8 周增加 `recent_4` 与 `prior_4`，满 26 周增加 `recent_13` 与 `prior_13`。其他输入为 `requested`。例如共同截至 26W49，近四周为 W46–49，对照 W42–45，近十三周为 W37–49，对照 W24–36。按渠道比较等长窗口，缺周不前移、不补零。窗口量、额分别校验完整性，均价用总额除以正的总量。缺报时另列实报小计、量额同报周的加权均价及覆盖周数。监控报价不替代成交。
+
+## 沿用基础市场分界
+
+在有同版 `tools.value_battlefields.markets` 的建图环境中，传入当前选购批次的绑定清单及其市场配置。程序用原事实快照、原范围和渠道复核选购运行摘要的分界，冻结标签和来源摘要。分析期每周按机型、渠道的成交均价归档，恰在分界值时进入较高档。累计分布按周归档后再加总销量。未划档的市场按实价比较，缺入口、缺价或缺市场归属分别列明。未传分界输入时不推算价格带。行业报告中的其他样本分界不混入本批。
 
 ```sh
 python3 -B -m tools.metric_graph.pool "$CODE" --sql | psql -XqAt -v ON_ERROR_STOP=1 > "$WORK/$CODE.materials"
 python3 -B -m tools.metric_graph.pool "$CODE" --input "$WORK/$CODE.jsonl" \
   --evidence "$WORK/$CODE.ev" --replay "$WORK/$CODE.replay" --materials "$WORK/$CODE.materials" \
+  --market-binding "$BINDING" --market-config "$MARKET_CONFIG" \
   --out "$WORK/$CODE.scoped"
 ```
 
-以新目录的 input.jsonl、pool.ev 作为 build、verify、release audit 的输入。检查 impact.json、按机型与渠道周的独立 SQL 对账、市场与战场成员、抽样日价和 MCP 回执。回执固定摘要并对应同一份筛选后的输入。按下文指引审核发布，品类 current.json 指向批准事件，候选文件不可变。manufacturer_only 表示已关联原始资料，未经产品语义审定。卖点按最新有效期的标题或描述取证，保留原栏位。VOC 和活动权益仅留来源位置。
+以新目录的 input.jsonl、pool.ev 作为 build、verify、release audit 的输入。检查 impact.json、按机型与渠道周的独立 SQL 对账、市场与战场成员、抽样日价和 MCP 回执。回执固定摘要并对应同一份筛选后的输入。按下文指引审核发布，品类 current.json 指向批准事件，候选文件不可变。manufacturer_only 表示已关联原始资料，未经产品语义审定。卖点按最新有效期的标题或描述取证，保留原栏位。待补业务数据只保留 VOC 消费者反馈，语料覆盖是 VOC 的配套证据。周次连续性和量额对账在程序内校验。
 
-[指标目录](indicators.py) 记录计算条件、依赖和结果字段。[计算程序](measures.py) 写入 measures.jsonl。基础周量价详见 reconciliation.jsonl 及 MCP 引用。市场、份额、集中度和排名均以实报样本为限，500 元价格带左闭右开。战场按成员集合分别计算，未归属机型不补推。日价仅覆盖采样日，倒挂只作为报价信号。
+[指标目录](indicators.py) 记录计算条件、依赖和结果字段。[计算程序](measures.py) 写入 measures.jsonl。基础周量价详见 reconciliation.jsonl 及 MCP 引用。市场、份额、集中度和排名均以实报样本为限，价格带引用同版基础市场分界。战场按成员集合分别计算，未归属机型不补推。日价仅覆盖采样日，倒挂只作为报价信号。
 
 ```sh
 python3 -B -m tools.metric_graph.published --store "$STORE" --category "$CODE" \

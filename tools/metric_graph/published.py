@@ -2,13 +2,16 @@
 import argparse
 import hashlib
 import json
+from collections import defaultdict
+from decimal import Decimal
 from pathlib import Path
 
 from tools.fact_graph.review import canonical, hash_of
 from .graph import trace
 from .indicators import SPECS
 from .release import _checked, current
-from .sources import configuration, require
+from .sources import configuration, eligible_peer, identities, read_extract, require, year_to_date
+from .weekly import observations
 
 
 def read_current(root: Path, category: str):
@@ -65,7 +68,8 @@ def choice_index(root, category, record, files):
     for node in map(json.loads, files["nodes.jsonl"].splitlines()):
         if node["kind"] == "choice":
             row = node["data"]
-            rows[row["anchor"], row["peer"]] = row
+            if row["anchor"] in members and eligible_peer(members.get(row["peer"])):
+                rows[row["anchor"], row["peer"]] = row
     pointer = root / "own-choices" / "current.json"
     if pointer.exists() or pointer.is_symlink():
         path = pointer.resolve(strict=True)
@@ -98,6 +102,33 @@ def choice_index(root, category, record, files):
     return versions, rows
 
 
+def common_weeks(cfg, frozen, files, pairs):
+    """Project current, approved own-to-competitor pairs onto a separate, reconciled YTD extract."""
+    require(frozen.weeks == year_to_date(frozen.weeks[-1]), "Expected continuous weeks from week one")
+    members = {r["model_code"]: r for r in map(json.loads, files["roster.jsonl"].splitlines())}
+    roster = identities(frozen)
+    keys = ("project_id", "category_code", "version", "own", "in_pool", "brand_name", "model_name")
+    require(all(s in roster and roster[s]["status"] == "matched" and
+                all(roster[s][k] == r[k] for k in keys) for s, r in members.items()), "Annual roster changed")
+    _, ledger, _ = observations(cfg, frozen, roster)
+    reported = defaultdict(set)
+    for row in ledger:
+        if row["sku"] in members and row["units"] is not None and Decimal(row["units"]) > 0:
+            reported[row["sku"]].add((row["week"], row["channel"]))
+    results = []
+    for (a, b), pair in sorted(pairs.items()):
+        if a not in members or members[a]["own"] is not True or not eligible_peer(members.get(b)):
+            continue
+        common = reported[a] & reported[b]
+        channels = defaultdict(list)
+        for w, channel in sorted(common):
+            channels[channel].append(w)
+        results.append(dict(anchor=a, peer=b, evidence_id=pair["evidence_id"], channels=dict(channels),
+                            common_positive_weeks=len({w for w, _ in common})))
+    return dict(project_id=cfg.project, category_code=cfg.category, input_sha256=frozen.digest,
+                weeks=frozen.weeks, basis="current_pairs_retrospective", pairs=results)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--store", type=Path, required=True)
@@ -106,11 +137,17 @@ def main(argv=None):
     actions.add_argument("--seal", action="store_true")
     actions.add_argument("--metric")
     actions.add_argument("--choices", metavar="SKU")
+    actions.add_argument("--year-coverage", type=Path, metavar="ANNUAL_INPUT")
     parser.add_argument("--where", action="append", default=[])
     args = parser.parse_args(argv)
     record, files = read_current(args.store, args.category)
     if args.seal:
         print(canonical(seal(record, files)))
+    elif args.year_coverage:
+        cfg = configuration(args.category)
+        frozen = read_extract(args.year_coverage, cfg)
+        versions, pairs = choice_index(args.store, args.category, record, files)
+        print(canonical(dict(versions=versions, **common_weeks(cfg, frozen, files, pairs))))
     elif args.choices:
         versions, pairs = choice_index(args.store, args.category, record, files)
         print(canonical(dict(versions=versions, sku=args.choices,

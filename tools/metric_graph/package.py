@@ -8,6 +8,7 @@ from pathlib import Path
 
 from tools.fact_graph.review import canonical, hash_of
 from .availability import attach_availability
+from .bands import attach_bands
 from .bindings import tool_refs
 from .evidence import Evidence, attach
 from .graph import SIGNATURES, build_graph, coverage, trace
@@ -38,6 +39,12 @@ def compile_files(cfg, frozen, receipt=None, evidence: Evidence | None = None):
         attach_profiles(graph, cfg, roster, evidence)
         supplement["pool"] = evidence.pool["summary"]
         register(graph)
+        basis = evidence.domain.get("segmentation")
+        stamp = hash_of(basis) if basis else None
+        require(stamp == supplement["pool"].get("market_basis_sha256"), "Changed price boundaries")
+        if stamp:
+            supplement["sources"]["members"]["market_basis_sha256"] = stamp
+        attach_bands(graph, evidence.domain)
     if evidence and evidence.inventory is not None:
         supplement["sources"]["inventory"] = attach_availability(
             graph, cfg, roster, ledger, evidence.inventory, frozen.weeks, bool(evidence.domain))

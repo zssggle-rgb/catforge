@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from tools.fact_graph.review import hash_of
-from .sources import _key, parse_week, require, week
+from .sources import _key, eligible_peer, parse_week, require, week
 
 
 @dataclass(frozen=True)
@@ -73,7 +73,7 @@ def _check(point, field, expected):
 def _subject(identity, roster, own):
     sku = identity["sku"]
     require(sku in roster and roster[sku]["status"] == "matched" and
-            roster[sku]["own"] is own, "Tool subject mismatch")
+            roster[sku]["own"] is own and (own or eligible_peer(roster[sku])), "Tool subject mismatch")
     require(_key(identity["model"]) == _key(roster[sku]["model_name"]), "Tool model mismatch")
     require(_key(roster[sku]["brand_name"]) in {_key(identity.get(k)) for k in ("brand", "sub_brand")},
             "Tool brand mismatch")

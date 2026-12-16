@@ -35,6 +35,20 @@ def parse_week(label):
     return year, number
 
 
+def year_to_date(through):
+    year, end = parse_week(through)
+    return [week(year, i) for i in range(1, end + 1)]
+
+
+def roster_filter(cfg):
+    return (f"project_id={literal(cfg.project)} AND category_code={literal(cfg.category)} "
+            "AND (own IS TRUE OR in_pool IS TRUE)")
+
+
+def eligible_peer(item):
+    return bool(item) and item["in_pool"] is True and item["own"] is False
+
+
 @dataclass(frozen=True)
 class Config:
     catalog: dict
@@ -72,8 +86,7 @@ def export_sql(cfg, weeks):
     periods = ",".join(f"({y},{w})" for y, w in map(parse_week, labels))
     tables = {k: ident(cfg.tables[k]) for k in ACTIVE}
     fields = {k: ", ".join(ident(f) for f in cfg.catalog["sources"][k]["fields"]) for k in ACTIVE}
-    pool = (f"SELECT {fields['scope']} FROM {tables['scope']} "
-            f"WHERE project_id={literal(cfg.project)} AND category_code={literal(cfg.category)}")
+    pool = f"SELECT {fields['scope']} FROM {tables['scope']} WHERE {roster_filter(cfg)}"
     where = f"model_code IN (SELECT model_code FROM ({pool}) roster)"
     weekly = (f"SELECT * FROM {tables['retail']} WHERE {where} AND "
               f"(dt_year::int, dt_week::int) IN ({periods})")
@@ -157,7 +170,9 @@ def identities(extract):
         code = item["model_code"]
         candidates = attributes[code]
         name, brand = _key(item["model_name"]), _key(item["brand_name"])
-        if not candidates:
+        if item["own"] is False and item["in_pool"] is False:
+            status = "archive_only"
+        elif not candidates:
             status = "missing_attributes"
         elif not (name and brand) or None in (item["own"], item["in_pool"]):
             status = "unknown"

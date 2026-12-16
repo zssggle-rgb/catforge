@@ -7,11 +7,12 @@ from collections import Counter
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from tools.fact_graph.review import canonical, hash_of, ident, literal
+from tools.fact_graph.review import canonical, hash_of, ident
 from .availability import Inventory
+from .bands import freeze_bands
 from .evidence import Evidence
 from .matrix import compare_choices
-from .sources import _key, configuration, identities, read_extract, require
+from .sources import _key, configuration, eligible_peer, identities, read_extract, require, roster_filter
 
 
 def fields(cfg):
@@ -29,8 +30,7 @@ def eligible(item):
 
 def material_sql(cfg):
     params, slots = fields(cfg)
-    scope = (f"SELECT model_code FROM {ident(cfg.tables['scope'])} WHERE project_id={literal(cfg.project)} "
-             f"AND category_code={literal(cfg.category)} AND (own IS TRUE OR in_pool IS TRUE)")
+    scope = f"SELECT model_code FROM {ident(cfg.tables['scope'])} WHERE {roster_filter(cfg)}"
     projections = {
         "attributes": ["model_code", "model_name", "brand_name", "sub_brand_name", "write_time", *params],
         "manufacturer": ["model_code", "model_name", "brand", "category", "id", "data_period", "updated_at",
@@ -116,6 +116,7 @@ def select_pool(cfg, frozen, ev, raw, replay):
     for key in ("members", "groups", "claims", "old"):
         scoped[key] = [r for r in domain[key] if r["model_code" if key == "old" else "sku"] in allowed]
     scoped["ranks"] = [r for r in domain["ranks"] if {r["anchor"], r["peer"]} <= allowed and
+                       eligible_peer(roster[r["peer"]]) and
                        r["peer"] not in holds.get(r["anchor"], [])]
     summary = dict(scope_rule="own_or_in_pool", excluded=dict(excluded), source_roster=len(roster), eligible=len(profiles),
                    origin_sha256=frozen.digest, inventory_sha256=hash_of(ev.inventory),
@@ -136,6 +137,8 @@ def attach_profiles(graph, cfg, roster, ev):
             all(r["status"] == "matched" and (r["in_pool"] is True or
                 (rule == "own_or_in_pool" and r["own"] is True)) for r in roster.values()),
             "Invalid analysis scope")
+    require(all(r["anchor"] in roster and eligible_peer(roster.get(r["peer"]))
+                for r in ev.domain["ranks"]), "Invalid competitor outside monitored non-own roster")
     params, slots = fields(cfg)
     inv = {r["model_code"]: Inventory(**r) for r in ev.inventory}
     for sku, data in pool["profiles"].items():
@@ -159,14 +162,17 @@ def attach_profiles(graph, cfg, roster, ev):
                        period=profile.period, status="manufacturer_source", semantic_approval=False)
             graph.link(key, "has_source_claim", "source_claim:" + ref)
             graph.link("source_claim:" + ref, "reported_by", "source:manufacturer")
-    for key in ("voc", "voc_scope", "benefits", "reviews"):
-        graph.nodes["source:" + key]["data"]["status"] = "deferred"
+    graph.nodes["source:voc"]["data"]["status"] = "deferred"
+    graph.nodes["source:voc_scope"]["data"].update(status="supporting", supports="voc")
+    graph.link("source:voc", "requires_coverage", "source:voc_scope")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("category")
     parser.add_argument("--sql", action="store_true")
+    parser.add_argument("--market-binding", type=Path)
+    parser.add_argument("--market-config", type=Path)
     for key in ("input", "evidence", "replay", "materials", "out"):
         parser.add_argument("--" + key, type=Path)
     args = parser.parse_args(argv)
@@ -178,6 +184,10 @@ def main(argv=None):
     ev, impact = select_pool(cfg, frozen, Evidence.read(args.evidence),
                              [json.loads(line, parse_float=str) for line in args.materials.read_bytes().splitlines()],
                              json.loads(args.replay.read_bytes()))
+    if args.market_binding or args.market_config:
+        require(args.market_binding and args.market_config, "Both market inputs are required")
+        ev.domain["segmentation"] = freeze_bands(ev.domain, args.market_binding, args.market_config)
+        ev.pool["summary"]["market_basis_sha256"] = hash_of(ev.domain["segmentation"])
     raw = args.input.read_bytes()
     require(hashlib.sha256(raw).hexdigest() == frozen.digest, "Extract changed")
     lines = raw.splitlines()

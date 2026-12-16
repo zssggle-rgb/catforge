@@ -9,7 +9,7 @@ from .package import compile_files, verify, write_package
 from .indicators import CODES
 from .measures import quotes, share, trend
 from .pool import fields, main, material_sql, select_pool
-from .published import choice_index, read_current, read_metric, seal
+from .published import choice_index, common_weeks, read_current, read_metric, seal
 from .release import activate, audit
 from .sources import configuration, read_extract
 from .test_availability import inventory
@@ -106,6 +106,64 @@ class PoolTests(unittest.TestCase):
         self.ev.inventory[0]["claims"][0]["filled"] = False
         with self.assertRaisesRegex(ValueError, "No eligible"):
             self.select()
+
+    def test_only_monitored_non_own_peers_and_voc_backlog(self):
+        rank = self.ev.domain["ranks"][0]
+        self.ev.domain["ranks"].extend([dict(rank, anchor="X", peer="A"), dict(rank, peer="outside")])
+        self.ev.domain["skus"]["outside"] = dict(self.ev.domain["skus"]["X"])
+        for history in self.replay["packets"][0].values():
+            history["X"] = ["A"]
+            history["A"].append("outside")
+        ev = self.select()
+        self.assertEqual(ev.domain["ranks"], [rank])
+        files = compile_files(self.cfg, self.base, evidence=ev)
+        nodes = list(map(json.loads, files["nodes.jsonl"].splitlines()))
+        sources = {n["id"]: n["data"]["status"] for n in nodes if n["kind"] == "source"}
+        self.assertEqual([s for s, status in sources.items() if status == "deferred"], ["source:voc"])
+        self.assertEqual(sources["source:voc_scope"], "supporting")
+        self.assertFalse(set(sources) & {"source:" + s for s in (
+            "reviews", "benefits", "portfolio", "successor", "manual", "extras", "calendar", "reconciliation")})
+        ev.domain["ranks"].append(dict(rank, anchor="X", peer="A"))
+        with self.assertRaisesRegex(ValueError, "Invalid competitor"):
+            compile_files(self.cfg, self.base, evidence=ev)
+
+    def test_bands_are_bound_to_the_market_edition(self):
+        ev = self.select()
+        basis = dict(period="26W01", facts=ev.domain["facts"], battle=ev.domain["battle"],
+                     channels=["平台电商"], cuts={"market": [3200]}, labels={"market": ["低于3200", "3200及以上"]})
+        ev.domain["segmentation"] = basis
+        ev.pool["summary"]["market_basis_sha256"] = hash_of(basis)
+        files = compile_files(self.cfg, self.base, evidence=ev)
+        result = read_metric(files, "price_bands", {"week": "26W02", "group": "pool"})
+        row = result["observations"][0]
+        self.assertEqual(row["value"], {"market｜低于3200": "14.00", "market｜3200及以上": "12.00"})
+        self.assertIn(hash_of(basis), row["evidence"])
+        self.assertIn("band_basis:" + hash_of(basis), {n["id"] for n in result["lineage"]["nodes"]})
+        basis["cuts"]["market"] = [999]
+        with self.assertRaisesRegex(ValueError, "Changed price"):
+            compile_files(self.cfg, self.base, evidence=ev)
+        basis["period"] = "26W02"
+        ev.pool["summary"]["market_basis_sha256"] = hash_of(basis)
+        with self.assertRaisesRegex(ValueError, "Unrelated market"):
+            compile_files(self.cfg, self.base, evidence=ev)
+
+    def test_annual_coverage_on_existing_approved_relations(self):
+        files = compile_files(self.cfg, self.base, evidence=self.select())
+        pairs = {(a, b): {"evidence_id": "approved"} for a, b in (("A", "X"), ("X", "A"), ("A", "Z"))}
+        def coverage():
+            return common_weeks(self.cfg, self.base, files, pairs)["pairs"]
+        self.assertEqual(coverage(), [dict(anchor="A", peer="X", evidence_id="approved",
+                                           channels={"平台电商": self.base.weeks}, common_positive_weeks=2)])
+        for row in self.base.retail + self.base.controls:
+            if row["model_code"] == "X":
+                row["channel_type"] = "专业电商"
+        self.assertEqual(coverage()[0]["common_positive_weeks"], 0)
+        self.base.roster[1]["version"] = "v2"
+        with self.assertRaisesRegex(ValueError, "roster changed"):
+            coverage()
+        self.base.weeks.pop(0)
+        with self.assertRaisesRegex(ValueError, "continuous"):
+            coverage()
 
     def test_reject_changed_evidence(self):
         self.materials[0]["row"]["model_name"] = "wrong"

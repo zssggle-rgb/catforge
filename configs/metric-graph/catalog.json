@@ -1,5 +1,5 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "categories": {
     "AC": "air-conditioner",
     "ELECTRIC_WATER_HEATER": "electric-water-heater",
@@ -106,62 +106,6 @@
       "grain": "平台 × 店铺 × 商品 × 有效期",
       "time": "version",
       "binding_ref": "evidence"
-    },
-    "benefits": {
-      "label": "活动、优惠与资格",
-      "kind": "evidence_required",
-      "grain": "商品 × 地区 × 人群资格 × 有效期",
-      "time": "version",
-      "binding_ref": "evidence"
-    },
-    "reviews": {
-      "label": "可追溯原评",
-      "kind": "evidence_required",
-      "grain": "样本 × 文档 × 证据片段",
-      "time": "version",
-      "binding_ref": "evidence"
-    },
-    "portfolio": {
-      "label": "品牌组合与系列",
-      "kind": "evidence_required",
-      "grain": "品牌 × 组合版本 × 成员",
-      "time": "version",
-      "binding_ref": "evidence"
-    },
-    "successor": {
-      "label": "换代依据",
-      "kind": "evidence_required",
-      "grain": "前代 × 后代 × 生效日",
-      "time": "version",
-      "binding_ref": "evidence"
-    },
-    "manual": {
-      "label": "说明书和测试",
-      "kind": "evidence_required",
-      "grain": "机型版本 × 任务 × 工况",
-      "time": "version",
-      "binding_ref": "evidence"
-    },
-    "extras": {
-      "label": "完成使用所需费用",
-      "kind": "evidence_required",
-      "grain": "商品 × 地区 × 任务 × 时点",
-      "time": "version",
-      "binding_ref": "evidence"
-    },
-    "calendar": {
-      "label": "业务周历",
-      "kind": "evidence_required",
-      "grain": "渠道 × 业务周 × 版本",
-      "time": "version",
-      "binding_ref": "evidence"
-    },
-    "reconciliation": {
-      "label": "周明细对账依据",
-      "kind": "evidence_required",
-      "grain": "批次 × 机型 × 渠道 × 周 × 指标",
-      "time": "version",
-      "binding_ref": "evidence"
     }
   },
   "rules": {
@@ -172,7 +116,7 @@
     },
     "sku": {
       "label": "机型身份",
-      "check": "依据 own 和 in_pool，校验完整机型编码、型号后缀和主品牌或有据的子品牌。",
+      "check": "按同项目、品类和版本的 sku_pool 确定名单。own 本品可作主体，竞品须 in_pool 为真且 own 为假，再核验型号、品牌和已批准的有向关系。表外机型仅留档。",
       "on_failure": "歧义先消除，冲突不拼接。"
     },
     "epoch": {
@@ -217,7 +161,7 @@
     },
     "universe": {
       "label": "分母一致",
-      "check": "核实边界、完整成员、时间、授权覆盖和总量。跨场成员去重。",
+      "check": "以当前机型池表回看历史，标注名单版本、实报范围和渠道。按现有基础市场的同版分界归档周成交均价，市场间不混档，跨场成员去重。",
       "on_failure": "仅有监控池时只报明确命名的池内结果，不能代替目标市场。"
     },
     "material": {
