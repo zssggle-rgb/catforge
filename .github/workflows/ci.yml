@@ -95,6 +95,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s tools/fact_graph -v
       - run: python3 -m unittest discover -s tools/metric_graph -t . -v
+      - run: python3 -m unittest discover -s tools/graph_refresh -t . -v
 
   team-brain:
     runs-on: ubuntu-latest
