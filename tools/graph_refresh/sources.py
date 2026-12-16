@@ -1,0 +1,165 @@
+"""Read sources in repeatable-read snapshots, with independent SQL controls."""
+from __future__ import annotations
+
+import json
+import shlex
+import subprocess
+from collections import defaultdict
+from datetime import date, timedelta
+from pathlib import Path
+
+from tools.fact_graph.review import canonical, hash_of, ident
+from tools.metric_graph.availability import inventory_sql
+from tools.metric_graph.daily import FEEDS, daily_sql
+from tools.metric_graph.pool import material_sql
+from tools.metric_graph.sources import export_sql, parse_week, require, roster_filter, week, year_to_date
+
+
+def read(path):
+    return json.loads(Path(path).read_bytes())
+
+
+def lines(path):
+    return [json.loads(row, parse_float=str) for row in path.read_bytes().splitlines()]
+
+
+def pg(site, sql):
+    command = ["runuser", "-u", site["reader"], "--", "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
+               "-d", site["database"]]
+    return subprocess.check_output(command, input=sql.encode(), cwd="/", timeout=240)
+
+
+def coverage(site, cfg, year):
+    table, scope = (ident(cfg.tables[k]) for k in ("retail", "scope"))
+    sql = f"""BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout='60s';
+SELECT json_build_array(dt_week::int, channel_type, count(distinct model_code))
+FROM {table} WHERE dt_year::int={int(year)} AND model_code IN
+(SELECT model_code FROM {scope} WHERE {roster_filter(cfg)})
+GROUP BY dt_week::int, channel_type;
+ROLLBACK;"""
+    rows = defaultdict(dict)
+    for line in pg(site, sql).splitlines():
+        number, channel, count = json.loads(line)
+        rows[week(year, number)][channel] = count
+    return dict(rows)
+
+
+def common(counts, channels, previous, today, floor):
+    """Incomplete weeks stay local. Do not silently shrink the published window."""
+    year, _ = parse_week(previous)
+    limits = {}
+    require(counts and counts.keys() == channels.keys() and 0 < floor <= 1, "Invalid coverage policy")
+    for code, rows in counts.items():
+        last = None
+        for label in year_to_date(max(rows)):
+            y, n = parse_week(label)
+            if date.fromisocalendar(y, n, 7) >= today or y != year:
+                break
+            if set(rows.get(label, {})) != set(channels[code]):
+                break
+            if label > previous and any(rows[label][k] < rows[last][k] * floor for k in channels[code]):
+                break
+            last = label
+        require(last and last >= previous, "Published channel history incomplete: " + code)
+        limits[code] = last
+    return min(limits.values()), limits
+
+
+def snapshot(site, cfg, through, folder):
+    fields = ",".join(f'"slot{i}_{k}"' for i in range(1, 4) for k in ("tag", "title", "desc"))
+    material = material_sql(cfg)
+    require(material.count('"slot4_tag"') == 1, "Manufacturer mapping changed")
+    material = material.replace('"slot4_tag"', fields + ',"slot4_tag"')
+    sql = [export_sql(cfg, year_to_date(through)), material, inventory_sql(cfg, through)]
+    query = "\n".join(stmt.split("ROLLBACK;")[0].split("READ ONLY;", 1)[1] for stmt in sql)
+    data = pg(site, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n" + query + "\nROLLBACK;")
+    files = dict(raw=bytearray(), material=bytearray(), inventory=bytearray())
+    for line in data.splitlines(keepends=True):
+        key = "raw" if line.startswith(b'{"kind"') or b'"kind":"header"' in line[:100] else (
+            "material" if line.startswith(b'{"source"') else "inventory")
+        files[key].extend(line)
+    for name, blob in files.items():
+        require(blob, "Incomplete snapshot " + name)
+        (folder / name).write_bytes(blob)
+
+
+def price_days(today, span, since):
+    yesterday = today - timedelta(days=1)
+    start = min(yesterday - timedelta(days=span - 1), date.fromisoformat(since))
+    return [(start + timedelta(days=i)).isoformat() for i in range((yesterday - start).days + 1)]
+
+
+def prices(profile, env, cfg, days):
+    """Executed as the price reader. The password never enters argv or the release."""
+    import pymysql
+
+    keys = dict(token.split("=", 1) for token in shlex.split(env.read_text(), comments=True) if "=" in token)
+    settings = read(profile)
+    password = keys[settings.pop("password_env")]
+    with pymysql.connect(**settings, password=password, ssl={"check_hostname": False},
+                         connect_timeout=10, read_timeout=120, cursorclass=pymysql.cursors.SSCursor) as db:
+        with db.cursor() as cursor:
+            cursor.execute("SHOW SESSION STATUS LIKE 'Ssl_cipher'")
+            require(cursor.fetchone()[1], "TLS required")
+            for statement in daily_sql(cfg, days).split(";"):
+                if statement.strip():
+                    cursor.execute(statement)
+                    if cursor.description:
+                        for row, in cursor:
+                            yield json.loads(row)
+
+
+def effective(rows, skip):
+    return sorted({canonical({k: v for k, v in r.items() if k not in skip}) for r in rows})
+
+
+def merge_daily(old, incoming, days, floor):
+    """Replace complete feed/day partitions. Preserve late, missing or partial ones for retry."""
+    def group(rows):
+        result = defaultdict(list)
+        for r in rows:
+            require(r["source"] in FEEDS, "Unexpected price source")
+            result[r["source"], r["day"]].append(r)
+        return result
+
+    prior, new = group(old), group(incoming)
+    pending, delta = [], []
+    for day in days:
+        for feed in FEEDS:
+            key = feed, day
+            rows = new.get(key, [])
+            before = prior.get(key, [])
+            baseline = before or next((prior[k] for k in sorted(prior, reverse=True)
+                                      if k[0] == feed and k[1] < day), [])
+            if not rows or len(rows) < floor * len(baseline) or (
+                    feed == "market_order" and not {str(r["hour"]) for r in baseline} <=
+                    {str(r["hour"]) for r in rows}):
+                pending.append([feed, day])
+                continue
+            ids = {r["id"] for r in rows}
+            require(len(ids) == len(rows), "Duplicate price row id")
+            if effective(rows, {"written", "id"}) != effective(before, {"written", "id"}):
+                delta.append([feed, day])
+                prior[key] = rows
+    return [r for k in sorted(prior) for r in prior[k]], pending, delta
+
+
+def fingerprints(scope, material):
+    """Hashes exclude write timestamps. Preserve original rows separately for evidence."""
+    result = {}
+    groups = defaultdict(lambda: defaultdict(list))
+    for r in material:
+        groups[r["row"]["model_code"]][r["source"]].append(r["row"])
+    for item in scope:
+        sku = item["model_code"]
+        source = groups[sku]
+        roles = [r for r in source["manufacturer"] if any(k.startswith("slot1_") for k in r)]
+        result[sku] = dict(
+            scope=hash_of([item[k] for k in ("model_name", "brand_name", "own", "in_pool")]),
+            attributes=hash_of(effective(source["attributes"], {"write_time"})),
+            manufacturer=hash_of(effective(source["manufacturer"], {"updated_at"} |
+                {k for r in roles for k in r if k.startswith(("slot1_", "slot2_", "slot3_"))})),
+            positioning=hash_of(effective([{k: v for k, v in r.items()
+                if k.startswith(("slot1_", "slot2_", "slot3_")) or k == "id"} for r in roles], set())))
+    return result

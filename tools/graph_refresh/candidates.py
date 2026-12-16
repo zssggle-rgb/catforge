@@ -1,0 +1,153 @@
+"""Evidence-bearing candidates. Nothing produced here changes an approved relationship."""
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from decimal import Decimal
+
+from tools.fact_graph.review import hash_of
+from tools.metric_graph.availability import Inventory
+from tools.metric_graph.bands import band_label
+from tools.metric_graph.pool import _profile, fields
+from tools.metric_graph.sources import _key, eligible_peer, identities, require, week
+from tools.value_battlefields.markets import compatible, positive
+
+
+def impact(before, after):
+    changes = {}
+    for sku in sorted(before.keys() | after.keys()):
+        if sku not in before:
+            changes[sku] = ["entered"]
+        elif sku not in after:
+            changes[sku] = ["exited"]
+        else:
+            delta = sorted(k for k, v in after[sku].items() if before[sku].get(k) != v)
+            if delta:
+                changes[sku] = delta
+    return changes
+
+
+def profiles(cfg, frozen, material, inventory):
+    by_sku = defaultdict(lambda: dict(attributes=[], manufacturer=[]))
+    for entry in material:
+        r = entry["row"]
+        by_sku[r["model_code"]][entry["source"]].append(r)
+    roster = identities(frozen)
+    inv = {r["model_code"]: Inventory(**r) for r in inventory}
+    require(inv.keys() == roster.keys() and len(inv) == len(inventory), "Partial inventory")
+    valid, gaps = {}, {}
+    params, slots = fields(cfg)
+    for sku, item in roster.items():
+        inv[sku].validate(item)
+        status, refs = inv[sku].material(cfg.facts["category"]["price_labels"])
+        if item["status"] != "matched" or status != "available":
+            gaps[sku] = status if item["status"] == "matched" else "identity_review"
+            continue
+        rows = by_sku[sku]
+        try:
+            p = _profile(cfg, item, rows, refs, params, slots)
+        except ValueError:
+            gaps[sku] = "ambiguous_profile"
+            continue
+        row = next(r for r in rows["manufacturer"] if r["id"] == p["row_id"])
+        positioning = [dict(slot=i, title=row[f"slot{i}_title"], description=row[f"slot{i}_desc"],
+                            tag=row[f"slot{i}_tag"]) for i in range(1, 4)]
+        valid[sku] = dict(profile=p, positioning=positioning, model=item["model_name"],
+                          brand=item["brand_name"], own=item["own"], in_pool=item["in_pool"])
+    return valid, gaps
+
+
+def classify(sku, product, rules, overrides):
+    p = product["profile"]
+    spec = [p["attributes"].get(k) for k in rules["spec_fields"]]
+    markets = [m for m in rules["base_markets"] if spec in m["specs"]]
+    for override in overrides:
+        if override.get("sku", sku) == sku and all(p["attributes"].get(k) == v
+                                                  for k, v in override["when"].items()):
+            markets = [dict(name=override["market"], fields=[])]
+    if len(markets) != 1:
+        return dict(market=None, spec=spec, fields={}, reason="market_review")
+    market = markets[0]
+    hits = {}
+    for field in market["fields"]:
+        patterns = [rules["needs"][k]["point"] for k in field["needs"] if rules["needs"][k].get("point")]
+        slots = [r["slot"] for r in p["claims"] if any(
+            re.search(exp, str(r.get("title") or "") + " " + str(r.get("description") or ""), re.I)
+            for exp in patterns)]
+        if slots:
+            hits[market["name"] + " · " + field["name"]] = slots
+    return dict(market=market["name"], spec=spec, fields=hits, reason="claim_screening")
+
+
+def prices(frozen):
+    result = {}
+    for row in frozen.controls:
+        period = week(row["year"], row["week"])
+        if period != frozen.weeks[-1] or row["units"] is None or row["revenue"] is None:
+            continue
+        q, a = Decimal(row["units"]), Decimal(row["revenue"])
+        if q > 0 and a > 0:
+            result[row["model_code"], row["channel_type"]] = (float(a / q), hash_of(row))
+    return result
+
+
+def review(cfg, frozen, products, gaps, changes, domain, rules, overrides, approved):
+    """Recompute both directions of affected neighbourhoods using published cuts."""
+    basis = domain["segmentation"]
+    existing = defaultdict(set)
+    for row in domain["members"]:
+        existing[row["sku"]].add(row["name"])
+    prev = {(r["anchor"], r["peer"]) for r in approved}
+    assignments = {s: classify(s, p, rules, overrides) for s, p in products.items()}
+    observed = prices(frozen)
+    groups = {g for s in changes for g in existing[s]}
+    groups.update(assignments[s]["market"] for s in changes if s in assignments)
+    groups.discard(None)
+    changeset = set(changes)
+    neighbours = {s for s, a in assignments.items() if a["market"] in groups or existing[s] & groups}
+    neighbours |= {a for a, b in prev if b in changeset}
+    neighbours |= changeset
+    edges, held = [], []
+    for a in sorted(neighbours & products.keys()):
+        market = assignments[a]["market"]
+        if not market or market not in basis["cuts"]:
+            held.append(a)
+            continue
+        for b in sorted(products):
+            if (a == b or not eligible_peer(products[b]) or assignments[b]["market"] != market
+                    or products[a]["brand"] == products[b]["brand"]):
+                continue
+            shared = sorted(assignments[a]["fields"].keys() & assignments[b]["fields"].keys())
+            for channel in basis["channels"]:
+                if (a, channel) not in observed or (b, channel) not in observed:
+                    continue
+                def offer(s):
+                    return (observed[s, channel][0], positive(products[s]["profile"]["attributes"].get(
+                        rules["capacity_field"])), products[s]["brand"])
+                broad = any(v in rules["broad_values"] for v in assignments[a]["spec"] + assignments[b]["spec"])
+                match = compatible(offer(a), offer(b), basis["cuts"][market], rules, broad)
+                if not match:
+                    continue
+                evidence = [observed[s, channel][1] for s in (a, b)]
+                edges.append(dict(anchor=a, peer=b, channel=channel, market=market, match=match,
+                                  band=band_label(basis, market, channel, offer(a)[0]), shared=shared,
+                                  confidence="candidate", previous=(a, b) in prev, evidence_id=hash_of(evidence),
+                                  controls=evidence))
+    impacted = sorted([a, b] for a, b in prev if {a, b} & neighbours)
+    affected = sorted(neighbours & products.keys())
+    return dict(project_id=cfg.project, category_code=cfg.category, version=frozen.digest,
+                review_status="pending", period=frozen.weeks[-1], changes=changes, exclusions=gaps,
+                evidence_id=hash_of([rules, basis, overrides]), markets=sorted(groups),
+                profiles={s: products[s] for s in affected if s in changeset},
+                memberships={s: assignments[s] for s in affected}, uncalibrated=held,
+                previous=impacted, candidates=edges, old_members={s: sorted(existing[s]) for s in neighbours})
+
+
+def verify_review(packet, products):
+    require(packet["review_status"] == "pending", "Candidate cannot be approved by the builder")
+    for row in packet["candidates"]:
+        a, b = row["anchor"], row["peer"]
+        require(a in products and a != b and eligible_peer(products.get(b))
+                and products[a]["brand"] != products[b]["brand"]
+                and all(packet["memberships"][s]["market"] == row["market"] for s in (a, b))
+                and row["evidence_id"] == hash_of(row["controls"]), "Invalid candidate scope or evidence")
