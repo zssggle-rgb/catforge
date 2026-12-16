@@ -51,7 +51,7 @@ class ParameterPair(Record):
     comparison: Literal["same_recorded_value", "different_recorded_value", "unknown"]
 
 
-class ProductComparison(Record):
+class ComparisonData(Record):
     version: Text
     scope: ProductScope
     editions: dict[Domain, Edition]
@@ -60,6 +60,11 @@ class ProductComparison(Record):
     right: Side
     rows: tuple[Row, ...]
     parameters: dict[str, ParameterPair]
+
+
+class ProductComparison(ComparisonData):
+    """Internal screening results are outside the public product reports."""
+
     scenarios: tuple[ScenarioResult, ...]
 
 

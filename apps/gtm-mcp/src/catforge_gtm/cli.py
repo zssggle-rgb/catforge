@@ -31,7 +31,7 @@ def _product_tool(name, description, request):
 
 PERFORMANCE = _product_tool("analyze_key_product_performance", "复盘我品近期成交、渠道变化、卖点与同门差异。",
                             PerformanceRequest)
-PAIR = _product_tool("compare_products", "指定我品和竞品，对照入选条件、产品主张、同渠道量价和用户取舍。", PairRequest)
+PAIR = _product_tool("compare_products", "指定我品和竞品，对照产品配置、卖点和同周同渠道的成交量价。", PairRequest)
 
 
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):

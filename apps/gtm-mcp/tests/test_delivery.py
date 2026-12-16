@@ -176,6 +176,7 @@ def test_metric_contract(release):
     pair = compare(snap, PairRequest(own="A", competitor="X"))
     assert pair.provenance.weekly_version == snap.weekly_edition.version
     assert any("缺少 26W49" in gap for gap in pair.gaps)
+    assert pair.status == "partial"
     assert pair.own.retail.totals[-1].growth_rate == 40
     path = stage / "metric-weekly.json"
     raw = path.read_bytes()

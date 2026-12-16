@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | `analyze_new_competitor_impact` | 反查与指定竞品争取同一次购买的我品 | `{"competitor":"X"}` |
 | `analyze_key_product_performance` | 复盘一个我品，可指定同门 | `{"own":"A","sibling":"B"}` |
-| `compare_products` | 对比一款我品和一款竞品，可指定入选条件 | `{"own":"A","competitor":"X","scenarios":[{"name":"窄柜","conditions":[{"metric":"body_width","maximum":75,"unit":"cm"}]}]}` |
+| `compare_products` | 对比一款我品和一款竞品的配置、卖点、同周同渠道量价 | `{"own":"A","competitor":"X"}` |
 
 T7 和 T8 在进程内复用[产品知识读取](product-knowledge.md)和[双款产品比较](product-comparison.md)。顾客取舍及带价选择见 [T6 用户原声设计](t6-voc.md)。
 
@@ -36,7 +36,11 @@ T7 和 T8 在进程内复用[产品知识读取](product-knowledge.md)和[双款
 
 T4 的原始选购边可能保留历史报价，供回查。推荐答案不把它当作周成交。T7 用两期可比渠道核算增减和均价构成。T8 的销量差按我品减竞品、价格差按竞品减我品。T7 的 `placements` 复用产品知识中购买问题到原始栏目的映射，缺少直接关系时只描述可见资料。
 
-T7、T8 的 `lookup` 默认按编码，传 `model` 时所有型号均传全称。`channel` 仅筛成交记录。两者要求有证据权限，T8 还需竞品清单。未覆盖六维四层全部问题时使用 `partial`，无可读发现使用 `unavailable`。多期成交按渠道周汇总，缺渠道不拼总量，缺周不算环比，零销量不算均价。成交均价按总额除总量，监测价仅用于指定链接和日期的情景。详见[分批验收范围](reports-plan.md)。
+T7、T8 的 `lookup` 默认按编码，传 `model` 时所有型号均传全称。每个工具都要求有证据权限，T8 还需竞品清单。双品 MCP 已移除 `scenarios` 输入和 `comparison.scenarios` 输出。旧客户端应刷新工具定义并移除该参数。产品本身的尺寸、安装相关配置及原始卖点保留。
+
+- 正常分析返回 `ok`。实际成交缺报、缺可比周等影响本次量价结论时，返回 `partial` 并列出原因。无可读发现返回 `unavailable`。状态只说明本次分析的可用性。
+- 无有效消费者反馈时略过偏好分析。厂家资料按同一来源最近两期比较，`selling_point_change` 为 `changed` 时才报告卖点变化。两期标题及顺序相同为 `unchanged`。只有现有卖点且没有可比版本时按无变化沿用，记作 `assumed_unchanged`，不据此声称已核实历史。完全没有卖点资料时为 `null`。这些可选资料不触发缺口和降级。
+- `channel` 仅筛成交记录。多期成交按渠道周汇总，缺渠道不拼总量，缺周不算环比，零销量不算均价。成交均价按总额除总量。详见[分批验收范围](reports-plan.md)。
 
 ## 调用
 

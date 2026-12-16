@@ -135,7 +135,9 @@ def test_waiting_claim_not_negative():
     from catforge_gtm.products import PerformanceRequest, performance
     report = performance(data, PerformanceRequest(own="A"))
     assert not any("噪声" in x.detail for x in report.report.findings)
-    assert "用户原声覆盖不足" in report.text()
+    assert "用户原声覆盖不足" not in report.text()
+    assert report.status == "ok" and not report.gaps
+    assert any(x.label == "用户原声" for x in report.report.findings)
 
 
 def test_repeated_sources():
