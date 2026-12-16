@@ -68,7 +68,8 @@ def choice_index(root, category, record, files):
     for node in map(json.loads, files["nodes.jsonl"].splitlines()):
         if node["kind"] == "choice":
             row = node["data"]
-            if row["anchor"] in members and eligible_peer(members.get(row["peer"])):
+            left, right = members.get(row["anchor"]), members.get(row["peer"])
+            if left and right and (eligible_peer(right) or (eligible_peer(left) and right["own"] is True)):
                 rows[row["anchor"], row["peer"]] = row
     pointer = root / "own-choices" / "current.json"
     if pointer.exists() or pointer.is_symlink():

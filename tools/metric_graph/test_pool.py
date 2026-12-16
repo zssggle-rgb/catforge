@@ -116,8 +116,16 @@ class PoolTests(unittest.TestCase):
             history["A"].append("outside")
         ev = self.select()
         self.assertEqual(ev.domain["ranks"], [rank])
+        self.assertEqual(ev.domain["reverse_evidence"], [dict(rank, anchor="X", peer="A")])
         files = compile_files(self.cfg, self.base, evidence=ev)
         nodes = list(map(json.loads, files["nodes.jsonl"].splitlines()))
+        self.assertEqual(sum(n["kind"] == "choice" and n["data"].get("reverse_only", False) for n in nodes), 1)
+        self.assertFalse(any(r["keys"].get("peer") == "A" for r in
+                             map(json.loads, files["measures.jsonl"].splitlines())))
+        ev.domain["reverse_evidence"].append(rank)
+        with self.assertRaisesRegex(ValueError, "Invalid reverse evidence"):
+            compile_files(self.cfg, self.base, evidence=ev)
+        ev.domain["reverse_evidence"].pop()
         sources = {n["id"]: n["data"]["status"] for n in nodes if n["kind"] == "source"}
         self.assertEqual([s for s, status in sources.items() if status == "deferred"], ["source:voc"])
         self.assertEqual(sources["source:voc_scope"], "supporting")
