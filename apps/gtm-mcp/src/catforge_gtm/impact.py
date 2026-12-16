@@ -90,6 +90,13 @@ def _choices(snapshot, query):
     if query.view == "both" and snapshot.rankings:
         base["rankings"] = analyze(snapshot, query)
     if sku not in graph.members:
+        if catalog.in_pool.get(sku) is True and catalog.grant.evidence:
+            profile = snapshot.knowledge.profiles.get(sku)
+            markets = [m.market for m in profile.memberships if not m.field] if profile else []
+            if markets:
+                return Impact(**base, status="partial", uncovered_own=own,
+                              summary=f"{targets[0].model} 属于{markets[0]}，可指定本品比较周量价与卖点。"
+                                      "当前尚无已核定的自动选购关系。")
         return Impact(**base, status="unavailable", summary="竞品未进入当前选购图，无法判断选购关系。")
 
     matches, missing, no_link = [], [], []

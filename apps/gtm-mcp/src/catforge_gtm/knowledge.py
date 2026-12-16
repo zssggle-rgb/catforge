@@ -124,7 +124,7 @@ def read_market_members(snapshot: Snapshot, *, market: str | None = None, field:
     members, missing = [], []
     for sku in skus:
         profile = snapshot.knowledge.profiles[sku]
-        if "battlefield" not in profile.covered:
+        if "battlefield" not in profile.covered and (field or not profile.memberships):
             missing.append(sku)
         for member in profile.memberships:
             if (field and member.field == field) or (market and not member.field and member.market == market):

@@ -14,7 +14,7 @@ from pydantic import Field, model_validator
 
 from .catalog import Catalog, Digest, Grant, ProductScope, Record, Scope, Text, canonical_hash, read_facts, require, verified_lines
 from .choices import ChoiceBinding, ChoiceScope, Choices, add_own_choices, load_choices
-from .semantic import Domain, GraphBinding, Index, load_index
+from .semantic import Domain, GraphBinding, Index, Membership, load_index
 from .ranking import Board, Rankings
 from .observations import Observations
 from .retail import MetricWeekly, WeeklyEdition
@@ -46,6 +46,7 @@ class Release(Record):
     choices: ChoiceBinding | None = None
     grant: Grant | MonitorGrant
     supplemental_own: frozenset[Text] = frozenset()
+    supplemental_competitors: frozenset[Text] = frozenset()
     category_releases: dict[Text, Digest] = {}
     facts: Path
     facts_verify: Path
@@ -64,6 +65,9 @@ class Release(Record):
         if self.supplemental_own:
             require(self.mode == "choices" and self.metric_weekly_sha256 and self.grant.evidence
                     and self.supplemental_own <= self.grant.own, "补充本品需要明确授权及正式图包")
+        if self.supplemental_competitors:
+            require(self.mode == "choices" and self.metric_weekly_sha256 and self.grant.evidence
+                    and self.supplemental_competitors <= self.grant.competitors, "补充竞品需要明确授权及正式图包")
         if isinstance(self.grant, MonitorGrant):
             require(self.mode == "choices" and self.metric_weekly_sha256 and not self.rankings
                     and not self.category_releases, "仅监控品类必须绑定授权周表和选购图")
@@ -203,8 +207,9 @@ def load_release(file: Path) -> Snapshot:
     if release.metric_weekly_sha256:
         raw = checked(root / "metric-weekly.json", release.metric_weekly_sha256)
         metrics = MetricWeekly.model_validate_json(raw)
-    extras = metrics.supplemental(release.supplemental_own) if metrics else {}
-    catalog = read_facts(root / release.facts, scope, release.grant, supplemental=extras)
+    extras = metrics.supplemental(release.supplemental_own, release.supplemental_competitors) if metrics else {}
+    catalog = read_facts(root / release.facts, scope, release.grant, supplemental=extras,
+                         supplemental_competitors=release.supplemental_competitors)
     if metrics:
         metrics.bind(catalog, scope)
     observations = None
@@ -219,6 +224,12 @@ def load_release(file: Path) -> Snapshot:
     facts = json.loads(watch(root / release.facts / "manifest.json"))
     require(canonical_hash(facts) == scope.fact_manifest_hash, "事实版本已切换")
     knowledge = load_index(root, release.knowledge, release.field_dictionary, scope, catalog, watch, check_receipt)
+    for row in metrics.roster if metrics else ():
+        if row.profile:
+            item = knowledge.profiles[row.model_code]
+            require(not item.memberships, "重复补充市场")
+            item.memberships.append(Membership(sku=row.model_code, node=row.profile.node, market=row.profile.market,
+                                               basis=row.profile.evidence_id))
     for binding in release.rankings:
         path = root / binding.package
         current = json.loads(watch(root / binding.current))

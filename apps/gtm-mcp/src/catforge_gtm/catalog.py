@@ -226,6 +226,7 @@ def weekly_fact(node, scope: ProductScope) -> Weekly:
 
 
 def read_facts(directory: Path, scope: ProductScope, grant: Grant, *,
+               supplemental_competitors: frozenset[str] = frozenset(),
                supplemental: dict[str, tuple[Product, tuple[Material, ...]]] | None = None) -> Catalog:
     manifest = json.loads((directory / "manifest.json").read_bytes())
     require(canonical_hash(manifest) == scope.fact_manifest_hash
@@ -307,7 +308,8 @@ def read_facts(directory: Path, scope: ProductScope, grant: Grant, *,
         old = tuple(Fact(**f.model_dump(include=set(Fact.model_fields))) for f in facts if f.kind != "audience_text")
         products[sku] = products[sku].model_copy(update={"facts": old})
     for sku, (product, claims) in (supplemental or {}).items():
-        require(sku in grant.own and sku not in products and product.sku == sku and claims,
+        require((sku in grant.own or sku in grant.competitors & supplemental_competitors)
+                and sku not in products and product.sku == sku and claims,
                 "厂家补充身份未获授权或与事实图冲突")
         products[sku] = product
         links[sku] = claims

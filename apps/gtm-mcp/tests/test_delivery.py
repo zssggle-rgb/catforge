@@ -73,7 +73,7 @@ def test_semantic_publication(release, knowledge_bundle):
     assert pair.comparison.rows[0].basis == "shared_axis"
 
 
-def add_metrics(plan, root, pool=False, union=False):
+def add_metrics(plan, root, pool=False, union=False, new_peer=False):
     directory = root / "accepted"
     directory.mkdir()
     roster = [dict(project_id=plan["project"], category_code=plan["category"], model_code=k,
@@ -111,6 +111,18 @@ def add_metrics(plan, root, pool=False, union=False):
                                title="节能", description=None, tag=None, slot=4, row_id=1,
                                evidence_id="1"*64, period="2026-10")),
             ]
+        if new_peer:
+            profile = dict(market="单门", node="market:single", evidence_id="5"*64, profile_sha256="6"*64,
+                           priority_review=True)
+            manifest["pool"]["catalog"] = {"Z2": profile}
+            rows.append(dict(rows[0], model_code="Z2", model_name="Z2型-1", brand_name="Z2", own=False, in_pool=True))
+            extra.extend([
+                dict(kind="availability", data=dict(sku="Z2", product="linked")),
+                dict(kind="source_claim", id="source_claim:" + "7"*64,
+                     data=dict(extra[1]["data"], sku="Z2", evidence_id="7"*64)),
+                dict(kind="parameter", id="parameter:Z2:P.size", data=dict(sku="Z2", field="size", raw=120)),
+                dict(kind="profile", data=dict(sku="Z2", catalog=profile)),
+            ])
         for name, data in (("nodes.jsonl", extra), ("roster.jsonl", rows)):
             path = directory / name
             path.write_text("".join(json.dumps(r) + "\n" for r in data))
@@ -163,6 +175,38 @@ def test_supplement_rejects_non_own_or_missing(release, codes):
     with pytest.raises(ValueError):
         export.export(dict(plan, supplemental_own=codes), stage, pointers.__getitem__)
     assert not (stage / "release.json").exists()
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_extra_competitor_is_explicit_and_separate_from_choice_edges(release, allowed):
+    from catforge_gtm.impact import ImpactQuery, impact
+    plan, stage, pointers = fixture(release)
+    add_metrics(plan, release.parent, pool=True, union=True, new_peer=True)
+    if allowed:
+        plan["supplemental_competitors"] = ["Z2"]
+    export.export(plan, stage, pointers.__getitem__)
+    snapshot = load_release(stage / "release.json")
+    assert ("Z2" in snapshot.catalog.grant.competitors) is allowed
+    assert "Z2" not in snapshot.choices.members
+    if allowed:
+        assert snapshot.knowledge.profiles["Z2"].memberships[0].market == "单门"
+        assert snapshot.catalog.materials["Z2"][1].label == "size"
+        result = impact(snapshot, ImpactQuery(competitor="Z2型-1", lookup="model"))
+        assert result.status == "partial" and not result.matches and result.competitor.sku == "Z2"
+        assert result.uncovered_own == ("A",)
+        data = export.read(stage / "release.json")
+        del data["supplemental_competitors"]
+        save(stage / "release.json", data)
+        with pytest.raises(ValueError):
+            load_release(stage / "release.json")
+
+
+@pytest.mark.parametrize("keys", [["Z2", "Z2"], ["N"], ["X"], ["A"], ["C"], ["unknown"]])
+def test_no_unreviewed_competitor_grant(release, keys):
+    plan, stage, pointers = fixture(release)
+    add_metrics(plan, release.parent, pool=True, union=True, new_peer=True)
+    with pytest.raises(ValueError):
+        export.export(dict(plan, supplemental_competitors=keys), stage, pointers.__getitem__)
 
 
 def test_metric_contract(release):
