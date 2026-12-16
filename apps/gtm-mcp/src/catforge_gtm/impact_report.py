@@ -48,7 +48,7 @@ def _choices(w, data, query):
             reason = edge.rationale
             if reason and _price_free(reason.decision.task, reason.quote):
                 # A legacy choice quote is not a weekly transaction. Keep the raw edge for audit only.
-                detail += f"顾客要解决的是“{reason.decision.task}”。"
+                detail += f"图谱中的选购任务是“{reason.decision.task}”。"
             ref = w.add(own, detail, f"/matches/{i}/{name}", "选购关系", "conditional")
             edges.append((match, name, reason, ref, detail, i))
 
@@ -70,7 +70,7 @@ def _choices(w, data, query):
         rationale = edges[0][2]
         if row.direction != "mutual" and rationale and _price_free(rationale.reason, rationale.quote):
             title += rationale.reason
-    focus = "核实顾客的硬性条件，再比较替代方案。" if edges else "先核对已覆盖型号和未入图清单。"
+    focus = "按选购关系的方向，逐款比较配置、卖点和成交表现。" if edges else "先核对已覆盖型号和未入图清单。"
     pool = Suggestions(query.displayed_summary or title)
     for match, name, reason, ref, detail, i in edges:
         if not reason:
@@ -80,9 +80,9 @@ def _choices(w, data, query):
         priority = 1 if match.direction == "mutual" else 2
         if all(_price_free(x, reason.quote) for x in (d.required, d.preference)):
             boundary = reason.reason if _price_free(reason.reason, reason.quote) else ""
-            action = (f"从 {reason.anchor.model} 换到 {reason.peer.model} 的前提是“{d.required}”。"
-                      f"本次把“{d.preference}”列为偏好。如果必须满足，需另核对候选款是否明确支持。{boundary}")
-            pool.offer("condition", priority, f"如果顾客一定要「{d.preference}」，还能换款吗？",
+            action = (f"图谱将“{d.required}”作为从 {reason.anchor.model} 换到 {reason.peer.model} 的前提，"
+                      f"将“{d.preference}”列为对照项。{boundary}")
+            pool.offer("condition", priority, f"图谱如何比较两款的「{d.preference}」？",
                        action, ref, w.cite(action, pointer, "选购条件"), anchors=(d.preference, match.own.model))
         if not all(_price_free(x, reason.quote) for x in (d.gain, d.tradeoff)):
             continue
@@ -112,8 +112,8 @@ def _choices(w, data, query):
                    cov, w.cite("当前权限不展示选购依据。", "/evidence_visible", "授权范围"))
     pool.offer("threat", 12, "能据此判断哪些我品会丢单吗？",
                "选购图只反映本版备选关系。判断订单转移还需同渠道多期成交和明确比较双方的顾客取舍记录。", cov)
-    pool.offer("budget", 13, "现在就需要跟价吗？",
-               "本次覆盖统计不能确定调价幅度。需先核实顾客硬条件和同日同权益的实际报价。", cov)
+    pool.offer("price_action", 13, "现在就需要跟价吗？",
+               "先对照同周同渠道的销量和成交价差，再核实同日同店报价。仅凭选购关系无法确定调价幅度。", cov)
     pool.offer("scope", 14, "换一批我品，结论还适用吗？", coverage + "责任范围变化后要重新反查，不能把结果外推到整个品牌。", cov)
     return title, focus, pool.choose()
 

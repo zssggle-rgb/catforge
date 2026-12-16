@@ -40,6 +40,11 @@ def test_sdk_three_workflows_and_continuation():
                 assert "你可能还想问" in reply.content[0].text
                 if t.name in (PERFORMANCE.name, PAIR.name):
                     assert "销量环比 +40.00%" in reply.content[0].text
+                    assert data["status"] == "ok" and not data["gaps"]
+                    assert data["own"]["selling_point_change"] == "assumed_unchanged"
+                    assert "scenarios" not in str(t.inputSchema) + str(t.outputSchema)
+                    assert not any(x in reply.content[0].text + str(data["follow_ups"]) for x in
+                                   ("硬性条件", "安装或预算", "入选条件", "原声覆盖", "顾客偏好", "购买理由", "卖点变化"))
                 results.append(data)
                 follow = dict(analysis_id=data["analysis_id"], question=data["follow_ups"][0]["question"])
                 again = await session.call_tool(t.name, dict(args, version=data["version"], follow_up=follow))
@@ -82,10 +87,11 @@ def test_history_trend_and_unavailable():
     snap = sample()
     snap.catalog.retail.clear()
     missing = performance(snap, PerformanceRequest(own="A", channel="缺报"))
-    assert not missing.own.retail.totals and missing.gaps
+    assert not missing.own.retail.totals and missing.gaps and missing.status == "partial"
     snap.catalog.materials.clear()
     absent = performance(snap, PerformanceRequest(own="A"))
     assert not absent.follow_ups and absent.status == "unavailable"
+    assert absent.own.selling_point_change is None
     revisions = [CopyRevision(sku="A", period=f"2026-0{i}-01", source="同一载体", evidence_id=f"r{i}",
                               titles=(title,)) for i, title in enumerate(("旧", "新"), 1)]
     snap = extra(snap, weekly=[period("A", f"26W{i:02}", i, 100*i) for i in range(1, 27)],
@@ -93,24 +99,46 @@ def test_history_trend_and_unavailable():
     result = performance(snap, PerformanceRequest(own="A", sibling="B"))
     assert "半年趋势" in result.text()
     assert "旧" in result.text() and "新" in result.text()
+    assert result.own.selling_point_change == "changed"
     assert result.own.feedback[0].support == 1
     with pytest.raises(ValueError):
         performance(snap, PerformanceRequest(own="A", version="absent"))
 
 
-def test_pair_reuses_graph_and_conditions(tmp_path, bundle):
+@pytest.mark.parametrize("history,expected", [
+    ([("店铺", "旧")], "assumed_unchanged"),
+    ([("店铺", "旧"), ("官网", "新")], "assumed_unchanged"),
+    ([("店铺", "旧"), ("店铺", "旧")], "unchanged"),
+    ([("店铺", "旧"), ("店铺", "新"), ("店铺", "新")], "unchanged"),
+    ([("店铺", "旧"), ("官网", "旧"), ("店铺", "新")], "changed"),
+])
+def test_only_report_observed_changes(history, expected):
+    revisions = [CopyRevision(sku="A", period=f"2026-0{i}-01", source=source, evidence_id=f"r{i}",
+                              titles=(title,)) for i, (source, title) in enumerate(history, 1)]
+    snap = extra(sample(), revisions=revisions[::-1])
+    for report in (performance(snap, PerformanceRequest(own="A")),
+                   compare(snap, PairRequest(own="A", competitor="X"))):
+        assert report.status == "ok" and not report.gaps
+        assert report.own.selling_point_change == expected
+        assert any("卖点变化" in f.label for f in report.report.findings) == (expected == "changed")
+        if expected != "changed":
+            assert "最近改了哪条卖点" not in str(report.follow_ups)
+
+
+def test_pair_reuses_graph_without_screening(tmp_path, bundle):
     snap = load(tmp_path, bundle())
     single = performance(snap, PerformanceRequest(own="A"))
     assert single.placements[0].confidence == "direct"
     assert any("节能" in q.question and "第 1 项" in q.answer for q in single.follow_ups)
     verify(single.model_dump(mode="json"), PERFORMANCE)
-    request = PairRequest(own="A", competitor="X", scenarios=[
-        {"name": "抽屉", "conditions": [{"metric": "drawer_removal_90"}]}])
+    with pytest.raises(ValueError, match="scenarios"):
+        PairRequest(own="A", competitor="X", scenarios=[
+            {"name": "抽屉", "conditions": [{"metric": "drawer_removal_90"}]}])
+    request = PairRequest(own="A", competitor="X")
     result = compare(snap, request)
     assert result.comparison.rows[0].basis == "shared_axis"
-    assert result.comparison.scenarios[0].eligible == "unknown"
-    assert "不能确定" in result.summary and result.status == "partial"
-    assert any("抽屉" in q.question and "资料缺失" in q.answer for q in result.follow_ups)
+    assert "scenarios" not in result.model_dump()["comparison"]
+    assert all(x not in result.text() for x in ("预算", "入选条件", "硬性条件"))
     verify(result.model_dump(mode="json"), PAIR)
 
 

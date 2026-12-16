@@ -70,7 +70,8 @@ async def personalize(session, data: Presentation, query: Options) -> Presentati
             instructions = (
                 "只回答用户所提的一题。仅输出 JSON 对象，answers 数组一项，含 question 原问题、answer、"
                 "evidence_refs 直接依据编号数组。标明必要条件，不推断订单转移、缺失功能和因果关系。"
-                "不引用资料外的数字，证据不足时说明缺口。")
+                "只引用资料中的数字。无消费者反馈时跳过偏好判断，不主动追问预算和安装条件。"
+                "没有可比版本时沿用现有卖点，不声称已核实历史。只说明影响当前问题的证据缺口。")
         else:
             payload["问题"] = {f"Q{i}": q.question for i, q in enumerate(data.follow_ups, 1)}
             payload["可选表达"] = variants

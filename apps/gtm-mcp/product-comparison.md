@@ -2,7 +2,9 @@
 
 [#81](https://github.com/zssggle-rgb/catforge/issues/81) 以 [T2 产品知识](product-knowledge.md) 为输入。用同一版本的一对产品和一组明确条件，回答两款谈了什么、在什么位置展示、哪些能通过初筛。当前入口是 Python 进程内函数，T4 的 MCP 工具清单和输出保持原样。
 
-## 调用
+## Python 内部调用
+
+以下情景筛选仅供内部函数使用。线上 MCP 的双品工具已移除预算和安装筛选，调用参数见[接口说明](README.md)。
 
 以下为合成数据，假设服务已通过 `load_release` 核验并持有 `snapshot`。
 
