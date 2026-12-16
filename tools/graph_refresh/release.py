@@ -59,8 +59,11 @@ def install(src, dst, gid):
             shutil.copyfile(src, path)
         for entry in [path, *path.rglob("*")]:
             require(not entry.is_symlink(), "Unexpected link")
-            os.chown(entry, -1, gid)
-            entry.chmod(0o750 if entry.is_dir() else 0o640)
+            if gid is None:
+                entry.chmod(0o700 if entry.is_dir() else 0o600)
+            else:
+                os.chown(entry, -1, gid)
+                entry.chmod(0o750 if entry.is_dir() else 0o640)
         path.rename(dst)
 
 
@@ -115,7 +118,7 @@ def stage_graph(site, work, stage, plan, report, gid):
             from tools.metric_graph.release import _checked
             _checked(root / kind / key, key)
         else:
-            install(dest / kind / key, root / kind / key, gid if kind == "objects" else 0)
+            install(dest / kind / key, root / kind / key, gid if kind == "objects" else None)
     install(cert, root / cert.name, gid)
     plan.update(metric_release=str(root / cert.name), metric_release_sha256=digest(cert))
     return event
