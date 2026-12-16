@@ -4,9 +4,10 @@ from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 
 from tools.fact_graph.review import hash_of
+from .bands import band_label, market_index
 from .bindings import _previous
 from .indicators import SPECS
-from .sources import _key, require
+from .sources import _key, require, year_to_date
 
 
 def number(x):
@@ -39,7 +40,19 @@ class Measure:
     coverage: dict
 
 
-def trend(sku, channel, weeks, obs):
+def windows(weeks):
+    """Use whole, adjacent windows against the same cutoff. Never slide over missing weeks."""
+    if weeks != year_to_date(weeks[-1]):
+        return {"requested": weeks}
+    result = {"ytd": weeks}
+    for count in (4, 13):
+        if len(weeks) >= 2 * count:
+            result[f"recent_{count}"] = weeks[-count:]
+            result[f"prior_{count}"] = weeks[-2 * count:-count]
+    return result
+
+
+def trend(sku, channel, weeks, obs, window="requested"):
     points = [obs.get((sku, w, channel), {}) for w in weeks]
     units, revenue = ([number(r.get(k)) for r in points] for k in ("units", "revenue"))
     qty = total(units) if None not in units else None
@@ -51,15 +64,23 @@ def trend(sku, channel, weeks, obs):
         delta = difference(number(row.get("units")), base)
         volume[w] = dict(delta=rounded(delta), growth_pct=rounded(share(delta, base)))
         prices[w] = rounded(difference(number(row.get("average_cny")), number(prior.get("average_cny"))))
-    return Measure("trend", dict(sku=sku, channel=channel, weeks=weeks),
+    matched = [(q, a) for q, a in zip(units, revenue) if q is not None and a is not None]
+    matched_qty = total(q for q, _ in matched)
+    matched_amt = total(a for _, a in matched)
+    return Measure("trend", dict(sku=sku, channel=channel, weeks=weeks, window=window),
                    dict(period_units=rounded(qty), period_revenue=rounded(amount),
                         weighted_price=rounded(amount / qty if qty and amount is not None else None),
                         weekly_change=volume, price_change=prices),
                    [r["evidence_id"] for r in points if r],
-                   dict(reported_units=rounded(total(units)), missing=[w for w, n in zip(weeks, units) if n is None]))
+                   dict(reported_units=rounded(total(units)), reported_revenue=rounded(total(revenue)),
+                        matched_weeks=len(matched), positive_weeks=sum(q is not None and q > 0 for q in units),
+                        matched_price=rounded(matched_amt / matched_qty if matched_qty else None),
+                        missing=[w for w, n in zip(weeks, units) if n is None],
+                        missing_revenue=[w for w, a in zip(weeks, revenue) if a is None]))
 
 
-def markets(roster, groups, obs, weeks, channels):
+def markets(roster, groups, obs, weeks, channels, basis, membership):
+    stamp = hash_of(basis) if basis else None
     for ref, members in sorted(groups.items()):
         own = {sku for sku in members if roster[sku]["own"]}
         for channel in channels:
@@ -84,7 +105,10 @@ def markets(roster, groups, obs, weeks, channels):
                 for sku, n in qty.items():
                     brands[roster[sku]["brand_name"]] += n
                     price = number(data[sku]["average_cny"])
-                    bands[str(int(price // 500) * 500) if price is not None else "unknown"] += n
+                    bands[band_label(basis, membership.get(sku), channel, price)] += n
+                coverage.update(band_basis=stamp, band_period=basis["period"] if basis else None)
+                if stamp:
+                    inputs.append(stamp)
                 order = {}
                 for i, n in enumerate(sorted(qty.values(), reverse=True), 1):
                     order.setdefault(n, i)
@@ -178,10 +202,11 @@ def evaluate(graph, roster, ledger, ev, weeks, sources):
     for edge in graph.edges.values():
         if edge["kind"] == "member_of":
             groups[edge["to"]].add(edge["from"][4:])
-    yield from markets(roster, groups, obs, weeks, channels)
-    for channel in channels:
-        for sku in sorted(roster):
-            yield trend(sku, channel, weeks, obs)
+    yield from markets(roster, groups, obs, weeks, channels, ev.domain.get("segmentation"), market_index(graph))
+    for label, period in windows(weeks).items():
+        for channel in channels:
+            for sku in sorted(roster):
+                yield trend(sku, channel, period, obs, label)
     yield from quotes(n["data"] for n in graph.nodes.values() if n["kind"] == "listing")
     for pair in ev.domain["ranks"]:
         yield from competition(pair, profiles, obs, weeks, channels)

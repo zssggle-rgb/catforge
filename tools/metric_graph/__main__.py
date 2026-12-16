@@ -9,14 +9,16 @@ from .bindings import read_receipt
 from .daily import daily_sql
 from .evidence import Evidence
 from .package import compile_files, lineage, verify, write_package
-from .sources import configuration, export_sql, read_extract
+from .sources import configuration, export_sql, read_extract, year_to_date
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--category", required=True)
     actions = parser.add_subparsers(dest="action", required=True)
-    actions.add_parser("sql").add_argument("--weeks", nargs="+", required=True)
+    period = actions.add_parser("sql").add_mutually_exclusive_group(required=True)
+    period.add_argument("--weeks", nargs="+")
+    period.add_argument("--year-through", help="All business weeks from week 1 to YYWww inclusive")
     actions.add_parser("inventory-sql").add_argument("--through", required=True)
     actions.add_parser("daily-sql").add_argument("--days", nargs="+", required=True)
     freeze = actions.add_parser("evidence")
@@ -53,7 +55,7 @@ def main(argv=None):
         print(canonical(data.payload()))
         return
     if args.action == "sql":
-        print(export_sql(cfg, args.weeks), end="")
+        print(export_sql(cfg, args.weeks or year_to_date(args.year_through)), end="")
         return
     frozen = read_extract(args.input, cfg)
     capture = read_receipt(args.receipt, args.receipt_sha256)

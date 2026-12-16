@@ -26,7 +26,7 @@ def _series(output, grain, sources, rules, *rows):
 # Each family has a concrete result table. Formula text is never evaluated.
 SPECS = [
     *_series("trend", "机型 × 渠道 × 周或窗口", "retail", "week dupes",
-             ("period_units", "累计销量", "台", "指定窗口逐周齐全才汇总，另列实报合计", "units"),
+             ("period_units", "累计销量", "台", "指定窗口逐周齐全才汇总，另列实报合计。年初起连续周另列最近与前一等长的4周、13周窗口", "units"),
              ("period_revenue", "累计销额", "元", "同一窗口销额无缺报才汇总", "revenue"),
              ("weighted_price", "窗口成交均价", "元/台", "窗口总额除以正的窗口总量", "period_revenue period_units"),
              ("weekly_change", "周销量走势", "台、%", "相邻周差及相对前周的增速，基数须为正", "unit_change"),
@@ -37,7 +37,7 @@ SPECS = [
              ("unit_share", "样本销量份额", "%", "成员销量除以样本已报销量，分母须为正", "units sample_units"),
              ("unit_rank", "样本销量排名", "名", "按销量降序，同量同名次，下一名跳号", "units"),
              ("brand_cr_three", "前三品牌集中度", "%", "按名单品牌汇总销量，取前三合计占比", "sample_units"),
-             ("price_bands", "价格带分布", "台", "按成交均价每500元左闭右开归档，未定价销量单列", "asp units"),
+             ("price_bands", "价格带分布", "台", "按已核验的基础市场分界对同渠道周成交均价左闭右开归档，缺失单列", "asp units"),
              ("share_change", "样本份额变化", "百分点", "相邻两周实报集合相同时计算份额差", "unit_share"),
              ("rank_change", "竞争位置变化", "名", "相邻可比周上周排名减本周排名，正值上升", "unit_rank")),
     *_series("battle", "单战场 × 渠道 × 周", "members retail", "graph universe",
@@ -73,7 +73,8 @@ CODES = {s.code for s in SPECS}
 def register(graph):
     require(len(CODES) == len(SPECS), "Duplicate indicator")
     for spec in SPECS:
-        metric, definition = "metric:" + spec.code, "definition:" + spec.code + "@1"
+        revision = "2" if spec.code == "price_bands" or spec.output == "trend" else "1"
+        metric, definition = "metric:" + spec.code, f"definition:{spec.code}@{revision}"
         graph.node(metric, label=spec.label, unit=spec.unit)
         record = dict(**asdict(spec), id=definition.split(":")[1], engine="pool_v1", file="measures.jsonl",
                       missing="unknown", mcp_output="not_declared")

@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 from tools.fact_graph.review import hash_of, ident, literal
-from .sources import _key, parse_week, require, week
+from .sources import _key, parse_week, require, roster_filter, week
 
 
 def inventory_sql(cfg, through):
@@ -18,7 +18,7 @@ SET LOCAL statement_timeout='60s';
 WITH pool AS (
  SELECT project_id,category_code,version,model_code,brand_name,model_name
  FROM {ident(cfg.tables["scope"])}
- WHERE project_id={literal(cfg.project)} AND category_code={literal(cfg.category)}
+ WHERE {roster_filter(cfg)}
 ), history AS (
  SELECT model_code, array_agg(DISTINCT dt_week::int ORDER BY dt_week::int) AS observed,
         array_agg(DISTINCT dt_week::int ORDER BY dt_week::int) FILTER (WHERE sale_num>0) AS positive

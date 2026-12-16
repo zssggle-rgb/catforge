@@ -8,7 +8,7 @@ from decimal import Decimal
 from tools.fact_graph.review import hash_of
 from .checker_policy import CheckerPolicy
 from .daily import FEEDS, Operator, attach_daily
-from .sources import _key, require
+from .sources import _key, eligible_peer, require
 
 
 @dataclass(frozen=True)
@@ -183,6 +183,9 @@ def _domain(graph, roster, domain, ledger, gaps, sources):
         require(a != b and row["types"] and {a, b} <= domain["skus"].keys(), "Invalid directed pair")
         if not {a, b} <= matched:
             gaps.append(dict(source="ranks", sku=a, peer=b, reason="unresolved_pair", evidence_id=row["evidence_id"]))
+            continue
+        if not eligible_peer(roster[b]):
+            gaps.append(dict(source="ranks", sku=a, peer=b, reason="ineligible_peer", evidence_id=row["evidence_id"]))
             continue
         review = a in changed or b in changed
         affected += int(review)
