@@ -34,6 +34,25 @@ def test_approved_increment_joins_without_changing_prior_direction(tmp_path):
     result = add_own_choices(*args, graph)
     assert result.members == frozenset("OABCD") and result.edges["B", "O"] == "old" and len(base.edges) == 1
     assert ("B", "A") not in result.edges and result.edges["A", "B"].review_status == "已批准发布"
+    grant.competitors |= {"X"}
+    catalog.products["X"] = Obj(sku="X", model="X")
+    catalog.in_pool = {"X": True}
+    for key, product in catalog.products.items():
+        product.brand = key
+    release.supplemental_competitors = frozenset("X")
+    payload = dict(schema="peer-purchase-v1", version="v", scope=sub,
+                   approval=dict(approval, report_sha256="r", relations_sha256="q"),
+                   edges=[dict(edge(k), anchor="X", sources=dict(anchor=source("X"), peer=source(k)))
+                          for k in "OBC"],
+                   index=dict(outgoing={"X": list("OBC")}, incoming={k: ["X"] for k in "OBC"}))
+    merged = add_own_choices(*args, dict(graph, peer_increment=payload))
+    assert merged.edges["X", "O"].rationale.peer.sku == "O"
+    assert ("O", "X") not in merged.edges and merged.edges["A", "D"].peer == "D"
+    for change in (dict(index={}), dict(approval=dict(approval, decision="pending")),
+                   dict(edges=payload["edges"] * 2), dict(version="other"),
+                   dict(edges=[dict(payload["edges"][0], peer="A", anchor="O")])):
+        with pytest.raises(ValueError):
+            add_own_choices(*args, dict(graph, peer_increment=dict(payload, **change)))
     for kwargs in (dict(status="pending"), dict(metric_version="old"), dict(edges=graph["edges"][:2]),
                    dict(index={}), dict(edges=graph["edges"] * 2), dict(edges=[edge("O")])):
         with pytest.raises(ValueError):

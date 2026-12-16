@@ -203,6 +203,15 @@ def export_own_choices(plan, destination, release):
     expected = manifest["categories"][code]
     require(hashlib.sha256(data).hexdigest() == expected)
     graph = json.loads(data)
+    if "peer_increment" in graph:
+        extra = graph["peer_increment"]
+        encoded = json.dumps(extra, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        require(manifest["peer_hashes"][code] == hashlib.sha256(encoded.encode()).hexdigest()
+                and extra["approval"] == manifest["peer_approval"] and extra["approval"]["decision"] == "approved"
+                and extra["scope"] == graph["scope"] and extra["schema"] == "peer-purchase-v1"
+                and set(extra["index"]["outgoing"]) == set(plan["supplemental_competitors"]))
+    else:
+        require(code not in manifest.get("peer_hashes", {}))
     require(graph["schema"] == "own-purchase-v1" and graph["status"] == manifest["status"] == "approved"
             and graph["approval"] == manifest["approval"] and graph["approval"]["decision"] == "approved"
             and graph["scope"]["category_code"] == code and graph["program"] == manifest["program"]

@@ -167,6 +167,11 @@ def add_own_choices(base: Choices, catalog, scope, metrics, release, graph) -> C
     outgoing = {k: [] for k in own}
     incoming = {}
     stamp = release.own_choices_sha256
+    if "peer_increment" in graph:
+        # Preserve the original evidence identifiers when only a peer batch is appended.
+        prior = {k: v for k, v in graph.items() if k != "peer_increment"}
+        raw = json.dumps(prior, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        stamp = hashlib.sha256((raw + "\n").encode()).hexdigest()
     edition = base.edition.model_copy(update=dict(
         version=base.edition.version + "+" + stamp[:12],
         manifest_sha256=canonical_hash([base.edition.manifest_sha256, stamp]),
@@ -187,4 +192,38 @@ def add_own_choices(base: Choices, catalog, scope, metrics, release, graph) -> C
         incoming.setdefault(b, []).append(a)
     require(min(map(len, outgoing.values())) >= 3 and graph["index"] == dict(outgoing=outgoing, incoming=incoming),
             "补充选购图覆盖不足或反查索引不符")
-    return Choices(edition=edition, members=base.members | own, edges=edges)
+    result = Choices(edition=edition, members=base.members | own, edges=edges)
+    if "peer_increment" in graph:
+        return _join_peers(result, catalog, release.supplemental_competitors, expected, graph["peer_increment"])
+    return result
+
+
+def _join_peers(base, catalog, subjects, scope, graph):
+    approval = graph["approval"]
+    require(graph["schema"] == "peer-purchase-v1" and graph["scope"] == scope
+            and approval["decision"] == "approved" and approval["reference"].strip()
+            and approval["relations_sha256"] and approval["report_sha256"]
+            and subjects and subjects <= catalog.grant.competitors and not subjects & base.members,
+            "竞品增量审批或主体范围不符")
+    stamp = canonical_hash(graph)
+    edition = base.edition.model_copy(update=dict(
+        version=base.edition.version + "+" + stamp[:12],
+        manifest_sha256=canonical_hash([base.edition.manifest_sha256, stamp]),
+        review_status="基础图与本品、竞品两批补充关系已批准发布"))
+    # Use the stable batch digest for each new relationship, independent of future weekly editions.
+    evidence = edition.model_copy(update={"manifest_sha256": stamp})
+    edges = dict(base.edges)
+    outgoing, incoming = {k: [] for k in subjects}, {}
+    for row in graph["edges"]:
+        a, b = row["anchor"], row["peer"]
+        require(a in subjects and catalog.in_pool.get(a) is True and b in base.members | subjects
+                and a != b and (a, b) not in edges and catalog.products[a].brand != catalog.products[b].brand
+                and row["version"] == graph["version"] and all(row[k] == v for k, v in scope.items())
+                and (row["types"][0] != "直接竞品" or (row["quote"] and row["quote"]["in_budget"])),
+                "补充竞品方向、权限、价格或来源不符")
+        edges[a, b] = _alternative(dict(detail=row, review_status="已批准发布"), catalog, evidence)
+        outgoing[a].append(b)
+        incoming.setdefault(b, []).append(a)
+    require(min(map(len, outgoing.values())) >= 3 and graph["index"] == dict(outgoing=outgoing, incoming=incoming),
+            "补充竞品关系或反查索引不符")
+    return Choices(edition, base.members | subjects, edges)

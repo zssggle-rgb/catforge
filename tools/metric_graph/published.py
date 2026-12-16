@@ -60,8 +60,33 @@ def read_metric(files, metric, filters):
     return dict(lineage=lineage, observations=matches, matches=len(matches))
 
 
+def _peer_index(group, members, rows, versions):
+    extra = group["peer_increment"]
+    approval = extra["approval"]
+    require(extra["schema"] == "peer-purchase-v1" and extra["scope"] == group["scope"]
+            and approval["decision"] == "approved" and approval["reference"].strip()
+            and approval["relations_sha256"] and approval["report_sha256"], "Unapproved peer graph")
+    stamp = versions["peer_choices"] = hash_of(extra)
+    outgoing, incoming = {}, {}
+    for edge in extra["edges"]:
+        a, b = edge["anchor"], edge["peer"]
+        require(a != b and (a, b) not in rows and eligible_peer(members.get(a))
+                and b in members and (members[b]["own"] is True or eligible_peer(members[b]))
+                and members[a]["brand_name"] != members[b]["brand_name"]
+                and edge["version"] == extra["version"] and all(edge[k] == v for k, v in group["scope"].items())
+                and all(edge["sources"][side]["model"] == members[k]["model_name"]
+                        and edge["sources"][side]["sku"] == k for side, k in (("anchor", a), ("peer", b))),
+                "Invalid peer relationship")
+        rows[a, b] = dict(edge, evidence_id=f"{stamp}/{a}/{b}", review_status="已批准发布",
+                          approval=approval["reference"])
+        outgoing.setdefault(a, []).append(b)
+        incoming.setdefault(b, []).append(a)
+    require(outgoing and min(map(len, outgoing.values())) >= 3
+            and extra["index"] == dict(outgoing=outgoing, incoming=incoming), "Invalid peer index")
+
+
 def choice_index(root, category, record, files):
-    """Read both directions from the current base graph and its approved own-only increment."""
+    """Read both directions of the base graph and its approved incremental releases."""
     versions = {"metric_event": record["event"]}
     rows = {}
     members = {r["model_code"]: r for r in map(json.loads, files["roster.jsonl"].splitlines())}
@@ -84,6 +109,15 @@ def choice_index(root, category, record, files):
                 and group["metric_version"] == record["summary"]["batch_id"]
                 and group["metric_release_sha256"] == hashlib.sha256(
                     (root / category / "verified.json").read_bytes()).hexdigest(), "Stale or unapproved choice graph")
+        if "peer_increment" in group:
+            extra = group["peer_increment"]
+            require(manifest["peer_hashes"][category] == hash_of(extra)
+                    and manifest["peer_approval"] == extra["approval"], "Changed peer batch")
+            own = {k: v for k, v in group.items() if k != "peer_increment"}
+            stamp = hashlib.sha256((canonical(own) + "\n").encode()).hexdigest()
+            _peer_index(group, members, rows, versions)
+        else:
+            require(category not in manifest.get("peer_hashes", {}), "Missing peer batch")
         versions["own_choices"] = stamp
         outgoing, incoming = {}, {}
         for detail in group["edges"]:
