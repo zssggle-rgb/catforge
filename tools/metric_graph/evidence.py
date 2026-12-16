@@ -153,6 +153,8 @@ def _domain(graph, roster, domain, ledger, gaps, sources):
     for source, field in (("product", "groups"), ("members", "members"), ("ranks", "ranks"),
                           ("manufacturer", "claims")):
         rows = domain[field]
+        if field == "ranks":
+            rows = rows + domain.get("reverse_evidence", [])
         period = max((x["period"] for x in rows), default=None) if field == "claims" else scope["period"]
         sources[source] = _bind(graph, source, rows, period, **context)
     for kind, field, source in (("claim", "claims", "manufacturer"), ("product_group", "groups", "product")):
@@ -194,6 +196,18 @@ def _domain(graph, roster, domain, ledger, gaps, sources):
         graph.link("sku:" + a, "compares_to", pair)
         graph.link(pair, "peer", "sku:" + b)
         graph.link(pair, "reported_by", "source:ranks")
+    for row in domain.get("reverse_evidence", []):
+        a, b = row["anchor"], row["peer"]
+        require({a, b} <= matched and eligible_peer(roster[a]) and roster[b]["own"] is True and row["types"],
+                "Invalid reverse evidence")
+        pair = "choice:" + hash_of([a, b])
+        review = a in changed or b in changed
+        affected += int(review)
+        graph.node(pair, **row, reverse_only=True, period=scope["period"], input_changed=review,
+                   applicable_to_new_batch=False)
+        graph.link("sku:" + b, "has_reverse_evidence", pair)
+        graph.link(pair, "reported_by", "source:ranks")
+        graph.link(pair, "observed_from", "sku:" + a)
     return dict(matched=len(matched), missing=sorted(roster.keys() - matched),
                 market_members=len(set().union(*(v for k, v in members.items() if k.startswith("market:")))),
                 changed_skus=changed, impacted_pairs=affected)

@@ -115,13 +115,17 @@ def select_pool(cfg, frozen, ev, raw, replay):
     scoped = dict(domain, skus={k: v for k, v in domain["skus"].items() if k in allowed})
     for key in ("members", "groups", "claims", "old"):
         scoped[key] = [r for r in domain[key] if r["model_code" if key == "old" else "sku"] in allowed]
-    scoped["ranks"] = [r for r in domain["ranks"] if {r["anchor"], r["peer"]} <= allowed and
-                       eligible_peer(roster[r["peer"]]) and
-                       r["peer"] not in holds.get(r["anchor"], [])]
+    retained = [r for r in domain["ranks"] if {r["anchor"], r["peer"]} <= allowed and
+                r["peer"] not in holds.get(r["anchor"], [])]
+    scoped["ranks"] = [r for r in retained if eligible_peer(roster[r["peer"]])]
+    # A reverse observation supports impact lookup. It cannot nominate an own model as a rival.
+    scoped["reverse_evidence"] = [r for r in retained if eligible_peer(roster[r["anchor"]])
+                                  and roster[r["peer"]]["own"] is True]
     summary = dict(scope_rule="own_or_in_pool", excluded=dict(excluded), source_roster=len(roster), eligible=len(profiles),
                    origin_sha256=frozen.digest, inventory_sha256=hash_of(ev.inventory),
                    replay={k: v for k, v in impact.items() if k != "changes"},
-                   upstream_pairs=len(domain["ranks"]), included_pairs=len(scoped["ranks"]))
+                   upstream_pairs=len(domain["ranks"]), included_pairs=len(scoped["ranks"]),
+                   reverse_pairs=len(scoped["reverse_evidence"]))
     return replace(ev, voc=[], voc_project=None, domain=scoped,
                    inventory=[r for r in ev.inventory if r["model_code"] in allowed],
                    daily=[r for r in ev.daily if r["model_code"] in allowed],
