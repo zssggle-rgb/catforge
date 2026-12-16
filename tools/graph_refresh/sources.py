@@ -66,6 +66,31 @@ def common(counts, channels, previous, today, floor):
     return min(limits.values()), limits
 
 
+def hold_weeks(site, cfg, common_label, ready):
+    """Keep the latest validated, not-yet-common data outside the publication tree."""
+    import os
+    import tempfile
+    from .engine import digest
+    from tools.metric_graph.sources import read_extract
+
+    folder = Path(site["state"]) / "ahead"
+    folder.mkdir(exist_ok=True)
+    target = folder / (cfg.category + ".jsonl")
+    if ready == common_label:
+        target.unlink(missing_ok=True)
+        return None
+    labels = [label for label in year_to_date(ready) if label > common_label]
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        file = Path(tmp) / "ahead"
+        file.write_bytes(pg(site, export_sql(cfg, labels)))
+        frozen = read_extract(file, cfg)
+        require(frozen.weeks == labels and
+                {(week(r["year"], r["week"]), r["channel_type"]) for r in frozen.controls}
+                == {(label, ch) for label in labels for ch in site["channels"]}, "Channel drift during freeze")
+        os.replace(file, target)
+    return dict(weeks=labels, sha256=digest(target), groups=len(frozen.controls))
+
+
 def snapshot(site, cfg, through, folder):
     fields = ",".join(f'"slot{i}_{k}"' for i in range(1, 4) for k in ("tag", "title", "desc"))
     material = material_sql(cfg)
@@ -101,7 +126,7 @@ def prices(profile, env, cfg, days):
                          connect_timeout=10, read_timeout=120, cursorclass=pymysql.cursors.SSCursor) as db:
         with db.cursor() as cursor:
             cursor.execute("SHOW SESSION STATUS LIKE 'Ssl_cipher'")
-            require(cursor.fetchone()[1], "TLS required")
+            require(cursor.fetchall()[0][1], "TLS required")
             for statement in daily_sql(cfg, days).split(";"):
                 if statement.strip():
                     cursor.execute(statement)

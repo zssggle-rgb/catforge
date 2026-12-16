@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 from collections import defaultdict
 from decimal import Decimal
 
@@ -9,7 +10,7 @@ from tools.fact_graph.review import hash_of
 from tools.metric_graph.availability import Inventory
 from tools.metric_graph.bands import band_label
 from tools.metric_graph.pool import _profile, fields
-from tools.metric_graph.sources import _key, eligible_peer, identities, require, week
+from tools.metric_graph.sources import eligible_peer, identities, require, week
 from tools.value_battlefields.markets import compatible, positive
 
 
@@ -64,7 +65,8 @@ def classify(sku, product, rules, overrides):
     for override in overrides:
         if override.get("sku", sku) == sku and all(p["attributes"].get(k) == v
                                                   for k, v in override["when"].items()):
-            markets = [dict(name=override["market"], fields=[])]
+            markets = [next((m for m in rules["base_markets"] if m["name"] == override["market"]),
+                            dict(name=override["market"], fields=[]))]
     if len(markets) != 1:
         return dict(market=None, spec=spec, fields={}, reason="market_review")
     market = markets[0]
@@ -93,7 +95,12 @@ def prices(frozen):
 
 def review(cfg, frozen, products, gaps, changes, domain, rules, overrides, approved):
     """Recompute both directions of affected neighbourhoods using published cuts."""
-    basis = domain["segmentation"]
+    basis = deepcopy(domain["segmentation"])
+    actual = {r["market"] for r in overrides if r.get("compare_actual")}
+    for name in actual:
+        require(not basis["cuts"].get(name), "Cannot override published price bands")
+        basis["cuts"][name] = []
+        basis["labels"][name] = ["按实价比较"]
     existing = defaultdict(set)
     for row in domain["members"]:
         existing[row["sku"]].add(row["name"])
@@ -129,7 +136,9 @@ def review(cfg, frozen, products, gaps, changes, domain, rules, overrides, appro
                 if not match:
                     continue
                 evidence = [observed[s, channel][1] for s in (a, b)]
-                edges.append(dict(anchor=a, peer=b, channel=channel, market=market, match=match,
+                edges.append(dict(anchor=a, peer=b, channel=channel, market=market,
+                                  match="按实价比较" if market in actual else match,
+                                  prices=[offer(a)[0], offer(b)[0]],
                                   band=band_label(basis, market, channel, offer(a)[0]), shared=shared,
                                   confidence="candidate", previous=(a, b) in prev, evidence_id=hash_of(evidence),
                                   controls=evidence))

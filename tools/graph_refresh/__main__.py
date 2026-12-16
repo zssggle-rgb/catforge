@@ -11,11 +11,10 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from tools.fact_graph.review import hash_of
 from tools.metric_graph.release import current
 from tools.metric_graph.sources import configuration, parse_week, require
-from .engine import build, bundle, digest, mysql, prepare, write
-from .sources import common, coverage, price_days, prices, read
+from .engine import build, digest, mysql, prepare, write
+from .sources import common, coverage, hold_weeks, price_days, prices, read
 
 
 def scan(site, job, path, today):
@@ -28,7 +27,8 @@ def scan(site, job, path, today):
     year, _ = parse_week(through)
     counts = {c: coverage(site, configuration(c), year) for c in codes}
     cutoff, limits = common(counts, {c: site["channels"] for c in codes}, through, today, site["floor"])
-    write(path / "coverage.json", dict(common=cutoff, ready=limits, counts=counts))
+    ahead = {c: hold_weeks(site, configuration(c), cutoff, limits[c]) for c in codes}
+    write(path / "coverage.json", dict(common=cutoff, ready=limits, counts=counts, ahead=ahead))
     print("coverage", cutoff, limits, flush=True)
     if job not in ("weekly", "history"):
         cutoff = through
@@ -111,6 +111,10 @@ def main(args):
             for code in site["markets"]:
                 for name in ("raw", "material", "inventory"):
                     (path / code / name).unlink(missing_ok=True)
+                if info["status"] == "published":
+                    for folder in (path / code / "graph", path / "stage" / code, path / "stage" / ("export-" + code)):
+                        if folder.is_dir():
+                            shutil.rmtree(folder)
                 if info["status"] in ("unchanged", "held", "replay"):
                     for name in ("input.jsonl", "pool.ev"):
                         (path / code / name).unlink(missing_ok=True)

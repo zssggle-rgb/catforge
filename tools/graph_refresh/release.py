@@ -72,6 +72,8 @@ def authorize(policy, before, audit, report):
             and report["update"] and not any(report[k] for k in ("lost", "pending", "semantic"))
             and hash_of(s) == audit["audit_sha256"], "No applicable approval")
     old = before["summary"]
+    require(s["project_id"] == old["project_id"] and s["category_code"] == old["category_code"]
+            and s["category_code"] == report["category"], "Crossed publication scope")
     require(s["roster"] == old["roster"] and s["definitions"] == old["definitions"]
             and s["weeks"][:len(old["weeks"])] == old["weeks"]
             and s["weeks"][-1] == report["through"] and not s["no_units"] and not s["missing"],
@@ -83,6 +85,8 @@ def authorize(policy, before, audit, report):
         prev = old["sources"][name]
         require(set(prev["days"]) <= set(f["days"]) and f.get("policy_digest") == prev.get("policy_digest"),
                 "Missing days or price policy changed")
+    require(not s["weekly"]["quarantined"] and s["weekly"]["groups"] >= old["weekly"]["groups"],
+            "Weekly observation lost")
     return dict(action="publish", reviewer=policy["reviewer"], review_status="approved",
                 reference=policy["reference"] + " / " + hash_of(policy),
                 previous=before["event"], audit_sha256=audit["audit_sha256"])

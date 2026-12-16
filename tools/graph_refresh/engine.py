@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import subprocess
-import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -78,6 +77,7 @@ def prepare(site, job, folder, prior, code, through, prices, days, replay=False)
     if prior:
         require(prior["event"] == active["event"], "External graph publication, rebase required")
         src = Path(prior["input"])
+        require(digest(src / "semantic.json") == prior["semantic"], "Baseline fingerprint drift")
         baseline = read(src / "semantic.json")
     else:
         src, baseline = seed(site, code, cfg, before, latest)
@@ -85,6 +85,7 @@ def prepare(site, job, folder, prior, code, through, prices, days, replay=False)
     ev = Evidence.read(src / "pool.ev")
     manifest = read(root / "objects" / before["manifest_digest"] / "manifest.json")
     require(hash_of(manifest) == before["manifest_digest"] and old.digest == manifest["input_sha256"]
+            and ev.digest == manifest["supplement_digest"]
             and ev.pool["profiles"].keys() == before["roster"].keys(), "Wrong baseline")
     semantic = impact(baseline, latest)
     valid, gaps = profiles(cfg, raw, material, inv)
@@ -101,6 +102,10 @@ def prepare(site, job, folder, prior, code, through, prices, days, replay=False)
                 out.write(line)
     # A disappearing model needs review even if the remaining retail facts reconcile.
     weekly, removed = ([], []) if semantic else compare_weekly(old, read_extract(target, cfg))
+    if not semantic and job in ("weekly", "history"):
+        require({(int(r["week"]), r["channel_type"]) for r in raw.controls}
+                == {(i, ch) for i in range(1, len(raw.weeks) + 1) for ch in site["channels"]},
+                "Missing week or unexpected channel")
     if weekly and job in ("weekly", "history"):
         changed = {s: ["retail"] for s, _, _, _ in weekly}
     else:
@@ -164,8 +169,16 @@ async def capture(site, cfg, frozen):
     old = read(Path(site["seed"]) / "input" / code / "sdk.json")["results"][PAIR]
     a, b = (old[k]["identity"]["sku"] for k in ("own", "other"))
     results = {}
+    async def local(scope, receive, send):
+        # A finite in-process snapshot has no asynchronous notifications.
+        if scope["method"] == "GET":
+            await send(dict(type="http.response.start", status=405, headers=[]))
+            await send(dict(type="http.response.body", body=b""))
+        else:
+            await app(scope, receive, send)
+
     async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=local),
                                      headers={"Authorization": "Bearer " + key}) as http:
             async with streamable_http_client("http://127.0.0.1:8765" + ENDPOINT, http_client=http) as streams:
                 async with ClientSession(*streams[:2]) as session:
