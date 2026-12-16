@@ -13,6 +13,7 @@ from .bindings import tool_refs
 from .evidence import Evidence, attach
 from .graph import SIGNATURES, build_graph, coverage, trace
 from .pool import attach_profiles
+from .supplement import attach_supplement
 from .indicators import CODES, SPECS, register
 from .measures import results
 from .sources import identities, require
@@ -37,6 +38,7 @@ def compile_files(cfg, frozen, receipt=None, evidence: Evidence | None = None):
     supplement = attach(graph, cfg, roster, ledger, evidence) if evidence else None
     if evidence and evidence.pool is not None:
         attach_profiles(graph, cfg, roster, evidence)
+        attach_supplement(graph, evidence.pool)
         supplement["pool"] = evidence.pool["summary"]
         register(graph)
         basis = evidence.domain.get("segmentation")

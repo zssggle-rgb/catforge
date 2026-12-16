@@ -48,6 +48,15 @@ class ManufacturerClaim(Record):
                         tag=known(self.tag), slot=self.slot)
 
 
+class SupplementalProfile(Record):
+    market: Text
+    node: Text = Field(pattern=r"^market:.+")
+    evidence_id: Digest
+    profile_sha256: Digest
+    priority_review: bool = Field(strict=True)
+    attributes: dict[Text, Text]
+
+
 class MetricIdentity(Record):
     model_code: Text
     model_name: Text
@@ -55,6 +64,7 @@ class MetricIdentity(Record):
     own: bool = Field(strict=True)
     in_pool: bool | None = Field(default=None, strict=True)
     claims: tuple[ManufacturerClaim, ...] = ()
+    profile: SupplementalProfile | None = None
 
 
 class MetricWeekly(Record):
@@ -63,21 +73,28 @@ class MetricWeekly(Record):
     nodes: tuple[dict, ...]
     pool_pairs: frozenset[tuple[Text, Text]] | None = None
 
-    def supplemental(self, expected: frozenset[str]):
+    def supplemental(self, expected: frozenset[str], competitors: frozenset[str] = frozenset()):
         result = {}
         for row in self.roster:
             if not row.claims:
+                require(row.profile is None, "补充画像缺少厂家证据")
                 continue
-            require(self.pool_pairs is not None and row.own and row.in_pool is False
-                    and row.model_code in expected and row.model_code not in result
+            permitted = (row.own and row.in_pool is False and row.model_code in expected) or (
+                not row.own and row.in_pool is True and row.model_code in competitors and row.profile is not None)
+            require(self.pool_pairs is not None and permitted and row.model_code not in result
                     and len({(c.row_id, c.period) for c in row.claims}) == 1
                     and len({c.slot for c in row.claims}) == len(row.claims), "厂家补充范围或来源冲突")
             claims = tuple(c.material() for c in row.claims)
+            if row.profile:
+                claims += tuple(Material(kind="parameter", label=k, value=v, source="metric_profile",
+                                         raw_row_id=row.model_code,
+                                         evidence_id=f"parameter:{row.model_code}:P.{k}")
+                                for k, v in row.profile.attributes.items())
             product = Product(sku=row.model_code, model=row.model_name, brand=row.brand_name,
                               source=claims[0].source, row_ids=(claims[0].raw_row_id,),
                               node="sku:" + row.model_code, facts=claims)
             result[row.model_code] = (product, claims)
-        require(result.keys() == expected, "缺少补充本品资料")
+        require(result.keys() == expected | competitors, "缺少补充机型资料")
         return result
 
     def bind(self, catalog: Catalog, scope: ProductScope):

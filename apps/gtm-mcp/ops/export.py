@@ -27,6 +27,7 @@ class Plan(TypedDict):
     metric_release_sha256: NotRequired[str]
     monitor_only: NotRequired[bool]
     supplemental_own: NotRequired[list[str]]
+    supplemental_competitors: NotRequired[list[str]]
     own_choices: NotRequired[str]
     own_choices_sha256: NotRequired[str]
 
@@ -54,22 +55,39 @@ def copy_files(source, destination, names):
         shutil.copyfile(src, destination / name)
 
 
-def add_manufacturer_claims(rows, nodes, selected):
-    """Only pin explicitly named, source-only own models. No inferred choice edges."""
+def add_manufacturer_claims(rows, nodes, selected, catalog):
+    """Project the named additions, never the entire graph's eligible roster."""
     pending = set()
+    linked = set()
     for node in nodes:
         data = node["data"]
         sku = data.get("sku")
         if sku not in selected:
             continue
         if node["kind"] == "availability" and data["product"] == "manufacturer_only":
+            require(rows[sku]["own"] and sku not in catalog)
             pending.add(sku)
+        if node["kind"] == "availability" and data["product"] == "linked":
+            require(sku in catalog)
+            pending.add(sku)
+        if node["kind"] == "profile" and sku in catalog:
+            require(data["catalog"] == catalog[sku] and sku not in linked)
+            linked.add(sku)
+            rows[sku]["profile"] = dict(**catalog[sku], attributes=rows[sku].pop("_parameters", {}))
+        if node["kind"] == "parameter" and sku in catalog:
+            field = data["field"]
+            require(node["id"] == f"parameter:{sku}:P.{field}" and data["raw"] is not None)
+            dest = (rows[sku]["profile"]["attributes"] if "profile" in rows[sku]
+                    else rows[sku].setdefault("_parameters", {}))
+            require(field not in dest)
+            dest[field] = str(data["raw"])
         if node["kind"] == "source_claim":
             require(data["status"] == "manufacturer_source" and data["semantic_approval"] is False
                     and node["id"] == "source_claim:" + data["evidence_id"])
             rows[sku].setdefault("claims", []).append({k: data[k] for k in
                 ("slot", "title", "description", "tag", "row_id", "period", "evidence_id")})
-    require(pending == selected and all(rows[sku].get("claims") for sku in selected))
+    require(pending == selected and linked == selected.intersection(catalog)
+            and all(rows[sku].get("claims") for sku in selected))
 
 
 def export_weekly(plan, destination, grant, purchase_manifest):
@@ -107,6 +125,15 @@ def export_weekly(plan, destination, grant, purchase_manifest):
     supplement = plan.get("supplemental_own", [])
     require(isinstance(supplement, list) and len(set(supplement)) == len(supplement))
     selected = set(supplement)
+    additions = plan.get("supplemental_competitors", [])
+    require(isinstance(additions, list) and all(isinstance(x, str) and x.strip() for x in additions)
+            and len(set(additions)) == len(additions))
+    competitors = set(additions)
+    if competitors:
+        require(pooled and rule == "own_or_in_pool" and competitors.isdisjoint(allowed | selected)
+                and competitors <= manifest["pool"].get("catalog", {}).keys())
+        grant["competitors"] = sorted(set(grant["competitors"]) | competitors)
+        allowed.update(competitors)
     if selected:
         require(pooled and rule == "own_or_in_pool" and selected.isdisjoint(allowed)
                 and not plan.get("monitor_only"))
@@ -131,7 +158,7 @@ def export_weekly(plan, destination, grant, purchase_manifest):
         # The graph is an additional restriction, never an access grant.
         require(manifest["purchase_manifest"] == purchase_manifest)
         allowed = {r["model_code"] for r in roster}
-        require(len(roster) == len(allowed) and selected <= allowed)
+        require(len(roster) == len(allowed) and (selected | competitors) <= allowed)
         for key in ("own", "competitors"):
             grant[key] = sorted(allowed.intersection(grant[key]))
         if plan.get("monitor_only") is True:
@@ -141,11 +168,13 @@ def export_weekly(plan, destination, grant, purchase_manifest):
             require(grant["own"] and grant["competitors"])
         pairs = []
         graph_nodes = checked("nodes.jsonl")
-        if selected:
+        if selected or competitors:
             by_code = {r["model_code"]: r for r in roster}
             require(not any(by_code[k]["in_pool"] for k in selected))
-            add_manufacturer_claims(by_code, map(json.loads, graph_nodes.splitlines()), selected)
-        allowed_pairs = allowed - selected
+            require(all(by_code[k]["in_pool"] and not by_code[k]["own"] for k in competitors))
+            add_manufacturer_claims(by_code, map(json.loads, graph_nodes.splitlines()),
+                                    selected | competitors, manifest["pool"].get("catalog", {}))
+        allowed_pairs = allowed - selected - competitors
         for node in map(json.loads, graph_nodes.splitlines()):
             if node["kind"] == "choice":
                 pair = [node["data"][key] for key in ("anchor", "peer")]
@@ -275,6 +304,9 @@ def export(plan: Plan, destination: Path, current):
     if plan.get("supplemental_own"):
         require("metric_weekly_sha256" in release)
         release["supplemental_own"] = sorted(plan["supplemental_own"])
+    if plan.get("supplemental_competitors"):
+        require("metric_weekly_sha256" in release)
+        release["supplemental_competitors"] = sorted(plan["supplemental_competitors"])
     if "own_choices" in plan or "own_choices_sha256" in plan:
         release["own_choices_sha256"] = export_own_choices(plan, destination, release)
     require(all(current(slug) == expected for slug, expected in observed.items()))

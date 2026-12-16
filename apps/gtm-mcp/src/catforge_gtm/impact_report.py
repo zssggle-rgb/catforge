@@ -157,6 +157,8 @@ def format_impact(data: Impact | Report, query: ImpactRequest):
     title = (((data.competitor.brand or "") + " " + data.competitor.model).strip()
              if data.competitor else "竞品") + " 会和哪些我品争取顾客？"
     summary, focus, questions = data.summary, "请核对型号和可用范围。", []
+    if isinstance(data, Impact) and data.status == "partial" and data.competitor and not data.coverage:
+        focus = "可指定本品与这款机型比较。"
     if data.coverage:
         if isinstance(data, Impact):
             summary, focus, questions = _choices(w, data, query)

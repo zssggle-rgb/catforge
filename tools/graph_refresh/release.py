@@ -101,6 +101,15 @@ def stage_graph(site, work, stage, plan, report, gid):
     before = current(root)
     audit = read(work / "audit.json")
     decision = authorize(site["approval"], before, audit, report)
+    return install_reviewed(root, work, stage, plan, audit, decision, gid)
+
+
+def install_reviewed(root, work, stage, plan, audit, decision, gid):
+    """Install immutable objects only. activate() independently binds the signed audit to the previous event."""
+    code = plan["category"]
+    before = current(root)
+    require(before["event"] == audit["previous"] and code == audit["summary"]["category_code"],
+            "Stale or crossed graph approval")
     summary = audit["summary"]
     dest = stage / code
     previous = before["event"]
@@ -131,6 +140,8 @@ def project(site, code, spec, stage, index, manifest):
     release = read(base / "release.json")
     grant = copy.deepcopy(release["grant"])
     grant["own"] = sorted(set(grant["own"]) - set(spec.get("supplemental_own", [])))
+    if spec.get("supplemental_competitors"):
+        grant["competitors"] = sorted(set(grant["competitors"]) - set(spec["supplemental_competitors"]))
     dest = stage / ("export-" + code)
     dest.mkdir()
     record = read(spec["metric_release"])
