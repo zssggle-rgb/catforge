@@ -17,7 +17,8 @@ def test_approved_increment_joins_without_changing_prior_direction(tmp_path):
     scope = ChoiceScope(instance="team", source_id="default", fact_manifest_hash="2"*64,
                         project_id="p", category_code="TEST", snapshot="3"*64, period="W")
     sub = scope.model_dump(include={"project_id", "category_code", "snapshot", "period"})
-    release = Obj(metric_weekly_sha256="m", own_choices_sha256="4"*64, supplemental_own=set())
+    release = Obj(metric_weekly_sha256="m", own_choices_sha256="4"*64, supplemental_own=set(),
+                  supplemental_pool_own=frozenset())
     metrics = Obj(edition=Obj(version="v", release_sha256="r"), roster=[Obj(model_code="A", own=True, in_pool=False)])
     def source(k):
         return dict(sku=k, model=k, positioning=dict(evidence_id=k), priorities=[])
@@ -57,6 +58,26 @@ def test_approved_increment_joins_without_changing_prior_direction(tmp_path):
                    dict(index={}), dict(edges=graph["edges"] * 2), dict(edges=[edge("O")])):
         with pytest.raises(ValueError):
             add_own_choices(*args, dict(graph, **kwargs))
+    # The same approved batch must yield the same directed evidence after a role correction.
+    batch = dict(payload, edges=[dict(edge(k), anchor="X", sources=dict(anchor=source("X"), peer=source(k)))
+                                 for k in "BCD"],
+                 index=dict(outgoing={"X": list("BCD")}, incoming={k: ["X"] for k in "BCD"}))
+    prior = add_own_choices(*args, dict(graph, peer_increment=batch))
+    release.supplemental_pool_own, release.supplemental_competitors = frozenset("X"), frozenset()
+    with pytest.raises(ValueError):
+        add_own_choices(*args, dict(graph, peer_increment=batch))
+    grant.own |= {"X"}
+    grant.competitors -= {"X"}
+    metrics.roster.append(Obj(model_code="X", own=True, in_pool=True))
+    assert add_own_choices(*args, dict(graph, peer_increment=batch)).edges == prior.edges
+    with pytest.raises(ValueError):
+        add_own_choices(*args, dict(graph, peer_increment=payload))
+    with pytest.raises(ValueError):
+        add_own_choices(*args, graph)
+    metrics.roster.pop()
+    grant.own -= {"X"}
+    grant.competitors |= {"X"}
+    release.supplemental_pool_own = frozenset()
     release.supplemental_own = {"A"}
     with pytest.raises(ValueError, match="任务证据"):
         add_own_choices(*args, graph)

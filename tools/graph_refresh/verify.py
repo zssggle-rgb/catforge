@@ -77,9 +77,18 @@ async def check(info, root, query):
     edges = graph["edges"]
     if "peer_increment" in graph:
         expected_peers = graph["peer_increment"]["index"]["outgoing"]
-        require(set(expected_peers) == set(read(root / "release.json")["supplemental_competitors"]),
+        release = read(root / "release.json")
+        moved = set(release.get("supplemental_pool_own", []))
+        require(set(expected_peers) == set(release.get("supplemental_competitors", [])) | moved
+                and moved == {sku for sku in expected_peers if members[sku]["own"]},
                 "Changed peer scope")
         for anchor, peers in expected_peers.items():
+            if anchor in moved:
+                report = await query(SINGLE, **base, own=anchor)
+                require(report["own"]["identity"]["sku"] == anchor
+                        and [e["peer"] for e in report["alternatives"] if e["anchor"] == anchor] == peers,
+                        "Incomplete reclassified own projection")
+                continue
             report = await query(IMPACT, **base, competitor=anchor, view="choices")
             require(report["competitor"]["sku"] == anchor and
                     [e["peer"] for e in report["alternatives"] if e["anchor"] == anchor] == peers

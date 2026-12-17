@@ -27,6 +27,7 @@ class Plan(TypedDict):
     metric_release_sha256: NotRequired[str]
     monitor_only: NotRequired[bool]
     supplemental_own: NotRequired[list[str]]
+    supplemental_pool_own: NotRequired[list[str]]
     supplemental_competitors: NotRequired[list[str]]
     own_choices: NotRequired[str]
     own_choices_sha256: NotRequired[str]
@@ -129,6 +130,16 @@ def export_weekly(plan, destination, grant, purchase_manifest):
     require(isinstance(additions, list) and all(isinstance(x, str) and x.strip() for x in additions)
             and len(set(additions)) == len(additions))
     competitors = set(additions)
+    transfers = plan.get("supplemental_pool_own", [])
+    require(isinstance(transfers, list) and all(isinstance(x, str) and x.strip() for x in transfers)
+            and len(set(transfers)) == len(transfers))
+    moved = set(transfers)
+    if moved:
+        require(pooled and rule == "own_or_in_pool" and plan.get("own_choices")
+                and not plan.get("monitor_only") and moved.isdisjoint(allowed | selected | competitors)
+                and moved <= manifest["pool"].get("catalog", {}).keys())
+        grant["own"] = sorted(set(grant["own"]) | moved)
+        allowed.update(moved)
     if competitors:
         require(pooled and rule == "own_or_in_pool" and competitors.isdisjoint(allowed | selected)
                 and competitors <= manifest["pool"].get("catalog", {}).keys())
@@ -158,7 +169,7 @@ def export_weekly(plan, destination, grant, purchase_manifest):
         # The graph is an additional restriction, never an access grant.
         require(manifest["purchase_manifest"] == purchase_manifest)
         allowed = {r["model_code"] for r in roster}
-        require(len(roster) == len(allowed) and (selected | competitors) <= allowed)
+        require(len(roster) == len(allowed) and (selected | competitors | moved) <= allowed)
         for key in ("own", "competitors"):
             grant[key] = sorted(allowed.intersection(grant[key]))
         if plan.get("monitor_only") is True:
@@ -168,13 +179,14 @@ def export_weekly(plan, destination, grant, purchase_manifest):
             require(grant["own"] and grant["competitors"])
         pairs = []
         graph_nodes = checked("nodes.jsonl")
-        if selected or competitors:
+        if selected or competitors or moved:
             by_code = {r["model_code"]: r for r in roster}
             require(not any(by_code[k]["in_pool"] for k in selected))
             require(all(by_code[k]["in_pool"] and not by_code[k]["own"] for k in competitors))
+            require(all(by_code[k]["in_pool"] and by_code[k]["own"] for k in moved))
             add_manufacturer_claims(by_code, map(json.loads, graph_nodes.splitlines()),
-                                    selected | competitors, manifest["pool"].get("catalog", {}))
-        allowed_pairs = allowed - selected - competitors
+                                    selected | competitors | moved, manifest["pool"].get("catalog", {}))
+        allowed_pairs = allowed - selected - competitors - moved
         for node in map(json.loads, graph_nodes.splitlines()):
             if node["kind"] == "choice":
                 pair = [node["data"][key] for key in ("anchor", "peer")]
@@ -209,9 +221,10 @@ def export_own_choices(plan, destination, release):
         require(manifest["peer_hashes"][code] == hashlib.sha256(encoded.encode()).hexdigest()
                 and extra["approval"] == manifest["peer_approval"] and extra["approval"]["decision"] == "approved"
                 and extra["scope"] == graph["scope"] and extra["schema"] == "peer-purchase-v1"
-                and set(extra["index"]["outgoing"]) == set(plan["supplemental_competitors"]))
+                and set(extra["index"]["outgoing"]) == set(plan.get("supplemental_competitors", []))
+                | set(plan.get("supplemental_pool_own", [])))
     else:
-        require(code not in manifest.get("peer_hashes", {}))
+        require(code not in manifest.get("peer_hashes", {}) and not plan.get("supplemental_pool_own"))
     require(graph["schema"] == "own-purchase-v1" and graph["status"] == manifest["status"] == "approved"
             and graph["approval"] == manifest["approval"] and graph["approval"]["decision"] == "approved"
             and graph["scope"]["category_code"] == code and graph["program"] == manifest["program"]
@@ -313,6 +326,9 @@ def export(plan: Plan, destination: Path, current):
     if plan.get("supplemental_own"):
         require("metric_weekly_sha256" in release)
         release["supplemental_own"] = sorted(plan["supplemental_own"])
+    if plan.get("supplemental_pool_own"):
+        require("metric_weekly_sha256" in release and plan.get("own_choices"))
+        release["supplemental_pool_own"] = sorted(plan["supplemental_pool_own"])
     if plan.get("supplemental_competitors"):
         require("metric_weekly_sha256" in release)
         release["supplemental_competitors"] = sorted(plan["supplemental_competitors"])

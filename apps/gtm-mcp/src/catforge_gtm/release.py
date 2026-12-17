@@ -46,6 +46,7 @@ class Release(Record):
     choices: ChoiceBinding | None = None
     grant: Grant | MonitorGrant
     supplemental_own: frozenset[Text] = frozenset()
+    supplemental_pool_own: frozenset[Text] = frozenset()
     supplemental_competitors: frozenset[Text] = frozenset()
     category_releases: dict[Text, Digest] = {}
     facts: Path
@@ -65,6 +66,10 @@ class Release(Record):
         if self.supplemental_own:
             require(self.mode == "choices" and self.metric_weekly_sha256 and self.grant.evidence
                     and self.supplemental_own <= self.grant.own, "补充本品需要明确授权及正式图包")
+        if self.supplemental_pool_own:
+            require(self.own_choices_sha256 and self.supplemental_pool_own <= self.grant.own
+                    and self.supplemental_pool_own.isdisjoint(self.supplemental_own | self.supplemental_competitors),
+                    "池内补充本品需要独立授权和已批准的选购关系")
         if self.supplemental_competitors:
             require(self.mode == "choices" and self.metric_weekly_sha256 and self.grant.evidence
                     and self.supplemental_competitors <= self.grant.competitors, "补充竞品需要明确授权及正式图包")
@@ -207,7 +212,8 @@ def load_release(file: Path) -> Snapshot:
     if release.metric_weekly_sha256:
         raw = checked(root / "metric-weekly.json", release.metric_weekly_sha256)
         metrics = MetricWeekly.model_validate_json(raw)
-    extras = metrics.supplemental(release.supplemental_own, release.supplemental_competitors) if metrics else {}
+    extras = metrics.supplemental(release.supplemental_own, release.supplemental_competitors,
+                                  release.supplemental_pool_own) if metrics else {}
     catalog = read_facts(root / release.facts, scope, release.grant, supplemental=extras,
                          supplemental_competitors=release.supplemental_competitors)
     if metrics:

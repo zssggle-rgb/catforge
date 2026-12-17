@@ -161,7 +161,10 @@ def add_own_choices(base: Choices, catalog, scope, metrics, release, graph) -> C
             and graph["metric_version"] == metrics.edition.version
             and graph["metric_release_sha256"] == metrics.edition.release_sha256,
             "补充选购图范围、审批或版本不符")
-    own = catalog.grant.own - base.members
+    # Keep the approved incremental batch intact. Today's roster determines the role.
+    moved = release.supplemental_pool_own
+    require(not moved or "peer_increment" in graph, "池内补充本品缺少原选购批次")
+    own = catalog.grant.own - base.members - moved
     require(own and own == {r.model_code for r in metrics.roster if r.own and r.in_pool is False},
             "补充选购主体与正式清单不符")
     outgoing = {k: [] for k in own}
@@ -194,16 +197,18 @@ def add_own_choices(base: Choices, catalog, scope, metrics, release, graph) -> C
             "补充选购图覆盖不足或反查索引不符")
     result = Choices(edition=edition, members=base.members | own, edges=edges)
     if "peer_increment" in graph:
-        return _join_peers(result, catalog, release.supplemental_competitors, expected, graph["peer_increment"])
+        return _join_peers(result, catalog, release.supplemental_competitors, moved, expected, graph["peer_increment"])
     return result
 
 
-def _join_peers(base, catalog, subjects, scope, graph):
+def _join_peers(base, catalog, competitors, moved, scope, graph):
+    subjects = competitors | moved
     approval = graph["approval"]
     require(graph["schema"] == "peer-purchase-v1" and graph["scope"] == scope
             and approval["decision"] == "approved" and approval["reference"].strip()
             and approval["relations_sha256"] and approval["report_sha256"]
-            and subjects and subjects <= catalog.grant.competitors and not subjects & base.members,
+            and subjects and competitors <= catalog.grant.competitors and moved <= catalog.grant.own
+            and not subjects & base.members,
             "竞品增量审批或主体范围不符")
     stamp = canonical_hash(graph)
     edition = base.edition.model_copy(update=dict(
@@ -217,6 +222,7 @@ def _join_peers(base, catalog, subjects, scope, graph):
     for row in graph["edges"]:
         a, b = row["anchor"], row["peer"]
         require(a in subjects and catalog.in_pool.get(a) is True and b in base.members | subjects
+                and (a not in moved or b in catalog.grant.competitors)
                 and a != b and (a, b) not in edges and catalog.products[a].brand != catalog.products[b].brand
                 and row["version"] == graph["version"] and all(row[k] == v for k, v in scope.items())
                 and (row["types"][0] != "直接竞品" or (row["quote"] and row["quote"]["in_budget"])),

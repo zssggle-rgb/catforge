@@ -139,7 +139,8 @@ def project(site, code, spec, stage, index, manifest):
     base = bundle(site, code)
     release = read(base / "release.json")
     grant = copy.deepcopy(release["grant"])
-    grant["own"] = sorted(set(grant["own"]) - set(spec.get("supplemental_own", [])))
+    grant["own"] = sorted(set(grant["own"]) - set(spec.get("supplemental_own", []))
+                          - set(spec.get("supplemental_pool_own", [])))
     if spec.get("supplemental_competitors"):
         grant["competitors"] = sorted(set(grant["competitors"]) - set(spec["supplemental_competitors"]))
     dest = stage / ("export-" + code)

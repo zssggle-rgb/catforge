@@ -35,6 +35,13 @@ class PoolTests(unittest.TestCase):
         self.assertNotIn(("A", "P"), result)
         with self.assertRaises(ValueError):
             _peer_index(group, members, result, {})
+        members["P"]["own"] = True
+        with self.assertRaises(ValueError):
+            _peer_index(group, members, {}, {})
+        members["A"].update(own=False, in_pool=True)
+        reclassified = {}
+        _peer_index(group, members, reclassified, {})
+        self.assertEqual(reclassified, {k: v for k, v in result.items() if k[0] == "P"})
         members["P"]["in_pool"] = False
         with self.assertRaises(ValueError):
             _peer_index(group, members, {}, {})
