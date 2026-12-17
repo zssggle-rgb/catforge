@@ -167,6 +167,18 @@ class Integration(unittest.TestCase):
                           differences=[{}]), dict(matches=[dict(own=dict(sku="A"), own_to_competitor=True)])])
         self.assertEqual(asyncio.run(verify.check(info, root, query))["cells"], 2)
         self.assertEqual(query.await_count, 4)
+        engine.write(root / "release.json", dict(supplemental_pool_own=["A"]))
+        info["version"] = engine.digest(root / "release.json")
+        edge = dict(anchor="A", peer="X")
+        engine.write(root / "own-choices.json", dict(edges=[edge],
+                     peer_increment=dict(index=dict(outgoing={"A": ["X"]}))))
+        query = AsyncMock(side_effect=[page, dict(own=own, alternatives=[edge]), dict(own=own),
+                          dict(own=own, other=dict(identity=dict(sku="X")), differences=[{}]),
+                          dict(matches=[dict(own=dict(sku="A"), own_to_competitor=True)])])
+        self.assertEqual(asyncio.run(verify.check(info, root, query))["cells"], 2)
+        self.assertEqual(query.await_args_list[1].args, (verify.SINGLE,))
+        with self.assertRaisesRegex(ValueError, "Incomplete reclassified"):
+            asyncio.run(verify.check(info, root, AsyncMock(side_effect=[page, dict(own=own, alternatives=[])])))
 
     def test_service_rollback_after_unhealthy_live_result(self):
         root = self.root

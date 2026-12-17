@@ -201,6 +201,14 @@ def test_extra_competitor_is_explicit_and_separate_from_choice_edges(release, al
             load_release(stage / "release.json")
 
 
+@pytest.mark.parametrize("keys", [["Z2", "Z2"], ["Z2"], ["N"], ["A"], ["unknown"]])
+def test_invalid_pool_ownership_grant(release, keys):
+    plan, stage, pointers = fixture(release)
+    add_metrics(plan, release.parent, pool=True, union=True, new_peer=True)
+    with pytest.raises(ValueError):
+        export.export(dict(plan, supplemental_pool_own=keys, own_choices="unreachable"), stage, pointers.__getitem__)
+
+
 @pytest.mark.parametrize("keys", [["Z2", "Z2"], ["N"], ["X"], ["A"], ["C"], ["unknown"]])
 def test_no_unreviewed_competitor_grant(release, keys):
     plan, stage, pointers = fixture(release)

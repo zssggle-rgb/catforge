@@ -70,8 +70,10 @@ def _peer_index(group, members, rows, versions):
     outgoing, incoming = {}, {}
     for edge in extra["edges"]:
         a, b = edge["anchor"], edge["peer"]
-        require(a != b and (a, b) not in rows and eligible_peer(members.get(a))
+        require(a != b and (a, b) not in rows and a in members and members[a]["in_pool"] is True
+                and (eligible_peer(members[a]) or members[a]["own"] is True)
                 and b in members and (members[b]["own"] is True or eligible_peer(members[b]))
+                and not (members[a]["own"] and members[b]["own"])
                 and members[a]["brand_name"] != members[b]["brand_name"]
                 and edge["version"] == extra["version"] and all(edge[k] == v for k, v in group["scope"].items())
                 and all(edge["sources"][side]["model"] == members[k]["model_name"]

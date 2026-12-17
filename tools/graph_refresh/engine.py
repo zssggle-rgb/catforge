@@ -114,7 +114,8 @@ def prepare(site, job, folder, prior, code, through, prices, days, replay=False)
     if changed:
         market = Path(site["markets"][code])
         require(digest(market) == ev.domain["segmentation"]["config_sha256"], "Changed market criteria")
-        edges = read(bundle(site, code) / "own-choices.json")["edges"]
+        choices = read(bundle(site, code) / "own-choices.json")
+        edges = choices["edges"] + choices.get("peer_increment", {}).get("edges", [])
         packet = review(cfg, raw, valid, gaps, changed, ev.domain, read(market),
                         site["overrides"].get(code, []), ev.domain["ranks"] + edges)
         verify_review(packet, valid)
