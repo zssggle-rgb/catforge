@@ -64,13 +64,18 @@ def structural_check(src, candidate):
     groups = {g["编号"]: g for g in profile["产品分组"]}
     require(points and len(items) == len(candidate["items"]) == len(points) == len(groups) == len(profile["产品分组"])
             and items.keys() == points.keys(), "产品投影不全")
-    links = []
+    links, matched = [], {}
+    alignment = candidate["alignment"]
+    fields = {k for k in src.source["parameters"] if src.source["origins"][k]["definition"] == "已确认"
+              and src.source["origins"][k]["state"] == "recorded"}
+    require(alignment["attributes"].keys() == fields, "参数核查遗漏或越界")
     for key, point in points.items():
         item, group = items[key], groups["M" + key[1:]]
         primary = bool(point["lead"])
         require(group["卖点明细"] == [key] and group["顾客利益"] == point["benefit"] == item["statement"]
                 and group["角色"] == ("本款价值主张" if primary else "支撑与配套卖点")
                 and item["dimension"] == "卖点" and item["name"] == point["name"]
+                and item["prominence"] == ("主推" if primary else "配套")
                 and not re.search(r"\d", point["name"] + point["benefit"]), f"产品分组错配或引入数值 {key}")
         refs = {ref for k in ("basis", "lead", "technology", "function", "performance") for ref in point[k]}
         require(point["basis"] and refs <= passages.keys() and len(item["evidence"]) == len(refs)
@@ -80,11 +85,17 @@ def structural_check(src, candidate):
             require(passages[anchor] == [ref, quote["excerpt"]], f"引文错配 {key}")
             if anchor in point["lead"]:
                 require(src.source["source_slots"][ref]["kind"] == "positioning", "非定位原文不可升级为主张")
+        rows = {passages[r][0] for r in point["basis"]}
+        require(any(src.source["source_slots"][r]["kind"] != "audience_text" for r in rows), "缺产品原文")
         for param, scope in point["links"].items():
-            require(param in src.source["parameters"] and src.source["origins"][param]["definition"] == "已确认"
-                    and scope in ("同项", "类型"), "越界参数")
-            evidence = sorted({passages[k][0] for k in point["basis"]}) + [param]
-            links.append({"from": key, "to": param, "scope": scope, "relation": "关联本款参数", "evidence": evidence})
+            require(param in fields and param not in matched and scope in ("同项", "类型"), "越界参数")
+            anchor = candidate["bindings"][param]["anchor"]
+            require(anchor in passages and passages[anchor][0] in rows and
+                    alignment["attributes"][param] == [scope, anchor], "参数与商详出处不符")
+            matched[param] = dict(point=key, anchor=anchor, scope=scope)
+            links.append({"from": key, "to": param, "scope": scope, "relation": "关联本款参数",
+                          "anchor": anchor, "evidence": [passages[anchor][0], param]})
+    require(matched == candidate["bindings"], "参数关联不完整")
     require(sorted(map(packed, links)) == sorted(map(packed, candidate["relations"])), "参数边错配")
 
 
@@ -95,7 +106,7 @@ def review(src, candidate, blind, ask):
     subjects = set(points) | {"position"}
     form = dict(coverage={k: [] for k in blind["needs"]}, checks={k: "" for k in sorted(subjects)})
     payload = dict(**src.packet(), requirements=blind["needs"], position=candidate["position"],
-                   points=points, answer_form=form)
+                   points=points, bindings=candidate["bindings"], answer_form=form)
 
     def parse(result):
         coverage, checks = result["coverage"], result["checks"]
