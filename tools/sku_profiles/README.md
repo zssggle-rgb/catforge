@@ -20,6 +20,8 @@ python3 -B "$program" verify "${scope[@]}" --input "$OUT/candidate.json" \
 
 `verified` 仅表示本款来源对账通过。另读 `unknown` 和 `definition_pending` 了解缺失及语义边界。`needs_repair` 返回非零并逐字段列出差异。仅在原始行和事实图一致时，才可将上面的 `verify` 换成 `repair` 并指定新文件。该操作从原件重算修改决定，隔离多余信息、补回唯一值，保留原候选与差异报告。复验失败不输出修订版。再用新文件及其回执单独执行 `verify`。原始行冲突、节点错款或摘要变化须先核实来源。单款验证通过也不自动切换批次。
 
+OpenClaw 发起单款任务时，运行方给上述 `generate` 增加 `--request "$ORDER"`，为每次任务指定新的输出名和任务单路径。程序最多等待 85 秒。OpenClaw 在自身工作区写入 JSON 任务单。字段与 `sku_evidence._await_order` 中的 `expected` 一致，运行编号为输出文件主名，程序摘要按该函数中的四个文件顺序拼接取 SHA256。运行方固定范围与输入，任务单只能触发匹配的生成，不能传入命令、输出路径、修订或发布操作。核对生成回执中的任务单和候选文件摘要，再交由独立程序验收。
+
 ## 全量运行与续跑
 
 启动新品类或新版卖点分析前，先完成市场调研和[属性字段业务注释](../industry_graph/README.md#属性字段业务注释)。空调配置通过 `category_research_config` 读取行业图共用的字段字典。程序只向模型传本款已有参数的业务注释，原值仍单独传递。新增字典使用独立批次目录，清单记录字典版本和摘要。回读原 453 款可用 `--audit-only --output outputs/sku-profiles/AC-sku-profile-v1.0.0`。

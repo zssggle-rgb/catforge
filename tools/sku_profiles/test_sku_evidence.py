@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from analysis import digest, packed
 from evidence_check import inspect_candidate, repair
-from sku_evidence import generate, main
+from sku_evidence import _await_order, generate, main
 from source_material import load_material
 
 
@@ -171,6 +171,25 @@ class SourceTests(unittest.TestCase):
         self.seal()
         with self.assertRaisesRegex(ValueError, "错款"):
             load_material(self.args)
+
+    def test_openclaw_request_is_one_scoped_trigger(self):
+        a = self.args
+        a.request, a.output, a.action = self.run_dir / "order", self.run_dir / "run.json", "generate"
+        with self.assertRaises(TimeoutError):
+            _await_order(a, 0)
+        order = dict(action="generate_sku_evidence", run_id="run", sku="S", model="M", brand="B",
+                     category_code=a.category, brain=a.brain, source=a.source, manifest=a.manifest,
+                     dictionary=a.dictionary, program_sha256="pinned")
+        with patch("sku_evidence.digest", return_value="pinned"):
+            self.put("order", order)
+            self.assertEqual(_await_order(a)["run_id"], "run")
+            for delta in (dict(sku="other"), dict(program_sha256="old"), dict(argv=["untrusted"])):
+                self.put("order", dict(order, **delta))
+                with self.assertRaises(ValueError):
+                    _await_order(a)
+        a.action = "repair"
+        with self.assertRaises(ValueError):
+            _await_order(a)
 
     def test_cli_never_overwrites_and_refuses_stale_patch(self):
         def invoke(action, outfile, *extra):

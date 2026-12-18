@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import time
 from pathlib import Path
 from typing import TypedDict
 
@@ -78,6 +79,28 @@ def _save(path, data):
         stream.write(packed(data) + "\n")
 
 
+def _await_order(args, timeout=85):
+    """Only trigger a pinned generation. The agent cannot select commands, paths or verification."""
+    request = args.request
+    require(args.action == "generate" and not args.output.exists(), "任务单只允许新建单款候选")
+    folder = Path(__file__).resolve().parent
+    files = [folder / name for name in ("analysis.py", "sku_evidence.py", "source_material.py")]
+    files.append(folder.parent / "fact_graph/review.py")
+    checksum = digest(b"".join(f.read_bytes() for f in files))
+    expected = dict(action="generate_sku_evidence", run_id=args.output.stem, sku=args.sku, model=args.model,
+                    brand=args.brand, category_code=args.category, manifest=args.manifest, brain=args.brain,
+                    source=args.source, dictionary=args.dictionary, program_sha256=checksum)
+    deadline = time.monotonic() + timeout
+    while not request.is_file():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("等待 OpenClaw 单款任务单超时")
+        time.sleep(0.5)
+    require(not request.is_symlink() and request.stat().st_size <= 4096, "任务单无效")
+    data = request.read_bytes()
+    require(json.loads(data) == expected, "任务单与单款范围或程序版本不符")
+    return dict(run_id=args.output.stem, program_sha256=checksum, request_sha256=digest(data))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("generate", "verify", "repair"))
@@ -87,14 +110,16 @@ def main():
     parser.add_argument("--input", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--expected-sha256")
+    parser.add_argument("--request", type=Path)
     args = parser.parse_args()
+    receipt = _await_order(args) if args.request else {}
     src = load_material(args)
     if args.action == "generate":
         require(args.input is None, "生成不读取验收结果")
         candidate = generate(src)
         _save(args.output, candidate)
         print(packed(dict(sku=args.sku, slots=len(candidate["source_slots"]), parameters=len(candidate["parameters"]),
-                          sha256=digest(args.output.read_bytes()))))
+                          sha256=digest(args.output.read_bytes()), **receipt)))
         return
 
     from evidence_check import inspect_candidate, repair
