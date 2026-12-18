@@ -90,6 +90,10 @@ def _await_order(args, timeout=85):
     expected = dict(action="generate_sku_evidence", run_id=args.output.stem, sku=args.sku, model=args.model,
                     brand=args.brand, category_code=args.category, manifest=args.manifest, brain=args.brain,
                     source=args.source, dictionary=args.dictionary, program_sha256=checksum)
+    return wait_for_order(request, expected, timeout)
+
+
+def wait_for_order(request, expected, timeout=85):
     deadline = time.monotonic() + timeout
     while not request.is_file():
         if time.monotonic() >= deadline:
@@ -98,7 +102,7 @@ def _await_order(args, timeout=85):
     require(not request.is_symlink() and request.stat().st_size <= 4096, "任务单无效")
     data = request.read_bytes()
     require(json.loads(data) == expected, "任务单与单款范围或程序版本不符")
-    return dict(run_id=args.output.stem, program_sha256=checksum, request_sha256=digest(data))
+    return dict(run_id=expected["run_id"], program_sha256=expected["program_sha256"], request_sha256=digest(data))
 
 
 def main():
