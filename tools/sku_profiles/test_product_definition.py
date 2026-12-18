@@ -168,6 +168,41 @@ class ProductTests(unittest.TestCase):
         miss = self.check(dict(self.judge, coverage=dict(R1=[], R2=["S2"])))
         self.assertIn("new-R1", miss["changes"])
 
+    def test_joint_position_needs_both_full_reading_and_specific_product_evidence(self):
+        src = deepcopy(self.src)
+        src.source["source_slots"]["E8"] = dict(src.source["source_slots"]["E7"], kind="positioning")
+        src.source["origins"]["E8"] = src.source["origins"]["E7"]
+        obj = deepcopy(self.out)
+        obj["position"]["refs"].append("E8.1")
+        obj.update(project(src, obj["position"], obj["points"], obj["bindings"]))
+        self.blind["needs"]["R1"].update(rank="主", refs=["E8.1", "E7.2", "E7.3"])
+        judge = dict(self.judge, coverage=dict(R1=["S1", "S2"], R2=["S2"]))
+
+        def check(candidate):
+            return review(src, candidate, self.blind, Mock(side_effect=[self.audit, judge]))
+
+        self.assertIn("R1", check(obj)["pending"])
+        obj["first_reading"]["focus"] = [["甲乙", ["E8.1"]]]
+        decision = check(obj)
+        self.assertEqual(set(decision["recover_leads"]), {"S1", "S2"})
+        ask = Mock()
+        after = revise(src, obj, decision, ask)
+        ask.assert_not_called()
+        self.assertIs(accept_revision(obj, after, decision, check(after)), after)
+        self.assertEqual(after["points"]["S2"]["lead"], ["E8.1"])
+        self.assertEqual(obj["points"]["S2"]["lead"], [])
+
+    def test_local_split_keeps_other_ids_and_rejects_duplicate_benefits(self):
+        decision = self.check(dict(self.judge, checks=dict(self.judge["checks"], S1="FIX 分列两个独立利益")))
+        first = self.draft["points"][0]
+        second = dict(first, name="甲的另一作用", benefit="甲的另一作用")
+        after = revise(self.src, self.out, decision, Mock(return_value={"patch": {"S1": [first, second]}}))
+        self.assertEqual(after["points"]["S3"]["name"], second["name"])
+        self.assertEqual(after["points"]["S2"], self.out["points"]["S2"])
+        for value in ([first, first], [], [first, "bad"]):
+            with self.assertRaises(ValueError):
+                revise(self.src, self.out, decision, Mock(return_value={"patch": {"S1": value}}))
+
     def test_cross_run_compare_matches_evidence_not_position_or_wording(self):
         other = deepcopy(self.draft)
         other["points"].reverse()

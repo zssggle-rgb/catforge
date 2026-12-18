@@ -12,7 +12,7 @@ import run_links
 import test_demand as fixtures
 from analysis import digest
 from link_inputs import Inputs, load_inputs
-from link_review import accept, reference, review
+from link_review import accept, confirmed_subset, reference, review
 from product_material import fingerprint, write_new
 from profile_links import build, correct, generate
 
@@ -152,3 +152,24 @@ class LinkTests(unittest.TestCase):
         _, sha = seal("changed", bundle)
         with self.assertRaises(ValueError):
             load_inputs(f.src, a.run / "changed", sha)
+
+    def test_partial_use_never_promotes_disagreements_or_unexecuted_edits(self):
+        different = build(self.data, dict(R1=["S1", "S2"], R2=[]))
+        reduced = confirmed_subset(self.data, [self.out, different], self.ref)
+        self.assertEqual(reduced["rows"]["R1"], self.out["rows"]["R1"])
+        self.assertEqual(reduced["rows"]["R2"]["state"], "未核实")
+        self.assertEqual(reduced["reverse"]["S2"], {})
+        self.assertEqual(set(reduced["held"]), {"R1/S2", "R2/S2"})
+        with self.assertRaises(ValueError):
+            confirmed_subset(self.data, [self.out], self.ref)
+        with self.assertRaises(ValueError):
+            confirmed_subset(self.data, [self.out, dict(different, seal="other")], self.ref)
+
+    def test_identical_paths_are_not_votes_but_different_conditions_survive(self):
+        self.data.directions["R10"] = dict(self.data.directions["R1"], question="甲的说法改变")
+        for scene, expected in [("负担受限", {"R10": "R1"}), ("别的条件", {})]:
+            self.data.directions["R10"]["scene"] = scene
+            ref = reference(self.data, Mock(return_value=dict(self.reverse, S1=["R1", "R10"])))
+            obj = build(self.data, dict(self.forward, R10=["S1"]))
+            other = build(self.data, dict(self.forward, R10=[]))
+            self.assertEqual(confirmed_subset(self.data, [other, obj], ref)["aliases"], expected)

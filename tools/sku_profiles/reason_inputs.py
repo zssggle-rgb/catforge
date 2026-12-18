@@ -5,7 +5,7 @@ from typing import TypedDict
 
 from analysis import require
 from link_inputs import Inputs, load_inputs
-from link_review import review as review_links
+from link_review import confirmed_subset, review as review_links
 from product_material import fingerprint, material, pinned
 
 
@@ -48,6 +48,9 @@ def load_case(args):
     links = pinned(args.links, args.links_sha)
     blind = pinned(args.link_reference, args.link_reference_sha)
     verdict = pinned(args.link_verdict, args.link_verdict_sha)
+    if set(links) == {"proposals"}:
+        require(confirmed_subset(data, links["proposals"], blind) == verdict, "部分关联未通过原件复核")
+        return Case(data, verdict)
     require(verdict == review_links(data, links, blind) and verdict["passed"], "第四组关联证据未通过复验")
     return Case(data, links)
 

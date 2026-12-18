@@ -29,7 +29,8 @@ def compare(case, ref, pairs):
             drivers[key] = dict(candidate, 名称=name,
                                 选择假设=f"同类产品价格接近、其他条件相当时，顾客会因「{name}」方面的差别改选吗？",
                                 依据=pairs[0][1]["proof"][key], 补充卖点=case.support(key)["补充卖点"])
-    return dict(seal=case.seal, identity=case.links["identity"], review_status="candidate",
+    scope = {k: case.links[k] for k in ("held", "aliases") if k in case.links}
+    return dict(seal=case.seal, identity=case.links["identity"], review_status="candidate", **scope,
                 事实口径=pairs[0][0]["事实口径"], 整款定位=case.inputs.product["position"],
                 购买理由=reasons, 候选价值驱动因素=drivers, 待核=pending,
                 未关联卖点=pairs[0][1]["unlinked"], runs=[fingerprint(p) for p, _ in pairs],

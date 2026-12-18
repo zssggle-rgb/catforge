@@ -156,3 +156,38 @@ def accept(before, after, decision, second):
                 changed.setdefault(key, {})[sid] = new.get(sid)
     require(changed == decision["edits"], "变更超出核准范围")
     return after
+
+
+def confirmed_subset(data, proposals, ref):
+    """Keep unresolved originals intact. Never accept a disputed pair or apply an unverified edit."""
+    require(len(proposals) >= 2, "需两份独立生成记录")
+    decisions = [review(data, obj, ref) for obj in proposals]
+    require(all("review" not in v["pending"] for v in decisions), "整款缺直接回应，不能局部采用")
+    held, aliases, seen, rows = {}, {}, {}, {}
+    reverse = {sid: {} for sid in data.points}
+    for key, d in sorted(data.directions.items(), key=lambda kv: int(kv[0][1:])):
+        signature = fingerprint([d.get(k) for k in ("links", "refs", "compare", "scene", "concern", "audience")])
+        if signature in seen:
+            aliases[key] = seen[signature]
+            continue
+        seen[signature] = key
+        connections = [o["rows"][key]["edges"] for o in proposals]
+        verified = {}
+        for sid, labels in ref["roles"].items():
+            pair = key + "/" + sid
+            matches = [links.get(sid) for links in connections]
+            if not any(matches) and not any(label.removeprefix("?") == key for label in labels):
+                continue
+            blocked = any(pair in v["pending"] or sid in v["edits"].get(key, {}) for v in decisions)
+            if blocked or not all(matches) or any(edge != matches[0] for edge in matches):
+                held[pair] = "未获得两次生成和独立反查的共同支持"
+                continue
+            verified[sid] = matches[0]
+            reverse[sid][key] = matches[0]["role"]
+        direct = any(e["role"] == "直接回应" for e in verified.values())
+        rows[key] = dict(standard=d["compare"], context=d.get("scene"), edges=verified,
+                         state="有厂家依据" if direct else "未核实")
+    require(any(row["state"] == "有厂家依据" for row in rows.values()), "没有可复验的直接回应")
+    return dict(seal=data.seal, identity=data.source.source["identity"], review_status="candidate",
+                source_type="厂家资料", rows=rows, reverse=reverse, held=held, aliases=aliases,
+                decisions=[fingerprint(v) for v in decisions], reference=fingerprint(ref))
