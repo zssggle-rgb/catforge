@@ -55,7 +55,9 @@ audience 仅连续摘录厂家人群原话里与本题直接相关的一个短�
 "task":"想完成的事情","scene":"","audience":[],"standards":[{"concern":"关注点短名","compare":"同条件下比较什么结果","ids":["利益编号"]}]}]}。"""
 
 PATCH = """只处理 instructions 中的指令。只返回 {"patch":{"指令号":问题对象或null}}，不改未提及问题。
-保留原先有依据的目标及标准。不能确定如何修订时返回 null。""" + FORMAT
+只保留买家能评价的结果。逐字检查问题、任务、场景和所有标准，去掉检查指出的实现前提。
+若几种做法服务同一目标，合并为一个结果性标准，所有原有依据可共同保留，不为技术手段单列选择要求。
+原文含技术名时仅引用编号。场景限于买家自己的处境，无法证明时置空。不能确定如何修订时返回 null。""" + FORMAT
 
 
 def _text(value):
@@ -168,9 +170,28 @@ def revise(src, before, decision, ask):
     def parse(result):
         patch = result["patch"]
         require(isinstance(patch, dict) and patch.keys() == jobs.keys(), "修订越界")
-        return {targets[k]: _question(src, targets[k], v) for k, v in patch.items() if v is not None}
+        fixed = {}
+        for k, v in patch.items():
+            if v is None:
+                continue
+            question = _question(src, targets[k], v)
+            require(all(set(s["refs"]) <= allowed[k] for s in question["standards"].values()),
+                    "修订只能引用当前问题获准的引文编号")
+            fixed[targets[k]] = question
+        return fixed
 
-    fixed = ask_json(ask, PATCH, dict(**src.packet(), instructions=jobs), parse)
+    # Only provide the source of the disputed question or review finding, not the entire catalogue.
+    passages = src.passages()
+    allowed = {}
+    for key, job in jobs.items():
+        previous = job["previous"]
+        if previous:
+            allowed[key] = {r for s in previous["standards"].values() for r in s["refs"]}
+        else:
+            allowed[key] = set(job["reason"]["refs"])
+        job["source"] = {r: passages[r][1] for r in sorted(allowed[key])}
+    audience = {r: text for r, (k, text) in passages.items() if src.source["source_slots"][k]["kind"] == "audience_text"}
+    fixed = ask_json(ask, PATCH, dict(audience=audience, instructions=jobs), parse)
     require(len(fixed) == len(jobs), "无依据，保留原件")
     questions.update(fixed)
     return dict(_assemble(src, questions), product_reading=before["product_reading"])

@@ -43,10 +43,19 @@ def run(args, ask):
     inspect(src, candidate)
     decision = pinned(args.decision, args.decision_sha)
     require(decision["blind"] == fingerprint(blind), "复验依据已变动")
-    updated = revise(src, candidate, decision, ask)
-    second = review(src, updated, blind, ask)
-    write_new(args.output.with_suffix(".recheck"), second)
-    return accept(candidate, updated, decision, second), dict(previous=args.candidate_sha)
+    trail = []
+    while True:
+        updated = revise(src, candidate, decision, ask)
+        second = review(src, updated, blind, ask)
+        protected = candidate["questions"].keys() - decision["changes"].keys()
+        require(all(updated["questions"].get(k) == candidate["questions"][k] for k in protected),
+                "不可触碰未列明的问题")
+        if second["passed"] or second["pending"] or trail or updated == candidate:
+            write_new(args.output.with_suffix(".recheck"), dict(second, prior=trail))
+            return accept(candidate, updated, decision, second), dict(previous=args.candidate_sha)
+        # One bounded follow-up only for an explicit remaining fault. Never publish an intermediate.
+        trail.append(second)
+        candidate, decision = updated, second
 
 
 def main():
