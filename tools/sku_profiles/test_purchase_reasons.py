@@ -203,6 +203,16 @@ class ReasonTests(unittest.TestCase):
                 run_reasons.main()
             return json.loads(output.read_bytes())
 
+        view = dict(omit=[], shuffle_seed=17)
+        _, view_sha = seal("plan", view)
+        whole_order = dict(order, action="generate_whole_reasons", run_id="whole", view=view_sha)
+        seal("whole-order", whole_order)
+        params = ["--request", str(a.run / "whole-order"), *flag("view", "plan")]
+        whole = execute("whole", "whole", params, [{"main": [], "other": []}] * 2)
+        self.assertFalse(whole["passed"])
+        self.assertEqual(whole["test_view"], view)
+        with self.assertRaises(ValueError):
+            execute("whole", "wrong-target", params, [])
         execute("blind", "r", [], [self.labels, self.limits])
         execute("generate", "c", ["--request", str(a.run / "order")], [self.writer])
         args = flag("reference", "r") + flag("candidate", "c")
