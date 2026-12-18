@@ -180,15 +180,43 @@ def review(src, candidate, blind, ask):
                 coverage[ref] = _supported(src, need, points, keys)
                 if not coverage[ref]:
                     pending[ref] = "只找到近似表述，未能对齐本款原文"
-                elif len(coverage[ref]) > 1 and need["rank"] == "主" and not any(
-                        points[k]["lead"] for k in coverage[ref]):
-                    pending[ref] = "多项支撑均缺少核心定位联系，需判别归属"
         _check_assignments(src, points, blind["needs"], coverage, changes)
+        leads = _recover_leads(src, candidate, blind["needs"], coverage, changes, pending)
         return dict(candidate=fingerprint(candidate), blind=fingerprint(blind), coverage=coverage,
                     pending=pending, changes=changes, attributes=audit, watch=blind["watch"],
+                    recover_leads=leads,
                     passed=not changes and not pending)
 
     return ask_json(ask, JUDGE, payload, parse)
+
+
+def _recover_leads(src, candidate, needs, coverage, changes, pending):
+    """Recover only explicit positioning also found by the independent first reading."""
+    raw = src.passages()
+    focus = {r for _, refs in candidate["first_reading"]["focus"] for r in refs
+             if src.source["source_slots"][raw[r][0]]["kind"] == "positioning"}
+    points = candidate["points"]
+    result = {}
+    for ref, keys in coverage.items():
+        need = needs[ref]
+        if need["rank"] != "主" or not keys or any(points[k]["lead"] for k in keys):
+            continue
+        anchors = sorted(focus.intersection(need["refs"], candidate["position"]["refs"]))
+        matched = {}
+        for k in keys:
+            exact = set(need["refs"]).intersection(points[k]["basis"])
+            slots = sorted({raw[r][0] for r in exact if raw[r][0] in candidate["alignment"]["emphasis"]})
+            if anchors and slots and k not in changes:
+                matched[k] = dict(slots=slots, anchors=anchors)
+        if matched:
+            for k, link in matched.items():
+                result[k] = link
+                changes[k] = ["按首读、定位与独立验收共同引文恢复联系，保留原利益"]
+        elif len(keys) > 1:
+            pending[ref] = "多项支撑均缺少核心定位联系，需判别归属"
+        else:
+            changes.setdefault(keys[0], []).append("核心利益缺少定位联系，回查厂家是否明确表达 " + str(need["refs"]))
+    return result
 
 
 def _supported(src, need, points, keys):
@@ -227,8 +255,6 @@ def _check_assignments(src, points, needs, coverage, changes):
                 changes["new-" + ref] = ["单独表达该独立结果，只保留本项证据", need]
             else:
                 assigned.append(slots)
-                if need["rank"] == "主" and not point["lead"]:
-                    changes.setdefault(key, []).append("核心利益缺少定位联系，回查厂家是否明确表达 " + str(need["refs"]))
 
 
 def accept_revision(before, after, decision, second):
@@ -244,6 +270,10 @@ def accept_revision(before, after, decision, second):
                 and after["alignment"]["attributes"][field] == [], "只能隔离核查未确认的参数边")
         expected[field] = dict(original=before["bindings"][field], reason=reason)
     require(after.get("withheld", {}) == expected, "待核记录已改变")
+    for k, link in decision.get("recover_leads", {}).items():
+        require(after["points"][k] == dict(before["points"][k], lead=link["anchors"],
+                links={f: a for f, a in before["points"][k]["links"].items() if f not in withheld}),
+                "恢复定位时改变了利益或证据")
     protected = before["points"].keys() - decision["changes"].keys()
     for k in protected:
         p = before["points"][k]

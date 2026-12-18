@@ -57,6 +57,7 @@ PROMPT = """你为品牌经理从一款产品的完整资料中提炼产品定�
 
 PATCH = """只根据列出的争议项及所给原文局部纠正。不得读写不相关条目。每条指令的键都须回答。
 返回 {"patch":{"指令编号":修订项}}。定位指令给 position，其余给单个卖点对象。
+仅在明确要求把一个原卖点拆开时，允许在其原编号下返回多个卖点对象组成的数组。只用该卖点原有栏目的依据。
 缺少依据时该值为 null。保留原先正确的内容和证据。""" + FORMAT
 
 ROLES = ("basis", "lead", "technology", "function", "performance")
@@ -81,6 +82,7 @@ def _position(value, passages):
 
 
 def _claim(value, src, passages):
+    require(isinstance(value, dict), "每项卖点须为对象")
     roles = {k: _refs(value.get(k, []), passages) for k in ROLES}
     slots = src.source["source_slots"]
     require(any(slots[passages[r][0]]["kind"] != "audience_text" for r in roles["basis"]), "缺产品依据")
@@ -163,6 +165,13 @@ def revise(src, original, decision, ask):
     jobs = {}
     passages = src.passages()
     for key, reasons in actions.items():
+        if key in decision.get("recover_leads", {}):
+            link = decision["recover_leads"][key]
+            draft["points"][key]["lead"] = list(link["anchors"])
+            for slot in link["slots"]:
+                emphasis = draft["alignment"]["emphasis"]
+                emphasis[slot] = sorted(set(emphasis[slot]) | set(link["anchors"]))
+            continue
         if key == "position":
             current = original[key]
         elif key.startswith("new-"):
@@ -174,18 +183,34 @@ def revise(src, original, decision, ask):
     def parse(answer):
         changes = answer["patch"]
         require(changes.keys() == jobs.keys(), "局部修订越界或遗漏")
-        return {key: (_position(v, passages) if key == "position" else _claim(v, src, passages))
-                for key, v in changes.items() if v is not None}
+        result = {}
+        for key, value in changes.items():
+            if value is None:
+                continue
+            if key == "position":
+                result[key] = [_position(value, passages)]
+                continue
+            parts = value if isinstance(value, list) else [value]
+            require(parts, "不能删除原利益")
+            claims = [_claim(v, src, passages) for v in parts]
+            if len(claims) > 1:
+                require(key in original["points"], "只能拆分已有卖点")
+                old = original["points"][key]
+                slots = {passages[r][0] for role in ROLES for r in old[role]}
+                require(all(passages[r][0] in slots for p in claims for role in ROLES for r in p[role])
+                        and len({p["benefit"] for p in claims}) == len(claims), "拆分越界或重复")
+            result[key] = claims
+        return result
 
     fixed = ask_json(ask, PATCH, dict(**src.packet(), instructions=jobs), parse) if jobs else {}
     require(fixed.keys() == jobs.keys(), "纠正缺乏依据，保留原件")
-    for key, value in fixed.items():
+    for key, values in fixed.items():
         if key == "position":
-            draft[key] = value
+            draft[key] = values[0]
         else:
-            if key.startswith("new-"):
-                key = f"S{len(draft['points']) + 1}"
-            draft["points"][key] = value
+            for i, value in enumerate(values):
+                target = f"S{len(draft['points']) + 1}" if i or key.startswith("new-") else key
+                draft["points"][target] = value
     draft["bindings"] = bind(src, draft["points"], draft["alignment"])
     draft.update(project(src, draft["position"], draft["points"], draft["bindings"]))
     return draft
