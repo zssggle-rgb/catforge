@@ -114,10 +114,36 @@ def review(src, candidate, blind, ask):
             need = blind["needs"][ref]
             if not keys:
                 changes["new-" + ref] = ["查漏并按本款依据恢复独立利益", need]
+        _check_assignments(src, points, blind["needs"], coverage, changes)
         return dict(candidate=fingerprint(candidate), blind=fingerprint(blind), coverage=coverage,
                     pending=pending, changes=changes, passed=not changes and not pending)
 
     return ask_json(ask, JUDGE, payload, parse)
+
+
+def _check_assignments(src, points, needs, coverage, changes):
+    """An independent, disjoint outcome needs its own evidence path, even under a shared title."""
+    owners = {}
+    for ref, keys in coverage.items():
+        if len(keys) == 1:
+            owners.setdefault(keys[0], []).append(ref)
+    passages = src.passages()
+    for key, references in owners.items():
+        point = points[key]
+        refs = set(point["basis"] + point["function"] + point["performance"] + point["technology"])
+        assigned = []
+        for ref in sorted(references, key=lambda r: needs[r]["rank"] != "主"):
+            need = needs[ref]
+            slots = {passages[k][0] for k in need["refs"]}
+            if not any(passages[k][0] in slots for k in refs):
+                changes.setdefault(key, []).append("缺少同一对象的本款依据，请核对 " + str(need["refs"]))
+            if assigned and all(s.isdisjoint(slots) for s in assigned):
+                changes.setdefault(key, []).append("保留原有独立结果，将以下另一个结果及专属依据移交新增项 " + str(need))
+                changes["new-" + ref] = ["单独表达该独立结果，只保留本项证据", need]
+            else:
+                assigned.append(slots)
+                if need["rank"] == "主" and not point["lead"]:
+                    changes.setdefault(key, []).append("核心利益缺少定位联系，回查厂家是否明确表达 " + str(need["refs"]))
 
 
 def accept_revision(before, after, decision, second):
