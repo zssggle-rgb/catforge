@@ -129,6 +129,15 @@ class ProductTests(unittest.TestCase):
             self.assertNotIn(benefit, ask.call_args_list[0].args[0])
         self.assertEqual(*variants)
 
+    def test_only_exact_source_label_can_be_normalized(self):
+        self.src.fields["value"]["label"] = "字段甲"
+        echoed = dict(self.fields, attributes={"P.value": ["字段甲", "E7.2"]})
+        result = align(self.src, Mock(return_value=echoed))
+        self.assertEqual(result["attributes"]["P.value"], ["同属性", "E7.2"])
+        other = dict(self.fields, attributes={"P.value": ["字段乙", "E7.2"]})
+        with self.assertRaises(ValueError):
+            align(self.src, Mock(return_value=other))
+
     def test_reviewer_tolerates_splitting_without_losing_core_role(self):
         self.blind["needs"]["R1"]["refs"].append("E7.3")
         both = dict(self.judge, coverage=dict(R1=["S1", "S2"], R2=["S2"]))
