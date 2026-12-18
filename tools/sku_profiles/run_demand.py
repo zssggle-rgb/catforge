@@ -11,7 +11,7 @@ from sku_evidence import wait_for_order
 def program_hash():
     folder = Path(__file__).resolve().parent
     sources = ["analysis", "profile_engine", "compact", "five_dimensions", "source_material", "sku_evidence",
-               "evidence_check", "model_api", "product_material", "demand_profile", "run_demand"]
+               "evidence_check", "model_api", "product_material", "product_review", "demand_profile", "run_demand"]
     return digest(b"".join((folder / (name + ".py")).read_bytes() for name in sources)
                   + (folder.parent / "fact_graph/review.py").read_bytes())
 
@@ -24,9 +24,10 @@ def run(args, ask):
                 "生成只接受已核单款证据和任务单")
         order = dict(action="generate_consumer_demand", run_id=args.output.stem, sku=args.sku,
                      category_code=args.category, model=args.model, evidence=args.evidence_sha,
-                     program_sha256=program_hash(), engine=args.engine)
+                     product=args.product_sha, approval=args.approval_sha, program_sha256=program_hash(), engine=args.engine)
         receipt = wait_for_order(args.request, order)
-        return generate(material(args), ask), receipt
+        return generate(material(args), pinned(args.product, args.product_sha),
+                        pinned(args.approval, args.approval_sha), ask), receipt
 
     from demand_review import accept, inspect, reference, review
     src = material(args)
@@ -54,7 +55,7 @@ def main():
     parser.add_argument("run", type=Path)
     for field in ("sku", "model", "category", "brand", "manifest", "brain", "source", "dictionary", "engine"):
         parser.add_argument("--" + field, required=True)
-    for field in ("evidence", "candidate", "blind", "decision"):
+    for field in ("evidence", "candidate", "blind", "decision", "product", "approval"):
         parser.add_argument("--" + field, type=Path, required=field == "evidence")
         parser.add_argument("--" + field + "-sha", required=field == "evidence")
     parser.add_argument("--output", type=Path, required=True)
