@@ -21,6 +21,7 @@ REVERSE = """你检查每一项消费者需求假设是否合法。输入为数�
 只有一项改善另一项仍需独立选择时，保留分别可评的方向。允许在同一题下有不同标准。约束下获得结果保留组合。
 客户原文是厂家目标；任务、场景都是推断。无原文支持不能引入人群、用户口碑、购买行为、确定效果或新场景。
 采购问题没有品牌技术依赖、目标明确、条件恰当即通过。允许没有特定客群或场景。不追究小的措辞和粒度波动。
+若把其他偏好一起挂给本题，要求仅保留有依据的部分。不能把整个复合人群一律套用。
 每题填 OK 或 FIX 加明确错误和依据，证据存在冲突无法判定才填 HOLD 加原因。理由简短，不使用双引号。"""
 
 
@@ -112,7 +113,7 @@ def review(src, candidate, blind, ask):
         return coverage
 
     def faults(data):
-        checks = complete(data, questions)
+        checks = complete(data, subset)
         changes, pending = {}, {}
         for k, status in checks.items():
             require(isinstance(status, str) and (status == "OK" or
@@ -129,7 +130,13 @@ def review(src, candidate, blind, ask):
     for key, q in questions.items():
         focus = {r for s in q["standards"].values() for r in s["refs"]}
         sections[key] = dict(hypothesis=q, source={r: passages[r][1] for r in sorted(focus)})
-    changes, pending = ask_json(ask, REVERSE, dict(sections=sections, form=dict.fromkeys(questions, "")), faults)
+    changes, pending = {}, {}
+    keys = list(sections)
+    for offset in range(0, len(keys), 5):
+        subset = {k: sections[k] for k in keys[offset:offset + 5]}
+        fixes, holds = ask_json(ask, REVERSE, dict(sections=subset, form=dict.fromkeys(subset, "")), faults)
+        changes.update(fixes)
+        pending.update(holds)
     for key, ids in coverage.items():
         test = blind["tests"][key]
         if not ids:
