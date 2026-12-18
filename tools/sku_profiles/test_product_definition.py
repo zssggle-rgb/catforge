@@ -97,9 +97,9 @@ class ProductTests(unittest.TestCase):
             (("items", 0, "prominence"), "主推"),
             (("identity", "sku"), "other"),
             (("position", "refs"), []),
-            (("relations", 0, "scope"), "同项"),
+            (("relations", 0, "scope"), "同属性"),
             (("bindings", "P.value", "point"), "S2"),
-            (("points", "S1", "links"), {"P.switch": "同项"}),
+            (("points", "S1", "links"), {"P.switch": "同属性"}),
             (("产品定义画像", "产品分组", 0, "卖点明细"), ["S2"]),
         ]:
             bad = deepcopy(self.out)
@@ -116,6 +116,18 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(bind(self.src, points, self.fields), {})
         self.assertFalse(any(p["links"] for p in points.values()))
         self.assertIn("P.value", self.src.packet()["parameters"])
+
+    def test_attribute_audit_is_independent_of_generated_copy(self):
+        self.fields["attributes"]["P.value"][0] = "同属性"
+        variants = []
+        for benefit in ("得到甲", "可以获得甲"):
+            self.draft["points"][0]["benefit"] = benefit
+            profile = generate(self.src, Mock(side_effect=[self.scan, self.draft, self.fields]))
+            ask = Mock(side_effect=[self.audit, self.judge])
+            self.assertTrue(review(self.src, profile, self.blind, ask)["passed"])
+            variants.append(ask.call_args_list[0])
+            self.assertNotIn(benefit, ask.call_args_list[0].args[0])
+        self.assertEqual(*variants)
 
     def test_reviewer_tolerates_splitting_without_losing_core_role(self):
         self.blind["needs"]["R1"]["refs"].append("E7.3")
