@@ -2,6 +2,30 @@
 
 空调配置锁定 `skills/catforge-sku-profile/SKILL.md` 的 SHA-256。沿用首轮的整款通读、五维拆解与证据规则，同一次模型分析提炼客户需求、本款价值主张和候选价值驱动因素。`profile_views: true` 将它们与五维条目保存在同一份 `五维分析.json` 中。每项候选因素引用本款承诺、具体购买需求及其目标、适用客群与场景、选择标准和产品回应，保留比较指标、假设、证据范围。程序核对编号、维度和关系，沿证据回查厂家材料及本款参数。格式校验失败的重试另计。已审阅样例只供运行完成后独立对照。
 
+## 单款产品定义画像的候选与验收
+
+`run_product.py` 用下节通过核验的单款原文和参数生成独立候选。它复用现有画像的定位、分组、卖点和关系名称，独立保存更细的引文索引。候选未接入批量入口，不能直接替换含消费者需求、关联和购买理由的五维文件。
+
+- 首读正文，分辨同标题下的不同顾客结果，再结合定位、标题和配套说明归纳。卖点包括顾客利益和定位引文。技术、功能、性能分别保留原文索引，允许为空或重叠。数值、单位和条件回查对应原文。主推需要卖点提炼和定位核对两次都找到对应定位原文。
+- 只将含义已确认且有记录的属性与本款商详单独对照。仅唯一归属形成边。同项限于该属性，类型只说明配置方式。未连边的字段保留在原证据中，缺证不能推断缺少该能力。宣传中的作用和效果均属厂家表达。
+- 先独立封存验收依据，再启动生成。审核时从原文到利益检查遗漏，再从卖点和配置回查引用、范围与冲突。独立检查与生成可使用同一模型，指定的证据和判例需由验收方另行核对。不能将产物、判例或预期数量预置进生成提示。
+
+复用下节的 Bash 数组 `scope`。所有摘要用对应文件的 SHA-256。目录文件含 `project_id`、`category_code` 和 `categories`，每个类别提供 `name` 和 `boundary` 用于提示查漏。模型配置由执行环境提供。
+
+```bash
+entry=tools/sku_profiles/run_product.py
+input=("${scope[@]}" --evidence "$EVIDENCE" --evidence-sha "$EVIDENCE_SHA" --engine "$ENGINE")
+python3 -B "$entry" blind "${input[@]}" --catalogue "$CATALOGUE" --catalogue-sha "$CATALOGUE_SHA" \
+  --output "$OUT/blind.json"
+python3 -B "$entry" generate "${input[@]}" --request "$ORDER" --output "$OUT/$RUN_ID.json"
+pair=(--blind "$OUT/blind.json" --blind-sha "$BLIND_SHA" --candidate "$OUT/$RUN_ID.json" --candidate-sha "$CANDIDATE_SHA")
+python3 -B "$entry" review "${input[@]}" "${pair[@]}" --output "$OUT/$RUN_ID-review.json"
+```
+
+生成任务单必须逐字段匹配 `run_product.run` 的 `order`，程序摘要由 `run_product.program_hash()` 计算。OpenClaw 只能发起约定的单款生成。执行方回读任务单、程序和候选的摘要。每次使用新文件名。审核程序对未通过的业务决定返回非零，决定保存在独立文件中。
+
+只在 `changes` 明确且无 `pending` 时，可用同一组输入调用 `repair`，另外传入 `--decision`、`--decision-sha` 和新 `--output`。修订仅限指定项，独立复验结果写到同名 `.recheck`。复验不通过或损伤受保护项时不输出修订版。冲突提示见 `watch`，不自动裁决。用 `product_review.compare_runs(src, blind, [(候选, 决定), ...])` 核对同一份验收依据下的利益角色、参数出处和额外卖点，额外卖点需单独回读。多次稳定不能证明跨品类泛化。
+
 ## 单款原始事实与证据核验
 
 单款入口复用画像的 `analysis.facts`，只提取指定型号的厂家原文与本款参数。按已核定的实例、事实清单和字典摘要读取封存批次，逐行核实来源及事实图的节点和边。共用的 `inventory.json` 按 SKU 取一条。只写新文件，不调用模型、不写图、不启动全量画像。参数的原值和字段含义分开核对，字段释义待核时不能据其推定单位。引文位置是对应标题或说明内的 Unicode 字符区间，左闭右开。重复出现的同一短语仍可逐处定位。
