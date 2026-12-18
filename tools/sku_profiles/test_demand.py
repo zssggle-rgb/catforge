@@ -155,6 +155,29 @@ class DemandTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             demand_view.build(self.src, self.blind, [one, two], Mock(return_value={"R1": []}))
 
+    def test_view_cli_binds_both_candidates_and_checks(self):
+        a = self.args
+        output = a.run / "view.json"
+        argv = ["demand_view.py", str(a.run), "--engine", "mock", "--output", str(output)]
+        for key in ("sku", "model", "brand", "category", "brain", "source", "dictionary", "manifest",
+                    "evidence", "evidence_sha"):
+            argv.extend(["--" + key.replace("_", "-"), str(getattr(a, key))])
+        ref = a.run / "ref.json"
+        argv.extend(["--blind", str(ref), "--blind-sha", write_new(ref, self.blind)])
+        for n in range(2):
+            d = deepcopy(self.out)
+            d["questions"]["Q1"]["question"] += "？" * n
+            p, v = a.run / f"d{n}", a.run / f"v{n}"
+            argv.extend(["--pair", str(p), write_new(p, d), str(v), write_new(v, self.check(d))])
+        rows = dict(R1=["如何获得甲", "获得甲", "", "甲", "甲多少"], R2=["乙是否方便", "使用乙", "", "乙", "乙便利性"])
+        fake = Mock(side_effect=[rows, dict(R1="OK", R2="OK")], log=[])
+        with patch.object(sys, "argv", argv), patch("sys.stdout", new_callable=io.StringIO), \
+                patch("demand_view.Calls", return_value=fake):
+            demand_view.main()
+            with self.assertRaises(ValueError):
+                demand_view.main()
+        self.assertEqual(len(json.loads(output.read_bytes())["directions"]), 2)
+
     def test_review_rejects_unreferenced_approval(self):
         changed = deepcopy(self.out)
         changed["questions"]["Q1"]["audience"] = [["未出现的用户", "E7.2"]]
