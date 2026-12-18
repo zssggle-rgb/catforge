@@ -150,8 +150,16 @@ def revise(src, original, decision, ask):
     require(decision["candidate"] == fingerprint(original) and original["evidence_sha256"] == src.checksum,
             "修订目标已变化")
     actions = decision["changes"]
-    require(actions and not decision["pending"], "无明确修订或需复核")
+    withheld = decision["pending"]
+    require((actions or withheld) and all(
+        k in original["bindings"] and decision["attributes"][k][0] == "HOLD"
+        and decision["attributes"][k][2] == reason for k, reason in withheld.items()),
+        "无明确修订或需复核")
     draft = deepcopy(original)
+    # Quarantine only the optional edge. The field, passage and original decision remain sealed.
+    for key, reason in withheld.items():
+        draft["alignment"]["attributes"][key] = []
+        draft.setdefault("withheld", {})[key] = dict(original=original["bindings"][key], reason=reason)
     jobs = {}
     passages = src.passages()
     for key, reasons in actions.items():
@@ -169,7 +177,7 @@ def revise(src, original, decision, ask):
         return {key: (_position(v, passages) if key == "position" else _claim(v, src, passages))
                 for key, v in changes.items() if v is not None}
 
-    fixed = ask_json(ask, PATCH, dict(**src.packet(), instructions=jobs), parse)
+    fixed = ask_json(ask, PATCH, dict(**src.packet(), instructions=jobs), parse) if jobs else {}
     require(fixed.keys() == jobs.keys(), "纠正缺乏依据，保留原件")
     for key, value in fixed.items():
         if key == "position":

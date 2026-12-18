@@ -61,7 +61,10 @@ def ask_json(ask, prompt, data, validate, attempts=3):
     correction = ""
     for attempt in range(attempts):
         try:
-            return validate(ask(prompt + correction + "\n材料\n" + packed(data)))
+            reply = ask(prompt + correction + "\n材料\n" + packed(data))
+            if "form" in data and isinstance(reply, dict) and set(reply) == {"form"}:
+                reply = reply["form"]
+            return validate(reply)
         except (ValueError, KeyError, TypeError, IndexError) as error:
             if attempt + 1 == attempts:
                 raise

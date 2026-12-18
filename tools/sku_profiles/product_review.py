@@ -236,8 +236,19 @@ def accept_revision(before, after, decision, second):
             and second["blind"] == decision["blind"] and second["passed"] and not second["changes"]
             and not second["pending"] and second["coverage"] and second["coverage"].keys() == decision["coverage"].keys()
             and all(second["coverage"].values()), "复验未通过，保留原版")
+    withheld = decision["pending"]
+    expected = dict(before.get("withheld", {}))
+    for field, reason in withheld.items():
+        require(field in before["bindings"] and field not in after["bindings"]
+                and decision["attributes"][field][0] == "HOLD" and decision["attributes"][field][2] == reason
+                and after["alignment"]["attributes"][field] == [], "只能隔离核查未确认的参数边")
+        expected[field] = dict(original=before["bindings"][field], reason=reason)
+    require(after.get("withheld", {}) == expected, "待核记录已改变")
     protected = before["points"].keys() - decision["changes"].keys()
-    require(all(after["points"].get(k) == before["points"][k] for k in protected), "修改了受保护卖点")
+    for k in protected:
+        p = before["points"][k]
+        retained = {f: v for f, v in p["links"].items() if f not in withheld}
+        require(after["points"].get(k) == dict(p, links=retained), "修改了受保护卖点")
     require("position" in decision["changes"] or before["position"] == after["position"], "修改了受保护定位")
     return after
 

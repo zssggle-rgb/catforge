@@ -90,6 +90,26 @@ class ProductTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "唯一归属"):
             structural_check(self.src, changed)
 
+    def test_optional_held_edge_quarantined_without_changing_benefits(self):
+        self.audit = {"P.value": ["HOLD", "", "相邻属性"]}
+        decision = self.check()
+        ask = Mock()
+        after = revise(self.src, self.out, decision, ask)
+        ask.assert_not_called()
+        self.assertFalse(after["bindings"])
+        self.assertIn("P.value", self.out["bindings"])
+        self.assertEqual(after["points"]["S1"], dict(self.out["points"]["S1"], links={}))
+        second = review(self.src, after, self.blind, Mock(return_value=self.judge))
+        self.assertIs(accept_revision(self.out, after, decision, second), after)
+        after["withheld"].clear()
+        with self.assertRaises(ValueError):
+            accept_revision(self.out, after, decision, dict(second, candidate=fingerprint(after)))
+
+    def test_optional_form_wrapper_still_requires_complete_alignment(self):
+        self.assertEqual(align(self.src, Mock(return_value={"form": self.fields})), self.fields)
+        with self.assertRaises(ValueError):
+            align(self.src, Mock(return_value={"form": dict(self.fields, attributes={})}))
+
     def test_projection_and_location_tamper(self):
         for path, value in [
             (("items", 0, "evidence", 0, "excerpt"), "其他"),
