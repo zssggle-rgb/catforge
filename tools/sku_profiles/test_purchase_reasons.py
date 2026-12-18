@@ -8,6 +8,7 @@ from copy import deepcopy
 from unittest.mock import Mock, patch
 
 import run_reasons
+import reason_view
 import test_profile_links as fixtures
 from analysis import digest
 from link_review import review as link_review
@@ -150,6 +151,25 @@ class ReasonTests(unittest.TestCase):
         self.assertIn("R2", v["edits"])
         self.assertEqual(v["edits"]["R2"]["reason"]["购买理由"], self.case.context("R2")["购买问题"])
 
+    def test_stable_comparison_names_and_unresolved_roles(self):
+        self.link.data.points["S2"]["lead"] = ["E7.3"]
+        self.labels["R2"] = ["主推", "E7.3"]
+        self.writer["R1"][1] = "一般"
+        first = generate(self.case, Mock(return_value=self.writer))
+        self.writer["R2"][0] = "让乙的使用更轻松"
+        second = generate(self.case, Mock(return_value=self.writer))
+        ref = self.read()
+        pairs = [(obj, inspect(self.case, obj, ref, self.ok)) for obj in (first, second)]
+        view = reason_view.compare(self.case, ref, pairs)
+        self.assertEqual(view["候选价值驱动因素"]["R2"]["名称"], "乙")
+        self.assertEqual(len(set(view["购买理由"]["R2"]["各次表述"])), 2)
+        self.assertFalse(view["待核"])
+        with self.assertRaises(ValueError):
+            reason_view.compare(self.case, ref, pairs[:1])
+        pairs[0][1]["passed"] = False
+        with self.assertRaises(ValueError):
+            reason_view.compare(self.case, ref, pairs)
+
     def test_cli_frozen_inputs_order_repair_and_recheck(self):
         l, f, a = self.link, self.link.f, self.link.f.args
 
@@ -194,3 +214,12 @@ class ReasonTests(unittest.TestCase):
         self.assertTrue(json.loads((a.run / "fixed.recheck").read_bytes())["passed"])
         with self.assertRaises(ValueError):
             execute("repair", "fixed.json", args, [])
+        seal("other", fixed)
+        argv = ["reason_view.py", common[0], *common[3:], *flag("reference", "r"),
+                "--output", str(a.run / "view")]
+        for name in ("fixed.json", "other"):
+            argv.extend(["--pair", str(a.run / name), digest((a.run / name).read_bytes()),
+                         str(a.run / "fixed.recheck"), digest((a.run / "fixed.recheck").read_bytes())])
+        with patch.object(sys, "argv", argv), patch("sys.stdout", new_callable=io.StringIO):
+            reason_view.main()
+        self.assertFalse(json.loads((a.run / "view").read_bytes())["候选价值驱动因素"])
