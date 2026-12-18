@@ -2,6 +2,24 @@
 
 空调配置锁定 `skills/catforge-sku-profile/SKILL.md` 的 SHA-256。沿用首轮的整款通读、五维拆解与证据规则，同一次模型分析提炼客户需求、本款价值主张和候选价值驱动因素。`profile_views: true` 将它们与五维条目保存在同一份 `五维分析.json` 中。每项候选因素引用本款承诺、具体购买需求及其目标、适用客群与场景、选择标准和产品回应，保留比较指标、假设、证据范围。程序核对编号、维度和关系，沿证据回查厂家材料及本款参数。格式校验失败的重试另计。已审阅样例只供运行完成后独立对照。
 
+## 单款原始事实与证据核验
+
+单款入口复用画像的 `analysis.facts`，只提取指定型号的厂家原文与本款参数。按已核定的实例、事实清单和字典摘要读取封存批次，逐行核实来源及事实图的节点和边。共用的 `inventory.json` 按 SKU 取一条。只写新文件，不调用模型、不写图、不启动全量画像。参数的原值和字段含义分开核对，字段释义待核时不能据其推定单位。引文位置是对应标题或说明内的 Unicode 字符区间，左闭右开。重复出现的同一短语仍可逐处定位。
+
+生成和复核分别运行。以下 Bash 示例中批次、身份及摘要由调用方从已核记录提供，输出目录须独立且可写。
+
+```bash
+program=tools/sku_profiles/sku_evidence.py
+scope=("$RUN" --sku "$SKU" --model "$MODEL" --category "$CATEGORY" --brand "$BRAND"
+       --brain "$BRAIN" --source "$SOURCE" --manifest "$MANIFEST_SHA" --dictionary "$DICTIONARY_SHA")
+python3 -B "$program" generate "${scope[@]}" --output "$OUT/candidate.json"
+# 复核方使用生成回执中的 SHA256
+python3 -B "$program" verify "${scope[@]}" --input "$OUT/candidate.json" \
+  --expected-sha256 "$CANDIDATE_SHA" --output "$OUT/check.json"
+```
+
+`verified` 仅表示本款来源对账通过。另读 `unknown` 和 `definition_pending` 了解缺失及语义边界。`needs_repair` 返回非零并逐字段列出差异。仅在原始行和事实图一致时，才可将上面的 `verify` 换成 `repair` 并指定新文件。该操作从原件重算修改决定，隔离多余信息、补回唯一值，保留原候选与差异报告。复验失败不输出修订版。再用新文件及其回执单独执行 `verify`。原始行冲突、节点错款或摘要变化须先核实来源。单款验证通过也不自动切换批次。
+
 ## 全量运行与续跑
 
 启动新品类或新版卖点分析前，先完成市场调研和[属性字段业务注释](../industry_graph/README.md#属性字段业务注释)。空调配置通过 `category_research_config` 读取行业图共用的字段字典。程序只向模型传本款已有参数的业务注释，原值仍单独传递。新增字典使用独立批次目录，清单记录字典版本和摘要。回读原 453 款可用 `--audit-only --output outputs/sku-profiles/AC-sku-profile-v1.0.0`。
