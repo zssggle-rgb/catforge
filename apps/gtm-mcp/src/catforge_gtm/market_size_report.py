@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from .brand_performance import read_brand_performance
 from .brand_performance_report import BrandPerformanceReport, brand_performance_report
@@ -17,6 +17,8 @@ from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, Mar
                           market_members, read_market_study)
 from .portfolio import read_portfolio
 from .portfolio_report import PortfolioReport, portfolio_report
+from .promotion_plan import PromotionInput, read_promotion_plan
+from .promotion_report import PromotionReport, promotion_report
 from .release import Snapshot
 from .retail import WeeklyEdition
 from .semantic import Edition
@@ -36,8 +38,9 @@ class CompetitionInput(SizingInput):
 
 
 class SizingRequest(CompetitionInput):
-    view: Literal["size", "competition", "portfolio", "brand_performance", "competitor_profile"] = "size"
+    view: Literal["size", "competition", "portfolio", "brand_performance", "competitor_profile", "promotion_plan"] = "size"
     brand: Text | None = Field(None, description="主品牌原名。返回同品类的市场地位图，可加 market 和 channel")
+    promotion_brief: PromotionInput | None = None
 
     @model_validator(mode="after")
     def pagination(self):
@@ -59,7 +62,20 @@ class SizingRequest(CompetitionInput):
                     "战场竞争格局支持全品类、基础市场或单个战场")
         if self.view == "portfolio":
             require(self.dimension == "market", "组合视图返回全部贡献分组，无需选择构成维度")
+        if self.view == "promotion_plan":
+            require(self.promotion_brief is not None and self.channel and not self.market and not self.fields
+                    and not self.offset and not self.week and not self.compare_week and self.weeks in (1, 4)
+                    and self.dimension == "market" and self.coverage == "all", "促销试算需最新四周、单一渠道及促销简报")
+        else:
+            require(self.promotion_brief is None, "促销简报仅用于促销方案")
         return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.promotion_brief is None:
+            data.pop("promotion_brief", None)
+        return data
 
 
 class ChannelPage(ChannelSize):
@@ -145,16 +161,19 @@ def _brand_report(study, query: SizingRequest) -> BrandReport:
 
 def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest
                     ) -> (SizingReport | CompetitionReport | BrandReport | PortfolioReport |
-                          BrandPerformanceReport | CompetitorProfileReport):
+                          BrandPerformanceReport | CompetitorProfileReport | PromotionReport):
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
-    window = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
+    window = SizingFilter(week=query.week, weeks=4 if query.view == "promotion_plan" else query.weeks,
+                          compare_week=query.compare_week)
     study = read_market_study(snapshot, window, version=query.version)
     if query.channel and query.channel not in study.channels:
         raise RoutingError("周表未发布指定渠道。")
     if query.view == "competition":
         return competition_report(study, CompetitionInput.model_validate(query.model_dump(exclude={"brand"})))
+    if query.view == "promotion_plan":
+        return promotion_report(read_promotion_plan(snapshot, study, query.channel, query.promotion_brief), query)
     if query.view == "competitor_profile":
         data = read_competitor_profile(snapshot, study, window, brand=query.brand,
                                        market=query.market, channel=query.channel)

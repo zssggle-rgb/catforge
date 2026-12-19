@@ -26,6 +26,7 @@ from .price_adjustment_report import PriceReport
 from .product_diagnosis import DiagnosisReport
 from .product_value import value_map_available
 from .product_value_report import BrandValueReport, ValueMapReport, ValueMapRequest, get_product_value_map
+from .promotion_report import PromotionReport
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import (
     BenchmarkReport, CampaignReport, ContentScriptReport, DemandReport, MessageReport, ProfileReport,
@@ -98,11 +99,12 @@ MARKET_SIZE = types.Tool(
                 "view=competition 查看战场竞争格局。提供 brand 主品牌名返回品牌市场地位与排位。"
                 "view=competitor_profile 查看该竞争品牌在本品类的人群、价值与布局。"
                 "view=portfolio 查看授权本品组合的增减贡献、覆盖、登记上线与价带。"
-                "view=brand_performance 指定 brand 查看分渠道品牌量价、份额和贡献。",
+                "view=brand_performance 指定 brand 查看分渠道品牌量价、份额和贡献。"
+                "view=promotion_plan 按单个渠道和促销简报试算活动价和投入条件。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
         SizingReport | CompetitionReport | BrandReport | PortfolioReport | BrandPerformanceReport |
-        CompetitorProfileReport
+        CompetitorProfileReport | PromotionReport
     ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
