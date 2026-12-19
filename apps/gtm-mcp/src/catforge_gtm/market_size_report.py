@@ -2,6 +2,7 @@
 
 from pydantic import Field, model_validator
 
+from .brand_position import BrandPosition, read_brand_position
 from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
 from .categories import LABELS, RoutingError
@@ -17,6 +18,7 @@ class SizingRequest(Options, SizingFilter, MarketSlice):
     category_code: Text = Field(max_length=64)
     version: Text | None = None
     channel: Text | None = None
+    brand: Text | None = Field(None, description="主品牌原名。返回同品类的市场地位图，可加 market 和 channel")
     dimension: Dimension = "market"
     offset: int = Field(0, ge=0, strict=True)
     limit: int = Field(5, ge=1, le=30, strict=True)
@@ -24,6 +26,8 @@ class SizingRequest(Options, SizingFilter, MarketSlice):
     @model_validator(mode="after")
     def pagination(self):
         require(not self.offset or (self.version and self.channel), "翻页需固定原版本和渠道")
+        require(not self.brand or (not self.fields and self.coverage == "all" and self.dimension == "market"),
+                "品牌地位图只接受品类、市场、渠道及期间条件")
         return self
 
 
@@ -53,16 +57,63 @@ class SizingReport(SizingData, Presentation):
     pass
 
 
+class BrandPage(BrandPosition):
+    summary: Text
+    row_count: int
+    next_offset: int | None
+
+
+class BrandReport(BrandPage, Presentation):
+    pass
+
+
 def _format(value):
     return f"{value:,.2f}" if value is not None else "未知"
 
 
-def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> SizingReport:
+def _brand_report(study, query: SizingRequest) -> BrandReport:
+    result = read_brand_position(study, query.brand, market=query.market, channel=query.channel)
+    stop = query.offset + query.limit
+    if query.offset and query.offset >= len(result.rows):
+        raise RoutingError("该页超出查询范围。")
+    label = LABELS.get(result.scope.category_code, result.scope.category_code)
+    page = BrandPage(**result.model_dump(exclude={"rows"}), rows=result.rows[query.offset:stop],
+                     summary=f"{result.brand_name}在{label}授权范围的位置，当页 {len(result.rows[query.offset:stop])} 行。",
+                     row_count=len(result.rows), next_offset=stop if stop < len(result.rows) else None)
+    writer = Writer()
+    for i, row in enumerate(page.rows):
+        title = " · ".join(x for x in (row.channel, row.market or label, row.field_name, row.band) if x)
+        if row.brand and row.revenue_rank is not None:
+            detail = (f"观察销额 {_format(row.brand.revenue)} 元，份额 {_format(row.brand.revenue_share_pct)}%，"
+                      f"同范围 {row.brands_with_revenue} 个有额品牌中排第 {row.revenue_rank}。")
+            if row.revenue_share_gap_pp is not None:
+                detail += f"较本品类同渠道品牌份额差 {_format(row.revenue_share_gap_pp)} 个百分点。"
+        else:
+            detail = "暂无可排位的品牌观察销额。"
+        writer.add(title, detail, f"/rows/{i}", "同渠道同范围周成交", "conditional")
+    ref = writer.cite("同品类、同渠道观察分母", "/rows", "冻结授权周成交")
+    questions = (
+        answer("份额的分母是什么？", "选定冰箱范围内，同周同渠道所有授权机型的对应指标观察合计。", ref),
+        answer("为什么价带名次会不同？", "每个机型按当周该渠道的成交均价进入固定价带。各档按本档的观察量额比较。", ref),
+        answer("如何判断优势市场或薄弱市场？", "先看该范围相对同渠道品类基线的销额份额差，再结合销量、销额、排名和覆盖。", ref),
+    )
+    if not page.rows:
+        writer.gaps.append("当前选择没有可用的周成交渠道。")
+    context = ("本期 " + "、".join(page.windows.current) + "。按事实主品牌汇总，有效量额分别排位，"
+               "并列后跳位。价带按观察到的成交均价分组。相对位置是当前授权观察内的条件判断。")
+    meta = writer.finish(page, result.brand_name + "市场地位图", context,
+                         "结合份额差、同范围排名和成交覆盖核查强弱位置。", questions, query)
+    return BrandReport(**page.model_dump(), **meta)
+
+
+def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> SizingReport | BrandReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
     study = read_market_study(snapshot, SizingFilter(week=query.week, weeks=query.weeks,
                                                    compare_week=query.compare_week), version=query.version)
+    if query.brand:
+        return _brand_report(study, query)
     selection = MarketSlice(market=query.market, fields=query.fields, operation=query.operation,
                             coverage=query.coverage)
     members = market_members(study, selection)
