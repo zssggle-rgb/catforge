@@ -32,6 +32,7 @@ from .pricing_ladder_report import PricingLadderReport
 from .product_diagnosis import DiagnosisReport
 from .product_value import value_map_available
 from .product_value_report import BrandCapabilityReport, BrandValueReport, ValueMapReport, ValueMapRequest, get_product_value_map
+from .promotion_report import PromotionReport
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import (
     BenchmarkReport, CampaignReport, ContentScriptReport, DemandReport, MessageReport, ProfileReport,
@@ -111,12 +112,13 @@ MARKET_SIZE = types.Tool(
                 "view=brand_performance 指定 brand 查看分渠道品牌量价、份额和贡献。"
                 "view=brand_risk 指定 brand 查看单款贡献集中度、持续失份额和增长机会。"
                 "view=competitor_strategy 查看竞争品牌同成员成交变化与可核动作。"
-                "view=pricing_ladder 查看冰箱单周成交价带、系列价差与渠道关系。",
+                "view=pricing_ladder 查看冰箱单周成交价带、系列价差与渠道关系。"
+                "view=promotion_plan 按单个渠道和促销简报试算活动价和投入条件。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
         SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport
         | BrandPerformanceReport | CompetitorProfileReport | BrandRiskReport | StrategyReport | PricingLadderReport
-        | OpportunityReport
+        | OpportunityReport | PromotionReport
     ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 

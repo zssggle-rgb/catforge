@@ -24,6 +24,10 @@ description: 用 CatForge MCP 复盘单款或产品组合的成交与渠道变�
 
 对 PS-01 调用 `analyze_key_product_performance`，传 `view=price_adjustment`、已定位的 `own` 和单一成交 `channel`。有指定同门、竞品或试算调幅时传 `sibling`、`competitor`、`price_step_pct`。从 `structuredContent.price_adjustment` 先读基线与市场覆盖，再比较三种情景的价位、销额持平的销量与同门价序，最后交代试行条件、四周复查和恢复门槛。资料不足时保留缺口。实际价格、成本与销量须独立核实。
 
+## 单渠道促销
+
+PS-02 调用 `get_market_size`，传品类、单一成交渠道、`view=promotion_plan` 和 `promotion_brief`。先核对选款、目标、时长与优惠叠加，再从 `structuredContent.promotion_plan` 比较页面标价、常规到手、活动试算到手及近四周实际成交。区分商家承担、渠道补贴、尚未核实的权益与预算。说明费用、销量门槛和同门价序，按活动阶段观察并复查恢复条件。缺条件时保留待核项。
+
 ## 品牌经营表现
 
 用 `get_market_size` 传品类、事实主品牌及 `view=brand_performance`。沿同一渠道把各期观察份额及同成员份额变化分别呈现，再解释可比销量、销额、加权均价以及增长靠哪些市场、系列、SKU。按照冻结名册分开说明事实品牌与授权本品。不同贡献维度各自对账，渠道和品类间合计需相应证据。

@@ -52,7 +52,7 @@
 | [PI-02](https://github.com/zssggle-rgb/catforge/issues/186) | 产品创新 | 产品迭代方案 | 第5批 | [隔离验证记录](expert-qa/PI-02.md) | [compare_products](../apps/gtm-mcp/iteration-plan.md) · iteration_plan | [catforge-competitive-comparison](../tools/openclaw/skills/catforge-competitive-comparison/SKILL.md) |
 | [PI-03](https://github.com/zssggle-rgb/catforge/issues/187) | 产品创新 | 产品布局方案 | 第6批 | 待核对 | — | — |
 | [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 第5批 | [冰箱隔离验收](#ps-01) | [analyze_key_product_performance](../apps/gtm-mcp/price-adjustment.md) · price_adjustment | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
-| [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第6批 | 待核对 | — | — |
+| [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第6批 | [冰箱隔离验收](#ps-02) | [get_market_size](../apps/gtm-mcp/promotion-plan.md) · promotion_plan | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第6批 | [冰箱隔离验收](#ps-03) | [get_market_size](../apps/gtm-mcp/pricing-ladder.md) · pricing_ladder | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | [冰箱回放完成，待独立复核](#cs-01) | [get_sku_profile](../apps/gtm-mcp/message-strategy.md) · message_strategy | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
 | [CS-02](https://github.com/zssggle-rgb/catforge/issues/192) | 传播策略 | 宣传方案 | 第4批 | [冰箱隔离验收](#cs-02) | [get_sku_profile](../apps/gtm-mcp/campaign.md) · campaign_plan | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
@@ -291,6 +291,13 @@
 
 - **来源与方法**　授权我品、成交渠道及参考竞品确认后，使用同版 BA-05 本款量价、MR-05 市场位置及 CR-06 可比竞品。以近四周观察均价比较三种情景，试算销额持平销量及指定同门价序。Skill 指导核对执行价格、渠道约束和复查条件。
 - **调用与复用**　`analyze_key_product_performance` 传 `view=price_adjustment` 返回 `structuredContent.price_adjustment`（`PriceAdjustment` 1.0）及中文建议书。按同款、渠道和版本保存，供 PS-02 复用。报价、成本、销量弹性与实际调价效果须独立验证。
+
+## PS-02
+
+**单渠道促销方案**　[单题验收](expert-qa/PS-02.md) · [调用说明](../apps/gtm-mcp/promotion-plan.md) · [分析程序](../apps/gtm-mcp/src/catforge_gtm/promotion_plan.py)
+
+- **来源与方法**　选定本品、渠道和优惠后，用 BA-04 同版组合与 PS-01 单品成交基线，试算活动到手价、销额持平销量、预算用量及同门价序。分别保留标价、常规及活动到手价与观察成交。Skill 指导核对叠加规则、资源和停止条件。
+- **调用与复用**　`get_market_size` 传 `view=promotion_plan` 和 `promotion_brief`，回传 `structuredContent.promotion_plan`（`PromotionPlan` 1.0）与中文稿。保存同渠道、同版本及参与机型。实际费用、渠道权益和销量效果另行核实。
 
 ## MR-05
 
