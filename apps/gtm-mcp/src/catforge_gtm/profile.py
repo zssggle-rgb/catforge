@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import Field, model_serializer, model_validator
 
+from .benchmark import InstallationCondition, read_product_benchmarks
+from .benchmark_report import BenchmarkData, describe_benchmark
 from .brief import Options, Presentation, Writer, answer
 from .campaign import CampaignBrief, build_campaign
 from .campaign_report import CampaignData, describe_campaign
@@ -26,14 +28,19 @@ SECTIONS = {"core": "核心价值", "support": "配套价值", "endorsement": "�
 class ProfileRequest(CategoryInput, Options):
     sku: Text = Field(max_length=256, description="已授权的我品或竞品编码。按完整型号查询时设置 lookup=model")
     lookup: Literal["sku", "model"] = "sku"
-    profile_type: Literal["product_definition", "consumer_demand", "purchase_decision", "message_strategy",
-                          "campaign_plan", "content_script"] = Field(
+    profile_type: Literal[
+        "product_definition", "consumer_demand", "purchase_decision", "message_strategy", "campaign_plan",
+        "product_benchmark", "content_script",
+    ] = Field(
         default="product_definition",
-        description="产品定义、单款消费者需求、购买决策分析、卖点调整、宣传方案或内容脚本")
+        description="产品定义、消费者需求、购买决策、卖点调整、宣传方案、内容脚本或冰箱同档能力对照")
     version: Text | None = Field(default=None, description="指定上次返回的版本，避免混用不同批次")
     focus_need: Text | None = Field(default=None, max_length=64, description="传播方案可传本款 CI-04 选购问题编号")
     campaign_brief: CampaignBrief | None = Field(default=None, description="宣传方案的目标与渠道资源")
     script_brief: ScriptBrief | None = Field(default=None, description="内容脚本选定的渠道及本款同题客群、场景编号")
+    channel: Text | None = Field(default=None, max_length=128, description="同档对照使用的 MR-03 已发布渠道")
+    conditions: tuple[InstallationCondition, ...] = Field(
+        default=(), max_length=3, description="同档对照选填的机身宽深及 90° 抽屉条件")
 
     @model_validator(mode="after")
     def validate_focus(self):
@@ -50,7 +57,20 @@ class ProfileRequest(CategoryInput, Options):
         for field in ("focus_need", "campaign_brief", "script_brief"):
             if data.get(field) is None:
                 data.pop(field, None)
+        # Benchmark-only fields must not change previously issued profile signatures.
+        if self.profile_type != "product_benchmark":
+            data.pop("channel", None)
+            data.pop("conditions", None)
         return data
+
+    @model_validator(mode="after")
+    def benchmark_selection(self):
+        if self.profile_type == "product_benchmark":
+            require(self.channel is not None, "同档对照需指定 MR-03 已发布渠道")
+            require(len({c.metric for c in self.conditions}) == len(self.conditions), "同一安装条件重复")
+        else:
+            require(self.channel is None and not self.conditions, "渠道和安装条件仅用于同档对照")
+        return self
 
 
 class ProfileData(Record):
@@ -80,6 +100,10 @@ class ProfileReport(ProfileData, _CompleteReport):
 
 
 class DemandReport(DemandData, _CompleteReport):
+    pass
+
+
+class BenchmarkReport(BenchmarkData, _CompleteReport):
     pass
 
 
@@ -219,8 +243,14 @@ def _section(w, pool, d, group, i):
 
 def get_sku_profile(
     snapshots: dict[str, Snapshot], query: ProfileRequest,
-) -> ProfileReport | DemandReport | PurchaseDecisionReport | MessageReport | CampaignReport | ContentScriptReport:
+) -> (ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport | MessageReport | CampaignReport
+      | ContentScriptReport):
     snap, sel = _lookup(snapshots, query)
+    if query.profile_type == "product_benchmark":
+        benchmark, = read_product_benchmarks(
+            snap, [sel], channel=query.channel, version=query.version, conditions=query.conditions).values()
+        return BenchmarkReport(**describe_benchmark(benchmark, query))
+
     if query.profile_type == "purchase_decision":
         decision = read_purchase_decision(snap, sel, version=query.version)
         return PurchaseDecisionReport(**describe_purchase_decision(decision, query))
