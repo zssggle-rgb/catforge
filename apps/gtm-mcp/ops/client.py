@@ -110,8 +110,8 @@ def main():
     parser.add_argument("competitor", nargs="?", help="竞品完整型号或编码。只传 --own 时做单款分析")
     parser.add_argument("--own", help="我品完整型号或编码。与竞品同时传入时做双款对比")
     parser.add_argument("--profile", help="读取我品或竞品的产品定义画像，默认按完整型号查")
-    parser.add_argument("--profile-type", choices=["product_definition", "consumer_demand"],
-                        help="配合 --profile 使用，查目标客群与需求时传 consumer_demand")
+    parser.add_argument("--profile-type", choices=["product_definition", "consumer_demand", "purchase_decision"],
+                        help="配合 --profile 使用，选择产品定义、消费者需求或购买决策分析")
     parser.add_argument("--category", help="品类代码，例如 RANGE_HOOD、WASHER")
     category_tools = parser.add_mutually_exclusive_group()
     category_tools.add_argument("--market-map", metavar="JSON", type=json.loads,
