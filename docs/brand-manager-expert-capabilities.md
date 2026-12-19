@@ -1,0 +1,71 @@
+# 品牌经理专家能力登记表
+
+[问题目录](brand-manager-expert-questions.md)说明专家要回答什么。[主 Issue #152](https://github.com/zssggle-rgb/catforge/issues/152)维护批次与依赖。这里按同一编号登记如何调用、如何复用和验证到哪一步。点击编号看单题 Issue，点击验收状态看交付记录。
+
+## 交付要求
+
+每次交付或变更专家问题时，在同一 PR 更新本表对应行及下方同编号记录，在子 Issue 回填 PR、验证版本和结果。复用现成能力也要登记。尚未核对的入口用「—」表示，不据此判断能力缺失。批次按 #152 登记，涉及 VOC、动作或反馈的题目保留数据条件。
+
+- **研究与复用**　写明成果、范围、输入来源、依赖、程序、执行时机、下游使用者。按实际需要登记 Skill 和工具，允许跨题共用。没有独立接口或 Skill 时写明复用方式。
+- **调用与保存**　链接源码、调用文档、最小输入、返回字段、结构化结果与方法版本。标出权限、缺失数据和证据边界。授权数据与凭据不得提交到仓库。
+- **验证与交付**　在对应 Issue 记录样例、数据与代码版本、测试、遗留限制和 PR。区分隔离验证、主干合并、正式服务上线及业务验收，分别记录日期与依据。合并不自动认定上线或业务验收。
+
+## 调用索引
+
+工作台通过已有凭据访问 `/mcp/gtm`，以 `tools/list` 实际返回的工具为准。OpenClaw 可加载对应 Skill 了解何时调用和怎样表达。内部研究程序直接复用同版结构化成果。仅有已有工具的行表示发现了可复用入口，仍按原题验收。
+
+| 编号与 Issue | 领域与层次 | 研究成果 | 批次 | 交付进度 | MCP 工具及类型 | Skill |
+| --- | --- | --- | --- | --- | --- | --- |
+| [PR-01](https://github.com/zssggle-rgb/catforge/issues/153) | 产品研究 · 品牌 | 品牌价值与产品依据对照表 | 第4批 | 待核对 | — | — |
+| [PR-02](https://github.com/zssggle-rgb/catforge/issues/154) | 产品研究 · 品牌 | 品牌产品能力对比表 | 第5批 | 待核对 | — | — |
+| [PR-03](https://github.com/zssggle-rgb/catforge/issues/155) | 产品研究 · 品类 | 产品价值地图 | 第3批 | 待核对 | — | — |
+| [PR-04](https://github.com/zssggle-rgb/catforge/issues/156) | 产品研究 · 品类 | 产品布局与覆盖表 | 第4批 | 待核对 | — | — |
+| [PR-05](https://github.com/zssggle-rgb/catforge/issues/157) | 产品研究 · SKU | 单款产品定义画像 | 第1批 | [已隔离验证](#pr-05) | [get_sku_profile](../apps/gtm-mcp/product-definition.md) · product_definition | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
+| [PR-06](https://github.com/zssggle-rgb/catforge/issues/158) | 产品研究 · SKU | 单款能力与同档基准对照表 | 第2批 | 待核对 | — | — |
+| [MR-01](https://github.com/zssggle-rgb/catforge/issues/159) | 市场研究 · 品牌 | 品牌市场地位图 | 第4批 | 待核对 | — | — |
+| [MR-02](https://github.com/zssggle-rgb/catforge/issues/160) | 市场研究 · 品牌 | 品牌增长空间分布表 | 第5批 | 待核对 | — | — |
+| [MR-03](https://github.com/zssggle-rgb/catforge/issues/161) | 市场研究 · 品类 | 品类市场地图 | 第1批 | 待核对 | — | — |
+| [MR-04](https://github.com/zssggle-rgb/catforge/issues/162) | 市场研究 · 品类 | 市场规模、结构与份额表 | 第2批 | 待核对 | — | — |
+| [MR-05](https://github.com/zssggle-rgb/catforge/issues/163) | 市场研究 · SKU | 单款市场位置表 | 第3批 | 待核对 | — | — |
+| [MR-06](https://github.com/zssggle-rgb/catforge/issues/164) | 市场研究 · SKU | 单款市场空间情景表 | 第4批 | 待核对 | — | — |
+| [CI-01](https://github.com/zssggle-rgb/catforge/issues/165) | 消费者洞察 · 品牌 | 品牌服务人群画像 | 第4批 | 待核对 | — | — |
+| [CI-02](https://github.com/zssggle-rgb/catforge/issues/166) | 消费者洞察 · 品牌 | 品牌认知画像 | 待数据 | 待数据 | — | — |
+| [CI-03](https://github.com/zssggle-rgb/catforge/issues/167) | 消费者洞察 · 品类 | 消费者洞察地图 | 第3批 | 待核对 | — | — |
+| [CI-04](https://github.com/zssggle-rgb/catforge/issues/168) | 消费者洞察 · SKU | 单款消费者需求画像 | 第1批 | 待核对 | — | — |
+| [CI-05](https://github.com/zssggle-rgb/catforge/issues/169) | 消费者洞察 · SKU | 单款消费者购买决策分析 | 第2批 | 待核对 | — | — |
+| [CI-06](https://github.com/zssggle-rgb/catforge/issues/170) | 消费者洞察 · SKU | 单款用户评价分析 | 待数据 | 待数据 | — | — |
+| [CR-01](https://github.com/zssggle-rgb/catforge/issues/171) | 竞争对手研究 · 品牌 | 竞争品牌画像 | 第4批 | 待核对 | — | — |
+| [CR-02](https://github.com/zssggle-rgb/catforge/issues/172) | 竞争对手研究 · 品牌 | 竞争品牌动作与策略研判表 | 第5批 | 待核对 | — | — |
+| [CR-03](https://github.com/zssggle-rgb/catforge/issues/173) | 竞争对手研究 · 品类 | 品类竞争格局图 | 第3批 | 待核对 | — | — |
+| [CR-04](https://github.com/zssggle-rgb/catforge/issues/174) | 竞争对手研究 · 品类 | 战场强弱与产品布局对照表 | 第4批 | 待核对 | — | — |
+| [CR-05](https://github.com/zssggle-rgb/catforge/issues/175) | 竞争对手研究 · SKU | 双向竞品关系表 | 第1批 | 已有工具，待逐题验收 | [analyze_new_competitor_impact](../apps/gtm-mcp/README.md) | — |
+| [CR-06](https://github.com/zssggle-rgb/catforge/issues/176) | 竞争对手研究 · SKU | 双品比较报告 | 第2批 | 已有工具，待逐题验收 | [compare_products](../apps/gtm-mcp/README.md) | — |
+| [CR-07](https://github.com/zssggle-rgb/catforge/issues/177) | 竞争对手研究 · SKU | 竞品动态与影响清单 | 第3批 | 待核对 | — | — |
+| [BA-01](https://github.com/zssggle-rgb/catforge/issues/178) | 经营分析 · 品牌 | 品牌经营表现与增长分解表 | 第5批 | 待核对 | — | — |
+| [BA-02](https://github.com/zssggle-rgb/catforge/issues/179) | 经营分析 · 品牌 | 品牌经营风险与机会清单 | 第6批 | 待核对 | — | — |
+| [BA-03](https://github.com/zssggle-rgb/catforge/issues/180) | 经营分析 · 品类 | 品类经营环境变化报告 | 第4批 | 待核对 | — | — |
+| [BA-04](https://github.com/zssggle-rgb/catforge/issues/181) | 经营分析 · 品类 | 产品组合增减贡献表 | 第3批 | 待核对 | — | — |
+| [BA-05](https://github.com/zssggle-rgb/catforge/issues/182) | 经营分析 · SKU | 单品经营表现与渠道价格表 | 第1批 | 已有工具，待逐题验收 | [analyze_key_product_performance](../apps/gtm-mcp/README.md) | — |
+| [BA-06](https://github.com/zssggle-rgb/catforge/issues/183) | 经营分析 · SKU | 单品经营诊断 | 第4批 | 待核对 | — | — |
+| [BA-07](https://github.com/zssggle-rgb/catforge/issues/184) | 经营分析 · SKU | 单品经营动作复盘表 | 待数据 | 待数据 | — | — |
+| [PI-01](https://github.com/zssggle-rgb/catforge/issues/185) | 产品创新 | 新品定义书 | 第5批 | 待核对 | — | — |
+| [PI-02](https://github.com/zssggle-rgb/catforge/issues/186) | 产品创新 | 产品迭代方案 | 第5批 | 待核对 | — | — |
+| [PI-03](https://github.com/zssggle-rgb/catforge/issues/187) | 产品创新 | 产品布局方案 | 第6批 | 待核对 | — | — |
+| [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 第5批 | 待核对 | — | — |
+| [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第6批 | 待核对 | — | — |
+| [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第6批 | 待核对 | — | — |
+| [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | 待核对 | — | — |
+| [CS-02](https://github.com/zssggle-rgb/catforge/issues/192) | 传播策略 | 宣传方案 | 第4批 | 待核对 | — | — |
+| [CS-03](https://github.com/zssggle-rgb/catforge/issues/193) | 传播策略 | 分客群、分场景的内容脚本与文案 | 第5批 | 待核对 | — | — |
+| [EV-01](https://github.com/zssggle-rgb/catforge/issues/194) | 经营效果验证 | 原定目标与实际结果对照 | 待数据 | 待数据 | — | — |
+| [EV-02](https://github.com/zssggle-rgb/catforge/issues/195) | 经营效果验证 | 逐项动作效果复盘 | 待数据 | 待数据 | — | — |
+| [EV-03](https://github.com/zssggle-rgb/catforge/issues/196) | 经营效果验证 | 其他产品、产品组合及品牌整体影响分析 | 待数据 | 待数据 | — | — |
+| [EV-04](https://github.com/zssggle-rgb/catforge/issues/197) | 经营效果验证 | 继续、调整或停止的建议及依据 | 待数据 | 待数据 | — | — |
+
+## PR-05
+
+**单款产品定义画像**　[单题验收与 PR](https://github.com/zssggle-rgb/catforge/issues/157) · [接口与样例](../apps/gtm-mcp/product-definition.md) · [报告程序](../apps/gtm-mcp/src/catforge_gtm/profile.py) · [测试](../apps/gtm-mcp/tests/test_profile.py)
+
+- **来源与方法**　按需读取 T2 厂家定位、本款价值分组、卖点、原文及直接相连的配置。[read_product_definitions](../apps/gtm-mcp/src/catforge_gtm/definition.py) 支持单款及同版批量。程序保留分组和资料差异，Skill 指导选工具和表达。标称效果不能代替实测或顾客评价。
+- **调用与复用**　`get_sku_profile` 传 `{"sku":"A","profile_type":"product_definition"}`。按项目、实例、来源、品类、SKU、数据版本和方法版本保存 `structuredContent.definition`（ProductDefinition 1.0）。供 PR-06、CI-05、CR-06、PR-03、CS-01 使用。
+- **交付**　2026-12-19 已在隔离环境验证三款授权冰箱的 MCP、追问与程序重读。尚未发布或在 OpenClaw 实机验证。详见单题验收。
