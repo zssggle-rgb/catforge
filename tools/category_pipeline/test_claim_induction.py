@@ -6,6 +6,7 @@ from unittest.mock import patch
 import claim_checks as checks
 import claim_induction as ci
 import claim_order as job
+import claim_review as cr
 import intake
 import test_intake
 from claim_source import from_intake
@@ -16,8 +17,6 @@ def respond(stage, instruction, data):
     if stage in ("read", "retry", "single"):
         return {"rows": {i: [["消除干扰", next(iter(quotes)), "", ""],
                              ["保留提示", next(iter(quotes)), "", ""]] for i, quotes, _ in data}}
-    if stage == "review":
-        return {"changes": {}}
     if stage == "merge":
         return {"groups": {}}
     raise AssertionError(stage)
@@ -42,14 +41,24 @@ class ClaimTests(TestCase):
         checks.summarize(self.graph, {})
 
     def test_same_purpose_union_does_not_remove_originals(self):
-        def ask(stage, instruction, data):
-            return {"groups" if stage == "compare" else "keep": {"用途": ["消除干扰", "保留提示"]}}
-        checks.summarize(self.graph, ci.comparisons(self.graph, ask, 1))
+        checks.summarize(self.graph, {"消除干扰": "用途", "保留提示": "用途"})
         result = checks.verify(self.graph, self.docs, self.scope)
         self.assertEqual((result["comparisons"], result["catalogue"], result["comparison_members"]), (1, 2, 2))
         next(iter(self.graph["comparisons"].values()))["skus"].append("other")
         with self.assertRaises(ValueError):
             checks.verify(self.graph, self.docs, self.scope)
+
+    def test_parent_requires_existing_literal_and_independent_support(self):
+        keys = ["a/1", "b/2", "a/3"]
+        names = ["定时提醒", "提醒", "提示"]
+        graph = dict(catalogue={n: dict(name=n, coverage="跨品牌", skus=["a", "b"], members=keys)
+                                for n in names})
+        hints = {k: {"提醒": "提醒", "提示": "提示"} for k in keys}
+        self.assertEqual(ci.comparisons(graph, hints), {"定时提醒": "提醒"})
+        del hints["b/2"]
+        self.assertFalse(ci.comparisons(graph, hints))
+        graph["catalogue"]["提醒"]["coverage"] = "单款"
+        self.assertFalse(ci.comparisons(graph, {k: {"提醒": "提醒"} for k in keys}))
 
     def test_multi_purpose_duplicate_coverage(self):
         counts = checks.verify(self.graph, self.docs, self.scope)
@@ -101,17 +110,31 @@ class ClaimTests(TestCase):
                          ["k"]["status"], "有承诺")
 
     def test_local_recheck(self):
-        batch = [("k", [{"1": "屏幕提示"}, []], ci.parse("待核", {}))]
-        for passed in ([], ["1"]):
-            def ask(stage, instruction, data):
-                if stage == "review":
-                    return {"changes": {"1": [["提示", "1", "屏幕", ""]]}}
-                return {"accept": passed}
-            action = ci.inspect(batch, ask)["k"]
-            self.assertEqual(action["state"], "采纳" if passed else "保留待核")
-            self.assertEqual(action["before"]["status"], "待核")
+        keys = sorted(self.sources)
+        cues = {k: {} for k in keys}
+        k = keys[0]
+        text = next(iter(self.sources[k]["quotes"].values()))
+        cues[k] = {"附加用途": text.casefold()}
+        with patch.object(cr, "hints", return_value=cues):
+            rows, audit = cr.review(self.sources, self.rows, self.names, lambda *a: {"pass": [1]}, 1)
+        self.assertEqual(len(audit["changes"]), 1)
+        self.assertEqual(len(audit["reviewed"]), len(self.sources))
+        self.assertEqual(sum(len(r["claims"]) for r in rows.values()), 2 * len(self.sources) + 1)
+        self.assertTrue(all(len(r["claims"]) == 2 for r in self.rows.values()))
+        graph = checks.project(self.scope, self.sources, rows, {**self.names, "附加用途": "附加用途"})
+        checks.verify_review(graph, audit)
+        corrupt = deepcopy(graph)
+        corrupt["slots"][k]["decision"]["claims"].pop()
         with self.assertRaises(ValueError):
-            ci.inspect(batch, lambda *args: {"changes": {"2": "参数"}})
+            checks.verify_review(corrupt, audit)
+
+    def test_invalid_reference_rejected(self):
+        edit = cr.Edit("k", -1, "新用途", "1")
+        kept, errors = cr.confirm([(edit, ["原话", "", "新用途"])], lambda *a: {"pass": [9]})
+        self.assertFalse(kept)
+        self.assertEqual(errors, [9])
+        with self.assertRaises(ValueError):
+            cr.confirm([], lambda *a: {})
 
     def test_merge_never_force_conflicts(self):
         pairs = ci.merge(["甲", "乙", "丙", "丁"], lambda *args: {"groups":
@@ -122,12 +145,53 @@ class ClaimTests(TestCase):
         self.assertEqual(ci.vet(group, lambda *args: {"keep": {"共同": ["甲", "乙"]}}),
                          {"乙": "共同", "甲": "共同"})
 
-    def test_independent_promises_are_not_lost_on_merge(self):
-        aliases = {"消除干扰": "提醒", "保留提示": "提醒", "不同用途": "额外承诺", "不受干扰": "减少打扰"}
-        checked, held = ci.reconcile(self.rows, aliases, lambda *args: {"pass": [1]}, 1)
-        self.assertEqual(checked["保留提示"], "保留提示")
-        self.assertEqual(checked["消除干扰"], "消除干扰")
-        self.assertEqual(len(held), 3)
+    def test_link_acceptance_local_to_slot(self):
+        aliases = {"消除干扰": "安静", "保留提示": "通知"}
+        def ask(stage, instruction, data):
+            self.assertEqual(stage, "decide")
+            return {"pass": [1]}
+        rows, audit = cr.review(self.sources, self.rows, aliases, ask, 1)
+        self.assertEqual(sum(x["use"] == "安静" for r in rows.values() for x in r["claims"]), 1)
+        self.assertTrue(audit["held"])
+        graph = checks.project(self.scope, self.sources, rows, self.names)
+        graph["schema"] = "checked-claims-v2"
+        checks.summarize(graph, {})
+        checks.verify(graph, self.docs, self.scope)
+        first = next(iter(graph["slots"].values()))["decision"]["claims"][0]
+        first.pop("use")
+        with self.assertRaises(ValueError):
+            checks.verify(graph, self.docs, self.scope)
+
+    def test_hints_exclude_entire_brand_and_count_distinct_models(self):
+        src, ds = {}, {}
+        for i in range(7):
+            brand = "A" if i < 2 else "B" if i < 5 else "C"
+            for pos in range(2):
+                key = f"{i}/{pos}"
+                src[key] = dict(identity=dict(brand=brand, sku=str(i)), quotes={"1": "提示信息"})
+                ds[key] = dict(claims=[dict(name="提示信息")])
+        hints = cr.hints(src, ds, {"提示信息": "提示信息"})
+        self.assertIn("提示信息", hints["0/1"])
+        self.assertFalse(hints["2/1"])
+        self.assertEqual(hints["0/1"], hints["0/0"])
+
+    def test_screen_and_no_promotion_from_endorsements(self):
+        pairs = {"安静": "平稳", "定时通知": "通知", "照明": "照明"}
+        kept = cr.screen(pairs, lambda _, __, data: {"keep": [i for i, k, v in data if v in k]}, 1)
+        self.assertEqual(kept, {**pairs, "安静": "安静"})
+        empty = {k: dict(status="背书", claims=[]) for k in self.sources}
+        cues = {k: {"独立提示": "提示"} for k in self.sources}
+        with patch.object(cr, "hints", return_value=cues):
+            result, audit = cr.review(self.sources, empty, {}, lambda *a: self.fail(), 1)
+        self.assertFalse(audit["changes"])
+        self.assertEqual(empty, result)
+
+    def test_distinct_purpose_supported_by_literal_only_once(self):
+        src = {"k": dict(identity=dict(brand="a", sku="0"), quotes={"1": "配备定时提醒功能和提示灯"})}
+        rows = {"k": dict(status="有承诺", claims=[dict(name="照明", ref="1")])}
+        out, log = cr.review(src, rows, {"照明": "照明"}, lambda *a: {"pass": [1, 1]}, 1)
+        self.assertEqual([c["use"] for c in out["k"]["claims"]], ["照明", "定时提醒"])
+        self.assertTrue(log["changes"]["k"]["actions"][0]["accepted"])
 
     def test_pilot_gate(self):
         cfg = dict(skus=["a"], program_sha256=job.program_hash(), manifest_sha256="pin", model="test", size=8)
@@ -143,7 +207,8 @@ class ClaimTests(TestCase):
                                skus=["a", "b"], brands=["x", "y"], counts={"跨品牌": 1}, graph_sha256=digest(graph)))
         signed = self.base / "sign.json"
         write_state(signed, dict(decision="pass", manifest=str(path), sha256=digest(path),
-                                 checks=dict(common=True, unique=True, routes=True, negative=True)))
+                                 checks=dict(common=True, unique=True, routes=True, negative=True,
+                                             scope=True, secondary=True)))
         cfg["pilot"] = dict(path=str(signed), sha256=digest(signed))
         self.assertEqual(job.gate(cfg, population), "full")
         for key in ("model", "program_sha256", "manifest_sha256", "size"):

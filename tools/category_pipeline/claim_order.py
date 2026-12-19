@@ -8,8 +8,9 @@ import sys
 import time
 import uuid
 
-from claim_checks import project, summarize, verify
+from claim_checks import project, summarize, verify, verify_review
 from claim_induction import ROOT, comparisons, induce, packed
+from claim_review import review, screen
 from claim_source import from_intake
 from intake import identifier, read, require, verified_materials
 from run import digest, fingerprint, write_state
@@ -20,7 +21,7 @@ CONFIG = ROOT / "configs/sku-profile/claim-grouping.json"
 
 
 def program_hash():
-    modules = ("claim_induction", "claim_source", "claim_order", "claim_checks", "intake",
+    modules = ("claim_induction", "claim_source", "claim_order", "claim_checks", "claim_review", "intake",
                "intake_check", "run", "start", "../sku_profiles/model_api", "../sku_profiles/analysis",
                "../sku_profiles/sku_openclaw", "../claim_groups/encoder", "../claim_groups/group")
     return fingerprint([digest(CONFIG)] + [digest(Path(__file__).parent / (m + ".py")) for m in modules])
@@ -39,7 +40,7 @@ def gate(cfg, population):
     report = read(path, record["sha256"])
     order = report["order"]
     require(record["decision"] == "pass" and all(record["checks"].get(k) is True
-            for k in ("common", "routes", "unique", "negative"))
+            for k in ("common", "routes", "unique", "negative", "scope", "secondary"))
             and order["stage"] == "pilot" and report["status"] == "candidate"
             and order["pipeline"] == signature(cfg) and set(report["skus"]) < population
             and len(report["brands"]) >= 2 and report["counts"].get("跨品牌")
@@ -155,11 +156,20 @@ def worker(path, checksum, request):
     ask = requester(cfg["model"], out / "calls", prior)
     decisions, aliases, audit = induce(sources, arrange_with(Path(cfg["model_dir"]), out), ask,
                                        cfg["workers"], cfg["size"])
-    graph = project(scope, sources, decisions, aliases)
-    audit["comparison_names"] = comparisons(graph, ask, cfg["workers"])
+    topics = screen(aliases, ask, cfg["workers"])
+    rows, checks = review(sources, decisions, topics, ask, cfg["workers"])
+    audit.update(checks)
+    audit["provisional"] = dict(aliases=aliases)
+    names = {c["name"] for r in rows.values() for c in r["claims"]}
+    graph = project(scope, sources, rows, {k: k for k in sorted(names)})
+    # The comparison is a separate view, never the product's promise.
+    unions = screen(comparisons(graph, audit["hints"]), ask, cfg["workers"])
+    audit["comparison_names"] = {k: v for k, v in unions.items() if k != v}
     summarize(graph, audit["comparison_names"])
+    graph["schema"] = "checked-claims-v2"
     write_state(out / "audit.json", audit)
     write_state(out / "graph.json", graph)
+    verify_review(graph, audit)
     counts = verify(read(out / "graph.json"), docs, scope)
     report = dict(order=order, status="candidate", scope=scope, skus=sorted(skus),
                   brands=sorted({d["identity"]["brand"] for d in docs}), counts=counts,
@@ -186,7 +196,9 @@ def execute(deployment, checksum, agent, workspace):
                 and digest(out / "audit.json") == report["audit_sha256"], "批次回读失败")
         docs = (d for d in verified_materials(Path(cfg["manifest"]), cfg["manifest_sha256"])
                 if d["identity"]["sku"] in report["skus"])
-        counts = verify(read(out / "graph.json", report["graph_sha256"]), docs, scope)
+        graph = read(out / "graph.json", report["graph_sha256"])
+        verify_review(graph, read(out / "audit.json", report["audit_sha256"]))
+        counts = verify(graph, docs, scope)
         require(counts == report["counts"] and report["status"] == "candidate", "回读结果改变")
         payload = dict(run_id=session, status=report["status"], manifest_sha256=digest(path), count=order["count"])
         submit(agent, workspace, folder, session, "ack", payload, task="通用卖点归纳")

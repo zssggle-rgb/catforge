@@ -16,7 +16,7 @@ def project(scope, sources, decisions, aliases):
                           point_refs=sorted(src["points"]), question_refs=sorted(src["questions"]),
                           evidence_id=src["evidence"]["evidence_id"])
         for n, claim in enumerate(decision["claims"]):
-            name = aliases[claim["name"]]
+            name = claim.get("use", aliases[claim["name"]])
             code = claim_code(scope, name)
             node = catalogue.setdefault(code, dict(name=name, members={}))
             node["members"].setdefault(key, []).append(n)
@@ -108,7 +108,9 @@ def verify(graph, docs, expected_scope):
             for pos, claim in enumerate(decision["claims"]):
                 name = claim["name"]
                 names.add(name)
-                target = graph["aliases"][name]
+                target = claim.get("use", graph["aliases"][name])
+                if graph.get("schema") == "checked-claims-v2":
+                    require(claim.get("use") and graph["aliases"][name] == name, "缺少本栏的最终用途")
                 require(name.strip() and target.strip() and claim["ref"] in quotes, "原文承诺无法定位")
                 for role in ("method", "measure"):
                     literal = claim[role]
@@ -134,6 +136,39 @@ def verify(graph, docs, expected_scope):
     return dict(counters)
 
 
+def verify_review(graph, audit):
+    """Verify complete review and replay only the permitted, evidence-bound changes."""
+    slots = graph["slots"]
+    require(audit["reviewed"] == sorted(slots), "原栏没有全部复核")
+    if "comparisons" in graph:
+        grouped = {graph["catalogue"][child]["name"]: group["name"]
+                   for group in graph["comparisons"].values() for child in group["children"]
+                   if graph["catalogue"][child]["name"] != group["name"]}
+        require(grouped == audit.get("comparison_names", {}), "用途汇总未经核对")
+        require(all(parent in child for child, parent in grouped.items()), "汇总扩大原义")
+    for field in ("changes", "hints", "held"):
+        require(audit[field].keys() <= slots.keys(), "复核记录越界")
+    for key, item in slots.items():
+        final = item["decision"]
+        change = audit["changes"].get(key)
+        initial = change["before"] if change else final
+        for claim in initial["claims"]:
+            name = claim["name"]
+            require(claim["use"] in (name, audit["topics"][name]), "未经核对的用途")
+        for pos, name, _ in audit["held"].get(key, []):
+            require(initial["claims"][pos]["name"] == initial["claims"][pos]["use"] == name, "暂缓项被扩大")
+        if change:
+            require(initial["status"] == "有承诺" and final == change["after"], "误补空栏或复核记录不一致")
+            claims = list(initial["claims"])
+            for action in change["actions"]:
+                name = action["use"]
+                require(name in audit["hints"][key], "没有原文线索")
+                if action["accepted"]:
+                    require(all(c["use"] != name for c in claims), "重复补录")
+                    claims.append(dict(name=name, ref=action["ref"], method="", measure="", use=name))
+            require(final == dict(initial, claims=claims), "本款原始承诺或依据被修改")
+
+
 def evidence(doc, graph):
     """Expand per-slot claims against the intake, leaving other evidence on its original scope."""
     from claim_source import from_intake
@@ -141,7 +176,7 @@ def evidence(doc, graph):
         record = graph["slots"][key]
         require(fingerprint(src) == record["input_sha256"], "查询材料已变更")
         for n, claim in enumerate(record["decision"]["claims"]):
-            name = graph["aliases"][claim["name"]]
+            name = claim.get("use", graph["aliases"][claim["name"]])
             ref = src["slot"] + "." + claim["ref"]
             code = claim_code(graph["scope"], name)
             require(n in graph["catalogue"][code]["members"][key], "失去反向引用")
