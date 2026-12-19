@@ -36,6 +36,8 @@ class InductionTests(TestCase):
                               for i, v in data["rows"].items()})
         if stage == "check_links":
             return dict(flags=[])
+        if stage == "recover_numbers":
+            return dict(rows={})
         raise AssertionError(stage)
 
     def run_graph(self, ask=None, **options):
@@ -144,8 +146,20 @@ class InductionTests(TestCase):
             self.assertEqual(len(data), 1)
             return dict(rows={"1": 0})
 
-        origins = {"a/E3": {"专业音乐人": "听音乐"}, "b/E3": {"专业音乐人": "听音乐"}}
+        origins = {"a/E3": {"专业音乐人": "听音乐"}, "b/E3": {"专业音乐人": "听音乐", "室内用户": "主要室内用户"}}
         self.assertEqual(unsupported(origins, ask, 1), {("听音乐", "专业音乐人")})
+
+    def test_numeric_recovery_cannot_invent_labels_or_rewrite_missing_scene(self):
+        def ask(stage, prompt, data):
+            if stage.startswith("questions"):
+                return {"rows": {}}
+            if stage == "recover_numbers":
+                return {"rows": {"1": ["abc", 1, 1], "2": [1, 1, 1]}}
+            return self.answer(stage, prompt, data)
+        g, audit, _ = self.run_graph(ask)
+        self.assertEqual(len(audit["missing"]), 3)
+        self.assertTrue(g["questions"]["a/R2"]["codes"]["standards"])
+        self.assertFalse(g["questions"]["a/R2"]["codes"]["scenes"])
 
     def test_withdrawal_keeps_other_product_and_scoped_name(self):
         old, audit, _ = self.run_graph()

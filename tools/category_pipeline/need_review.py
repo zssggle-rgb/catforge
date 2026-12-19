@@ -11,7 +11,8 @@ PROOF = """独立核对厂家明示的人群。每行是[逐字摘录,客群名�
 
 
 def unsupported(origins, ask, workers):
-    pairs = sorted({(term, name) for row in origins.values() for name, term in row.items() if term != name})
+    # A literal target in the cited phrase needs no synonym judgement.
+    pairs = sorted({(term, name) for row in origins.values() for name, term in row.items() if name not in term})
 
     def screen(batch, fn):
         rows = fn("audience_proof", PROOF, indexed(batch))["rows"]
