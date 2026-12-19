@@ -73,7 +73,38 @@ def _reviewed(src, blind, step, tag, generate, reviewer, revise, accept, *, prod
         decision = second
         if unchanged:
             break
-    return None if product else (candidate, decision)
+    if product:
+        return _product_subset(src, blind, candidate, decision, step, tag)
+    return candidate, decision
+
+
+def _product_subset(src, blind, candidate, decision, step, tag):
+    """Isolate accessory disputes only. Recheck all remaining claims and the entire position."""
+    require(decision["candidate"] == fingerprint(candidate) and decision["blind"] == fingerprint(blind),
+            "隔离前原件已变更")
+    held = set(decision["changes"])
+    points = candidate["points"]
+    if (decision["pending"] or not held or not held < points.keys()
+            or any(points[k]["lead"] or points[k]["links"] for k in held)):
+        return None
+    excluded = {k for k, ids in decision["coverage"].items() if held.intersection(ids)}
+    if any(blind["needs"][k]["rank"] == "主" for k in excluded):
+        return None
+    needs = {k: v for k, v in blind["needs"].items() if k not in excluded}
+    if not needs:
+        return None
+    subset = dict(blind, needs=needs)
+    kept = {k: pt for k, pt in points.items() if k not in held}
+    isolated = dict(decision=fingerprint(decision), points=sorted(held), references=sorted(excluded))
+    reduced = dict(candidate, points=kept, isolated=isolated)
+    reduced.update(product_definition.project(src, reduced["position"], kept, reduced["bindings"]))
+    try:
+        product_review.structural_check(src, reduced)
+    except ValueError:
+        return None
+    step(tag + ".isolate", lambda ask: dict(product=reduced, reference=subset))
+    verified = step(tag + ".verify_subset", lambda ask: product_review.review(src, reduced, subset, ask))
+    return (reduced, verified) if verified["passed"] else None
 
 
 def profiles(src, catalogue, step):
@@ -182,7 +213,7 @@ def build(raw, catalogue, book, expected):
         groups["reasons"] = dict(value=result, view=view)
     except (ReviewNeeded, InvalidProposal) as error:
         return dict(package, state="review", blocked=book.group, reason=str(error))
-    partial = (product.get("withheld") or approval.get("unconfirmed_rank")
+    partial = (product.get("withheld") or product.get("isolated") or approval.get("unconfirmed_rank")
                or any(not v["cited"] for v in approval.get("positioning", {}).values()) or data.view["pending"]
                or any(not v["passed"] for _, v in pairs) or case.links["held"] or not view["complete"])
     return dict(package, state="partial" if partial else "complete")

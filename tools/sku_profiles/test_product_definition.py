@@ -168,6 +168,27 @@ class ProductTests(unittest.TestCase):
         miss = self.check(dict(self.judge, coverage=dict(R1=[], R2=["S2"])))
         self.assertIn("new-R1", miss["changes"])
 
+    def test_accessory_dispute_requires_new_approval_and_cannot_remove_core(self):
+        from sku_chain import _product_subset
+        judge = deepcopy(self.judge)
+        judge["checks"]["S2"] = "FIX 独立利益应分别表达"
+        decision = self.check(judge)
+        remaining = dict(coverage=dict(R1=["S1"]), checks=dict(S1="OK", position="OK"))
+        calls = Mock(side_effect=[self.audit, remaining])
+
+        def step(name, func):
+            return func(calls)
+
+        product, approved = _product_subset(self.src, self.blind, self.out, decision, step, "p")
+        self.assertTrue(approved["passed"])
+        self.assertEqual(approved["candidate"], fingerprint(product))
+        self.assertNotIn("S2", product["points"])
+        self.assertIn("S2", self.out["points"])
+        self.assertEqual(product["isolated"]["references"], ["R2"])
+        self.blind["needs"]["R2"]["rank"] = "主"
+        decision = self.check(judge)
+        self.assertIsNone(_product_subset(self.src, self.blind, self.out, decision, step, "p"))
+
     def test_position_only_promise_cannot_force_a_detail_link(self):
         src = deepcopy(self.src)
         src.source["source_slots"]["E8"] = dict(src.source["source_slots"]["E7"], kind="positioning")
