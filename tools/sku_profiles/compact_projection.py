@@ -54,11 +54,6 @@ def reconcile(profiles, forward, review):
     pending = {k: v for k, v in checks.items() if v != "OK"}
     for i, row in enumerate(review["missing"], 1):
         issues[f"M{i}"] = row
-    for k in pending:
-        if k in directions:
-            issues[k] = dict(text=pending[k], refs=directions[k]["refs"])
-        elif k in points and points[k]["lead"]:
-            issues[k] = dict(text=pending[k], refs=points[k]["basis"])
     for h, line in forward["motives"].items():
         endorsed = set(review["support"][h])
         if (checks[h] == "OK" and endorsed and endorsed < set(line["points"])
@@ -68,13 +63,6 @@ def reconcile(profiles, forward, review):
         if checks[h] != "OK" or set(line["points"]) != endorsed or not endorsed or any(
                 checks[s] != "OK" for s in line["points"]):
             pending[h] = checks[h] if checks[h] != "OK" else "整机理由支撑不一致"
-            if line["role"] == "核心" or h in review["main"]:
-                issues[h] = dict(text=line["text"], refs=sorted({ref for s in line["points"]
-                                                                for ref in points[s]["basis"]}))
-    direct = {r for (r, s), edge in agreed.items() if edge["role"] == "直接回应"}
-    for r, q in directions.items():
-        if r not in direct and any(r + "/" + s in held and points[s]["lead"] for s in points):
-            issues.setdefault(r, dict(text=q["question"], refs=q["refs"]))
     return agreed, held, pending, issues
 
 
@@ -112,7 +100,9 @@ def assemble(src, profiles, forward, review, resolved, audit):
             known[signature] = r
         for s, item in links.items():
             reverse[s][r] = item["role"]
-        rows[r] = dict(standard=q["compare"], context=q["scene"], edges=links,
+        supplemental = {pair.split("/")[1]: anchors for pair, anchors in audit["details"].items()
+                        if pair.startswith(r + "/")}
+        rows[r] = dict(supplemental=supplemental, standard=q["compare"], context=q["scene"], edges=links,
                        state="有厂家依据" if any(e["role"] == "直接回应" for e in links.values()) else "未核实")
     linked = {s: sorted(r for r, role in mapping.items() if role == "直接回应" and r not in aliases)
               for s, mapping in reverse.items()}

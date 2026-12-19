@@ -30,9 +30,7 @@ class CompactTests(TestCase):
             C=dict(links=dict(R1=["S1"], R2=["S2"]), criteria=dict(R1="限制下的甲", R2="乙的程度"),
                    reasons=[["综合甲乙", "核心", ["S1", "S2"]]]),
             D=dict(checks=dict(position="OK", S1="OK", S2="OK", R1="OK", R2="OK", H1="OK"),
-                   reverse=dict(S1=["R1"], S2=["R2"]), support=dict(H1=["S1", "S2"]), main=["H1"], missing=[]),
-            E=dict(patch=dict(R1=["S1", "获得甲", "比较甲", "甲程度", "", "获得甲", ["E7.2"]])),
-            F=dict(checks=dict(R1="OK")))
+                   reverse=dict(S1=["R1"], S2=["R2"]), support=dict(H1=["S1", "S2"]), main=["H1"], missing=[]))
         self.answers["独"] = dict(checks=dict(H1="OK"))
         self.seen = []
 
@@ -68,16 +66,11 @@ class CompactTests(TestCase):
         with self.assertRaises(CheckpointError):
             self.case.inspect()
 
-    def test_scoped_repair_and_rejection(self):
+    def test_unreviewed_rewrite_cannot_override_a_veto(self):
         self.answers["D"]["checks"]["R1"] = "HOLD 范围过大"
-        rec, data = self.run_case(6)
-        self.assertEqual(self.case.inspect()["S"]["direct"], 2)
-        self.assertEqual(data["groups"]["demand"]["value"]["directions"]["R1"]["scene"], "限制")
-        self.case.config.update(run_id="second")
-        self.case.create()
-        self.answers["F"]["checks"]["R1"] = "HOLD 超范围"
-        self.run_case(6)
+        _, data = self.run_case(4)
         self.assertEqual(self.case.inspect()["S"]["direct"], 1)
+        self.assertIn("R1", data["pending"])
 
     def test_no_disputed_driver(self):
         self.answers["D"]["reverse"]["S2"] = []
@@ -230,60 +223,120 @@ class CompactTests(TestCase):
         with self.assertRaises(ValueError):
             inspect(self.case.batch.material("S")[0], bundle)
 
-    def gap_case(self, run, limit=6):
-        self.case.config.update(run_id=run, pipeline=dict(version=VERSION, scope_check=True, limit=limit))
+    def evidence_case(self, run, vote="OK"):
+        self.case.config.update(run_id=run, pipeline=dict(version=VERSION, scope_check=True, limit=6))
         self.case.create()
-        self.answers["A"]["points"].pop()
-        self.answers["C"]["links"]["R2"] = []
-        self.answers["C"]["reasons"] = [["目的甲", "核心", ["S1"]]]
-        del self.answers["D"]["checks"]["S2"]
-        self.answers["D"].update(reverse=dict(S1=["R1"]), support=dict(H1=["S1"]))
-        self.answers["E"]["patch"] = dict(R2=["", "获得乙", "乙？", "乙的程度", "", "目的乙", ["E7.3"]])
-        self.answers["独"]["checks"].update(R1="OK", R2="OK")
+        # S1 and S2 share a broad summary. The detail was already extracted from the body.
+        self.answers["A"]["points"][1][2] = ["E7.2"]
+        self.answers["A"]["points"][1][5] = ["E7.3"]
+        self.answers["独"] = dict(checks=dict(R1="OK", R2="OK", H1="OK"))
+        self.answers["依"] = dict(votes={"R2/S2": vote, "R2": "OK"})
 
-    def test_double_omission_requires_explicit_verification(self):
-        self.gap_case("double")
-        self.answers["独"]["checks"]["fix_R2"] = "OK"
-        _, data = self.run_case(6)
+    def test_restore_from_function_without_new_claim(self):
+        self.evidence_case("direct")
+        _, result = self.run_case(6)
         self.assertEqual(self.case.inspect()["S"]["drivers"], 2)
-        self.assertEqual(data["audit"]["votes"], dict(R2="OK"))
-        self.assertNotIn("F", self.seen)
-
-    def test_copied_citations_without_a_proposal_are_an_abstention(self):
-        self.gap_case("emptyfix")
-        self.answers["E"]["patch"]["R2"] = [""] * 6 + [["E7.3"]]
-        _, data = self.run_case(6)
-        self.assertFalse(data["audit"]["patches"])
-        self.assertNotIn("repair_unavailable", data["audit"])
-        self.assertEqual(self.case.inspect()["S"]["drivers"], 1)
-
-    def test_title_alone_cannot_fill_a_gap(self):
-        self.gap_case("title")
-        self.answers["B"]["questions"][1][5] = ["E7.1"]
-        _, bundle = self.run_case(5)
+        reasons = result["groups"]["reasons"]["value"]
+        self.assertEqual(reasons["drivers"]["R2"]["anchors"], ["E7.3"])
+        self.assertEqual(len(reasons["whole"]), 1)
+        self.assertEqual(len(reasons["reasons"]), 2)
         self.assertNotIn("E", self.seen)
-        self.assertEqual(self.case.inspect()["S"]["direct"], 1)
-        self.assertEqual(bundle["groups"]["links"]["unpaired"], ["R2"])
+        result["audit"]["votes"]["R2/S2"] = "HOLD"
+        with self.assertRaises(ValueError):
+            inspect(self.case.batch.material("S")[0], result)
 
-    def test_missing_vote_keeps_the_gap(self):
-        self.gap_case("absent")
-        _, data = self.run_case(6)
+    def test_supporting_ref_without_two_readers_does_not_become_a_driver(self):
+        self.evidence_case("single")
+        self.answers["D"]["reverse"]["S2"] = []
+        _, result = self.run_case(6)
         self.assertEqual(self.case.inspect()["S"]["drivers"], 1)
-        self.assertIn("R2", data["unresolved"])
+        self.assertEqual(result["groups"]["links"]["value"]["rows"]["R2"]["supplemental"], {"S2": ["E7.3"]})
+        self.assertEqual(result["groups"]["links"]["unpaired"], ["R2"])
 
-    def test_boundary_veto_overrides_positive_repair(self):
-        self.gap_case("veto")
-        self.answers["独"]["checks"].update(fix_R2="OK", R2="HOLD 越界")
+    def test_qualified_detail_does_not_override_disputed_edge(self):
+        self.evidence_case("detail", "DETAIL")
         _, data = self.run_case(6)
-        self.assertEqual(self.case.inspect()["S"]["points"], 1)
+        self.assertEqual(self.case.inspect()["S"]["direct"], 1)
+        self.assertIn("R2/S2", data["audit"]["details"])
+
+    def test_title_is_not_an_additional_witness(self):
+        self.evidence_case("title")
+        self.answers["B"]["questions"][1][5] = ["E7.1"]
+        self.answers["A"]["points"][1][5] = ["E7.1"]
+        _, bundle = self.run_case(6)
+        self.assertFalse(bundle["audit"]["options"])
+        self.assertEqual(self.case.inspect()["S"]["direct"], 1)
+
+    def test_missing_or_malformed_vote_is_local(self):
+        self.evidence_case("absent", ["OK"])
+        _, data = self.run_case(6)
+        self.assertTrue(data["audit"]["votes"]["R2/S2"].startswith("HOLD"))
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 1)
+
+    def test_boundary_veto_overrides_positive_vote(self):
+        self.evidence_case("veto")
+        self.answers["独"]["checks"]["R2"] = "HOLD 对象改变"
+        _, data = self.run_case(5)
+        self.assertEqual(self.case.inspect()["S"]["direct"], 1)
         self.assertIn("R2", data["pending"])
 
-    def test_reserve_mandatory_review_before_optional_fix(self):
-        self.gap_case("reserve", 5)
-        _, data = self.run_case(5)
-        self.assertNotIn("E", self.seen)
-        self.assertIn("R2", data["unresolved"])
+    def test_original_purpose_drift_blocks_a_simultaneous_link(self):
+        self.evidence_case("drift")
+        self.answers["依"]["votes"]["R2"] = "DRIFT"
+        _, data = self.run_case(6)
         self.assertEqual(self.case.inspect()["S"]["direct"], 1)
+        self.assertIn("R2", data["pending"])
+        self.assertEqual(data["audit"]["original_questions"]["R2"]["question"], "乙？")
+
+    def test_budget_exhaustion_keeps_previous_decisions(self):
+        self.evidence_case("budget")
+        self.case.config.update(run_id="small", pipeline=dict(version=VERSION, scope_check=True, limit=5))
+        self.case.create()
+        _, data = self.run_case(5)
+        self.assertIn("repair_unavailable", data["audit"])
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 1)
+
+    def test_no_evidence_options_only_requests_known_questions(self):
+        self.evidence_case("gaps")
+        self.answers["A"]["points"][1][5] = []
+        self.answers["依"]["votes"] = {"R2": "OK", "R999/S999": "OK"}
+        _, data = self.run_case(6)
+        self.assertEqual(data["audit"]["votes"], {})
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 1)
+
+    def test_unrelated_response_cannot_discard_valid_links(self):
+        self.evidence_case("wrong_keys")
+        self.answers["依"]["votes"] = {"R999/S999": "OK"}
+        _, data = self.run_case(6)
+        self.assertIn("repair_unavailable", data["audit"])
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 1)
+
+    def test_missing_gap_review_cannot_authorize_a_new_link(self):
+        self.evidence_case("missing_gap_vote")
+        del self.answers["依"]["votes"]["R2"]
+        _, data = self.run_case(6)
+        self.assertEqual(data["audit"]["votes"]["R2/S2"], "HOLD")
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 1)
+
+    def test_existing_driver_gains_approved_evidence_without_losing_its_original(self):
+        self.evidence_case("extend")
+        self.answers["B"]["questions"][1][5] = ["E7.2", "E7.3"]
+        _, data = self.run_case(6)
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 2)
+        self.assertEqual(data["groups"]["reasons"]["value"]["drivers"]["R2"]["anchors"], ["E7.2", "E7.3"])
+        data["audit"]["options"]["R2/S2"]["anchors"] = ["E7.1"]
+        with self.assertRaises(ValueError):
+            inspect(self.case.batch.material("S")[0], data)
+
+    def test_discrepancies_preserve_sources_without_choosing_a_value(self):
+        self.evidence_case("conflict")
+        self.answers["依"]["conflicts"] = [["E7.2", "E7.3"], ["E7.3", "E7.2"], ["E7.2", "E8.9"], None]
+        _, data = self.run_case(6)
+        items = self.case.inspect()["S"]["source_conflicts"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["left"]["ref"], "E7.2")
+        self.assertEqual(items[0]["right"]["ref"], "E7.3")
+        self.assertEqual(data["groups"]["facts"]["value"]["identity"]["sku"], "S")
 
     def test_mask_and_missing_source(self):
         sample = dict(materials=dict(E8="maker modelname", E9="plain"))

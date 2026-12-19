@@ -1,7 +1,7 @@
 """Forward nominations and source-first reverse review, with no shared model history."""
 from typing import TypedDict
 
-from analysis import require
+from analysis import packed, require
 from compact_readings import ids, indexed, text
 
 
@@ -127,7 +127,7 @@ BOUNDARY = """独立检查每条选购愿望中的作用对象。候选全部是
 输出 {"checks":{"每个输入编号":"OK"}}。全部编号均要填。通过只写 OK，不要附解释。拒绝才填 HOLD 加对象变化的原因。"""
 
 
-def check_boundaries(book, data, profiles, forward, patches):
+def check_boundaries(book, data, profiles, forward):
     sources = data["materials"]
 
     def scoped(line, refs):
@@ -137,21 +137,9 @@ def check_boundaries(book, data, profiles, forward, patches):
     for h, row in forward["motives"].items():
         claims[h] = scoped(row["text"], [k for s in row["points"] for k in profiles["points"][s]["basis"]])
 
-    instruction = BOUNDARY
-    payload = dict(sources={k: list(v["quotes"].values()) for k, v in sources.items()}, claims=claims)
-    if patches:
-        instruction += """
-另对 repairs 中每项 fix_ 修订独立复验，结果放入同一个 checks。仅以该项 quotes 为据，不能借用其他栏目。
-只有利益、问题和比较标准对应同一对象和结果，且保留必要条件并能支撑购买目的，才填 OK。
-只有背景、重复添加已有利益、证据不足或不匹配填 HOLD 加原因。"""
-        quotes = {k: v for row in sources.values() for k, v in row["quotes"].items()}
-        payload["repairs"] = {"fix_" + k: dict(proposal=p, quotes={r: quotes[r] for r in p["refs"]})
-                              for k, p in patches.items()}
-
     def parse(reply):
         checks = reply["checks"]
-        require(claims.keys() <= checks.keys() <= claims.keys() | payload.get("repairs", {}).keys(),
-                "逐项核对范围，不能漏号")
+        require(checks.keys() == claims.keys(), "逐项核对范围，不能漏号")
         result = {}
         for key, value in checks.items():
             status = text(value)
@@ -159,7 +147,50 @@ def check_boundaries(book, data, profiles, forward, patches):
                 status = "OK"
             require(status == "OK" or status.startswith("HOLD"), "不明确的审核决定")
             result[key] = status
-        return ({k: result[k] for k in claims},
-                {k: result.get("fix_" + k, "HOLD 缺少修订复核") for k in patches})
+        return result
 
-    return book.ask("boundary", instruction, payload, parse)
+    payload = dict(sources={k: list(v["quotes"].values()) for k, v in sources.items()}, claims=claims)
+    return book.ask("boundary", BOUNDARY, payload, parse)
+
+
+EVIDENCE = """依据同款原文做局部检查。不重写画像。只返回 votes 和 conflicts，禁止返回输入资料。
+对 evidence 各项 [购买标准, 顾客利益, 拟新增的原文依据]，仅依据该项引文判断。
+直接支持同一用途写 OK。能回答问题但与利益属于不同用途写 DETAIL。仅共用部件、仅相关、宣传或对象越界写 HOLD。
+对 gaps 各项 [原问题, 最初标准, 最终标准]，原来要比较的顾客结果被替换写 DRIFT。换词或定性概括写 OK。
+逐个对照 parameters 中的明确原值与 sources 的同属性宣传。尤其核查登记为无的功能在宣传中有无提及。
+若有无、类型或数值不一致，即使可能是口径不同，也在 conflicts 里列出 [原文片段编号,参数编号或原文编号]。
+未提及不等于没有。只登记，不判真伪。无差异填 []。严格照以下 JSON 格式填写，votes 每个键只填一个判断词。\n"""
+
+
+def check_evidence(book, data, profiles, gaps, options):
+    quotes = {k: v for row in data["materials"].values() for k, v in row["quotes"].items()}
+    params = {k: v[:2] for k, v in data["parameters"].items()}
+    evidence = {}
+    for pair, item in options.items():
+        r, s = pair.split("/")
+        evidence[pair] = [profiles["directions"][r]["compare"], profiles["points"][s]["benefit"],
+                          {k: quotes[k] for k in item["anchors"]}]
+    answer = dict(votes=dict.fromkeys([*gaps, *options], ""), conflicts=[])
+
+    def parse(reply):
+        raw = reply.get("votes")
+        require(isinstance(raw, dict) and raw.keys() & answer["votes"].keys(), "没有对应的检查意见")
+        votes = {k: raw[k] if raw.get(k) in ("OK", "DETAIL") and
+                 (k.split("/")[0] not in gaps or raw.get(k.split("/")[0]) == "OK") else "HOLD"
+                 for k in options}
+        drift = [r for r in gaps if raw.get(r) == "DRIFT"]
+        pairs = reply.get("conflicts")
+        conflicts = {}
+        for pair in pairs if isinstance(pairs, list) else []:
+            if not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(k, str) for k in pair):
+                continue
+            a, b = pair
+            if a in params:
+                a, b = b, a
+            if a in quotes and (b in params or (b in quotes and quotes[a] != quotes[b])):
+                key = tuple(sorted((a.split(".")[0], b if b in params else b.split(".")[0])))
+                conflicts.setdefault(key, [a, b])
+        return votes, drift, list(conflicts.values())
+
+    return book.ask("evidence", EVIDENCE + packed(answer), dict(sources=quotes, parameters=params,
+                    gaps=gaps, evidence=evidence), parse)

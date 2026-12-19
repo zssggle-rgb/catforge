@@ -4,18 +4,10 @@ from copy import deepcopy
 from analysis import require
 from compact_calls import Incomplete, VERSION
 from compact_projection import assemble, reconcile
-from compact_readings import Direction, Point, ids, packet, readings, text
-from compact_review import Motive, check_boundaries, synthesize, review
+from compact_readings import packet, readings, text
+from compact_review import check_boundaries, check_evidence, synthesize, review
 from sku_chain import facts
 
-REPAIR = """E 只局部修复指定争议。每个输入编号填 [] 或以下一行。不能推断真实偏好或额外效果。
-输出 {"patch":{"每个争议编号":["已有S编号或空","顾客利益","购买问题","定性比较标准","必要条件","完整购买目的",["证据片段编号"]]}}。
-用给出的范围内原话。与已有利益完全对应时引用该 S 及它的依据，否则仅对确实漏掉的新利益填空编号。
-若有 uncovered 且未被已有利益覆盖，可用空 S，仅凭 uncovered 中本款卖点正文补出独立顾客利益。定位、人群、荣誉不能证明能力。
-不要改动已有利益。R 保留原条件，跨技术路线提问。H 只修订购买目的。缺证时返回空数组。"""
-VERIFY = """F 独立逐项复验。核对修订项和原文，利益、标准、购买目的必须是同一对象同一结果，
-保留重要使用条件，不能把局部属性扩展到整体或把具体方案当选购门槛。拒绝重复添加已有购买目的。
-确实补足该问题且有直接原文依据才通过，输出 {"checks":{"每个修订编号":"OK 或 HOLD 加原因"}}。"""
 SUFFICIENCY = """独立检查每句购买目的。只用该句的 quotes 就能支持全部使用利益且重要条件没有被扩大时填 OK。
 仅当 quotes 能支持部分，且 supplement 各项分别必要、直接补足同一目的其余部分，合起来足以支撑原句，才填 EXTEND。
 同栏、相关或重复不等于互补。允许定性概括，不要求实测。仍有缺口或对象、场景不符填 HOLD 加原因。
@@ -67,105 +59,48 @@ def recheck_motives(book, src, profiles, forward, decision, resolved):
     return dict(input=scoped, checks=verdict)
 
 
-def detect_gaps(src, profiles, resolved):
-    """A double omission has no disputed edge to trigger the normal repair path."""
-    edges, held, pending, issues = resolved
-    direct = {r for (r, _), item in edges.items() if item["role"] == "直接回应"}
-    disputed = {pair.split("/")[0] for pair in held}
-    cited = {k for p in profiles["points"].values() for k in p["basis"]}
+def evidence_options(src, profiles, original, resolved):
+    """Find exact co-citations, never infer equivalence from the column or shared hardware."""
+    edges, held, pending, _ = resolved
     bodies = seller_bodies(src)
+    direct = {r for (r, _), item in edges.items() if item["role"] == "直接回应"}
+    options, gaps = {}, {}
     for r, q in profiles["directions"].items():
-        if r in direct or r in pending or r in disputed or r in issues:
+        if r in pending:
             continue
-        refs = [k for k in q["refs"] if k in bodies]
-        if refs:
-            issues[r] = dict(text=q["question"], refs=refs, uncovered=sorted(set(refs) - cited),
-                             excluded=[s for k, s in edges if k == r])
-
-
-def amendments(book, data, profiles, pending, issues):
-    points, dirs = profiles["points"], profiles["directions"]
-    eligible = {k: row for k, row in points.items() if k not in pending}
-    passages = {k: quote for row in data["materials"].values() for k, quote in row["quotes"].items()}
-    scope = {}
-    for key, row in issues.items():
-        refs = set(row["refs"])
-        options = {}
-        for s, p in eligible.items():
-            if s in row.get("excluded", []):
+        if r not in direct:
+            gaps[r] = [q["question"], original[r]["compare"], q["compare"]]
+        cited = bodies.intersection(q["refs"])
+        for s, p in profiles["points"].items():
+            edge = edges.get((r, s))
+            if s in pending or (r in direct and (not edge or edge["role"] != "直接回应")):
                 continue
-            shared = refs.intersection(p["basis"])
-            if shared:
-                options[s] = [p["benefit"], sorted(shared)]
-        scope[key] = dict(**row, original=dirs.get(key), options=options)
-    excerpts = {r: passages[r] for item in scope.values() for r in item["refs"]}
-
-    def parse(result):
-        proposals = {}
-        require(result["patch"].keys() == issues.keys(), "缺少争议项")
-        for key, row in result["patch"].items():
-            if not row:
+            fields = p["function"] + p["performance"] + p["technology"]
+            extra = cited.intersection(fields) - set(p["basis"])
+            if not extra:
                 continue
-            sid, benefit, q, compare, scene, purpose, refs = row
-            if all(v == "" for v in (sid, benefit, q, compare, scene, purpose)):
-                # An empty recommendation with copied citations is still an abstention.
-                continue
-            item = scope[key]
-            if sid:
-                require(sid in item["options"], "不能引入范围外卖点")
-                benefit, available = item["options"][sid]
-            else:
-                available = item["refs"] if key.startswith(("M", "S")) else item.get("uncovered", [])
-                require(available, "已有目的需要授权来源")
-            if key in dirs and key not in pending:
-                q, compare = dirs[key]["question"], dirs[key]["compare"]
-            proposals[key] = dict(sid=sid, benefit=text(benefit), question=text(q), compare=text(compare),
-                                  scene=dirs[key]["scene"] if key in dirs else text(scene, True),
-                                  purpose=text(purpose), refs=ids(refs, available, True))
-        return proposals
-
-    proposals = book.ask("E", REPAIR, dict(issues=scope, quotes=excerpts), parse)
-    if not proposals or book.scope_check:
-        return proposals, {}
-
-    def verify(result):
-        checks = result["checks"]
-        require(checks.keys() == proposals.keys() and all(text(v) == "OK" or v.startswith("HOLD")
-                                                        for v in checks.values()), "复核缺项")
-        return checks
-
-    decisions = book.ask("F", VERIFY, dict(patch=proposals, quotes=excerpts,
-                                          original={k: issues[k] for k in proposals}), verify)
-    return proposals, decisions
+            pair = r + "/" + s
+            agreed = bool(edge and edge["role"] == "直接回应") or held.get(pair) == ["直接回应"] * 2
+            options[pair] = dict(anchors=sorted(extra | cited.intersection(p["basis"])), agreed=agreed)
+    return options, gaps
 
 
-def apply_verified(profiles, forward, resolved, proposals, decisions):
-    edges, held, pending, issues = resolved
-    points, dirs = profiles["points"], profiles["directions"]
-    motives = forward["motives"]
-    for key, patch in proposals.items():
-        if decisions.get(key) != "OK":
+def apply_checks(resolved, audit):
+    """Only verified, mutually nominated pairs can become direct graph relations."""
+    edges, held, pending, _ = resolved
+    for r in audit["drift"]:
+        pending[r] = "HOLD 综合标准改变了原购买问题的关注点"
+    for pair, option in audit["options"].items():
+        r, s = pair.split("/")
+        if r in pending or s in pending:
             continue
-        sid = patch["sid"]
-        refs = patch["refs"]
-        if not sid:
-            sid = f"S{len(points) + 1}"
-            points[sid] = Point(name=patch["benefit"], benefit=patch["benefit"], basis=refs, lead=[],
-                                technology=[], function=[], performance=[], parameters=[], unverified_fields=[])
-        if key.startswith("H"):
-            motives[key] = Motive(text=patch["purpose"], role=motives[key]["role"], points=[sid])
-            del pending[key]
-        else:
-            r = key if key.startswith("R") else f"R{len(dirs) + 1}"
-            if r in pending or r not in dirs:
-                dirs[r] = Direction(question=patch["question"], compare=patch["compare"], scene=patch["scene"],
-                                    task="", concern=patch["benefit"], audience=[], refs=refs)
-                pending.pop(r, None)
-            edges[r, sid] = dict(role="直接回应", anchors=refs, origin="定向复验")
-            held.pop(r + "/" + sid, None)
-            if not key.startswith("R") or not patch["sid"]:
-                motives[f"H{len(motives) + 1}"] = Motive(text=patch["purpose"], role="重要", points=[sid])
-        del issues[key]
+        vote = audit["votes"].get(pair)
+        if vote == "OK" and option["agreed"]:
+            prior = edges.get((r, s), {}).get("anchors", [])
+            edges[r, s] = dict(role="直接回应", anchors=sorted(set(prior + option["anchors"])), origin="定向复验")
+            held.pop(pair, None)
+        elif vote in ("OK", "DETAIL"):
+            audit["details"][pair] = option["anchors"]
 
 
 def generate(src, book, policy):
@@ -185,30 +120,25 @@ def generate(src, book, policy):
     audit = deepcopy(original)
     audit["omitted"] = omitted
     resolved = reconcile(profiles, forward, decision)
-    detect_gaps(src, profiles, resolved)
-    _, _, pending, issues = resolved
-    for r in decision["omitted_checks"]:
-        # The writer cannot supply the reviewer's missing vote.
-        issues.pop(r, None)
-    audit["issues"] = deepcopy(issues)
-    proposals, votes = {}, {}
+    audit["issues"] = deepcopy(resolved[3])
+    audit.update(options={}, votes={}, details={}, conflicts=[], drift=[])
     try:
         audit["scope"] = recheck_motives(book, src, profiles, forward, decision, resolved)
-        if issues:
-            proposals, votes = amendments(book, data, profiles, pending, issues)
     except Incomplete as err:
         audit["repair_unavailable"] = str(err)
     if book.scope_check:
-        checks, votes = check_boundaries(book, data, profiles, forward, proposals)
-        audit["boundary"] = checks
-        for k, status in checks.items():
-            if status != "OK":
-                pending[k] = status
-                issues.pop(k, None)
-                if k in votes:
-                    votes[k] = "HOLD 原判断未通过范围核验"
-    audit.update(patches=proposals, votes=votes)
-    apply_verified(profiles, forward, resolved, proposals, votes)
+        audit["boundary"] = check_boundaries(book, data, profiles, forward)
+        pending = resolved[2]
+        pending.update({k: v for k, v in audit["boundary"].items() if v != "OK"})
+        options, gaps = evidence_options(src, profiles, original_questions, resolved)
+        audit["options"] = options
+        if options or gaps:
+            try:
+                votes, drift, conflicts = check_evidence(book, data, profiles, gaps, options)
+                audit.update(votes=votes, drift=drift, conflicts=conflicts)
+                apply_checks(resolved, audit)
+            except Incomplete as err:
+                audit["repair_unavailable"] = str(err)
     return assemble(src, profiles, forward, decision, resolved, audit)
 
 
