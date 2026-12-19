@@ -1,12 +1,17 @@
+import asyncio
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
+from jsonschema import validate
 
+from catforge_gtm.cli import CONSUMER_MAP, application
 from catforge_gtm.consumer_map import NeedGroup, NeedLink, read_consumer_map
 from catforge_gtm.market_size import read_market_study
 from catforge_gtm.product_layout import LayoutCombination, ProductLayout, _overlaps, project_product_layout
 from catforge_gtm.product_value import read_product_value_map
 from test_product_value import bundle, sized, snap, valued
+from test_transport import client
 
 
 def _maps(snapshot):
@@ -56,3 +61,37 @@ def test_overlap_uses_intersection_and_union_of_same_band_pairs(valued):
     overlap, = _overlaps({"A": a, "B": b}, {("厨房", "高"): ["A", "B"]})
     assert overlap.basis == "partial_overlap" and overlap.union_count == 2
     assert overlap.combinations == (("VALUE1", "task:choice/1"),)
+
+
+def test_mcp_reads_complete_layout_sections_and_keeps_demand_signature(valued):
+    expected = project_product_layout(valued, *_maps(valued), "电商")
+
+    async def run():
+        async with client(application(valued, "fixture")) as session:
+            tool = next(t for t in (await session.list_tools()).tools if t.name == CONSUMER_MAP.name)
+            args = {"category_code": "REFRIGERATOR", "view": "layout", "channel": "电商", "limit": 1}
+            for section in ("coverage", "members", "overlaps"):
+                all_rows = {} if section == "members" else []
+                offset = 0
+                while offset is not None:
+                    query = args | {"section": section, "offset": offset, "version": expected.version}
+                    result = await session.call_tool(tool.name, query)
+                    assert not result.isError, result.content
+                    validate(result.structuredContent, tool.outputSchema)
+                    page = result.structuredContent["product_layout"]
+                    assert page["authorized"] == len(expected.members)
+                    if section == "members":
+                        all_rows.update(page[section])
+                    else:
+                        all_rows.extend(page[section])
+                    offset = page["next_offset"]
+                assert all_rows == expected.model_dump(mode="json")[section]
+            first = await session.call_tool(tool.name, {"category_code": "REFRIGERATOR"})
+            alias = await session.call_tool(tool.name, {"category_code": "REFRIGERATOR", "view": "demand"})
+            assert first.structuredContent == alias.structuredContent
+            stale = await session.call_tool(tool.name, args | {"version": "different"})
+            assert stale.isError
+
+    with patch("catforge_gtm.consumer_map_report.read_product_layout", return_value=expected) as read:
+        asyncio.run(run())
+    read.assert_called_once()

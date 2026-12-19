@@ -14,7 +14,7 @@ from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, m
 from .competitive_comparison import CompetitiveReport
 from .competitor_dynamics import DynamicsReport
 from .competitor_profile import CompetitorProfileReport
-from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, get_consumer_map
+from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, LayoutReport, consumer_map_handler
 from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
 from .market import available as market_available
 from .market_competition_report import CompetitionReport
@@ -114,9 +114,11 @@ VALUE_MAP = types.Tool(
 
 CONSUMER_MAP = types.Tool(
     name="get_consumer_map",
-    description="按已授权品类查询消费者洞察地图、相关机型、分组交集和同渠道周成交。可按需求分组和版本查明细。",
+    description="按已授权品类查询消费者洞察地图、机型、分组交集和同渠道周成交。"
+                "传 view=layout 和 channel 直接查同渠道的产品布局与价值覆盖。",
     inputSchema=ConsumerMapRequest.model_json_schema(),
-    outputSchema=ConsumerMapReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
+    outputSchema={"type": "object", **TypeAdapter(ConsumerMapReport | LayoutReport).json_schema(mode="serialization")},
+    annotations=TOOL.annotations)
 
 
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):
@@ -136,8 +138,8 @@ def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None 
     if sizing_available(snapshot):
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(
             {snapshot.scope.category_code: snapshot}, q)
-        handlers[CONSUMER_MAP.name] = CONSUMER_MAP, ConsumerMapRequest, lambda q: get_consumer_map(
-            {snapshot.scope.category_code: snapshot}, q)
+        handlers[CONSUMER_MAP.name] = CONSUMER_MAP, ConsumerMapRequest, consumer_map_handler(
+            {snapshot.scope.category_code: snapshot})
     if value_map_available(snapshot):
         handlers[VALUE_MAP.name] = VALUE_MAP, ValueMapRequest, lambda q: get_product_value_map(
             {snapshot.scope.category_code: snapshot}, q)
@@ -191,7 +193,7 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
         handlers[MARKET.name] = MARKET, MarketRequest, lambda q: get_market_map(snapshots, q)
     if any(map(sizing_available, snapshots.values())):
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(snapshots, q)
-        handlers[CONSUMER_MAP.name] = CONSUMER_MAP, ConsumerMapRequest, lambda q: get_consumer_map(snapshots, q)
+        handlers[CONSUMER_MAP.name] = CONSUMER_MAP, ConsumerMapRequest, consumer_map_handler(snapshots)
     if any(map(value_map_available, snapshots.values())):
         handlers[VALUE_MAP.name] = VALUE_MAP, ValueMapRequest, lambda q: get_product_value_map(snapshots, q)
     handlers[MONITOR] = overview, MonitorRequest, lambda q: monitor(snapshots, q)
