@@ -217,7 +217,8 @@ def read_portfolio(snapshot: Snapshot, study: MarketStudy, selection: MarketSlic
     channels = tuple(_channel(snapshot, study, market_size, own_size, members)
                      for market_size, own_size in zip(channel_sizes(study, market), channel_sizes(study, own), strict=True)
                      if channel is None or channel == own_size.channel)
-    result = Portfolio(version=snapshot.version, scope=snapshot.scope, weekly_edition=study.weekly_edition,
+    scope = ProductScope(**snapshot.scope.model_dump(include=set(ProductScope.model_fields)))
+    result = Portfolio(version=snapshot.version, scope=scope, weekly_edition=study.weekly_edition,
                        market_edition=study.market_map.edition.manifest_sha256, band_basis=study.market_map.band_basis,
                        price_period=study.market_map.price_period, selection=selection,
                        windows=study.windows, brand=brand, category_coverage=coverage_counts(study.market_map.members),

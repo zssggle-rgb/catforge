@@ -17,6 +17,7 @@
 | [`get_sku_profile`](consumer-demand.md) | CI-04，目标人群、场景、任务、需求与本款直接回应 | `{"sku":"A","profile_type":"consumer_demand"}` |
 | [`get_sku_profile`](purchase-decision.md) | CI-05，候选入选条件、比较因素和可核验的消费者自述 | `{"sku":"A","profile_type":"purchase_decision"}` |
 | [`get_market_map`](market-map.md) | MR-03，规格与价格带、战场成员、交集及单款回查。需要授权战场图，样例包不含此图 | `{"category_code":"REFRIGERATOR"}` |
+| [`get_market_size`](portfolio-performance.md) | BA-04，逐渠道查看授权本品组合及单款增减贡献 | `{"category_code":"REFRIGERATOR","view":"portfolio","weeks":4}` |
 | [`get_market_size`](market-competition.md) | CR-03，战场领先品牌、接近对手、集中度和可比变化 | `{"category_code":"REFRIGERATOR","view":"competition"}` |
 | [`get_market_size`](market-size.md) | MR-04，按授权成员计算周成交、同成员增速与构成份额。需要授权市场图和正式周表 | `{"category_code":"REFRIGERATOR","dimension":"brand"}` |
 
