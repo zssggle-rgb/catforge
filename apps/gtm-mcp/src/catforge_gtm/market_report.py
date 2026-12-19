@@ -1,16 +1,20 @@
 """A bounded, versioned page of MR-03 and its brand-manager interpretation."""
 
+from typing import Literal
+
 from pydantic import Field, model_validator
 
-from .brief import Options, Presentation, Writer
+from .brief import Options, Presentation, Writer, answer
 from .catalog import Record, Text, require
 from .categories import LABELS, RoutingError
 from .market import MarketFilter, MarketMap, read_market_map
+from .market_size import SizingFilter
+from .product_position import ProductPosition, read_product_position
 from .recommendations import Suggestions
 from .release import Snapshot
 
 
-class MarketRequest(Options, MarketFilter):
+class MarketInput(Options, MarketFilter):
     category_code: Text = Field(max_length=64, description="必填，使用已授权品类代码")
     version: Text | None = None
     offset: int = Field(0, ge=0, strict=True)
@@ -20,6 +24,26 @@ class MarketRequest(Options, MarketFilter):
     def paging(self):
         require(not self.offset or self.version and not self.sku, "翻页须传原版本，单款不分页")
         return self
+
+
+class MarketRequest(MarketInput, SizingFilter):
+    view: Literal["map", "position"] = "map"
+
+    @model_validator(mode="after")
+    def position_selection(self):
+        if self.view == "position":
+            require(self.sku and not self.fields and not self.band, "单款市场地位须指定机型，可按渠道筛选")
+        else:
+            require(not self.week and not self.compare_week and self.weeks == 1, "业务周设置只适用于单款市场位置")
+        return self
+
+
+class PositionData(ProductPosition):
+    summary: Text
+
+
+class PositionReport(PositionData, Presentation):
+    pass
 
 
 class MarketPage(MarketMap):
@@ -134,10 +158,53 @@ def _segments(w, page, pool):
                        w.cite(str(m.supplement), path + "/supplement", "补充市场归属"))
 
 
-def get_market_map(snapshots: dict[str, Snapshot], query: MarketRequest) -> MarketReport:
+def _fmt(value):
+    return f"{value:,.2f}" if value is not None else "未知"
+
+
+def _position(snapshot: Snapshot, query: MarketRequest) -> PositionReport:
+    windows = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
+    result = read_product_position(snapshot, query.sku, windows, lookup=query.lookup, channel=query.channel,
+                                   version=query.version)
+    member = result.product
+    summary = (f"{member.model}归入{member.market}，有 {len(member.fields)} 个直接战场。"
+               if member.market else f"{member.model} 的基础市场归属待核。")
+    data = PositionData(**result.model_dump(), summary=summary)
+    writer = Writer()
+    basis = writer.add("市场归属", summary, "/product", "MR-03 同版机型关系", "coverage")
+    retail = {report.channel: report.retail for report in data.retail}
+    for i, place in enumerate(data.places):
+        ledger = place.size
+        current = ledger.current
+        product = retail[ledger.channel]
+        detail = (f"本款销量 {_fmt(product.units)} 台、销额 {_fmt(product.revenue)} 元，"
+                  f"观察量份额 {_fmt(place.units_share_pct)}%、额份额 {_fmt(place.revenue_share_pct)}%，"
+                  f"完整记录机型中量排名 {place.units_rank or '未知'}/{place.ranked_units_skus}，"
+                  f"额排名 {place.revenue_rank or '未知'}/{place.ranked_revenue_skus}。"
+                  f"市场观察量额 {_fmt(current.units)} 台、{_fmt(current.revenue)} 元，"
+                  f"可比增速 {_fmt(ledger.growth.units_pct)}% 和 {_fmt(ledger.growth.revenue_pct)}%。")
+        writer.add(f"{ledger.channel} · {place.label}", detail, f"/places/{i}",
+                   "MR-04 同渠道分母与 BA-05 量额", "conditional")
+    questions = (
+        answer("为什么同一机型有多个份额？", "每场按本场成员和同渠道周成交分别统计，重叠份额不能直接相加。", basis),
+        answer("为什么部分排名留空？", "该指标须覆盖当期每周。缺周或缺该指标时保留未知。", basis),
+        answer("如何阅读市场增速？", "比较期等长且使用两期每周都有量、有额的相同机型。", basis),
+    )
+    context = ("本期 " + "、".join(data.windows.current) + "。适用范围是冰箱授权观察名单或本次所选品类。"
+               "同渠道计算，份额分母为选定市场或战场当期已观察成交。")
+    if not data.places:
+        writer.gaps.append("市场归属尚未确认，可读取本款分渠道成交。")
+    meta = writer.finish(data, "单款市场位置", context, "结合销量、销额、观察覆盖和排名查看该款位置。",
+                         questions, query.model_copy(update={"sku": member.sku}))
+    return PositionReport(**data.model_dump(), **meta)
+
+
+def get_market_map(snapshots: dict[str, Snapshot], query: MarketRequest) -> MarketReport | PositionReport:
     snap = snapshots.get(query.category_code)
     if not snap or snap.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
+    if query.view == "position":
+        return _position(snap, query)
     selection = MarketFilter.model_validate(query.model_dump(include=set(MarketFilter.model_fields)))
     result = read_market_map(snap, selection, version=query.version)
     start, stop = query.offset, query.offset + query.limit
@@ -169,7 +236,9 @@ def get_market_map(snapshots: dict[str, Snapshot], query: MarketRequest) -> Mark
     pool.offer("size", 10, "能从机型数判断市场份额吗？", "还需要同渠道、同业务期的成交量额及可比市场分母。", ref)
     data = MarketData(version=page.version, summary=summary, market_map=page)
     title = LABELS.get(query.category_code, query.category_code) + "市场地图"
-    meta = w.finish(data, title, ctx, "从市场查看战场成员，再按完整型号回查入场问题。", pool.choose(),
-                    query.model_copy(update={"sku": page.selection.sku}))
+    identity = MarketInput.model_validate(query.model_dump(include=set(MarketInput.model_fields)) | {
+        "sku": page.selection.sku,
+    })
+    meta = w.finish(data, title, ctx, "从市场查看战场成员，再按完整型号回查入场问题。", pool.choose(), identity)
     meta["provenance"] = meta["provenance"].model_copy(update={"weekly_version": page.weekly_version})
     return MarketReport(**data.model_dump(), **meta)
