@@ -1,4 +1,6 @@
-"""Bounded MCP presentation of the shared MR-04 calculations."""
+"""Bounded MCP presentation of the shared market measurements."""
+
+from typing import Literal
 
 from pydantic import Field, model_validator
 
@@ -6,6 +8,7 @@ from .brand_position import BrandPosition, read_brand_position
 from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
 from .categories import LABELS, RoutingError
+from .market_competition_report import CompetitionReport, competition_report
 from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, MarketSlice,
                           SizingFilter, Windows, channel_sizes, composition, coverage_counts,
                           market_members, read_market_study)
@@ -14,7 +17,7 @@ from .retail import WeeklyEdition
 from .semantic import Edition
 
 
-class SizingParameters(Options, SizingFilter, MarketSlice):
+class SizingInput(Options, SizingFilter, MarketSlice):
     category_code: Text = Field(max_length=64)
     version: Text | None = None
     channel: Text | None = None
@@ -23,15 +26,28 @@ class SizingParameters(Options, SizingFilter, MarketSlice):
     limit: int = Field(5, ge=1, le=30, strict=True)
 
 
-class SizingRequest(SizingParameters):
+class CompetitionInput(SizingInput):
+    view: Literal["size", "competition"] = "size"
+
+
+class SizingRequest(CompetitionInput):
     brand: Text | None = Field(None, description="主品牌原名。返回同品类的市场地位图，可加 market 和 channel")
 
     @model_validator(mode="after")
     def pagination(self):
         require(not self.offset or (self.version and (self.channel or self.brand)),
                 "翻页需固定原版本，市场构成翻页还需指定渠道")
-        require(not self.brand or (not self.fields and self.coverage == "all" and self.dimension == "market"),
+        require(not self.brand or (self.view == "size" and not self.fields and self.coverage == "all"
+                                   and self.dimension == "market"),
                 "品牌地位图只接受品类、市场、渠道及期间条件")
+        return self
+
+
+    @model_validator(mode="after")
+    def competition_selection(self):
+        if self.view == "competition":
+            require(len(self.fields) <= 1 and self.coverage == "all" and self.dimension == "market",
+                    "战场竞争格局支持全品类、基础市场或单个战场")
         return self
 
 
@@ -116,19 +132,21 @@ def _brand_report(study, query: SizingRequest) -> BrandReport:
     return BrandReport(**page.model_dump(), **meta)
 
 
-def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> SizingReport | BrandReport:
+def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> SizingReport | CompetitionReport | BrandReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
     study = read_market_study(snapshot, SizingFilter(week=query.week, weeks=query.weeks,
                                                    compare_week=query.compare_week), version=query.version)
+    if query.channel and query.channel not in study.channels:
+        raise RoutingError("周表未发布指定渠道。")
+    if query.view == "competition":
+        return competition_report(study, CompetitionInput.model_validate(query.model_dump(exclude={"brand"})))
     if query.brand:
         return _brand_report(study, query)
     selection = MarketSlice(market=query.market, fields=query.fields, operation=query.operation,
                             coverage=query.coverage)
     members = market_members(study, selection)
-    if query.channel and query.channel not in study.channels:
-        raise RoutingError("周表未发布指定渠道。")
     channels = []
     for result in channel_sizes(study, members):
         if query.channel and query.channel != result.channel:
@@ -185,9 +203,10 @@ def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> Siz
         answer("市场增速怎样保持可比？", "两期等长，每个渠道只用两期每周都具有销量与销额的同一组机型。", windows_ref),
         answer("这里的份额面向哪个范围？", "同渠道、同本期、同选择条件的授权机型观察量额为分母，缺记录留空。", ref),
     )
+    # Keep the original MR-04 request signature for saved follow-ups.
+    size_query = SizingInput.model_validate(query.model_dump(exclude={"view", "brand"}))
     meta = writer.finish(data, name + "市场容量与份额",
                          f"本期 {current}，对比期 {previous}。实际周成交按成员归集，未执行模型分摊。"
                          "观测渠道单列。池内观察量额与份额只适用于本次授权范围。",
-                         "按市场和战场核对成交覆盖，再比较品牌或机型份额。", questions,
-                         SizingParameters.model_validate(query.model_dump(exclude={"brand"})))
+                         "按市场和战场核对成交覆盖，再比较品牌或机型份额。", questions, size_query)
     return SizingReport(**data.model_dump(), **meta)

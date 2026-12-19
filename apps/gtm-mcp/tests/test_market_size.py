@@ -8,7 +8,8 @@ from jsonschema import validate
 from catforge_gtm import cli
 from catforge_gtm.brand_position import BrandPosition, read_brand_position
 from catforge_gtm.catalog import Weekly, canonical_hash
-from catforge_gtm.market_size import (MarketSlice, MarketStudy, SizingFilter, battlefield_intersections,
+from catforge_gtm.market_competition import concentration
+from catforge_gtm.market_size import (Component, MarketSlice, MarketStudy, SizingFilter, battlefield_intersections,
                                      channel_sizes, composition, coverage_counts, market_members, read_market_study)
 from catforge_gtm.market_size_report import SizingData
 from catforge_gtm.retail import MarketBands, WeeklyEdition
@@ -101,26 +102,22 @@ def test_protocol_and_version(sized):
             assert "市场容量与份额" in result.content[0].text
             assert data["coverage"]["members"] == 5 and data["channels"][0]["next_offset"] == 2
             assert data["provenance"]["weekly_version"] == sized.weekly_edition.version
+            old_request = dict(args, offset=0, displayed_summary=None, week=None, weeks=1,
+                               compare_week=None, market=None, fields=[], operation="intersection", coverage="all")
+            old_id = canonical_hash([
+                "suggestions-v1", "SizingData", {key: data[key] for key in SizingData.model_fields},
+                old_request, data["report"], data["follow_ups"], data["provenance"]["evidence"],
+            ])
+            assert data["analysis_id"] == old_id
+            question = data["follow_ups"][0]["question"]
+            continued = await session.call_tool(tool.name, dict(args, view="size", brand=None, version=data["version"],
+                                                follow_up={"analysis_id": old_id, "question": question}))
+            assert not continued.isError and continued.structuredContent["reply"] == data["follow_ups"][0]
             second = await session.call_tool(tool.name, dict(args, offset=2, version=data["version"]))
             assert not second.isError and second.structuredContent["channels"][0]["next_offset"] == 4
             for bad in (dict(args, version="stale"), dict(args, market="未知"), dict(args, channel="未知"),
                         dict(args, offset=2), dict(args, category_code="TV")):
                 assert (await session.call_tool(tool.name, bad)).isError
-            legacy_args = {"category_code": "REFRIGERATOR", "channel": "电商"}
-            legacy = await session.call_tool(tool.name, legacy_args)
-            data = legacy.structuredContent
-            # The fixture release digest can change with its grant order. Use the saved MR-04
-            # request signature with this run's snapshot and verify that the old ID still works.
-            legacy_signature = dict(legacy_args, week=None, weeks=1, compare_week=None, market=None, fields=[],
-                                    operation="intersection", coverage="all", dimension="market", offset=0,
-                                    limit=5, displayed_summary=None)
-            legacy_id = canonical_hash(["suggestions-v1", "SizingData", {k: data[k] for k in SizingData.model_fields},
-                                        legacy_signature, data["report"], data["follow_ups"],
-                                        data["provenance"]["evidence"]])
-            assert data["analysis_id"] == legacy_id
-            follow_up = {"analysis_id": legacy_id, "question": "两个战场合起来怎么算？"}
-            reply = await session.call_tool(tool.name, dict(legacy_args, version=sized.version, follow_up=follow_up))
-            assert not reply.isError and reply.structuredContent["reply"] == legacy.structuredContent["follow_ups"][0]
 
         async with client(cli.application(replace(sized, weekly_edition=None), "fixture")) as session:
             assert cli.MARKET_SIZE.name not in {t.name for t in (await session.list_tools()).tools}
@@ -180,8 +177,55 @@ def test_brand_view_protocol(brand_sized):
                                                 offset=mixed.structuredContent["next_offset"], version=data["version"]))
             assert not next_page.isError
             assert mixed.structuredContent["rows"][0]["channel"] != next_page.structuredContent["rows"][0]["channel"]
-            for bad in (dict(args, brand="未知"), dict(args, channel="未知"), dict(args, market="未知"),
+            for bad in (dict(args, brand="未知"), dict(args, view="competition"),
+                        dict(args, channel="未知"), dict(args, market="未知"),
                         dict(args, market="厨房", fields=["M1"]), dict(args, offset=10, version=data["version"])):
                 assert (await session.call_tool(cli.MARKET_SIZE.name, bad)).isError
+
+    asyncio.run(run())
+
+
+def test_competition_uses_observed_revenue_and_keeps_ties():
+    def group(key, pct):
+        return Component(key=key, label=key or "未知", members=1, observed_cells=1,
+                         units=None, revenue=pct, units_share_pct=None, revenue_share_pct=pct)
+
+    shares = (group("A", 25), group("B", 25), group("C", 20), group("D", 16), group("E", 14),
+              group("未报", None), group("已报零", 0))
+    result = concentration(shares)
+    assert result.observed_brands == 5 and result.leading_brands == ("A", "B")
+    assert result.close_rivals == ("C",) and result.lead_gap_pp == 0
+    assert result.hhi == 2102
+    assert result.effective_brands == Decimal(10_000) / 2102
+    unknown = concentration((group("A", 75), group(None, 25)))
+    assert unknown.unknown_brand_revenue == 25 and unknown.hhi is None and not unknown.leading_brands
+    assert concentration((group("零", 0), group("未报", None))).hhi is None
+
+
+def test_competition_mcp_mapped_members_and_missing_base(sized):
+    async def run():
+        async with client(cli.application(sized, "fixture")) as session:
+            tool = next(t for t in (await session.list_tools()).tools if t.name == "get_market_size")
+            args = {"category_code": "REFRIGERATOR", "view": "competition", "channel": "另渠道", "limit": 1}
+            validate(args, tool.inputSchema)
+            first = await session.call_tool(tool.name, args)
+            assert not first.isError, first.content
+            data = first.structuredContent
+            validate(data, tool.outputSchema)
+            assert data["question_id"] == "CR-03" and data["coverage"]["members"] == 5
+            assert data["intersections"] == [{"left": "M1", "right": "M2", "members": 1}]
+            field, = data["battlefields"]
+            channel, = field["channels"]
+            assert channel["current"]["hhi"] == "10000"
+            assert channel["current"]["effective_brands"] == "1"
+            assert channel["comparable"]["skus"] == 1
+            assert channel["comparable"]["previous"]["hhi"] is None
+            assert channel["comparable"]["change"] == "unavailable"
+            second = await session.call_tool(tool.name, dict(args, offset=1, version=data["version"]))
+            assert not second.isError and second.structuredContent["next_offset"] is None
+            assert second.structuredContent["battlefields"][0]["member_skus"] == field["member_skus"] == ["X"]
+            for bad in (dict(args, version="stale"), dict(args, market="未知"),
+                        dict(args, market="厨房", fields=["M1", "M2"]), dict(args, offset=1)):
+                assert (await session.call_tool(tool.name, bad)).isError
 
     asyncio.run(run())

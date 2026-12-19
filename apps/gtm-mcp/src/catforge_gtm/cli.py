@@ -11,6 +11,7 @@ from pydantic import TypeAdapter
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
 from .market import available as market_available
+from .market_competition_report import CompetitionReport
 from .market_report import MarketReport, MarketRequest, get_market_map
 from .market_size import sizing_available
 from .market_size_report import BrandReport, SizingReport, SizingRequest, get_market_size
@@ -61,10 +62,11 @@ MARKET = types.Tool(
 MARKET_SIZE = types.Tool(
     name="get_market_size",
     description="按品类、基础市场、价值战场和观察渠道计算授权范围周成交、可比增速及品牌、机型或价带份额。"
-                "跨战场用集合运算去重。提供 brand 主品牌名称时返回品牌市场地位及同范围排位。",
+                "跨战场用集合运算去重，量额按本期同渠道观察值计算。"
+                "view=competition 查看战场竞争格局。提供 brand 主品牌名返回品牌市场地位与排位。",
     inputSchema=SizingRequest.model_json_schema(),
-    outputSchema={"type": "object", **TypeAdapter(SizingReport | BrandReport).json_schema(mode="serialization")},
-    annotations=TOOL.annotations)
+    outputSchema={"type": "object", **TypeAdapter(
+        SizingReport | CompetitionReport | BrandReport).json_schema(mode="serialization")}, annotations=TOOL.annotations)
 
 
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):
