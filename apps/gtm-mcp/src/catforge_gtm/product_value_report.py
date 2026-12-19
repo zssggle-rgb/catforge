@@ -97,7 +97,8 @@ def _page(data, query):
     summary = (f"{selected.definition.title}关联 {selected.members} 款，已有 {selected.solutions} 种本款方案表述。"
                if selected else f"授权 {len(data.members)} 款，{data.mapped} 款关联 {len(data.values)} 项已发布共同价值。")
     return ValueMapPage(
-        scope=data.scope, version=data.version, summary=summary, editions=data.editions, weekly_edition=data.weekly_edition,
+        scope=data.scope, version=data.version, summary=summary,
+        editions=data.editions, weekly_edition=data.weekly_edition,
         windows=data.windows, price_period=data.price_period, band_basis=data.band_basis, authorized=len(data.members),
         mapped=data.mapped, multiple_values=data.multiple_values, claim_review_missing=data.claim_review_missing,
         no_confirmed_value=data.no_confirmed_value, intersects=data.intersections if not group else

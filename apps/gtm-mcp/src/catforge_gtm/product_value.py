@@ -161,6 +161,7 @@ def _groups(study, registry, mapped, schemes, unknown):
             solutions.append(ValueSolution(solution_id=key, name=name, skus=sku_set,
                                           retail=_retail(study, tuple(members[sku] for sku in sku_set))))
         skus = tuple(sorted(mapped[code]))
+        solutions.sort(key=lambda entry: (-len(entry.skus), entry.name, entry.solution_id))
         yield ValueGroup(definition=definition, skus=skus, solutions=solutions,
                          solution_unknown=tuple(sorted(unknown[code])),
                          multiple_solutions=sum(len(keys) > 1 for keys in mapped[code].values()),
@@ -211,8 +212,7 @@ def read_product_value_map(snapshot: Snapshot, selection: SizingFilter = SizingF
         members.append(ProductValueMember(market=row, role="own" if row.sku in own else "competitor",
                                           coverage=coverage, values=proofs))
     values = tuple(_groups(study, registry, mapped, schemes, unknown))
-    snapshot.check_current()
-    return ProductValueMap(
+    result = ProductValueMap(
         version=market.version, scope=market.scope, editions=snapshot.knowledge.versions,
         weekly_edition=study.weekly_edition, windows=study.windows, price_period=market.price_period,
         band_basis=market.band_basis, members=members, values=values, retail=_retail(study, market.members),
@@ -224,3 +224,5 @@ def read_product_value_map(snapshot: Snapshot, selection: SizingFilter = SizingF
                                          union=len(mapped[a]) + len(mapped[b]) - overlaps[a, b])
                        for a, b in combinations(sorted(mapped), 2)],
     )
+    snapshot.check_current()
+    return result
