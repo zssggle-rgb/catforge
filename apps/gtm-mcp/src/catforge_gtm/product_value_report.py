@@ -4,18 +4,25 @@ from typing import Literal
 
 from pydantic import Field, model_serializer, model_validator
 
+from .battlefield_strength import read_battlefield_strength
+from .battlefield_strength_report import StrengthReport, strength_report
+from .benchmark import InstallationCondition
+from .brand_capability import read_brand_capability
+from .brand_capability_report import BrandCapabilityReport, describe_brand_capability
 from .brand_value import project_brand_product_value
 from .brand_value_report import BrandValueReport, describe_brand_value
 from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
 from .categories import RoutingError
-from .market_size import SizingFilter, Windows
+from .market_size import SizingFilter, Windows, read_market_study
+from .new_product import read_new_product_plan
+from .new_product_report import NewProductReport, describe_new_product
 from .product_value import ProductValueMember, ValueIntersection, ValueRetail, ValueSolution, read_product_value_map
 from .retail import WeeklyEdition
 from .semantic import Definition, Edition
 
 
-class ValueMapRequest(Options, SizingFilter):
+class ValueMapInput(Options, SizingFilter):
     category_code: Text = Field(max_length=64)
     brand: Text | None = Field(None, max_length=100, description="查品牌产品价值时传授权主品牌登记名称")
     value_code: Text | None = Field(None, max_length=100)
@@ -34,6 +41,48 @@ class ValueMapRequest(Options, SizingFilter):
         data = handler(self)
         if self.brand is None:
             data.pop("brand", None)
+        return data
+
+
+class ValueMapRequest(ValueMapInput):
+    view: Literal["solutions", "members", "battlefield_strength", "capabilities", "new_product"] = "solutions"
+    market: Text | None = None
+    channel: Text | None = Field(None, max_length=128, description="战场布局或同档能力的已发布渠道")
+    field: Text | None = None
+    need: Text | None = Field(None, max_length=100)
+    band: Text | None = Field(None, max_length=100)
+    conditions: tuple[InstallationCondition, ...] = Field((), max_length=3)
+    metric: Literal["body_width", "body_depth", "drawer_removal_90"] | None = None
+
+    @model_validator(mode="after")
+    def view_selection(self):
+        if self.view == "new_product":
+            require(self.market and self.channel and not (self.brand or self.value_code or self.field or self.offset)
+                    and self.weeks == 1, "新品定义需指定市场、渠道和单周，可进一步指定价带及需求")
+        elif self.view == "battlefield_strength":
+            require(not self.brand and not self.value_code and (not self.field or self.market),
+                    "战场布局请用 market 与 field 选择同一基础市场内的战场")
+        elif self.view == "capabilities":
+            require(self.brand and self.channel and not any((self.value_code, self.market, self.field)),
+                    "同档能力须指定主品牌及渠道")
+            require(self.week is None and self.weeks == 1 and self.compare_week is None,
+                    "同档能力使用已发布价格带的业务期")
+        else:
+            require(not any((self.market, self.channel, self.field)), "战场、市场或渠道筛选需要战场布局视图")
+        require(self.view == "new_product" or not (self.need or self.band), "需求和价带参数仅用于新品定义")
+        require(self.view == "capabilities" or (not self.conditions and self.metric is None),
+                "安装条件及指标仅适用于同档能力视图")
+        return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = super().serialize(handler)
+        if self.view != "new_product":
+            data.pop("need", None)
+            data.pop("band", None)
+        # Keep each existing view's paging and follow-up request signature.
+        for key in ("market", "field") if self.view == "capabilities" else ("conditions", "metric"):
+            data.pop(key, None)
         return data
 
 
@@ -117,15 +166,33 @@ def _page(data, query):
         members=members, matches=len(rows), next_offset=stop if stop < len(rows) else None)
 
 
-def get_product_value_map(snapshots, query: ValueMapRequest) -> ValueMapReport | BrandValueReport:
+def get_product_value_map(
+    snapshots, query: ValueMapRequest,
+) -> ValueMapReport | BrandValueReport | BrandCapabilityReport | StrengthReport | NewProductReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot:
         raise RoutingError("请指定已授权的品类。")
+    if query.view == "capabilities":
+        result = read_brand_capability(snapshot, query.brand, channel=query.channel, version=query.version,
+                                       conditions=query.conditions)
+        return describe_brand_capability(result, query)
     selection = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
-    data = read_product_value_map(snapshot, selection, version=query.version)
-    if query.brand:
-        return describe_brand_value(project_brand_product_value(snapshot, data, query.brand), query)
-    page = _page(data, query)
+    source = read_product_value_map(snapshot, selection, version=query.version)
+    if query.view == "new_product":
+        plan = read_new_product_plan(snapshot, selection, market=query.market, channel=query.channel,
+                                     band=query.band, need=query.need, version=query.version, value=source, limit=query.limit)
+        return describe_new_product(plan, query)
+    if query.view == "battlefield_strength":
+        study = read_market_study(snapshot, selection, version=query.version)
+        if query.channel and query.channel not in study.channels:
+            raise RoutingError("周表未发布指定渠道。")
+        strength = read_battlefield_strength(study, source, snapshot.catalog.grant.own,
+                                            market=query.market, channel=query.channel)
+        return strength_report(strength, query, field=query.field, offset=query.offset, limit=query.limit)
+    baseline = ValueMapInput.model_validate(query.model_dump(exclude={"market", "channel", "field"}))
+    if baseline.brand:
+        return describe_brand_value(project_brand_product_value(snapshot, source, baseline.brand), baseline)
+    page = _page(source, baseline)
     w = Writer()
     coverage = (f"共 {page.mapped}/{page.authorized} 款有关联，其中 {page.multiple_values} 款跨价值。"
                 f"缺少通用卖点审阅 {page.claim_review_missing} 款，已审阅但暂无直接价值证据 {page.no_confirmed_value} 款。")
@@ -154,5 +221,5 @@ def get_product_value_map(snapshots, query: ValueMapRequest) -> ValueMapReport |
         answer("同一机型归在多种方案里，成交怎么算？", note, window_ref),
         answer("这些方案如何回查原文？", "按价值编码查询 members 页，核对原始材料和本款卖点的引文。", proof_ref),
     )
-    meta = w.finish(page, "产品价值地图", "查看同一价值的产品方案及观察成交范围。", note, questions, query)
+    meta = w.finish(page, "产品价值地图", "查看同一价值的产品方案及观察成交范围。", note, questions, baseline)
     return ValueMapReport(**page.model_dump(), **meta)
