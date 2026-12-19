@@ -19,4 +19,14 @@ python -m catforge_gtm.brand_audience --release "$RELEASE" --category REFRIGERAT
 | `no_question_skus`、`no_common_audience_skus`、`local_audiences` | 缺少选购问题、缺少通用分类关系、仅列在本款选择标准上的未映射人群 |
 | `buyer_profile_status` | 实际买家构成需另有直接证据，此报告仅统计产品所指向的人群和任务 |
 
-不新增品牌 MCP 端点。用现有 `query_monitored_products` 按品类和版本核对目录页，再用同版 `get_sku_profile` 传 `{"sku":"A","profile_type":"consumer_demand","category_code":"REFRIGERATOR","version":"<发布版>"}` 回查 `structuredContent.demand.needs`、`originals` 和完整型号。品牌覆盖数与共同项由完整授权名单的批量程序计算；按一两个代表 SKU 回查只能说明该款。跨品类比较需另行对齐分类和数据版本，本次交付及实证限定冰箱。
+## MCP 调用
+
+用 `get_brand_profile` 传 `{"brand":"登记品牌","category_code":"REFRIGERATOR"}`。默认读取 `consumer_audience`。工具返回中文摘要、追问及 `structuredContent.brand_audience`。型号目录和单款证据可分别用 `query_monitored_products` 与同版 `get_sku_profile` 的 `consumer_demand` 回查。
+
+工具每页返回全品牌的汇总与缺口。逐款的 `members`、`audiences[].cases`、`local_audiences` 随页输出。用返回的 `version` 和 `brand_audience.next_offset` 翻页，保持品牌和品类不变；`next_offset=null` 时结束。按顺序合并这三类明细即可重读完整 BrandAudience 1.0。全局计数、覆盖名单、共同任务与共同关注点每页保留同一份。
+
+```sh
+python ops/client.py --category REFRIGERATOR --brand-profile '{"brand":"登记品牌"}' --report
+```
+
+品牌覆盖数与共同项由完整授权名单计算，单款回查只说明该款。跨品类比较需另行对齐分类和数据版本，本次交付及实证限定冰箱。
