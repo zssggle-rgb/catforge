@@ -8,6 +8,7 @@ import uvicorn
 from mcp import types
 from pydantic import TypeAdapter
 
+from .battlefield_strength_report import StrengthReport
 from .brand_performance_report import BrandPerformanceReport
 from .brand_risk_report import BrandRiskReport
 from .business_performance import BusinessReport
@@ -113,9 +114,12 @@ MARKET_SIZE = types.Tool(
 VALUE_MAP = types.Tool(
     name="get_product_value_map",
     description="按授权品类查询产品价值地图，按 value_code 查询同一价值的产品方案或机型原文，"
-                "并读取 MR-04 同周同渠道的可观察成交规模。传 brand 查询品牌产品价值画像。",
+                "并读取 MR-04 同周同渠道的可观察成交规模。重叠方案及价值不能相加。"
+                "传 brand 查询品牌产品价值画像。"
+                "view=battlefield_strength 对照同战场、同渠道价带的我品和竞品布局。",
     inputSchema=ValueMapRequest.model_json_schema(),
-    outputSchema={"type": "object", **TypeAdapter(ValueMapReport | BrandValueReport).json_schema(mode="serialization")},
+    outputSchema={"type": "object", **TypeAdapter(ValueMapReport | BrandValueReport |
+                                                  StrengthReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 CONSUMER_MAP = types.Tool(
