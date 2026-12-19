@@ -35,6 +35,7 @@ class NewProductCandidate(Record):
     value: Text
     references: tuple[PrototypeReference, ...]
     required: tuple[Text, ...]
+    required_basis: Literal["core_question", "prototype_check", "unknown"]
     optional: tuple[Text, ...]
     defer: tuple[Text, ...]
     verification: tuple[Text, ...]
@@ -115,6 +116,7 @@ def build_new_product_plan(study: MarketStudy, layout: ProductLayout, consumer: 
                            market: str, channel: str, band: str | None = None,
                            need: str | None = None, limit: int = 3) -> NewProductPlan:
     source, current = study.market_map, study.windows.current
+    require(limit > 0, "至少返回一个候选或缺证说明")
     scope_fields = set(ProductScope.model_fields)
     scope_data = source.scope.model_dump(include=scope_fields)
     require(len(current) == 1 and layout.week == current[0] and layout.channel == channel
@@ -146,11 +148,15 @@ def build_new_product_plan(study: MarketStudy, layout: ProductLayout, consumer: 
             continue
         seen.add(key)
         required = _unique(s for r in refs for s in r.core_standards)
-        optional = _unique(s for r in refs for s in r.other_standards if s not in required)
+        other = _unique(s for r in refs for s in r.other_standards)
+        basis = "core_question" if required else "prototype_check" if other else "unknown"
+        if not required:
+            required = other[:1]
+        optional = tuple(s for s in other if s not in required)
         candidates.append(NewProductCandidate(
             position=entry, market_field=field.code, field_name=field.name, competition=cell,
             need=layout.needs[entry.need], value=layout.values[entry.value], references=refs,
-            required=required, optional=optional,
+            required=required, required_basis=basis, optional=optional,
             defer=("首轮原型先搁置没有同题证据、且会增加成本或操作复杂度的额外功能。",
                    "可选能力须经任务试验明确独立收益后再纳入首发规格。"),
             verification=("核实目标客群在所列场景中是否仍有未解决的问题。",

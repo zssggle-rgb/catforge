@@ -26,8 +26,9 @@ def test_candidates_require_overlap_on_exact_question_and_scope(valued):
     assert candidate.position.value == "VALUE2" and candidate.position.observed_revenue == 500
     assert candidate.references[0].sku == "X" and candidate.references[0].evidence_ids
     assert candidate.position.status == "observed_gap" and result.market_observation.current.units == 8
+    other = next(label for label in ("低", "高") if label != candidate.position.band)
     assert not build_new_product_plan(study, layout, consumer, strength, market="厨房", channel="电商",
-                                     band="高").candidates
+                                     band=other).candidates
     with pytest.raises(ValueError, match="不一致"):
         build_new_product_plan(study, layout, consumer, strength.model_copy(update={"version": "other"}),
                                market="厨房", channel="电商")
