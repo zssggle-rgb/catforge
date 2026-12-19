@@ -1,5 +1,27 @@
 # CatForge 品类图谱分段执行
 
+## 消费者需求候选（#140）
+
+在隔离区接续已签收的 #199 单款接入和 #139 全品类通用卖点。两份清单的原目录、部署单及证据要保持可读。旧五维导出和正式图入口不变。
+
+```sh
+python3 -B tools/category_pipeline/need_order.py "$PLAN" "$PLAN_SHA256" \
+  --agent "$OPENCLAW" --workspace "$WORKSPACE"
+```
+
+每批建立独立目录，部署单 plan.json 的摘要由调度方传入。使用 action 为 induce_common_needs，run_id 为新编号，program_sha256 取 need_order.program_hash()。manifest、manifest_sha256 取接入清单路径和摘要，claims_manifest、claims_sha256 取卖点清单路径和摘要。skus 为目标清单，model 为登记模型。workers 默认 8，size 默认 80。初次用跨品牌子集，包含独有利益、相似主题不同结果及缺证据反例。resume_calls 的格式沿用 #139，两个输入清单及 SKU 范围要一致。
+
+小样通过业务核对后，独立验收人出具签收记录，写入 manifest（本轮小样清单路径）、sha256、reviewer、decision（pass）和 checks。checks 的 audiences、tasks、scenes、concerns、standards、links、negative 要逐项核实。全量部署单添加 pilot 的 path 与 sha256，锁定签收记录、程序、两个来源、模型和分包大小。沿用小样提议词表作为可选项，其他产品仍可提议新义。
+
+1. 先按 SKU 和题号接入原任务、场景、标准、产品回应、整机依据。缺失独立保留。
+2. A 读取厂家人群原栏。问题只从明确引用该原栏的题中选，允许只保留人群。
+3. B 归纳任务与场景。场景原文缺失时不补写。不同使用条件可对应同一任务。
+4. C 和 B 同批读取，单独保存关注点和共同标准。本款标准、技术路线、比较前提和原文可沿原题查询。
+5. 先查原文和候选的错配，再只读被质疑的关系。明确错误局部撤回，疑案留待核。每条修改保留前后编码。独立程序从两份封存材料重算正反向关系。
+6. OpenClaw 登记与签收。候选在 needs/<run_id> 下。graph.json 的 catalogue 按五项反查原栏或问题，questions 中 claims 是同片段候选在原栏的零基索引。直接回应依照 links。audit.json 保存提议样本、归属复核和撤回记录。manifest.json 记录摘要、分母和请求用量。复核和发布分开，禁止把厂家定位当成实际购买人群。
+
+顾客利益沿用单款产品项。products 下各机型的 benefits 按原编号保存原始利益、技术、功能、性能及依据，questions 只反查直接回应的问题。空列表表示暂时没有直接对应的购买问题，保留在供给侧。共同标准只用于发起比较，回答问题须回读本款原文与证据。通用问句中列出的全部效果不能自动视为产品具备的能力。
+
 ## 封存单款五组接入（#199）
 
 作为品类建图的独立第一步，读取已签收的 compact-v2 批次。此动作没有单款生成、目录归纳或发布权限。原五维入口保持独立。
