@@ -7,6 +7,8 @@ from pydantic import Field, model_serializer, model_validator
 from .benchmark import InstallationCondition, read_product_benchmarks
 from .benchmark_report import BenchmarkData, describe_benchmark
 from .brief import Options, Presentation, Writer, answer
+from .campaign import CampaignBrief, build_campaign
+from .campaign_report import CampaignData, describe_campaign
 from .catalog import ProductScope, Record, Selector, Text, known, require
 from .categories import CategoryInput, RoutingError
 from .definition import ProductDefinition, read_product_definitions
@@ -21,34 +23,40 @@ from .release import Snapshot
 SECTIONS = {"core": "核心价值", "support": "配套价值", "endorsement": "品牌背书"}
 
 
-class ProfileSelection(CategoryInput, Options):
+class ProfileRequest(CategoryInput, Options):
     sku: Text = Field(max_length=256, description="已授权的我品或竞品编码。按完整型号查询时设置 lookup=model")
     lookup: Literal["sku", "model"] = "sku"
     profile_type: Literal[
-        "product_definition", "consumer_demand", "purchase_decision", "message_strategy", "product_benchmark",
+        "product_definition", "consumer_demand", "purchase_decision", "message_strategy", "campaign_plan",
+        "product_benchmark",
     ] = Field(
         default="product_definition",
-        description="产品定义、消费者需求、购买决策、卖点调整或冰箱同档能力对照")
+        description="产品定义、消费者需求、购买决策、卖点调整、宣传方案或冰箱同档能力对照")
     version: Text | None = Field(default=None, description="指定上次返回的版本，避免混用不同批次")
-    focus_need: Text | None = Field(default=None, max_length=64, description="仅卖点调整可传本款 CI-04 选购问题编号")
+    focus_need: Text | None = Field(default=None, max_length=64, description="传播方案可传本款 CI-04 选购问题编号")
+    campaign_brief: CampaignBrief | None = Field(default=None, description="宣传方案的目标与渠道资源")
+    channel: Text | None = Field(default=None, max_length=128, description="同档对照使用的 MR-03 已发布渠道")
+    conditions: tuple[InstallationCondition, ...] = Field(
+        default=(), max_length=3, description="同档对照选填的机身宽深及 90° 抽屉条件")
 
     @model_validator(mode="after")
     def validate_focus(self):
-        require(self.focus_need is None or self.profile_type == "message_strategy", "仅卖点调整支持选购问题筛选")
+        require(self.focus_need is None or self.profile_type in ("message_strategy", "campaign_plan"),
+                "仅传播方案支持选购问题筛选")
+        require(self.campaign_brief is None or self.profile_type == "campaign_plan", "仅宣传方案支持目标与渠道资源")
         return self
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         data = handler(self)
-        if data.get("focus_need") is None:
-            data.pop("focus_need", None)
+        for field in ("focus_need", "campaign_brief"):
+            if data.get(field) is None:
+                data.pop(field, None)
+        # Benchmark-only fields must not change previously issued profile signatures.
+        if self.profile_type != "product_benchmark":
+            data.pop("channel", None)
+            data.pop("conditions", None)
         return data
-
-
-class ProfileRequest(ProfileSelection):
-    channel: Text | None = Field(default=None, max_length=128, description="同档对照使用的 MR-03 已发布渠道")
-    conditions: tuple[InstallationCondition, ...] = Field(
-        default=(), max_length=3, description="同档对照选填的机身宽深及 90° 抽屉条件")
 
     @model_validator(mode="after")
     def benchmark_selection(self):
@@ -95,6 +103,10 @@ class BenchmarkReport(BenchmarkData, _CompleteReport):
 
 
 class PurchaseDecisionReport(PurchaseDecisionData, _CompleteReport):
+    pass
+
+
+class CampaignReport(CampaignData, _CompleteReport):
     pass
 
 
@@ -222,30 +234,26 @@ def _section(w, pool, d, group, i):
 
 def get_sku_profile(
     snapshots: dict[str, Snapshot], query: ProfileRequest,
-) -> ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport | MessageReport:
+) -> ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport | MessageReport | CampaignReport:
     snap, sel = _lookup(snapshots, query)
     if query.profile_type == "product_benchmark":
         benchmark, = read_product_benchmarks(
             snap, [sel], channel=query.channel, version=query.version, conditions=query.conditions).values()
         return BenchmarkReport(**describe_benchmark(benchmark, query))
 
-    # Keep the request signature used by existing profile receipts. Benchmark-only
-    # inputs belong to the new profile's signature even when the condition list is empty.
-    selection = ProfileSelection.model_validate(query.model_dump(include=set(ProfileSelection.model_fields)))
-    if selection.profile_type == "purchase_decision":
-        decision = read_purchase_decision(snap, sel, version=selection.version)
-        return PurchaseDecisionReport(**describe_purchase_decision(decision, selection))
-    if selection.profile_type == "consumer_demand":
-        demand, = read_consumer_demands(snap, [sel], version=selection.version).values()
-        return DemandReport(**describe_demand(demand, selection))
-    return _definition_report(snap, sel, selection)
-
-
-def _definition_report(snap, sel, query: ProfileSelection) -> ProfileReport | MessageReport:
+    if query.profile_type == "purchase_decision":
+        decision = read_purchase_decision(snap, sel, version=query.version)
+        return PurchaseDecisionReport(**describe_purchase_decision(decision, query))
+    if query.profile_type == "consumer_demand":
+        demand, = read_consumer_demands(snap, [sel], version=query.version).values()
+        return DemandReport(**describe_demand(demand, query))
     d, = read_product_definitions(snap, [sel], version=query.version).values()
-    if query.profile_type == "message_strategy":
+    if query.profile_type in ("message_strategy", "campaign_plan"):
         demand, = read_consumer_demands(snap, [sel], version=d.version).values()
-        return _describe_strategy(build_message_strategy(d, demand, focus_need=query.focus_need), query)
+        strategy = build_message_strategy(d, demand, focus_need=query.focus_need)
+        if query.profile_type == "campaign_plan":
+            return CampaignReport(**describe_campaign(build_campaign(strategy, query.campaign_brief or CampaignBrief()), query))
+        return _describe_strategy(strategy, query)
     w = Writer()
     summary = _summary(d)
     pool = Suggestions(query.displayed_summary or summary)

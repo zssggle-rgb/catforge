@@ -10,6 +10,7 @@ from pydantic import TypeAdapter
 
 from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
+from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, get_consumer_map
 from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
 from .market import available as market_available
 from .market_report import MarketReport, MarketRequest, get_market_map
@@ -17,8 +18,10 @@ from .market_size import sizing_available
 from .market_competition_report import CompetitionReport
 from .market_size_report import SizingReport, SizingRequest, get_market_size
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
-from .profile import (BenchmarkReport, DemandReport, MessageReport, ProfileReport, ProfileRequest,
-                      PurchaseDecisionReport, get_sku_profile)
+from .profile import (
+    BenchmarkReport, CampaignReport, DemandReport, MessageReport, ProfileReport, ProfileRequest,
+    PurchaseDecisionReport, get_sku_profile,
+)
 from .release import Snapshot, load_collection
 from .sample import sample
 from .transport import create_app
@@ -54,11 +57,11 @@ PROFILE = types.Tool(
                 "为谁解决什么问题、客群、使用场景、任务、关注点、标准及本款回应请指定 profile_type=consumer_demand。"
                 "冰箱同档配置及安装条件对照请指定 profile_type=product_benchmark 和已发布渠道。"
                 "用 purchase_decision 查入选与比较假设、可核验的消费者自述及具名取舍记录。"
-                "卖点调整方案请指定 profile_type=message_strategy。",
+                "卖点调整方案用 message_strategy，宣传方案用 campaign_plan。",
     inputSchema=ProfileRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport | MessageReport).json_schema(
-            mode="serialization")},
+        ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport | MessageReport | CampaignReport
+    ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 
@@ -78,6 +81,12 @@ MARKET_SIZE = types.Tool(
     outputSchema={"type": "object", **TypeAdapter(
         SizingReport | CompetitionReport).json_schema(mode="serialization")}, annotations=TOOL.annotations)
 
+CONSUMER_MAP = types.Tool(
+    name="get_consumer_map",
+    description="按已授权品类查询消费者洞察地图、相关机型、分组交集和同渠道周成交。可按需求分组和版本查明细。",
+    inputSchema=ConsumerMapRequest.model_json_schema(),
+    outputSchema=ConsumerMapReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
+
 
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):
     handlers = {}
@@ -95,6 +104,8 @@ def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None 
             {snapshot.scope.category_code: snapshot}, q)
     if sizing_available(snapshot):
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(
+            {snapshot.scope.category_code: snapshot}, q)
+        handlers[CONSUMER_MAP.name] = CONSUMER_MAP, ConsumerMapRequest, lambda q: get_consumer_map(
             {snapshot.scope.category_code: snapshot}, q)
     if not handlers:
         raise ValueError("当前快照没有可授权的分析工具")
@@ -146,6 +157,7 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
         handlers[MARKET.name] = MARKET, MarketRequest, lambda q: get_market_map(snapshots, q)
     if any(map(sizing_available, snapshots.values())):
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(snapshots, q)
+        handlers[CONSUMER_MAP.name] = CONSUMER_MAP, ConsumerMapRequest, lambda q: get_consumer_map(snapshots, q)
     handlers[MONITOR] = overview, MonitorRequest, lambda q: monitor(snapshots, q)
     return create_app(token, workflows=handlers, check_current=check_current, developer_grant=developer_grant)
 
