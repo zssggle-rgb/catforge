@@ -12,6 +12,7 @@ from catforge_gtm.market_competition import concentration
 from catforge_gtm.market_size import (Component, MarketSlice, MarketStudy, SizingFilter, battlefield_intersections,
                                      channel_sizes, composition, coverage_counts, market_members, read_market_study)
 from catforge_gtm.market_size_report import SizingData
+from catforge_gtm.products import PairRequest, compare
 from catforge_gtm.retail import MarketBands, WeeklyEdition
 from test_knowledge import bundle
 from test_market import snap
@@ -229,3 +230,32 @@ def test_competition_mcp_mapped_members_and_missing_base(sized):
                 assert (await session.call_tool(tool.name, bad)).isError
 
     asyncio.run(run())
+
+
+def test_pair_shares_and_growth_use_same_channel_members(sized):
+    weeks = tuple(f"26W{w:02d}" for w in range(1, 27))
+    sized = replace(sized, weekly_edition=sized.weekly_edition.model_copy(update={"weeks": weeks}))
+    for sku, revenue in (("A", 30), ("B", 10), ("X", 20)):
+        sized.catalog.retail[sku] = tuple(
+            Weekly(sku=sku, week=week, channel="电商", quantity=3 if sku == "A" and i >= 22 else 2,
+                   amount=revenue, source="test", evidence_id=f"{sku}:{week}")
+            for i, week in enumerate(weeks))
+
+    query = PairRequest(own="A", competitor="X", channel="电商", view="competitive_comparison")
+    data = compare(sized, query)
+    validate(data.model_dump(mode="json"), cli.PAIR.outputSchema)
+    assert data.own.definition.product.sku == data.own.demand.product.sku == "A"
+    assert data.competitor.definition.product.sku == data.competitor.demand.product.sku == "X"
+    assert any(r.basis == "shared_axis" for r in data.comparison.rows)
+    sales = data.channels["电商"]
+    assert (sales.recent.units_difference, sales.recent.revenue_difference) == (4, 40)
+    assert sales.recent.units_growth_difference_pp == 50
+    assert sales.recent.price_difference_cny == 0
+    assert sales.recent_shares.own_revenue_share_pct == 50
+    assert sales.recent_shares.competitor_revenue_share_pct == Decimal(100) / 3
+    assert sales.recent_shares.size.current.revenue == 240
+    sized.catalog.retail["X"] = sized.catalog.retail["X"][:-1]
+    partial = compare(sized, query).channels["电商"]
+    assert partial.recent.competitor.current.reported_revenue_weeks == 3
+    assert partial.recent.revenue_difference is None
+    assert partial.recent_shares.own_revenue_share_pct is partial.recent_shares.competitor_revenue_share_pct is None

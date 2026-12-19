@@ -10,6 +10,7 @@ from pydantic import TypeAdapter
 
 from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
+from .competitive_comparison import CompetitiveReport
 from .competitor_dynamics import DynamicsReport
 from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, get_consumer_map
 from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
@@ -42,11 +43,6 @@ TOOL = types.Tool(
 )
 
 
-def _product_tool(name, description, request):
-    return types.Tool(name=name, description=description, inputSchema=request.model_json_schema(),
-                      outputSchema=ProductReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
-
-
 PERFORMANCE = types.Tool(
     name="analyze_key_product_performance",
     description="复盘我品近期成交、渠道变化、卖点与同门差异。"
@@ -55,7 +51,14 @@ PERFORMANCE = types.Tool(
     outputSchema={"type": "object", **TypeAdapter(ProductReport | BusinessReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations,
 )
-PAIR = _product_tool("compare_products", "指定我品和竞品，对照产品配置、卖点和同周同渠道的成交量价。", PairRequest)
+PAIR = types.Tool(
+    name="compare_products",
+    description="指定我品和竞品，对照产品配置、卖点和同周同渠道的成交量价。"
+                "view=competitive_comparison 可读选购问题、价值回应、近四周及十三周的可比成交和观察份额。",
+    inputSchema=PairRequest.model_json_schema(),
+    outputSchema={"type": "object", **TypeAdapter(ProductReport | CompetitiveReport).json_schema(mode="serialization")},
+    annotations=TOOL.annotations,
+)
 PROFILE = types.Tool(
     name="get_sku_profile",
     description="按我品或竞品准确编码或完整型号读取单款画像。默认 product_definition 查厂家定位、价值、卖点与配置。"
