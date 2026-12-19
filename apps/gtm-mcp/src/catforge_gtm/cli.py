@@ -12,6 +12,8 @@ from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, m
 from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
 from .market import available as market_available
 from .market_report import MarketReport, MarketRequest, get_market_map
+from .market_size import sizing_available
+from .market_size_report import SizingReport, SizingRequest, get_market_size
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import DemandReport, ProfileReport, ProfileRequest, get_sku_profile
 from .release import Snapshot, load_collection
@@ -54,6 +56,13 @@ MARKET = types.Tool(
     inputSchema=MarketRequest.model_json_schema(),
     outputSchema=MarketReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
 
+MARKET_SIZE = types.Tool(
+    name="get_market_size",
+    description="按品类、基础市场、价值战场和观察渠道计算授权范围周成交、可比增速及品牌、机型或价带份额。"
+                "跨战场用集合运算去重，量额按本期同渠道观察值计算。",
+    inputSchema=SizingRequest.model_json_schema(),
+    outputSchema=SizingReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
+
 
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):
     handlers = {}
@@ -68,6 +77,9 @@ def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None 
                 {snapshot.scope.category_code: snapshot}, q)
     if market_available(snapshot):
         handlers[MARKET.name] = MARKET, MarketRequest, lambda q: get_market_map(
+            {snapshot.scope.category_code: snapshot}, q)
+    if sizing_available(snapshot):
+        handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(
             {snapshot.scope.category_code: snapshot}, q)
     if not handlers:
         raise ValueError("当前快照没有可授权的分析工具")
@@ -117,6 +129,8 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
     }
     if any(map(market_available, snapshots.values())):
         handlers[MARKET.name] = MARKET, MarketRequest, lambda q: get_market_map(snapshots, q)
+    if any(map(sizing_available, snapshots.values())):
+        handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(snapshots, q)
     handlers[MONITOR] = overview, MonitorRequest, lambda q: monitor(snapshots, q)
     return create_app(token, workflows=handlers, check_current=check_current, developer_grant=developer_grant)
 
