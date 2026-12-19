@@ -22,8 +22,9 @@ from .market_size import sizing_available
 from .market_size_report import BrandReport, SizingReport, SizingRequest, get_market_size
 from .portfolio_report import PortfolioReport
 from .pricing_ladder_report import PricingLadderReport
+from .product_diagnosis import DiagnosisReport
 from .product_value import value_map_available
-from .product_value_report import ValueMapReport, ValueMapRequest, get_product_value_map
+from .product_value_report import BrandValueReport, ValueMapReport, ValueMapRequest, get_product_value_map
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import (
     BenchmarkReport, CampaignReport, ContentScriptReport, DemandReport, MessageReport, ProfileReport,
@@ -48,9 +49,11 @@ TOOL = types.Tool(
 PERFORMANCE = types.Tool(
     name="analyze_key_product_performance",
     description="复盘我品近期成交、渠道变化、卖点与同门差异。"
-                "指定 view=business_performance 查看单款近四周和近十三周量价、渠道及店铺报价。",
+                "指定 view=business_performance 查看单款近四周和近十三周量价、渠道及店铺报价。"
+                "view=diagnosis 对照大盘、指定同门及有关系证据的竞品变化。",
     inputSchema=PerformanceRequest.model_json_schema(),
-    outputSchema={"type": "object", **TypeAdapter(ProductReport | BusinessReport).json_schema(mode="serialization")},
+    outputSchema={"type": "object", **TypeAdapter(
+        ProductReport | BusinessReport | DiagnosisReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations,
 )
 PAIR = types.Tool(
@@ -103,9 +106,10 @@ MARKET_SIZE = types.Tool(
 VALUE_MAP = types.Tool(
     name="get_product_value_map",
     description="按授权品类查询产品价值地图，按 value_code 查询同一价值的产品方案或机型原文，"
-                "并读取 MR-04 同周同渠道的可观察成交规模。重叠方案及价值不能相加。",
+                "并读取 MR-04 同周同渠道的可观察成交规模。传 brand 查询品牌产品价值画像。",
     inputSchema=ValueMapRequest.model_json_schema(),
-    outputSchema=ValueMapReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
+    outputSchema={"type": "object", **TypeAdapter(ValueMapReport | BrandValueReport).json_schema(mode="serialization")},
+    annotations=TOOL.annotations)
 
 CONSUMER_MAP = types.Tool(
     name="get_consumer_map",
