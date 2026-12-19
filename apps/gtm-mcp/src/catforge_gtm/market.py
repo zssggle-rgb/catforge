@@ -223,6 +223,14 @@ def available(snapshot: Snapshot) -> bool:
     return bool(grant.own and grant.evidence and "battlefield" in snapshot.knowledge.versions)
 
 
+def resolve_market_sku(snapshot: Snapshot, sku: str, lookup: Literal["sku", "model"]) -> str:
+    matches = [match for role in ("own", "competitor") for match in snapshot.catalog.matching(
+        Selector(role=role, lookup=lookup, value=sku))]
+    if len(matches) != 1:
+        raise RoutingError("未找到唯一机型，请核对品类、完整型号或授权 SKU。")
+    return matches[0]
+
+
 def read_market_map(snapshot: Snapshot, selection: MarketFilter = MarketFilter(), *,
                     version: str | None = None) -> MarketMap:
     """Full authorized result for MR-04 and PR-06. Counts are independent of MCP pagination."""
@@ -244,12 +252,9 @@ def read_market_map(snapshot: Snapshot, selection: MarketFilter = MarketFilter()
     markets = [_segment(snapshot, k, v, selection.channel) for k, v in sorted(groups.items())]
     markets.sort(key=lambda m: -m.count)
     if selection.sku:
-        matches = [s for role in ("own", "competitor") for s in catalog.matching(
-            Selector(role=role, lookup=selection.lookup, value=selection.sku))]
-        if len(matches) != 1:
-            raise RoutingError("未找到唯一机型，请核对品类、完整型号或授权 SKU。")
-        selection = selection.model_copy(update={"sku": matches[0], "lookup": "sku"})
-        selected, overlap = [m for m in rows if m.sku == matches[0]], None
+        resolved = resolve_market_sku(snapshot, selection.sku, selection.lookup)
+        selection = selection.model_copy(update={"sku": resolved, "lookup": "sku"})
+        selected, overlap = [m for m in rows if m.sku == resolved], None
     else:
         selected, overlap = _filter(rows, selection, markets)
     result = MarketMap(scope=snapshot.scope, version=snapshot.version, edition=snapshot.knowledge.versions["battlefield"],
