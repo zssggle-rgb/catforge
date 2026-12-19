@@ -18,8 +18,9 @@ def test_same_question_source_and_shared_tasks(snap):
     _brand(snap, "X", None)
     profile = snap.knowledge.profiles["A"]
     profile.definitions["task"] = Definition(domain="battlefield", kind="common_task",
-                                             code="task", node="task", title="控制用电")
-    profile.relations.extend(Relation(source=source, target="task", name="归入通用任务", domain="battlefield")
+                                             code="task", node="task", title="控制用电", attributes={})
+    profile.relations.extend(Relation(source=source, target="task", name="归入通用任务",
+                                      domain="battlefield", evidence={})
                              for source in ("T1", "T2"))
     result = brand_audience.read_brand_audience(snap, " 样例 ", version=snap.version)
     assert set(result.members) == {"A", "B"}

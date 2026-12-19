@@ -168,7 +168,8 @@ def read_brand_audience(snapshot: Snapshot, brand: str, *, version: str | None =
                                 for local, name in sorted(criterion.local_audiences.items()) if local not in mapped)
     groups = tuple(_group_audience(tags[code], cases[code]) for code in sorted(tags))
     snapshot.check_current()
-    return BrandAudience(version=first.version, scope=first.scope, brand=first.product.brand,
+    scope = ProductScope(**first.scope.model_dump(include=set(ProductScope.model_fields)))
+    return BrandAudience(version=first.version, scope=scope, brand=first.product.brand,
                          source_methods={first.question_id: first.method_version}, editions=first.editions,
                          members=members, audiences=groups, local_audiences=unmapped,
                          shared_tasks=_shared(groups, lambda group: group.tasks),
