@@ -53,6 +53,7 @@ def test_ranked_peer_pressure_and_missing_week():
     peer, = result.peers
     assert peer.relation == "published_rank" and peer.relation_evidence_ids
     assert peer.dynamics["电商"].pressure == "watch"
+    assert result.channels[0].peer_alignment["X"].status == "counterexample"
     assert next(c for c in result.channels[0].checks if c.factor == "competition").status == "supports"
     snapshot.catalog.retail["X"] = tuple(r for r in snapshot.catalog.retail["X"] if r.week != "26W07")
     unavailable = read_diagnosis(snapshot, OWN)

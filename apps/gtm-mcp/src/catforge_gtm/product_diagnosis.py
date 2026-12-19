@@ -46,6 +46,7 @@ class ChannelDiagnosis(Record):
     own: WindowChange
     market: MarketChange | None
     sibling: WindowChange | None
+    peer_alignment: dict[Text, Check]
     checks: tuple[Check, ...]
 
 
@@ -72,6 +73,7 @@ class DiagnosisReport(Diagnosis, Presentation):
 def _peers(snapshot, own_sku, channel):
     relations = read_own_competitors(snapshot, own=own_sku, lookup="sku", view="both", top_n=3)
     candidates = {}
+    ranks = {}
     if relations.choices:
         for row in relations.choices.rows:
             direct = tuple(edge for edge in (row.own_to_competitor, row.competitor_to_own)
@@ -81,13 +83,14 @@ def _peers(snapshot, own_sku, channel):
                                                   tuple(edge.evidence_id for edge in direct))
     if relations.rankings:
         for row in relations.rankings.rows:
-            ids = tuple(d.pair.evidence.evidence_id for d in (row.own_to_competitor, row.competitor_to_own)
-                        if d.status == "matched" and d.pair and d.pair.evidence)
-            if ids:
-                candidates.setdefault(row.competitor.sku, ("published_rank", ids))
+            pairs = [d.pair for d in (row.own_to_competitor, row.competitor_to_own)
+                     if d.status == "matched" and d.pair and d.pair.evidence]
+            if pairs:
+                ranks[row.competitor.sku] = min(p.rank for p in pairs)
+                candidates.setdefault(row.competitor.sku, ("published_rank", tuple(p.evidence.evidence_id for p in pairs)))
     priority = {"direct_mutual": 0, "direct": 1, "published_rank": 2}
     rows = []
-    for sku in sorted(candidates, key=lambda k: (priority[candidates[k][0]], k))[:3]:
+    for sku in sorted(candidates, key=lambda k: (priority[candidates[k][0]], ranks.get(k, 4), k))[:3]:
         relation, evidence = candidates[sku]
         performance = read_business_performance(snapshot, Selector(role="competitor", value=sku),
                                                 channel=channel, version=snapshot.version)
@@ -193,7 +196,10 @@ def read_diagnosis(snapshot: Snapshot, own: Selector, sibling: Selector | None =
             Check(factor="consumer", status="unknown", detail="体验和购买变化需同款同窗口对应的 VOC 直接证据。"),
         )
         channels.append(ChannelDiagnosis(channel=name, own=trend.recent, market=market,
-                                          sibling=other.recent if other else None, checks=checks))
+                                          sibling=other.recent if other else None,
+                                          peer_alignment={p.identity.sku: _aligned("competition", p.identity.model,
+                                                                                  own_delta, _deltas(p.trends.get(name)))
+                                                          for p in peers}, checks=checks))
     snapshot.check_current()
     return Diagnosis(scope=subject.scope, version=subject.version, weekly_edition=subject.weekly_edition, own=subject,
                      position=position, sibling=reference.identity if reference else None, peers=peers,
