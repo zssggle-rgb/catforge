@@ -13,10 +13,11 @@ class PeerTests(TestCase):
     def setUp(self):
         scope = dict(project_id="p", category_code="T", version="v")
         market = dict(spec_fields=["style"], price_cuts=[120], minimum_peer_price_ratio=.65, boundary_gap=.22)
-        self.data = dict(scope=scope, skus=list("abcdefg"), config=dict(market=market), roster={},
+        self.data = dict(scope=scope, skus=list("abcdefg"), config=dict(market=market), roster={}, docs={},
                          params={}, weekly=[], needs=dict(questions={}),
                          values=dict(scope=scope, questions={}, drivers={}))
         for sku, price in zip(self.data["skus"], [100, 110, 110, 122, 100, 100, 100]):
+            self.data["docs"][sku] = dict(groups=dict(reasons=dict(value=dict(whole={}))))
             self.data["roster"][sku] = dict(model_code=sku, brand_name="a" if sku == "b" else sku)
             self.data["params"][sku] = dict(style="other" if sku == "g" else "standard")
             self.data["weekly"].append(dict(model_code=sku, period_label="26W01",
@@ -28,7 +29,10 @@ class PeerTests(TestCase):
         key, point = sku + "/" + driver, "method-" + sku
         evidence = {point: ["src." + driver]}
         codes = dict(tasks=["T"], concerns=[], standards=[standard] if standard else [])
-        refs = ["H"] if whole else []
+        refs = ["H" + driver] if whole else []
+        if whole:
+            self.data["docs"][sku]["groups"]["reasons"]["value"]["whole"][refs[0]] = dict(
+                role="核心", points=[point], standards=[driver])
         self.data["needs"]["questions"][key] = dict(
             codes=codes, whole=refs, links=dict(edges={point: dict(role="直接回应", anchors=evidence[point])}))
         values = self.data["values"]
@@ -60,6 +64,21 @@ class PeerTests(TestCase):
         self.assertFalse(out["peers"]["g"])
         self.assertEqual(out["pending"]["a"]["e"], "no_common_period")
         self.assertEqual(out["pending"]["a"]["f"], "unmatched_question")
+
+    def test_focus_keeps_ties_and_price_tradeoffs_without_same_brand(self):
+        def shortlist():
+            return [e["sku"] for e in self.rebuild()["peers"]["a"] if e["focus"]]
+        self.assertEqual(shortlist(), ["c"])
+        self.data["roster"]["b"]["brand_name"] = "other"
+        self.assertEqual(shortlist(), ["b", "c"])
+        self.data["weekly"][1]["amount_cny"] = "202"
+        self.assertEqual(shortlist(), ["b"])
+        for s in "ac":
+            self.add(s, "Y", "alt")
+        self.assertEqual(shortlist(), ["c", "b"])
+        for item in self.data["docs"]["a"]["groups"]["reasons"]["value"]["whole"].values():
+            item["role"] = "辅助"
+        self.assertEqual(shortlist(), [])
 
     def test_temporal_budget_and_no_implicit_neighbor(self):
         del self.data["config"]["market"]["boundary_gap"]
@@ -103,6 +122,7 @@ class PeerTests(TestCase):
                 lambda r: r["peers"]["a"].pop(),
                 lambda r: r["peers"]["a"].reverse(),
                 lambda r: r["peers"]["a"][0].update(rank=2),
+                lambda r: r["peers"]["a"][0].update(focus=True),
                 lambda r: r["peers"]["a"][0]["proofs"][0].update(target="other/R"),
                 lambda r: r["peers"]["a"][0]["observed"][0].update(delta="1"),
                 lambda r: r["choices"]["a"]["d"].update(status="approved"),

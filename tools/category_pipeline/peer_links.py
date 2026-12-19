@@ -92,12 +92,37 @@ def _limits(cfg):
     return (1, direct), None if gap is None else (1 + Decimal(str(gap)), 1)
 
 
+def _primary(data, sku):
+    whole = data["docs"][sku]["groups"]["reasons"]["value"]["whole"]
+    return {sku + "/" + ref for reason in whole.values() if reason["role"] == "核心"
+            for ref in reason["standards"]
+            if set(reason["points"]) & data["values"]["questions"][sku + "/" + ref]["direct"].keys()}
+
+
+def _focus(sku, edges, primary):
+    """Prioritize cross-brand peers, retaining ties and tradeoffs without filling a quota."""
+    scores = {}
+    for e in edges:
+        target = e["sku"]
+        both = [p for p in e["proofs"] if p["source"] in primary[sku] and p["target"] in primary[target]]
+        e["joint_primary"] = sorted(p["driver"] for p in both)
+        e["focus"] = False
+        if both and e["brand"] == "other" and e["kind"] == "direct":
+            scores[target] = (len({p["source"] for p in both}), e["score"][-1])
+    for e in edges:
+        if e["sku"] in scores:
+            count, proximity = scores[e["sku"]]
+            e["focus"] = not any(n >= count and gap >= proximity and (n > count or gap > proximity)
+                                 for n, gap in scores.values())
+
+
 def generate(data, ask, workers):
     skus = sorted(data["skus"])
     scope, roster, markets = data["scope"], data["roster"], data["markets"]["members"]
     require(all(data[k]["scope"] == scope for k in ("values", "fields", "markets")), "竞品候选批次不符")
     prices = _prices(data)
     support, priorities = _index(data)
+    primary = {s: _primary(data, s) for s in skus}
     limits = _limits(data["config"]["market"])
     groups = defaultdict(list)
     for sku in skus:
@@ -148,6 +173,7 @@ def generate(data, ask, workers):
             reverse[target].append(sku)
         # Equal priorities are ties. The target ID only makes display order deterministic.
         peers[sku].sort(key=lambda edge: edge["score"], reverse=True)
+        _focus(sku, peers[sku], primary)
         for i, edge in enumerate(peers[sku]):
             prior = peers[sku][i - 1] if i else None
             edge["rank"] = prior["rank"] if prior and edge["score"] == prior["score"] else i + 1

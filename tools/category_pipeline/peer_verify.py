@@ -91,6 +91,15 @@ def verify(result, data):
     direct = Decimal(str(cfg.get("minimum_peer_price_ratio", 0)))
     neighbor = None if limit is None else Decimal(str(limit))
     ledger, fields, main = _sources(data)
+    primary = set()
+    for sku in skus:
+        whole = data["docs"][sku]["groups"]["reasons"]["value"]["whole"]
+        for _, keys in fields[sku].values():
+            for key in keys:
+                q = data["values"]["questions"][key]
+                if any(whole[h]["role"] == "核心" and q["direct"].keys() & set(whole[h]["points"])
+                       for h in q["whole"]):
+                    primary.add(key)
     inverse = defaultdict(set)
     counts = Counter(skus=len(skus), direct=0, conditional=0, pending=0, empty=0)
     for sku in sorted(skus):
@@ -99,7 +108,7 @@ def verify(result, data):
         require(len(ranked) == len(edges) and ranked.keys() == result["choices"][sku].keys() and sku not in ranked,
                 "重复竞品、自指或选择图脱节")
         source = markets[sku]
-        expected, pending = {}, {}
+        expected, pending, frontier = {}, {}, {}
         for target in skus - {sku}:
             other = markets[target]
             if not source["segment"] or not other["segment"]:
@@ -134,6 +143,10 @@ def verify(result, data):
             brand = ("same" if x == y else "other") if x and y else "unknown"
             require(target in ranked, "可比候选遗漏")
             item = ranked[target]
+            joint = [p for p in evidence if {p["source"], p["target"]} <= primary]
+            require(item["joint_primary"] == sorted(p["driver"] for p in joint), "双方主推理由不一致")
+            if joint and not adjacent and brand == "other":
+                frontier[target] = (len({p["source"] for p in joint}), -score[-1])
             require(item["fields"] == shared and item["proofs"] == evidence and item["observed"] == rows
                     and item["kind"] == kind and item["brand"] == brand and item["score"] == score,
                     "同场、双方支撑、同期量价或顺序依据不符")
@@ -149,7 +162,18 @@ def verify(result, data):
         ordered = sorted(sorted(expected), key=expected.get, reverse=True)
         require([e["sku"] for e in edges] == ordered, "榜单次序错误")
         first = {}
+        shortlist = set()
+        best = None
+        for depth in sorted({k for k, _ in frontier.values()}, reverse=True):
+            subset = {t: gap for t, (n, gap) in frontier.items() if n == depth}
+            minimum = min(subset.values())
+            if best is None or minimum < best:
+                shortlist.update(t for t, gap in subset.items() if gap == minimum)
+                best = minimum
+        counts["focused"] += len(shortlist)
+        counts["no_focus"] += int(not shortlist)
         for pos, edge in enumerate(edges, 1):
+            require(edge["focus"] is (edge["sku"] in shortlist), "优先关注对象与相对价格或双方主推不符")
             require(edge["rank"] == first.setdefault(tuple(edge["score"]), pos), "并列名次错误")
         counts["pending"] += len(pending)
         counts["empty"] += int(not edges)
