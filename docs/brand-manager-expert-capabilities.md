@@ -17,7 +17,7 @@
 | 编号与 Issue | 领域与层次 | 研究成果 | 批次 | 交付进度 | MCP 工具及类型 | Skill |
 | --- | --- | --- | --- | --- | --- | --- |
 | [PR-01](https://github.com/zssggle-rgb/catforge/issues/153) | 产品研究 · 品牌 | 品牌价值与产品依据对照表 | 第4批 | [冰箱隔离验证](#pr-01) | [get_product_value_map](../apps/gtm-mcp/brand-product-value.md) · brand | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md#品牌产品价值画像) |
-| [PR-02](https://github.com/zssggle-rgb/catforge/issues/154) | 产品研究 · 品牌 | 品牌产品能力对比表 | 第5批 | 待核对 | — | — |
+| [PR-02](https://github.com/zssggle-rgb/catforge/issues/154) | 产品研究 · 品牌 | 品牌产品能力对比表 | 第5批 | [冰箱隔离验证](#pr-02) | [复用品牌画像及单款同档画像](../apps/gtm-mcp/brand-capability.md) | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md#品牌产品优势与短板) |
 | [PR-03](https://github.com/zssggle-rgb/catforge/issues/155) | 产品研究 · 品类 | 产品价值地图 | 第3批 | [冰箱隔离验证](#pr-03) | [get_product_value_map](../apps/gtm-mcp/product-value-map.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md#产品价值地图) |
 | [PR-04](https://github.com/zssggle-rgb/catforge/issues/156) | 产品研究 · 品类 | 产品布局与覆盖表 | 第4批 | [冰箱隔离验证](#pr-04) | [复用产品及需求地图](../apps/gtm-mcp/product-layout.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md#产品布局与覆盖) |
 | [PR-05](https://github.com/zssggle-rgb/catforge/issues/157) | 产品研究 · SKU | 单款产品定义画像 | 第1批 | [已隔离验证](#pr-05) | [get_sku_profile](../apps/gtm-mcp/product-definition.md) · product_definition | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
@@ -197,6 +197,14 @@
 - **来源与方法**　按需从 PR-03 全量同版地图取同品类的授权主品牌成员。保留角色、子品牌、方案原文、证据和已确认系列。跨系列与历史持续性需各自满足数据条件。Skill 指导解释覆盖及下钻。
 - **调用与复用**　`get_product_value_map` 传 `category_code` 及 `brand`。`read_brand_product_value` 或 `project_brand_product_value` 输出 BrandProductValue 1.0，由授权调用方按品牌和版本保存，供 PR-02 核对品牌产品范围。
 - **交付边界**　冰箱授权品类验证。当前快照的系列登记、品牌价值的跨期持续性、跨品类比较及消费者认知需补证。独立评审、OpenClaw 实机、部署和业务验收分别跟踪。
+
+## PR-02
+
+**品牌产品能力对比表**　[原问题](https://github.com/zssggle-rgb/catforge/issues/154) · [程序与调用](../apps/gtm-mcp/brand-capability.md) · [冰箱隔离验收](expert-qa/PR-02.md)
+
+- **来源与方法**　固定同一品类、渠道、业务周和安装条件，按 PR-01 品牌范围逐款取 PR-06 同档结果。按确认系列显示实例、证据覆盖和无法比较的分母，明确使用限制与相对短板分别依据。缺明示旗舰归属时保留待核。
+- **调用与复用**　`read_brand_capability` 或对应 CLI 返回 BrandCapability 1.0。MCP 复用 `get_product_value_map` 的 `view=capabilities` 查看汇总与分页，`get_sku_profile` 的同档画像回查详细原文。授权程序可保存并按同版 PR-01/PR-06 结构重读。
+- **交付边界**　冰箱品类隔离验证。单款明确超限支持验证动作，系列或旗舰优势随授权资料覆盖变化。独立评审、部署、实机及业务验收分别跟踪。
 
 ## PR-04
 

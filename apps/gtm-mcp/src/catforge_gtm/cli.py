@@ -29,7 +29,7 @@ from .portfolio_report import PortfolioReport
 from .price_adjustment_report import PriceReport
 from .product_diagnosis import DiagnosisReport
 from .product_value import value_map_available
-from .product_value_report import BrandValueReport, ValueMapReport, ValueMapRequest, get_product_value_map
+from .product_value_report import BrandCapabilityReport, BrandValueReport, ValueMapReport, ValueMapRequest, get_product_value_map
 from .promotion_report import PromotionReport
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import (
@@ -119,12 +119,12 @@ MARKET_SIZE = types.Tool(
 VALUE_MAP = types.Tool(
     name="get_product_value_map",
     description="按授权品类查询产品价值地图，按 value_code 查询同一价值的产品方案或机型原文，"
-                "并读取 MR-04 同周同渠道的可观察成交规模。重叠方案及价值不能相加。"
-                "传 brand 查询品牌产品价值画像。"
+                "并读取 MR-04 同周同渠道的可观察成交规模。传 brand 查询品牌产品价值画像，"
+                "传 view=capabilities、brand 和 channel 查询品牌同档能力。"
                 "view=battlefield_strength 对照同战场、同渠道价带的我品和竞品布局。",
     inputSchema=ValueMapRequest.model_json_schema(),
-    outputSchema={"type": "object", **TypeAdapter(ValueMapReport | BrandValueReport |
-                                                  StrengthReport).json_schema(mode="serialization")},
+    outputSchema={"type": "object", **TypeAdapter(
+        ValueMapReport | BrandValueReport | BrandCapabilityReport | StrengthReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 CONSUMER_MAP = types.Tool(
