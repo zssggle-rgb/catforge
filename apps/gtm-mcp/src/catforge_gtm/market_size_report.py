@@ -14,14 +14,17 @@ from .retail import WeeklyEdition
 from .semantic import Edition
 
 
-class SizingRequest(Options, SizingFilter, MarketSlice):
+class SizingParameters(Options, SizingFilter, MarketSlice):
     category_code: Text = Field(max_length=64)
     version: Text | None = None
     channel: Text | None = None
-    brand: Text | None = Field(None, description="主品牌原名。返回同品类的市场地位图，可加 market 和 channel")
     dimension: Dimension = "market"
     offset: int = Field(0, ge=0, strict=True)
     limit: int = Field(5, ge=1, le=30, strict=True)
+
+
+class SizingRequest(SizingParameters):
+    brand: Text | None = Field(None, description="主品牌原名。返回同品类的市场地位图，可加 market 和 channel")
 
     @model_validator(mode="after")
     def pagination(self):
@@ -84,13 +87,19 @@ def _brand_report(study, query: SizingRequest) -> BrandReport:
     writer = Writer()
     for i, row in enumerate(page.rows):
         title = " · ".join(x for x in (row.channel, row.market or label, row.field_name, row.band) if x)
-        if row.brand and row.revenue_rank is not None:
-            detail = (f"观察销额 {_format(row.brand.revenue)} 元，份额 {_format(row.brand.revenue_share_pct)}%，"
-                      f"同范围 {row.brands_with_revenue} 个有额品牌中排第 {row.revenue_rank}。")
+        if row.brand and (row.units_rank is not None or row.revenue_rank is not None):
+            notes = []
+            if row.units_rank is not None:
+                notes.append(f"观察销量 {_format(row.brand.units)} 台，销量份额 {_format(row.brand.units_share_pct)}%，"
+                             f"销量第 {row.units_rank}/{row.brands_with_units}。")
+            if row.revenue_rank is not None:
+                notes.append(f"观察销额 {_format(row.brand.revenue)} 元，销额份额 {_format(row.brand.revenue_share_pct)}%，"
+                             f"销额第 {row.revenue_rank}/{row.brands_with_revenue}。")
             if row.revenue_share_gap_pp is not None:
-                detail += f"较本品类同渠道品牌份额差 {_format(row.revenue_share_gap_pp)} 个百分点。"
+                notes.append(f"较本品类同渠道品牌销额份额差 {_format(row.revenue_share_gap_pp)} 个百分点。")
+            detail = "".join(notes)
         else:
-            detail = "暂无可排位的品牌观察销额。"
+            detail = "暂无可排位的品牌观察量额。"
         writer.add(title, detail, f"/rows/{i}", "同渠道同范围周成交", "conditional")
     ref = writer.cite("同品类、同渠道观察分母", "/rows", "冻结授权周成交")
     questions = (
@@ -179,5 +188,6 @@ def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> Siz
     meta = writer.finish(data, name + "市场容量与份额",
                          f"本期 {current}，对比期 {previous}。实际周成交按成员归集，未执行模型分摊。"
                          "观测渠道单列。池内观察量额与份额只适用于本次授权范围。",
-                         "按市场和战场核对成交覆盖，再比较品牌或机型份额。", questions, query)
+                         "按市场和战场核对成交覆盖，再比较品牌或机型份额。", questions,
+                         SizingParameters.model_validate(query.model_dump(exclude={"brand"})))
     return SizingReport(**data.model_dump(), **meta)

@@ -105,6 +105,14 @@ def test_protocol_and_version(sized):
             for bad in (dict(args, version="stale"), dict(args, market="未知"), dict(args, channel="未知"),
                         dict(args, offset=2), dict(args, category_code="TV")):
                 assert (await session.call_tool(tool.name, bad)).isError
+            # Captured on the MR-04 release using this same versioned fixture.
+            legacy_id = "e0d163a6c5552f41579c2883a1333fc17d6ea0ac8e18d30e36c1feea5b4546f1"
+            legacy_args = {"category_code": "REFRIGERATOR", "channel": "电商"}
+            legacy = await session.call_tool(tool.name, legacy_args)
+            assert legacy.structuredContent["analysis_id"] == legacy_id
+            follow_up = {"analysis_id": legacy_id, "question": "两个战场合起来怎么算？"}
+            reply = await session.call_tool(tool.name, dict(legacy_args, version=sized.version, follow_up=follow_up))
+            assert not reply.isError and reply.structuredContent["reply"] == legacy.structuredContent["follow_ups"][0]
 
         async with client(cli.application(replace(sized, weekly_edition=None), "fixture")) as session:
             assert cli.MARKET_SIZE.name not in {t.name for t in (await session.list_tools()).tools}
@@ -154,6 +162,8 @@ def test_brand_view_protocol(brand_sized):
             assert data["question_id"] == "MR-01" and data["next_offset"] == 1
             assert data["rows"][0]["units_rank"] == 2
             assert "市场地位图" in first.content[0].text
+            assert "观察销量" in first.content[0].text and "销量份额" in first.content[0].text
+            assert "销量第 2/3" in first.content[0].text and "销额第 1/2" in first.content[0].text
             second = await session.call_tool(cli.MARKET_SIZE.name, dict(args, offset=1, version=data["version"]))
             assert not second.isError and second.structuredContent["rows"][0]["market"] == "厨房"
             args_without_channel = {key: value for key, value in args.items() if key != "channel"}
