@@ -48,7 +48,8 @@ def fixture(file):
     return plan, stage, pointers
 
 
-def test_semantic_publication(release, knowledge_bundle):
+@pytest.mark.parametrize("bands", ["absent", "current", "stale"])
+def test_semantic_publication(release, knowledge_bundle, bands):
     root = release.parent
     config = knowledge_bundle()
     plan, stage, pointers = fixture(release)
@@ -67,13 +68,31 @@ def test_semantic_publication(release, knowledge_bundle):
     receipt["manifest_sha256"] = canonical_hash(manifest)
     save(proof, receipt)
     pointers[receipt["current_entry"]]["manifest_sha256"] = receipt["manifest_sha256"]
+    if bands != "absent":
+        save(root / "verified.json", receipt)
+        basis = dict(facts=manifest["fact_manifest_hash"], period=manifest["scope"]["period"],
+                     battle=config["knowledge"]["battlefield"]["manifest_sha256"] if bands == "current" else "0"*64,
+                     cuts={"厨房": [100]}, labels={"厨房": ["低于100", "100及以上"]},
+                     channels=["渠道"], summary_sha256="4"*64, config_sha256="8"*64)
+        add_metrics(plan, root, pool=True, bands=basis)
+        if bands == "stale":
+            with pytest.raises(ValueError):
+                export.export(plan, stage, pointers.__getitem__)
+            return
     export.export(plan, stage, pointers.__getitem__)
     snap = load_release(stage / "release.json")
     pair = compare(snap, PairRequest(own="A", competitor="X"))
     assert pair.comparison.rows[0].basis == "shared_axis"
+    if bands == "current":
+        assert snap.market_bands.model_dump(mode="json") == basis
+        (stage / "market-bands.json").write_bytes(b"{}")
+        with pytest.raises(ValueError, match="摘要"):
+            load_release(stage / "release.json")
+    else:
+        assert snap.market_bands is None
 
 
-def add_metrics(plan, root, pool=False, union=False, new_peer=False):
+def add_metrics(plan, root, pool=False, union=False, new_peer=False, bands=None):
     directory = root / "accepted"
     directory.mkdir()
     roster = [dict(project_id=plan["project"], category_code=plan["category"], model_code=k,
@@ -100,6 +119,10 @@ def add_metrics(plan, root, pool=False, union=False, new_peer=False):
         manifest["purchase_manifest"] = export.read(root / "verified.json")["manifest_sha256"]
         rows = [dict(r, in_pool=True) for r in roster if r["model_code"] != "B"]
         extra = []
+        if bands:
+            extra.append(dict(id="band_basis:" + canonical_hash(bands), kind="band_basis",
+                              batch_id=manifest["batch_id"], project_id=plan["project"],
+                              category_code=plan["category"], data=bands))
         if union:
             manifest["pool"].update(scope_rule="own_or_in_pool", eligible=4)
             rows[0]["in_pool"] = False

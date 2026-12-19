@@ -1,0 +1,70 @@
+# MR-04 市场容量、结构与份额
+
+[问题 #162](https://github.com/zssggle-rgb/catforge/issues/162) · [市场地图](market-map.md) · [冰箱验收](../../docs/expert-qa/MR-04.md)
+
+先用 MR-03 取得基础市场与战场编码。查看 `tools/list` 中的 `get_market_size`。需要授权市场地图及正式周表。
+
+```json
+{"name":"get_market_size","arguments":{"category_code":"REFRIGERATOR","week":"26W50","compare_week":"26W49","dimension":"brand"}}
+```
+
+也可执行 `python ops/client.py --category REFRIGERATOR --market-size '{"dimension":"brand"}' --report`。
+
+| 需求 | 工具参数 |
+| --- | --- |
+| 品类概览 | 传品类代码。默认用周表最新一周，按基础市场展示构成 |
+| 指定窗口 | `week` 和 `compare_week` 为本期及对比期末周，`weeks` 为每期周数（1–13）。默认对比紧邻本期的等长完整窗口 |
+| 细分市场或战场 | `market` 传目录全名，可加一个战场编码到 `fields`。传两个编码可按 `operation` 取交集、并集或两侧差集 |
+| 定位资料缺口 | `coverage` 可选 `base_only`、`unassigned`、`conflict`。仅基础市场可同时指定市场 |
+| 构成及翻页 | `dimension` 可选 `market`、`brand`、`sku`、`price_band`。明细按观察销额排序，`limit` 默认 5。翻页固定渠道、原版本及筛选条件，取该渠道的 `next_offset` |
+
+`structuredContent` 保留项目、品类、事实快照、图谱版本、周表版本、窗口、成员范围和各观察渠道的指标。每个渠道均可回查 `current`、`previous`、`growth`、`components`。Text 和结构化回执共用同一计算。追问沿用本页参数、版本和 `analysis_id`。
+
+- 量额分别按已知值求和，分别列出已知记录数和预期的机型 × 周数。空白维持未知，源表给出的零保留。观察量额是池内可见量额。
+- 份额以所选范围、当期、同渠道内相同指标的观察合计为分母。销额缺失不会影响可用销量的求和。无可用分母或分母为零，份额留空。渠道分别展示，跨渠道合计和渠道份额需要额外确认范围可加。
+- 增长取两期同渠道每周都有销量和销额的相同机型，并报告样本数及两期分子分母。前期为零时增速留空。成员按当前冻结地图回看，对比期归属当时是否相同仍待核。
+- 每个战场按该场成员计实际成交。交叉对照取交集或并集，并集内每个机型、周、渠道仅计一次。补充机型计入基础市场，缺市场归属或冲突在品类分母内单列。没有分配估算。
+- 价带使用指标图公布的固定分界和对应渠道。每个机型、周、渠道按未四舍五入的成交均价分档，缺依据的交易归入未分档。多周中同款可能跨档。价带款数适用于单档覆盖，其合计可能重复。
+
+## 程序复用
+
+```python
+from catforge_gtm.market_size import (
+    MarketSlice, SizingFilter, channel_sizes, composition, market_members, read_market_study,
+)
+
+study = read_market_study(snapshot, SizingFilter(week="26W50"), version=snapshot.version)
+members = market_members(study, MarketSlice(market=market_name, fields=(field_code,)))
+for channel in channel_sizes(study, members):
+    brands = composition(study, members, channel, "brand")
+```
+
+研究程序可保存 `MarketStudy` 1.0，其中完整授权 `market_map` 和窗口内去重的 `observations` 可按机型、周、渠道重读，保留证据 ID、来源行或内容摘要。渠道结果的证据摘要按同一列表顺序复核。复用前核对版本、方法、授权、比较窗口和选择条件。
+
+## MR-01 品牌市场地位
+
+在同一工具增加 `brand`，传授权产品事实中的主品牌原名。可选 `market` 和 `channel`。同名系列或子品牌需要原事实中的主品牌关系，不能用店名或本品标记替代品牌。
+
+```json
+{"name":"get_market_size","arguments":{"category_code":"REFRIGERATOR","brand":"主品牌原名","week":"26W50","limit":10}}
+```
+
+结构化回执 `question_id=MR-01`。字段 `rows` 逐行给出品类、细分市场、战场和价带在每个观察渠道的分母，品牌量额、份额、名次、参与排名的已知品牌数、观察覆盖和周证据摘要。翻页保持原版和选择条件。按销量及销额分别排位，并列使用相同名次，后续位次跳过并列占用位置。缺品牌名称的成交保留在分母，缺量额的品牌不参加该指标排名。
+
+`revenue_share_gap_pp` 是该行观察销额份额减该品牌同渠道、同周的品类观察销额份额，单位为百分点。正值为相对优势线索，负值为相对薄弱线索。按排名、量额和覆盖复核。缺该品牌成交或品类分母时保留未知。价带内的成交随周和渠道变化，不能推断缺价机型属于哪档。
+
+`read_brand_position(study, brand_name)` 可读取全部行，保存并用 `BrandPosition.model_validate_json` 重读。调用方负责按项目、品类、品牌、时间窗口、数据和方法版本保存。下游 MR-02 和 BA-01 可对照整行门槛、分母及证据，业务情景阈值需单独指定。
+
+## MR-02 品牌增长空间
+
+同一工具传 `view=opportunity`、`brand` 和品类，可选基础市场与渠道。返回 `question_id=MR-02` 的筛选行、门槛和交叠去重后的候选范围。机会基于本期和对比期的观察，渠道准入、供应及可达性仍需核实。
+
+```json
+{"name":"get_market_size","arguments":{"category_code":"REFRIGERATOR","view":"opportunity","brand":"主品牌原名","week":"26W50","compare_week":"26W49","rules":{"min_matched_pct":80}}}
+```
+
+- 增长候选同时满足规模基准、较快可比销额增速和品牌销额份额低于同渠道品类基线。规模基准默认是该渠道已知基础市场销额的中位数，可用 `min_market_revenue` 指定。高增长默认严格大于 0%，可用 `fast_growth_pct` 调整。
+- 相对优势低增长指品牌份额高于同渠道品类基线且市场销额增速不高于 `slow_growth_pct`，默认 0%。要验证持续趋缓需增加时间窗口。
+- 默认至少 80% 授权成员两期每周都有量额，可用 `min_matched_pct` 指定。份额、规模或增长证据不足时保留缺口。不可知的品牌份额不填零。完整识别的候选可按渠道取成员并集，返回的容量是历史观察值。
+
+`read_brand_opportunity(study, brand_name, rules)` 返回可保存的 `BrandOpportunity` 1.0，关联 MR-01 品类基线与每行市场证据。工具分页沿用原筛选条件和版本。

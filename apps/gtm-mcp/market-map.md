@@ -1,0 +1,81 @@
+# MR-03 品类市场地图
+
+[问题 #161](https://github.com/zssggle-rgb/catforge/issues/161) · [能力登记](../../docs/brand-manager-expert-capabilities.md#mr-03) · [智能体调用指引](../../tools/openclaw/skills/catforge-market-map/SKILL.md)
+
+面向品牌经理回答三个问题。这个品类按什么规格分市场？每个市场的机型围绕什么选购问题竞争？指定的单款或两组机型分别参与哪些战场？
+
+## 调用
+
+从统一入口 `/mcp/gtm` 的 `tools/list` 确认开放 `get_market_map`。可用 `query_monitored_products` 确认品类。无产品证据权限、仅监控或未绑定战场图的品类不能查。以下为 `tools/call` 的 params。
+
+```json
+{"name":"get_market_map","arguments":{"category_code":"REFRIGERATOR"}}
+```
+
+已配置令牌的服务机也能执行 `python ops/client.py --category REFRIGERATOR --market-map '{}' --report`。去掉 `--report` 保存结构化回执。其他参数放在 `--market-map` 的 JSON 对象中。
+
+| 需求 | 在 category_code 之外传什么 |
+| --- | --- |
+| 看市场内战场和选购问题 | `{"market":"多门冰箱"}`。名称取自目录的 markets[].name |
+| 看机型清单 | `{"market":"多门冰箱","fields":["M4-01"]}`。战场编码取自同一市场的 fields[].code |
+| 对照两个战场 | `{"market":"多门冰箱","fields":["M4-01","M4-04"],"operation":"intersection"}`。交集为默认值，另有 union、left_only 和 right_only |
+| 看某渠道、某价格带 | `{"market":"多门冰箱","channel":"专业电商","band":"3200至低于5000"}`。按目录里的原标签查询。可同时筛选战场 |
+| 核对资料缺口 | `{"coverage":"base_only"}` 可加 market。查未归属传 unassigned，查归属冲突传 conflict |
+| 单款回查 | `{"sku":"机型编码"}` 或 `{"sku":"完整型号","lookup":"model"}`。可附 channel，返回该款全部直接战场。多款同名时需传编码 |
+| 查看下一页 | 保留条件，带回原 version 和 offset，取值为 market_map.next_offset。limit 默认 5，最多 30。next_offset 为空即结束 |
+
+上表的名称、编码、渠道和分界仅用于示意。每个品类应从本次查询取得可选值。市场图或授权切换后重新查询。追问沿用本页参数、version 及 `follow_up: {analysis_id, question}`，三组推荐及答案在 `follow_ups` 中。
+
+## 读结果
+
+`content` 返回中文报告。`structuredContent.market_map` 是带版本的 MarketPage，记录项目、实例、品类、事实快照、图清单、方法版本和规范化选择条件。报告发现沿 evidence_refs 回查 provenance.evidence 的 field_path。
+
+| 字段 | 口径 |
+| --- | --- |
+| authorized、unassigned、conflicts | 品类授权机型总数、未归属、冲突。后两项单列，均未分配给任何基础市场 |
+| markets[] | 授权目录。每个基础市场给出 spec_fields 及逐行配对的 specs 规格组合。count 含补充归属 supplement，with_fields 按有直接战场关系的机型去重。仅基础市场数为 count 减 with_fields |
+| markets[].fields[] | 同市场各战场的编码、名称、图节点、去重机型数和一个有直接关系的选购问题示例。example_sku 指向该示例所属机型 |
+| price_period、channels、band_basis、weekly_version | 价格分界的业务期、渠道、指标图依据与周表版本。各市场 cuts_cny 按元计，恰在分界上归入较高一档。分界为空或缺失时不分档 |
+| markets[].priced | 指定渠道时有对应周有效均价的机型数。仅按已去重周成交量额算均价，销量与销额都必须为正，先归档再显示两位小数。窗口不覆盖该期时拒绝价格筛选 |
+| matches、overlap、members[] | 本次筛选的同范围机型数、两战场交并差集数量和本页机型。价格与战场筛选不改变上方目录计数。差集只比较选定两场，机型仍可能进入其他战场 |
+| members[].fields[].questions[] | 直接支持入场的选购问题、角色、关注因素与节点。同题多条依据只算一次。一题可分别支持多个战场。详情可按同版同款同节点连接 CI-04 |
+
+## 程序复用
+
+```python
+from catforge_gtm.market import MarketFilter, MarketMap, read_market_map
+
+result = read_market_map(snapshot, MarketFilter(market=market_name), version=snapshot.version)
+saved = result.model_dump_json()
+same = MarketMap.model_validate_json(saved)
+```
+
+程序一次返回该选择条件的全部成员，MCP 对成员分页。保存时按项目、来源、实例、品类、版本、方法、选择条件及授权范围区分。复用前重新检查当前授权和版本。MR-04 取去重成员集合后再对照同范围成交，PR-06 可取同档样本。机型数量不能直接说明市场容量、用户偏好或竞争强弱。
+
+## 发布
+
+导出时读取已验证指标图的 band_basis，核对批次、项目、品类、事实摘要、战场清单及业务期。分界单存为不可变的 `market-bands.json` 并绑定摘要，保留原周表字节和已有选购审批。缺分界时仍可查市场和战场，错版或篡改时拒绝装载。重建服务发布包才会带入新字段，不触发上游图谱重算。
+
+## MR-05 单款市场位置
+
+同一工具传 `view=position`、品类和单款编码，或同时传 `lookup=model` 使用完整型号。依赖正式周成交。可指定 `channel`、末周 `week`、窗口长度 `weeks` 及对比期末周 `compare_week`。
+
+```json
+{"name":"get_market_map","arguments":{"category_code":"REFRIGERATOR","sku":"完整型号","lookup":"model","view":"position","week":"26W50","weeks":4}}
+```
+
+`question_id=MR-05`，`product` 保留基础市场、入场依据及直接关联战场，`retail` 为各渠道本款期间成交。每个 `places` 同时包含观察容量、完整量额样本的两期同成员增速、本款两种份额和名次。份额分母是同一行内的当期观察容量。各指标排名仅使用选定窗口每周均可见该指标的机型。并列共享位次，后续位次跳过被占用的名次。仅补充资料的机型可查看基础市场。归属未知时保留可见成交，市场位置留空。战场占比随各自分母变化。
+
+`read_product_position(snapshot, sku, SizingFilter(weeks=4))` 返回可保存和重读的 `ProductPosition` 1.0。调用方按项目、品类、版本、机型、渠道及业务周保存。对应 BA-05 近四周可直接核对本款量额。MR-06、BA-06 和 PS-01 可复用同范围分母、名次和证据。
+
+## MR-06 单款可争取空间
+
+传 `view=space`、品类及单款标识。默认使用本款基础市场，可用 `reference_fields` 选一到两个已直接关联的战场，两场取成员并集。可指定期末周、周数和观察渠道。示例中的目标是可修改的假设。
+
+```json
+{"name":"get_market_map","arguments":{"category_code":"REFRIGERATOR","sku":"完整型号","lookup":"model","view":"space","week":"26W50","target_share_pct":15}}
+```
+
+- 同一观察渠道内，本款和参考机型须有期内逐周的有效量额，且每周落入同一已发布价带。至少两款有效参考机型。若无目标份额，使用参考机型在可比范围内的销量份额中位数。选了目标也要核对参考机型条件。缺有效基准时保留本款市场位置、已观察容量和缺口。
+- `observed_market_units` 是选择范围的观察销量，`comparable_units` 为匹配机型及本款的观察销量合计。新增销量取「目标销量份额 × 可比销量合计 − 本款销量」和零的较大值。新增销额用本款本期观察成交均价估计。数量及价格假设均随成果保存。
+- `ProductSpace` 1.0 中，`position` 是本次 MR-05 市场位置，`scenarios` 带可比机型、证据、当前与参考份额、量额和缺口。程序调用 `read_product_space`，保存后用 `ProductSpace.model_validate_json` 重读。假设保持容量和价格固定。渠道条件、竞品反应和业务可达性需后续验证。

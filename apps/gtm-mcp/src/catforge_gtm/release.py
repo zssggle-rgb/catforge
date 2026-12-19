@@ -17,7 +17,7 @@ from .choices import ChoiceBinding, ChoiceScope, Choices, add_own_choices, load_
 from .semantic import Domain, GraphBinding, Index, Membership, load_index
 from .ranking import Board, Rankings
 from .observations import Observations
-from .retail import MetricWeekly, WeeklyEdition
+from .retail import MarketBands, MetricWeekly, WeeklyEdition
 
 
 class Audit(Record):
@@ -56,6 +56,7 @@ class Release(Record):
     field_dictionary: Path | None = None
     observations_sha256: Digest | None = None
     metric_weekly_sha256: Digest | None = None
+    market_bands_sha256: Digest | None = None
     own_choices_sha256: Digest | None = None
 
     @model_validator(mode="after")
@@ -101,6 +102,7 @@ class Snapshot:
     choices: Choices | None = None
     observations: Observations | None = None
     weekly_edition: WeeklyEdition | None = None
+    market_bands: MarketBands | None = None
 
     def check_current(self):
         for path, digest in self.watched:
@@ -230,6 +232,12 @@ def load_release(file: Path) -> Snapshot:
     facts = json.loads(watch(root / release.facts / "manifest.json"))
     require(canonical_hash(facts) == scope.fact_manifest_hash, "事实版本已切换")
     knowledge = load_index(root, release.knowledge, release.field_dictionary, scope, catalog, watch, check_receipt)
+    bands = None
+    if release.market_bands_sha256:
+        bands = MarketBands.model_validate_json(checked(root / "market-bands.json", release.market_bands_sha256))
+        require(metrics and "battlefield" in knowledge.versions and scope.fact_manifest_hash == bands.facts
+                and knowledge.versions["battlefield"].manifest_sha256 == bands.battle
+                and getattr(scope, "period", None) == bands.period, "价格带与市场图或业务期不符")
     for row in metrics.roster if metrics else ():
         if row.profile:
             item = knowledge.profiles[row.model_code]
@@ -282,7 +290,8 @@ def load_release(file: Path) -> Snapshot:
             json.loads(watch(root / path))["manifest_sha256"] for path in release.choices.upstream.values()
         }, "产品知识与选购图不在同一版本")
     snapshot = Snapshot(scope, watched[0][1], catalog, rankings, knowledge, tuple(watched), choices=choices,
-                        observations=observations, weekly_edition=metrics.edition if metrics else None)
+                        observations=observations, weekly_edition=metrics.edition if metrics else None,
+                        market_bands=bands)
     snapshot.check_current()
     return snapshot
 

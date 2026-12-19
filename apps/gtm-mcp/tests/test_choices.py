@@ -131,6 +131,65 @@ def test_choice_only_real_sdk_and_scope(release):
     asyncio.run(run())
 
 
+def test_own_lookup_keeps_direction_ties_and_separate_coverage(release):
+    config = json.loads(release.read_bytes())
+    config["grant"]["competitors"] += ["D", "E"]
+    save(release, config)
+    snap = bundle(release, ranked=True)
+    result = impact(snap, ImpactQuery(own="B", view="both", top_n=3))
+    reverse = impact(snap, ImpactQuery(competitor="X", own_skus=["B"]))
+    row, = result.choices.rows
+    assert row.competitor.sku == "X"
+    assert row.own_to_competitor == reverse.matches[0].own_to_competitor
+    assert row.competitor_to_own == reverse.matches[0].competitor_to_own
+    assert result.choices.mutual_count == 1
+    assert result.choices.covered_competitors == 1 and result.competitor_count == 5
+    assert result.status == "partial"
+    ranked = impact(snap, ImpactQuery(own="A", view="rankings", top_n=2))
+    assert [row.competitor.sku for row in ranked.rankings.rows] == ["D", "E"]
+    for match in ranked.rankings.rows:
+        assert match.own_to_competitor.pair.rank == match.own_to_competitor.pair.tied == 2
+        assert match.competitor_to_own.status == "board_missing"
+    below = impact(snap, ImpactQuery(own="A", view="rankings", top_n=1))
+    assert not below.rankings.rows and below.rankings.own_to_competitor_status["outside_top_n"] == 3
+
+
+def test_own_lookup_coverage_and_redaction(release):
+    snap = bundle(release, ("XA",), members="AX", visible=False)
+    result = impact(snap, ImpactQuery(own="A", view="both"))
+    assert result.status == "partial" and result.rankings is None
+    row, = result.choices.rows
+    assert row.own_to_competitor is None and row.competitor_to_own.rationale is None
+    assert row.competitor_to_own.anchor == "X" and row.competitor_to_own.peer == "A"
+    assert "窄柜" not in result.model_dump_json() and "X-item" not in result.model_dump_json()
+    uncovered = impact(snap, ImpactQuery(own="B"))
+    assert uncovered.status == "unavailable" and not uncovered.choices.anchor_covered
+    assert not uncovered.choices.rows
+    assert impact(snap, ImpactQuery(own="X")).status == "unavailable"
+
+
+def test_own_lookup_via_existing_mcp(release):
+    snap = bundle(release, ("AX",))
+
+    async def run():
+        async with client(application(snap, "fixture")) as session:
+            tool = (await session.list_tools()).tools[0]
+            args = {"own": "A型-1", "lookup": "model"}
+            validate(args, tool.inputSchema)
+            reply = await session.call_tool(tool.name, args)
+            assert not reply.isError, reply.content
+            data = reply.structuredContent
+            validate(data, tool.outputSchema)
+            by_sku = await session.call_tool(tool.name, {"own": "A", "version": data["version"]})
+            assert data == by_sku.structuredContent
+            assert data["choices"]["rows"][0]["own_to_competitor"]["rationale"]["decision"]["task"] == "安装"
+            assert "安装" in reply.content[0].text
+            for invalid in (dict(own="A", competitor="X"), dict(own="A", own_skus=["B"]), dict(own="A", version="old")):
+                bad = await session.call_tool(tool.name, invalid)
+                assert bad.isError and not bad.structuredContent
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("fault", ["model", "period", "receipt", "cross", "duplicate"])
 def test_bad_graph_rejected(release, fault):
     with pytest.raises(ValueError):
