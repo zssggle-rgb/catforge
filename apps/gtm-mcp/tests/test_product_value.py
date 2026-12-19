@@ -5,7 +5,9 @@ import pytest
 from jsonschema import validate
 
 from catforge_gtm import cli
+from catforge_gtm.battlefield_strength import read_battlefield_strength
 from catforge_gtm.catalog import Material, Weekly
+from catforge_gtm.market_size import SizingFilter, read_market_study
 from catforge_gtm.product_value import ProductValueMap, read_product_value_map
 from catforge_gtm.semantic import Definition, Relation
 from test_market_size import bundle, sized, snap
@@ -123,3 +125,19 @@ def test_battlefield_strength_keeps_unknown_price_and_one_side_observations(valu
             invalid = await session.call_tool(tool.name, dict(args, field="不存在"))
             assert invalid.isError and not invalid.structuredContent
     asyncio.run(run())
+
+
+def test_battlefield_strength_rejects_mixed_windows_versions_and_roles(valued):
+    study = read_market_study(valued)
+    values = read_product_value_map(valued)
+    earlier = read_product_value_map(valued, SizingFilter(week="26W02"))
+    roles = valued.catalog.grant.own
+    for wrong in (earlier, values.model_copy(update={"version": "old"}),
+                  values.model_copy(update={"weekly_edition": values.weekly_edition.model_copy(
+                      update={"version": "stale"})})):
+        with pytest.raises(ValueError, match="不一致"):
+            read_battlefield_strength(study, wrong, roles)
+    with pytest.raises(ValueError, match="授权成员"):
+        read_battlefield_strength(study, values.model_copy(update={"members": values.members[:-1]}), roles)
+    with pytest.raises(ValueError, match="角色"):
+        read_battlefield_strength(study, values, frozenset())

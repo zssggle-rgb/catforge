@@ -5,7 +5,7 @@ from decimal import Decimal
 from itertools import combinations
 from typing import Literal
 
-from .catalog import ProductScope, Record, Text, canonical_hash
+from .catalog import ProductScope, Record, Text, canonical_hash, require
 from .market_competition import Concentration, battlefield_competition
 from .market_size import (CoverageCounts, MarketSlice, MarketStudy, Windows, band_study, battlefield_intersections,
                           coverage_counts, market_members, share)
@@ -146,8 +146,18 @@ def _price_cell(rows, *, band, code, own, baseline, value_members, names):
 
 def read_battlefield_strength(study: MarketStudy, value_map: ProductValueMap, own: frozenset[str], *,
                               market: str | None = None, channel: str | None = None) -> StrengthMap:
-    selected = market_members(study, MarketSlice(market=market))
+    source = study.market_map
+    scope = ProductScope(**source.scope.model_dump(include=set(ProductScope.model_fields)))
+    require(scope == value_map.scope and source.version == value_map.version
+            and study.weekly_edition == value_map.weekly_edition and study.windows == value_map.windows
+            and source.price_period == value_map.price_period and source.band_basis == value_map.band_basis,
+            "产品价值地图与成交研究的品类、发布版本、周窗或价带不一致")
     value_members = {m.market.sku: m for m in value_map.members}
+    require(len(value_members) == len(value_map.members) == len(source.members)
+            and {sku: member.market for sku, member in value_members.items()} == {m.sku: m for m in source.members}
+            and own == {sku for sku, member in value_members.items() if member.role == "own"},
+            "产品价值地图与成交研究的授权成员或角色不一致")
+    selected = market_members(study, MarketSlice(market=market))
     names = {v.definition.code: v.definition.title for v in value_map.values}
     weeks = set(study.windows.current)
     fields = []
