@@ -54,7 +54,7 @@
 | [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 第5批 | 待核对 | — | — |
 | [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第6批 | 待核对 | — | — |
 | [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第6批 | 待核对 | — | — |
-| [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | 待核对 | — | — |
+| [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | [冰箱回放完成，待独立复核](#cs-01) | [get_sku_profile 两类画像共用](../apps/gtm-mcp/message-strategy.md) | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
 | [CS-02](https://github.com/zssggle-rgb/catforge/issues/192) | 传播策略 | 宣传方案 | 第4批 | 待核对 | — | — |
 | [CS-03](https://github.com/zssggle-rgb/catforge/issues/193) | 传播策略 | 分客群、分场景的内容脚本与文案 | 第5批 | 待核对 | — | — |
 | [EV-01](https://github.com/zssggle-rgb/catforge/issues/194) | 经营效果验证 | 原定目标与实际结果对照 | 待数据 | 待数据 | — | — |
@@ -85,3 +85,11 @@
 - **来源与方法**　按需从 T2 读基础市场规格、直接战场关系和本款选购问题，另取已发布补充市场、指标图分界和同周同渠道成交。按授权机型去重，分开统计补充、仅基础市场、未归属及冲突。Skill 指导调用和解读，无需模型重新分类。
 - **调用与复用**　`get_market_map` 传 `{"category_code":"REFRIGERATOR"}`。MCP 读取 `structuredContent.market_map`（MarketPage 1.0），按版本和 offset 翻页。内部 [read_market_map](../apps/gtm-mcp/src/catforge_gtm/market.py) 输出选定范围完整 MarketMap 1.0，供 MR-04、PR-06 同版复用。成员数不能代替销量和市场份额。
 - **交付**　2026-12-19 隔离回放授权冰箱、彩电两个品类，验证单款、战场交并差集、价格带、分页、追问和命令行。未上线，待 OpenClaw 实机验证。
+
+## CS-01
+
+**单款卖点调整方案**　[单题验收](expert-qa/CS-01.md) · [调用与复用](../apps/gtm-mcp/message-strategy.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/message_strategy.py)
+
+- **来源与方法**　确定传播对象后，用两份同版 T2 画像连接本款卖点、选择标准、客群、场景、利益、原文和配置。程序按证据提出首位、辅助、弱化和暂缓建议。专家 Skill 指导消歧、选用同题依据和表达限制。历史投放、实测效果和实际受众需独立证据。
+- **调用与复用**　对同款用 `get_sku_profile` 分别取 `profile_type=product_definition` 和 `profile_type=consumer_demand`，两次锁定同版。`build_message_strategy` 读取两份结构化结果，输出 `MessageStrategy` 1.0。调用方可保存 JSON 和中文审核稿，供 CS-02、CS-03 直接重读。
+- **交付**　五款冰箱 MCP 隔离回放通过，含弱证据、场景缺失与仅厂家原文。待独立复核，主干、生产、OpenClaw 实机和业务验收待完成。
