@@ -3,7 +3,7 @@
 from .brief import Presentation, Writer, answer
 from .catalog import Record, Text
 from .categories import RoutingError
-from .market_environment import Environment, Shift, ShiftChannel
+from .market_environment import Environment, ShiftChannel
 
 
 class Highlight(Record):

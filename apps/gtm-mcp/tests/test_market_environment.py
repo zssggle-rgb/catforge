@@ -67,7 +67,7 @@ def test_environment_mcp_use_same_scope_and_pagination(sized):
             assert page.structuredContent["shifts"][0]["kind"] == "market"
             assert page.structuredContent["highlights"] == data["highlights"]
             q = data["follow_ups"][0]
-            resumed = await session.call_tool(tool.name, dict(query, follow_up=dict(
+            resumed = await session.call_tool(tool.name, dict(query, version=data["version"], follow_up=dict(
                 analysis_id=data["analysis_id"], question=q["question"])))
             assert resumed.structuredContent["reply"] == q
             assert (await session.call_tool(tool.name, dict(query, offset=1))).isError

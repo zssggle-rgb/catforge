@@ -7,7 +7,7 @@ from typing import Literal
 from .catalog import ProductScope, Record, Text, Weekly, canonical_hash, require
 from .consumer_map import ConsumerMap
 from .market_competition import ComparableCompetition, battlefield_competition
-from .market_size import (ChannelSize, CoverageCounts, MarketSlice, MarketStudy, Totals, Windows,
+from .market_size import (ChannelSize, CoverageCounts, MarketSlice, MarketStudy, Windows,
                           battlefield_intersections, channel_sizes, comparable_skus, coverage_counts,
                           market_members, share)
 from .release import Snapshot
