@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from .brand_opportunity import BrandOpportunity, OpportunityRules, read_brand_opportunity
 from .brand_performance import read_brand_performance
@@ -22,6 +22,8 @@ from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, Mar
                           market_members, read_market_study)
 from .portfolio import read_portfolio
 from .portfolio_report import PortfolioReport, portfolio_report
+from .pricing_ladder import read_pricing_ladder
+from .pricing_ladder_report import PricingLadderReport, pricing_ladder_report
 from .release import Snapshot
 from .retail import WeeklyEdition
 from .semantic import Edition
@@ -41,7 +43,7 @@ class CompetitionInput(SizingInput):
 
 
 class BrandInput(CompetitionInput):
-    brand: Text | None = Field(None, description="主品牌原名。返回同品类的市场地位图，可加 market 和 channel")
+    brand: Text | None = Field(None, description="市场地位、品牌经营、竞品研究或价格体系的主品牌原名")
 
 
 class OperatingInput(BrandInput):
@@ -50,10 +52,25 @@ class OperatingInput(BrandInput):
     ] = "size"
 
 
-class SizingRequest(OperatingInput):
+class PricingInput(OperatingInput):
     view: Literal[
         "size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile",
-        "competitor_strategy", "opportunity",
+        "competitor_strategy", "pricing_ladder",
+    ] = "size"
+    compare_channel: Text | None = Field(None, description="仅价格体系可选其他已发布成交渠道，按同款同周对照")
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.compare_channel is None:
+            data.pop("compare_channel", None)
+        return data
+
+
+class SizingRequest(PricingInput):
+    view: Literal[
+        "size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile",
+        "competitor_strategy", "pricing_ladder", "opportunity",
     ] = "size"
     rules: OpportunityRules | None = Field(None, description="品牌增长机会比较阈值，用于 opportunity")
 
@@ -62,7 +79,7 @@ class SizingRequest(OperatingInput):
         require(not self.offset or (self.version and (self.channel or self.brand)),
                 "翻页需固定原版本，市场构成翻页还需指定渠道")
         require(not self.brand or (self.view in ("size", "opportunity", "brand_performance", "competitor_profile",
-                                                "competitor_strategy")
+                                                "competitor_strategy", "pricing_ladder")
                                    and not self.fields and self.coverage == "all"
                                    and self.dimension == "market"),
                 "品牌地位图只接受品类、市场、渠道及期间条件")
@@ -70,7 +87,6 @@ class SizingRequest(OperatingInput):
         require(self.rules is None or self.view == "opportunity", "机会筛选阈值仅适用于 opportunity")
         require(self.view != "brand_performance" or self.brand, "经营表现需要指定主品牌")
         return self
-
 
     @model_validator(mode="after")
     def competition_selection(self):
@@ -83,8 +99,13 @@ class SizingRequest(OperatingInput):
             require(self.dimension == "market", "经营环境视图同时返回市场、战场和需求组，无需选择构成维度")
         if self.view == "portfolio":
             require(self.dimension == "market", "组合视图返回全部贡献分组，无需选择构成维度")
+        if self.view == "pricing_ladder":
+            require(self.channel and self.category_code == "REFRIGERATOR" and self.weeks == 1 and not self.compare_week
+                    and not self.market and not self.fields and self.coverage == "all" and self.dimension == "market"
+                    and not self.offset, "冰箱价格体系按整类授权范围、单周和指定渠道读取")
+        else:
+            require(self.compare_channel is None, "对照渠道仅适用于价格体系")
         return self
-
 
 class ChannelPage(ChannelSize):
     components: tuple[Component, ...]
@@ -229,9 +250,9 @@ def _opportunity_report(study, query: SizingRequest) -> OpportunityReport:
 
 
 def get_market_size(
-    snapshots: dict[str, Snapshot], query: SizingRequest
+    snapshots: dict[str, Snapshot], query: SizingRequest,
 ) -> (SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport
-      | BrandPerformanceReport | CompetitorProfileReport | StrategyReport | OpportunityReport):
+      | BrandPerformanceReport | CompetitorProfileReport | StrategyReport | PricingLadderReport | OpportunityReport):
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
@@ -243,6 +264,10 @@ def get_market_size(
         return competition_report(study, CompetitionInput.model_validate(query.model_dump(exclude={"brand", "rules"})))
     if query.view == "opportunity":
         return _opportunity_report(study, query)
+    if query.view == "pricing_ladder":
+        data = read_pricing_ladder(snapshot, study, channel=query.channel, brand=query.brand,
+                                  compare_channel=query.compare_channel)
+        return pricing_ladder_report(data, PricingInput.model_validate(query.model_dump(exclude={"rules"})))
     if query.view in ("competitor_profile", "competitor_strategy"):
         data = read_competitor_profile(snapshot, study, window, brand=query.brand,
                                        market=query.market, channel=query.channel)

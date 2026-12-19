@@ -27,9 +27,10 @@ from .market_size import sizing_available
 from .market_size_report import BrandReport, OpportunityReport, SizingReport, SizingRequest, get_market_size
 from .portfolio_report import PortfolioReport
 from .price_adjustment_report import PriceReport
+from .pricing_ladder_report import PricingLadderReport
 from .product_diagnosis import DiagnosisReport
 from .product_value import value_map_available
-from .product_value_report import BrandValueReport, ValueMapReport, ValueMapRequest, get_product_value_map
+from .product_value_report import BrandCapabilityReport, BrandValueReport, ValueMapReport, ValueMapRequest, get_product_value_map
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import (
     BenchmarkReport, CampaignReport, ContentScriptReport, DemandReport, MessageReport, ProfileReport,
@@ -107,23 +108,24 @@ MARKET_SIZE = types.Tool(
                 "view=competitor_profile 查看该竞争品牌在本品类的人群、价值与布局。"
                 "view=portfolio 查看授权本品组合的增减贡献、覆盖、登记上线与价带。"
                 "view=brand_performance 指定 brand 查看分渠道品牌量价、份额和贡献。"
-                "view=competitor_strategy 查看竞争品牌同成员成交变化与可核动作。",
+                "view=competitor_strategy 查看竞争品牌同成员成交变化与可核动作。"
+                "view=pricing_ladder 查看冰箱单周成交价带、系列价差与渠道关系。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
         SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport
-        | BrandPerformanceReport | CompetitorProfileReport | StrategyReport | OpportunityReport
+        | BrandPerformanceReport | CompetitorProfileReport | StrategyReport | PricingLadderReport | OpportunityReport
     ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 VALUE_MAP = types.Tool(
     name="get_product_value_map",
     description="按授权品类查询产品价值地图，按 value_code 查询同一价值的产品方案或机型原文，"
-                "并读取 MR-04 同周同渠道的可观察成交规模。重叠方案及价值不能相加。"
-                "传 brand 查询品牌产品价值画像。"
+                "并读取 MR-04 同周同渠道的可观察成交规模。传 brand 查询品牌产品价值画像，"
+                "传 view=capabilities、brand 和 channel 查询品牌同档能力。"
                 "view=battlefield_strength 对照同战场、同渠道价带的我品和竞品布局。",
     inputSchema=ValueMapRequest.model_json_schema(),
-    outputSchema={"type": "object", **TypeAdapter(ValueMapReport | BrandValueReport |
-                                                  StrengthReport).json_schema(mode="serialization")},
+    outputSchema={"type": "object", **TypeAdapter(
+        ValueMapReport | BrandValueReport | BrandCapabilityReport | StrengthReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 CONSUMER_MAP = types.Tool(
