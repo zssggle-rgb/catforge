@@ -21,6 +21,7 @@
 | [`get_market_size`](market-environment.md) | BA-03，逐渠道看市场、需求关联货品、竞争与本品变化 | `{"category_code":"REFRIGERATOR","view":"environment"}` |
 | [`get_market_size`](portfolio-performance.md) | BA-04，逐渠道查看授权本品组合及单款增减贡献 | `{"category_code":"REFRIGERATOR","view":"portfolio","weeks":4}` |
 | [`get_market_size`](brand-performance.md) | BA-01，逐渠道看品牌量价、份额和增长来源 | `{"category_code":"REFRIGERATOR","view":"brand_performance","brand":"样例品牌"}` |
+| [`get_market_size`](brand-risk.md) | BA-02，逐渠道看单款集中度、持续失份额与增长线索 | `{"category_code":"REFRIGERATOR","view":"brand_risk","brand":"样例品牌"}` |
 | [`get_market_size`](market-competition.md) | CR-03，战场领先品牌、接近对手、集中度和可比变化 | `{"category_code":"REFRIGERATOR","view":"competition"}` |
 | [`get_market_size`](market-size.md) | MR-04，按授权成员计算周成交、同成员增速与构成份额。需要授权市场图和正式周表 | `{"category_code":"REFRIGERATOR","dimension":"brand"}` |
 | [`get_consumer_map`](consumer-map.md) | CI-03，消费者需求分组、同题依据、关联机型、交集及观察成交 | `{"category_code":"REFRIGERATOR"}` |
