@@ -18,6 +18,10 @@ def test_portfolio_matched_contribution_and_price_band_moves(sized):
         Material(kind="parameter", label="product_series", value="系列示例", evidence_id="series", source="fixture"),
         Material(kind="parameter", label="online_week", value="2026年01周", evidence_id="online", source="fixture"),
     )
+    sized.catalog.materials["B"] = (
+        Material(kind="parameter", label="product_series", value="-", evidence_id="series-missing", source="fixture"),
+        Material(kind="parameter", label="three_series_brand", value=" ", evidence_id="blank", source="fixture"),
+    )
     study = read_market_study(sized)
     report = read_portfolio(sized, study, channel="电商")
     assert Portfolio.model_validate_json(report.model_dump_json()) == report
@@ -25,6 +29,7 @@ def test_portfolio_matched_contribution_and_price_band_moves(sized):
     members = {m.sku: m for m in report.members}
     assert members["A"].series == "系列示例" and members["A"].online_cohort == "registered_before"
     assert members["B"].series is None and members["B"].registered_online_week is None
+    assert {r.evidence_id for r in members["B"].metadata} == {"series-missing", "blank"}
     channel, = report.channels
     assert channel.market.current.units == 8 and channel.own.current.units == 4
     assert channel.own.current.observed_skus == 2 and channel.own.previous.observed_skus == 1
@@ -40,6 +45,7 @@ def test_portfolio_matched_contribution_and_price_band_moves(sized):
         changes = [r.matched_change for r in channel.groups if r.dimension == axis and r.matched_change]
         assert sum(c.revenue_delta for c in changes) == channel.matched_change.revenue_delta
         assert sum(c.units_delta for c in changes) == channel.matched_change.units_delta
+    assert {g.label for g in channel.groups if g.dimension == "series"} == {"A · 系列示例", "系列未知"}
 
 
 def test_portfolio_empty_cohort_and_stale_ledger(sized):

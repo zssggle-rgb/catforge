@@ -5,7 +5,7 @@ from collections import defaultdict
 from decimal import Decimal
 from typing import Literal
 
-from .catalog import Material, ProductScope, Record, Text, Weekly
+from .catalog import Material, ProductScope, Record, Text, Weekly, known
 from .categories import RoutingError
 from .market import MarketMember
 from .market_size import (ChannelSize, CoverageCounts, MarketSlice, MarketStudy, Totals, Windows, channel_sizes,
@@ -87,9 +87,9 @@ def _member(snapshot, m: MarketMember, windows: Windows):
     series_fields = {"product_series", "three_series_brand"}
     launch_fields = {"online_week", "online_month"}
     proofs = tuple(row for row in snapshot.catalog.materials.get(m.sku, ())
-                   if row.kind == "parameter" and row.label in series_fields | launch_fields and row.value is not None)
-    series = {str(row.value).strip() for row in proofs if row.label in series_fields}
-    weeks = {str(row.value).strip() for row in proofs if row.label == "online_week"}
+                   if row.kind == "parameter" and row.label in series_fields | launch_fields)
+    series = {str(row.value).strip() for row in proofs if row.label in series_fields and known(row.value) is not None}
+    weeks = {str(row.value).strip() for row in proofs if row.label == "online_week" and known(row.value) is not None}
     registered = None
     cohort = "unknown"
     if len(weeks) == 1:
