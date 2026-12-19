@@ -7,6 +7,7 @@ from catforge_gtm.cli import PROFILE, application
 from catforge_gtm.observations import Selection
 from catforge_gtm.profile import ProfileRequest, get_sku_profile
 from catforge_gtm.purchase_decision import PurchaseDecision, read_purchase_decision
+from test_knowledge import bundle  # noqa: F401
 from test_profile import snap  # noqa: F401
 from test_retail import extra, review
 from test_transport import client
