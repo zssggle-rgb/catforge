@@ -16,9 +16,9 @@ PRIORITY: tuple[OpportunityStatus, ...] = ("growth_candidate", "strong_low_growt
 
 class OpportunityRules(Record):
     min_market_revenue: Decimal | None = Field(None, gt=0)
-    fast_growth_pct: Decimal = Field(0, ge=0)
-    slow_growth_pct: Decimal = Field(0, ge=-100)
-    min_matched_pct: Decimal = Field(80, gt=0, le=100)
+    fast_growth_pct: Decimal = Field(Decimal(0), ge=0)
+    slow_growth_pct: Decimal = Field(Decimal(0), ge=-100)
+    min_matched_pct: Decimal = Field(Decimal(80), gt=0, le=100)
 
     @model_validator(mode="after")
     def distinct_thresholds(self):

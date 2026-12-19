@@ -32,7 +32,8 @@ def test_growth_candidates_share_a_deduplicated_capacity(brand_sized):
     assert report.footprints[0].members == 3
     assert report.footprints[0].observed_capacity.current.revenue == Decimal("999.999")
     assert report.rows[0].position.market_growth.revenue_pct > 0
-    strict = read_brand_opportunity(study, "甲牌", OpportunityRules(min_matched_pct=100), channel="电商")
+    strict = read_brand_opportunity(study, "甲牌", OpportunityRules(min_market_revenue=100, min_matched_pct=100),
+                                    channel="电商")
     base = next(row for row in strict.rows if not row.position.field)
     assert base.status == "unknown" and base.missing
     assert len(strict.footprints) == 1 and strict.footprints[0].members == 2
