@@ -32,3 +32,8 @@ description: 用 CatForge MCP 查询单款产品定义、卖点调整和冰箱�
 ## 内容脚本
 
 对 CS-03 调用 `get_sku_profile` 并传 `profile_type=content_script`。沿用同款、同版的 `campaign_brief` 和选购关注点，按需传 `script_brief` 的渠道、客群和场景。先说明当前选择和目标，再按顺序给出开场、演示、证据与收尾，保留文案和制作说明。若有多个候选，从 `structuredContent.content_script` 选取返回编号后再查。素材示意、厂家原文和实测效果分别核证。
+## 新品定义
+
+用户要定义冰箱新品时，用 `get_product_value_map` 的 `view=new_product` 指定授权品类、基础市场和已发布渠道。若用户关心明确价带或需求组，再传 `band` 或 `need`，追问保留原版本和分析 ID。
+
+读取 `structuredContent.new_product_plan`。说明待核的人群、场景、任务和核心价值，具体对照机型及已观察的价格带。区分核心条件与首轮试验，说明可选和暂缓项。按候选的验证条件确认任务效用、场景、制造和成本；当前观察布局不能证明真实需求缺口或未来收益。
