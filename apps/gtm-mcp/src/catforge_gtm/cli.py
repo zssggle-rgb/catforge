@@ -10,6 +10,7 @@ from pydantic import TypeAdapter
 
 from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
+from .competitor_dynamics import DynamicsReport
 from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, get_consumer_map
 from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
 from .market import available as market_available
@@ -17,6 +18,8 @@ from .market_competition_report import CompetitionReport
 from .market_report import MarketReport, MarketRequest, get_market_map
 from .market_size import sizing_available
 from .market_size_report import BrandReport, OpportunityReport, SizingReport, SizingRequest, get_market_size
+from .product_value import value_map_available
+from .product_value_report import ValueMapReport, ValueMapRequest, get_product_value_map
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import (
     CampaignReport, DemandReport, MessageReport, ProfileReport, ProfileRequest, PurchaseDecisionReport, get_sku_profile,
@@ -28,10 +31,11 @@ from .transport import create_app
 TOOL = types.Tool(
     name="analyze_new_competitor_impact",
     description="传 own 查询一款我品的竞品，或传 competitor 反查一款竞品涉及哪些我品。"
-                "可按双向选购关系、类型及购买条件查询，也可查品牌原榜。适用新品及在售款。",
+                "可按双向选购关系、类型及购买条件查询，也可查品牌原榜。"
+                "view=dynamics 从竞品查看连续周成交、报价观察及关联我品。",
     inputSchema=ImpactRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        ChoiceReport | RankingReport | OwnCompetitorReport).json_schema(mode="serialization")},
+        ChoiceReport | RankingReport | OwnCompetitorReport | DynamicsReport).json_schema(mode="serialization")},
     annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
 )
 
@@ -80,6 +84,13 @@ MARKET_SIZE = types.Tool(
         SizingReport | CompetitionReport | BrandReport | OpportunityReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
+VALUE_MAP = types.Tool(
+    name="get_product_value_map",
+    description="按授权品类查询产品价值地图，按 value_code 查询同一价值的产品方案或机型原文，"
+                "并读取 MR-04 同周同渠道的可观察成交规模。重叠方案及价值不能相加。",
+    inputSchema=ValueMapRequest.model_json_schema(),
+    outputSchema=ValueMapReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
+
 CONSUMER_MAP = types.Tool(
     name="get_consumer_map",
     description="按已授权品类查询消费者洞察地图、相关机型、分组交集和同渠道周成交。可按需求分组和版本查明细。",
@@ -105,6 +116,9 @@ def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None 
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(
             {snapshot.scope.category_code: snapshot}, q)
         handlers[CONSUMER_MAP.name] = CONSUMER_MAP, ConsumerMapRequest, lambda q: get_consumer_map(
+            {snapshot.scope.category_code: snapshot}, q)
+    if value_map_available(snapshot):
+        handlers[VALUE_MAP.name] = VALUE_MAP, ValueMapRequest, lambda q: get_product_value_map(
             {snapshot.scope.category_code: snapshot}, q)
     if not handlers:
         raise ValueError("当前快照没有可授权的分析工具")
@@ -157,6 +171,8 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
     if any(map(sizing_available, snapshots.values())):
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(snapshots, q)
         handlers[CONSUMER_MAP.name] = CONSUMER_MAP, ConsumerMapRequest, lambda q: get_consumer_map(snapshots, q)
+    if any(map(value_map_available, snapshots.values())):
+        handlers[VALUE_MAP.name] = VALUE_MAP, ValueMapRequest, lambda q: get_product_value_map(snapshots, q)
     handlers[MONITOR] = overview, MonitorRequest, lambda q: monitor(snapshots, q)
     return create_app(token, workflows=handlers, check_current=check_current, developer_grant=developer_grant)
 
