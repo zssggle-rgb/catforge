@@ -6,6 +6,7 @@ import pytest
 from jsonschema import validate
 
 from catforge_gtm import cli
+from catforge_gtm.brand_position import BrandPosition, read_brand_position
 from catforge_gtm.catalog import Weekly, canonical_hash
 from catforge_gtm.market_competition import concentration
 from catforge_gtm.market_size import (Component, MarketSlice, MarketStudy, SizingFilter, battlefield_intersections,
@@ -110,7 +111,7 @@ def test_protocol_and_version(sized):
             ])
             assert data["analysis_id"] == old_id
             question = data["follow_ups"][0]["question"]
-            continued = await session.call_tool(tool.name, dict(args, view="size", version=data["version"],
+            continued = await session.call_tool(tool.name, dict(args, view="size", brand=None, version=data["version"],
                                                 follow_up={"analysis_id": old_id, "question": question}))
             assert not continued.isError and continued.structuredContent["reply"] == data["follow_ups"][0]
             second = await session.call_tool(tool.name, dict(args, offset=2, version=data["version"]))
@@ -121,6 +122,66 @@ def test_protocol_and_version(sized):
 
         async with client(cli.application(replace(sized, weekly_edition=None), "fixture")) as session:
             assert cli.MARKET_SIZE.name not in {t.name for t in (await session.list_tools()).tools}
+
+    asyncio.run(run())
+
+
+@pytest.fixture
+def brand_sized(sized):
+    for sku, brand in (("A", "甲牌"), ("B", "乙牌"), ("X", "丙牌")):
+        product = sized.catalog.products[sku]
+        sized.catalog.products[sku] = product.model_copy(update={"brand": brand, "sub_brand": "同名系列"})
+    sized.catalog.retail["B"] = (sized.catalog.retail["B"][0].model_copy(update={"quantity": Decimal(3)}),)
+    return sized
+
+
+def test_brand_position_uses_price_slice_and_competition_ranks(brand_sized):
+    study = read_market_study(brand_sized)
+    result = read_brand_position(study, "甲牌")
+    assert result == BrandPosition.model_validate_json(result.model_dump_json())
+    home = next(r for r in result.rows if not r.market and r.channel == "电商")
+    assert home.brand.units == 3 and home.units_rank == 2 and home.brands_with_units == 3
+    assert home.brand.revenue == 300 and home.revenue_rank == 1 and home.brands_with_revenue == 2
+    assert home.denominator.revenue == Decimal("399.999")
+    high = next(r for r in result.rows if r.band == "高")
+    assert high.denominator.revenue == 300 and high.denominator.expected_cells is None
+    assert high.revenue_rank == 1 and high.brand.revenue_share_pct == 100
+    assert high.relative_position == "above_channel_baseline"
+    low = next(r for r in result.rows if r.band == "低")
+    assert low.relative_position == "unknown" and low.brand is None and low.revenue_rank is None
+    field = next(r for r in result.rows if r.field and r.channel == "另渠道")
+    assert field.brand is None and field.denominator.revenue == 140
+    other = read_brand_position(study, "乙牌", channel="电商")
+    assert other.rows[0].units_rank == home.units_rank == 2
+    with pytest.raises(ValueError, match="授权主品牌"):
+        read_brand_position(study, "同名系列")
+
+
+def test_brand_view_protocol(brand_sized):
+    async def run():
+        async with client(cli.application(brand_sized, "fixture")) as session:
+            args = {"category_code": "REFRIGERATOR", "brand": "甲牌", "channel": "电商", "limit": 1}
+            first = await session.call_tool(cli.MARKET_SIZE.name, args)
+            assert not first.isError
+            data = first.structuredContent
+            validate(data, cli.MARKET_SIZE.outputSchema)
+            assert data["question_id"] == "MR-01" and data["next_offset"] == 1
+            assert data["rows"][0]["units_rank"] == 2
+            assert "市场地位图" in first.content[0].text
+            assert "观察销量" in first.content[0].text and "销量份额" in first.content[0].text
+            assert "销量第 2/3" in first.content[0].text and "销额第 1/2" in first.content[0].text
+            second = await session.call_tool(cli.MARKET_SIZE.name, dict(args, offset=1, version=data["version"]))
+            assert not second.isError and second.structuredContent["rows"][0]["market"] == "厨房"
+            args_without_channel = {key: value for key, value in args.items() if key != "channel"}
+            mixed = await session.call_tool(cli.MARKET_SIZE.name, args_without_channel)
+            next_page = await session.call_tool(cli.MARKET_SIZE.name, dict(args_without_channel,
+                                                offset=mixed.structuredContent["next_offset"], version=data["version"]))
+            assert not next_page.isError
+            assert mixed.structuredContent["rows"][0]["channel"] != next_page.structuredContent["rows"][0]["channel"]
+            for bad in (dict(args, brand="未知"), dict(args, view="competition"),
+                        dict(args, channel="未知"), dict(args, market="未知"),
+                        dict(args, market="厨房", fields=["M1"]), dict(args, offset=10, version=data["version"])):
+                assert (await session.call_tool(cli.MARKET_SIZE.name, bad)).isError
 
     asyncio.run(run())
 
