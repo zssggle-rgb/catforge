@@ -24,6 +24,8 @@ from .portfolio import read_portfolio
 from .portfolio_report import PortfolioReport, portfolio_report
 from .pricing_ladder import read_pricing_ladder
 from .pricing_ladder_report import PricingLadderReport, pricing_ladder_report
+from .promotion_plan import PromotionInput, read_promotion_plan
+from .promotion_report import PromotionReport, promotion_report
 from .release import Snapshot
 from .retail import WeeklyEdition
 from .semantic import Edition
@@ -70,9 +72,10 @@ class PricingInput(OperatingInput):
 class SizingRequest(PricingInput):
     view: Literal[
         "size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile",
-        "competitor_strategy", "pricing_ladder", "opportunity",
+        "competitor_strategy", "pricing_ladder", "opportunity", "promotion_plan",
     ] = "size"
     rules: OpportunityRules | None = Field(None, description="品牌增长机会比较阈值，用于 opportunity")
+    promotion_brief: PromotionInput | None = None
 
     @model_validator(mode="after")
     def pagination(self):
@@ -105,7 +108,23 @@ class SizingRequest(PricingInput):
                     and not self.offset, "冰箱价格体系按整类授权范围、单周和指定渠道读取")
         else:
             require(self.compare_channel is None, "对照渠道仅适用于价格体系")
+        if self.view == "promotion_plan":
+            require(self.promotion_brief is not None and self.channel and not self.market and not self.fields
+                    and not self.offset and not self.week and not self.compare_week and self.weeks in (1, 4)
+                    and self.dimension == "market" and self.coverage == "all", "促销试算需最新四周、单一渠道及促销简报")
+        else:
+            require(self.promotion_brief is None, "促销简报仅用于促销方案")
         return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = super().serialize(handler)
+        if self.promotion_brief is None:
+            data.pop("promotion_brief", None)
+        else:
+            data.pop("rules", None)
+        return data
+
 
 class ChannelPage(ChannelSize):
     components: tuple[Component, ...]
@@ -252,11 +271,13 @@ def _opportunity_report(study, query: SizingRequest) -> OpportunityReport:
 def get_market_size(
     snapshots: dict[str, Snapshot], query: SizingRequest,
 ) -> (SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport
-      | BrandPerformanceReport | CompetitorProfileReport | StrategyReport | PricingLadderReport | OpportunityReport):
+      | BrandPerformanceReport | CompetitorProfileReport | StrategyReport | PricingLadderReport | OpportunityReport
+      | PromotionReport):
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
-    window = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
+    window = SizingFilter(week=query.week, weeks=4 if query.view == "promotion_plan" else query.weeks,
+                          compare_week=query.compare_week)
     study = read_market_study(snapshot, window, version=query.version)
     if query.channel and query.channel not in study.channels:
         raise RoutingError("周表未发布指定渠道。")
@@ -268,6 +289,8 @@ def get_market_size(
         data = read_pricing_ladder(snapshot, study, channel=query.channel, brand=query.brand,
                                   compare_channel=query.compare_channel)
         return pricing_ladder_report(data, PricingInput.model_validate(query.model_dump(exclude={"rules"})))
+    if query.view == "promotion_plan":
+        return promotion_report(read_promotion_plan(snapshot, study, query.channel, query.promotion_brief), query)
     if query.view in ("competitor_profile", "competitor_strategy"):
         data = read_competitor_profile(snapshot, study, window, brand=query.brand,
                                        market=query.market, channel=query.channel)
