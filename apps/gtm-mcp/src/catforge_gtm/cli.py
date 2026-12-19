@@ -19,6 +19,7 @@ from .market_competition_report import CompetitionReport
 from .market_report import MarketReport, MarketRequest, get_market_map
 from .market_size import sizing_available
 from .market_size_report import BrandReport, SizingReport, SizingRequest, get_market_size
+from .portfolio_report import PortfolioReport
 from .product_value import value_map_available
 from .product_value_report import ValueMapReport, ValueMapRequest, get_product_value_map
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
@@ -81,10 +82,12 @@ MARKET_SIZE = types.Tool(
     name="get_market_size",
     description="按品类、基础市场、价值战场和观察渠道计算授权范围周成交、可比增速及品牌、机型或价带份额。"
                 "跨战场用集合运算去重，量额按本期同渠道观察值计算。"
-                "view=competition 查看战场竞争格局。提供 brand 主品牌名返回品牌市场地位与排位。",
+                "view=competition 查看战场竞争格局。提供 brand 主品牌名返回品牌市场地位与排位。"
+                "view=portfolio 查看授权本品组合的增减贡献、覆盖、登记上线与价带。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        SizingReport | CompetitionReport | BrandReport).json_schema(mode="serialization")}, annotations=TOOL.annotations)
+        SizingReport | CompetitionReport | BrandReport | PortfolioReport).json_schema(mode="serialization")},
+    annotations=TOOL.annotations)
 
 VALUE_MAP = types.Tool(
     name="get_product_value_map",
