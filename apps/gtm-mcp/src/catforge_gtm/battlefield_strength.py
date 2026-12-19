@@ -87,6 +87,24 @@ class StrengthMap(Record):
     battlefields: tuple[BattlefieldStrength, ...]
 
 
+def require_strength_coverage(study: MarketStudy, strength: StrengthMap, *, market: str | None, channel: str) -> None:
+    selection = MarketSlice(market=market)
+    expected = {(segment.name, field.code): segment.labels or () for segment in study.market_map.markets
+                if not market or segment.name == market for field in segment.fields}
+    actual = {(field.market, field.code): field for field in strength.battlefields}
+    require(strength.coverage == coverage_counts(market_members(study, selection))
+            and len(actual) == len(strength.battlefields) and actual.keys() == expected.keys(),
+            "战场强弱结果与所选基础市场或品类的授权战场范围不一致")
+    for (name, code), bands in expected.items():
+        field = actual[name, code]
+        members = market_members(study, MarketSlice(market=name, fields=(code,)))
+        require(set(field.member_skus) == {member.sku for member in members},
+                "战场强弱结果的授权成员不一致")
+        selected = [row for row in field.channels if row.channel == channel]
+        require(len(selected) == 1 and tuple(cell.band for cell in selected[0].price_cells) == bands,
+                "战场强弱结果未完整覆盖所选渠道及发布价带")
+
+
 def _roles(skus, own):
     return tuple(sorted(skus & own)), tuple(sorted(skus - own))
 

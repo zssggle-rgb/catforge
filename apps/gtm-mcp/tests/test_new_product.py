@@ -32,6 +32,15 @@ def test_candidates_require_overlap_on_exact_question_and_scope(valued):
     with pytest.raises(ValueError, match="不一致"):
         build_new_product_plan(study, layout, consumer, strength.model_copy(update={"version": "other"}),
                                market="厨房", channel="电商")
+    own = valued.catalog.grant.own
+    all_channels = read_battlefield_strength(study, product, own, market="厨房")
+    assert build_new_product_plan(study, layout, consumer, all_channels, market="厨房", channel="电商") == result
+    other_channel = read_battlefield_strength(study, product, own, market="厨房", channel="另渠道")
+    wider_market = read_battlefield_strength(study, product, own, channel="电商")
+    incomplete = strength.model_copy(update={"battlefields": strength.battlefields[1:]})
+    for supplied, message in ((other_channel, "渠道"), (wider_market, "战场范围"), (incomplete, "战场范围")):
+        with pytest.raises(ValueError, match=message):
+            build_new_product_plan(study, layout, consumer, supplied, market="厨房", channel="电商")
 
 
 def test_new_product_mcp_and_older_value_request_signature(valued):

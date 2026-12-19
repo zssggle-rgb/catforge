@@ -3,7 +3,7 @@
 from decimal import Decimal
 from typing import Literal
 
-from .battlefield_strength import PriceCell, StrengthMap, read_battlefield_strength
+from .battlefield_strength import PriceCell, StrengthMap, read_battlefield_strength, require_strength_coverage
 from .catalog import ProductScope, Record, Text, require
 from .consumer_map import ConsumerMap, read_consumer_map
 from .market_size import ChannelSize, MarketSlice, MarketStudy, SizingFilter, channel_sizes, market_members, read_market_study
@@ -134,6 +134,7 @@ def build_new_product_plan(study: MarketStudy, layout: ProductLayout, consumer: 
     require(need is None or need in layout.needs, "未找到授权需求分组")
     market_rows = market_members(study, MarketSlice(market=market))
     require(channel in study.channels, "未找到授权观察渠道")
+    require_strength_coverage(study, strength, market=market, channel=channel)
     observation, = (c for c in channel_sizes(study, market_rows) if c.channel == channel)
     field_questions = {(m.sku, f.code): {q.node for q in f.questions} for m in market_rows for f in m.fields}
     options = sorted(_options(layout, consumer, strength, field_questions,
