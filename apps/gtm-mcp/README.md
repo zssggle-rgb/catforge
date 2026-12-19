@@ -13,6 +13,7 @@
 | `analyze_new_competitor_impact` | 反查与指定竞品争取同一次购买的我品 | `{"competitor":"X"}` |
 | `analyze_key_product_performance` | 复盘一个我品，可指定同门 | `{"own":"A","sibling":"B"}` |
 | `compare_products` | 对比一款我品和一款竞品的配置、卖点、同周同渠道量价 | `{"own":"A","competitor":"X"}` |
+| [`get_sku_profile`](product-definition.md) | PR-05，按同一规则查看授权我品或竞品的单款产品定义、价值、卖点、登记配置和原文 | `{"sku":"A","profile_type":"product_definition"}` |
 
 T7 和 T8 在进程内复用[产品知识读取](product-knowledge.md)和[双款产品比较](product-comparison.md)。顾客取舍及带价选择见 [T6 用户原声设计](t6-voc.md)。
 

@@ -1,0 +1,159 @@
+"""One read-only SKU profile tool, with a separate reusable PR-05 result."""
+
+from typing import Literal
+
+from pydantic import Field
+
+from .brief import Options, Presentation, Writer
+from .catalog import ProductScope, Record, Selector, Text, known
+from .categories import CategoryInput, RoutingError
+from .definition import ProductDefinition, read_product_definitions
+from .recommendations import Suggestions
+from .release import Snapshot
+
+SECTIONS = {"core": "核心价值", "support": "配套价值", "endorsement": "品牌背书"}
+
+
+class ProfileRequest(CategoryInput, Options):
+    sku: Text = Field(max_length=256, description="已授权的我品或竞品编码。按完整型号查询时设置 lookup=model")
+    lookup: Literal["sku", "model"] = "sku"
+    profile_type: Literal["product_definition"] = "product_definition"
+    version: Text | None = Field(default=None, description="指定上次返回的版本，避免混用不同批次")
+
+
+class ProfileData(Record):
+    version: Text
+    scope: ProductScope
+    summary: Text
+    status: Literal["ok", "partial", "unavailable"]
+    definition: ProductDefinition
+
+
+class ProfileReport(ProfileData, Presentation):
+    def text(self):
+        # This is a complete profile. Do not truncate to six findings as in a weekly brief.
+        parts = [self.report.title, self.summary, self.report.context]
+        if self.reply:
+            parts.insert(0, self.reply.answer)
+        parts.extend(f"• {item.label}\n{item.detail}" for item in self.report.findings)
+        if self.gaps:
+            parts.append("资料核对\n" + "\n".join(self.gaps))
+        if self.follow_ups:
+            parts.append("你可能还想问\n" + "\n".join(f"{i}. {q.question}" for i, q in enumerate(self.follow_ups, 1)))
+        return "\n\n".join(parts)
+
+
+def _lookup(snapshots, query):
+    found = []
+    for category, snap in snapshots.items():
+        if query.category_code and category != query.category_code:
+            continue
+        if not snap.catalog.grant.own or not snap.catalog.grant.evidence:
+            continue
+        for role in ("own", "competitor"):
+            sel = Selector(role=role, value=query.sku, lookup=query.lookup)
+            found.extend((snap, sel) for _ in snap.catalog.matching(sel))
+    if not found:
+        raise RoutingError("授权的产品资料中未找到此机型，请核对品类、完整型号或 SKU 编码。")
+    if len(found) > 1:
+        raise RoutingError("机型不唯一，请指定品类和准确的 SKU 编码。")
+    snap, sel = found[0]
+    if query.version is not None and snap.version != query.version:
+        raise RoutingError("产品资料版本已切换，请重新查询。")
+    return next(iter(read_product_definitions(snap, [sel], version=query.version).values()))
+
+
+def _summary(d):
+    core = [g.benefit for g in d.groups if g.section == "core"]
+    if core:
+        return f"本款主打 {len(core)} 项价值，分别是" + "、".join(core) + "。"
+    if d.status == "unavailable":
+        return "当前授权范围内没有可展示的产品定义资料。"
+    return "当前仅展示可核对的定位和卖点，缺少完整的核心价值分组。"
+
+
+def _specs(point):
+    for spec in point.specifications:
+        info, value = spec.definition, known(spec.material.value)
+        if not info.label or info.label.startswith("待核字段") or value is None:
+            continue
+        if info.status == "已确认":
+            flag = "（待核）" if spec.caution else ""
+            if info.label.startswith("是否") and value in ("是", "否", info.label[2:]):
+                yield ("非" if value == "否" else "") + info.label[2:] + flag
+            else:
+                unit = info.unit if info.unit and not str(value).endswith(info.unit) else ""
+                yield f"{info.label}为{value}{unit}{flag}"
+
+
+def _section(w, pool, d, group, i):
+    details = []
+    for code in group.point_codes:
+        p = d.points[code]
+        statement = p.statement or p.name
+        specs = list(_specs(p))
+        title = "" if p.name in statement else f"「{p.name}」"
+        config = "。登记配置列明" + "、".join(specs) if specs else ""
+        details.append(title + statement.rstrip("。") + config + "。")
+        path = "/definition/points/" + code.replace("~", "~0").replace("/", "~1")
+        ref = w.cite(statement, path + ("/statement" if p.statement else "/name"), "产品卖点")
+        if specs:
+            field = w.cite("、".join(specs), path + "/specifications", "关联配置")
+            pool.offer("spec", 3, f"「{p.name}」有哪些登记配置可以核对？",
+                       "、".join(specs) + "。配置只说明所列属性，实际效果还需同条件验证。",
+                       ref, field, anchors=(group.benefit,))
+        if group.section == "core" and not specs:
+            # Prefer an original performance statement over a column heading.
+            j, quote = max(enumerate(p.quotes), key=lambda pair: (
+                pair[1].excerpt != p.name, pair[1].excerpt in statement, len(pair[1].excerpt)))
+            proof = w.cite(quote.excerpt, path + f"/quotes/{j}", "厂家原句")
+            pool.offer("quote", 2, f"「{p.name}」有哪些原文依据？",
+                       f"厂家原文为“{quote.excerpt}”。效果和适用条件还需对照测试资料。", ref, proof,
+                       anchors=(group.benefit,))
+    label = f"{SECTIONS[group.section]} · {group.benefit}"
+    text = "\n".join(details)
+    ref = w.add(label, text, f"/definition/groups/{i}", "价值主张及直接关联卖点", "conditional")
+    if group.section == "support":
+        pool.offer("extra", 5, f"配套价值「{group.benefit}」具体怎么实现？", text, ref)
+
+
+def get_sku_profile(snapshots: dict[str, Snapshot], query: ProfileRequest) -> ProfileReport:
+    d = _lookup(snapshots, query)
+    w = Writer()
+    summary = _summary(d)
+    pool = Suggestions(query.displayed_summary or summary)
+    for i, pos in enumerate(d.positioning):
+        w.add(pos.role or "厂家定位", str(pos.value), f"/definition/positioning/{i}", "厂家定位")
+    for section in SECTIONS:
+        for i, group in enumerate(d.groups):
+            if group.section == section:
+                _section(w, pool, d, group, i)
+    for code in d.ungrouped:
+        p = d.points[code]
+        key = code.replace("~", "~0").replace("/", "~1")
+        w.add("未分组卖点", p.statement or p.name, f"/definition/points/{key}", "解析卖点")
+    if not d.points:
+        for i, m in enumerate(d.originals):
+            w.add("厂家卖点", str(m.value if known(m.value) is not None else m.label),
+                  f"/definition/originals/{i}", "厂家原文")
+    w.gaps.extend(d.gaps)
+    if w.findings:
+        if d.gaps:
+            ref = w.cite(d.gaps[0], "/definition/gaps/0", "资料核对")
+            pool.offer("check", -2, "哪项信息最需要先核实再用于宣传？", d.gaps[0], ref)
+        ref = w.cite(summary, "/summary", "产品价值归纳")
+        pool.offer("scope", 10, "这份画像能说明实际使用效果吗？",
+                   "画像说明厂家的产品定位和方案，实际表现需结合测试条件和用户反馈核实。", ref)
+        product = w.cite(d.product.model, "/definition/product/model", "产品身份")
+        pool.offer("model", 11, "核对同系列其他款时要注意什么？",
+                   f"本次只覆盖完整型号 {d.product.model}，其他后缀需要单独查询。", product)
+        pool.offer("choice", 12, "能从这些卖点判断顾客实际购买的原因吗？",
+                   "产品资料能解释厂家提供什么，实际选择原因还需消费者自述或选择记录。", ref)
+    data = ProfileData(version=d.version, scope=d.scope, definition=d, status=d.status, summary=summary)
+    title = f"{d.product.brand or ''} {d.product.model} · 产品定义画像".strip()
+    context = "以下为厂家定位和标称效果。登记配置仅用于核对相关属性，实际效果需另行验证。"
+    focus = d.gaps[0] if d.gaps else "可按相同价值逐项核对其他产品。"
+    # Normalize the selector so a model and its authorized code address one analysis.
+    meta = w.finish(data, title, context, focus, pool.choose(),
+                    query.model_copy(update={"sku": d.product.sku, "category_code": d.scope.category_code}))
+    return ProfileReport(**data.model_dump(), **meta)

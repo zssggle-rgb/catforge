@@ -11,6 +11,7 @@ from pydantic import TypeAdapter
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .impact_report import ChoiceReport, ImpactRequest, RankingReport, explain_impact
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
+from .profile import ProfileReport, ProfileRequest, get_sku_profile
 from .release import Snapshot, load_collection
 from .sample import sample
 from .transport import create_app
@@ -32,6 +33,12 @@ def _product_tool(name, description, request):
 PERFORMANCE = _product_tool("analyze_key_product_performance", "复盘我品近期成交、渠道变化、卖点与同门差异。",
                             PerformanceRequest)
 PAIR = _product_tool("compare_products", "指定我品和竞品，对照产品配置、卖点和同周同渠道的成交量价。", PairRequest)
+PROFILE = types.Tool(
+    name="get_sku_profile",
+    description="读取我品或竞品的单款产品定义画像。查厂家定位、核心价值、配套卖点、技术方案、登记配置和依据。"
+                "请使用准确编码或完整型号。仅有产品资料时不推断用户体验、购买动机或经营表现。",
+    inputSchema=ProfileRequest.model_json_schema(), outputSchema=ProfileReport.model_json_schema(mode="serialization"),
+    annotations=TOOL.annotations)
 
 
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):
@@ -42,6 +49,9 @@ def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None 
         handlers[PERFORMANCE.name] = PERFORMANCE, PerformanceRequest, lambda q: performance(snapshot, q)
         if snapshot.catalog.grant.competitors:
             handlers[PAIR.name] = PAIR, PairRequest, lambda q: compare(snapshot, q)
+        if snapshot.catalog.grant.own:
+            handlers[PROFILE.name] = PROFILE, ProfileRequest, lambda q: get_sku_profile(
+                {snapshot.scope.category_code: snapshot}, q)
     if not handlers:
         raise ValueError("当前快照没有可授权的分析工具")
     return create_app(token, workflows=handlers, check_current=snapshot.check_current, developer_grant=developer_grant)
@@ -86,6 +96,7 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
         TOOL.name: handler(TOOL, CategoryImpact, ImpactRequest, explain_impact),
         PERFORMANCE.name: handler(PERFORMANCE, CategoryPerformance, PerformanceRequest, performance),
         PAIR.name: handler(PAIR, CategoryPair, PairRequest, compare),
+        PROFILE.name: (PROFILE, ProfileRequest, lambda q: get_sku_profile(snapshots, q)),
         MONITOR: (overview, MonitorRequest, lambda q: monitor(snapshots, q)),
     }
     return create_app(token, workflows=handlers, check_current=check_current, developer_grant=developer_grant)
