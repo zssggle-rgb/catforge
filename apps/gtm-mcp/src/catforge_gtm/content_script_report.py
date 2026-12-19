@@ -31,7 +31,7 @@ def describe_content_script(script, query):
         detail = "、".join(CHANNELS[item.channel][0] for item in script.channels)
         w.add("宣传方案渠道", detail, "/content_script/channels", "CS-02 渠道用法", "conditional")
     for i, section in enumerate(script.sections):
-        w.add(section.label, section.copy + "\n制作说明　" + section.editorial,
+        w.add(section.label, section.wording + "\n制作说明　" + section.editorial,
               f"/content_script/sections/{i}", "CS-03 脚本草案", "conditional")
     w.gaps.extend(script.gaps)
     focus = "按同题受众、场景及渠道核对脚本、素材和原文条件。"

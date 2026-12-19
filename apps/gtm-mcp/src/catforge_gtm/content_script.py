@@ -33,7 +33,7 @@ class ScriptOption(Record):
 
 class ScriptSection(Record):
     label: Text
-    copy: Text
+    wording: Text
     editorial: Text
     references: tuple[Text, ...] = ()
 
@@ -73,14 +73,14 @@ def _sections(message, channel, audience, scene, goal):
     quotes = "、".join(f"「{q.excerpt}」" for q in point.quotes)
     conditions = "、".join(route.prerequisites) or "发布前查证本款说明书中的适用条件"
     return (
-        ScriptSection(label=opening, copy=f"面向{audience.label}的选购提醒。在{scene.label}时，可以先核对{route.concern}。",
+        ScriptSection(label=opening, wording=f"面向{audience.label}的选购提醒。在{scene.label}时，可以先核对{route.concern}。",
                       editorial=f"用同题场景引入，面向{audience.label}。选取真实同款或标明为场景示意。"),
-        ScriptSection(label=demo, copy=f"如果您关心{message.angle}，可以先看看本款的{point.name}。",
+        ScriptSection(label=demo, wording=f"如果您关心{message.angle}，可以先看看本款的{point.name}。",
                       editorial=f"按{channel.asset}准备同款演示。保留比较前提：{conditions}。", references=refs),
-        ScriptSection(label=proof, copy=f"本款厂家资料提到{quotes}。请一并核对适用条件。",
+        ScriptSection(label=proof, wording=f"本款厂家资料提到{quotes}。请一并核对适用条件。",
                       editorial=f"展示可授权使用的原文，完整保留限定和配置核对项。比较前提：{conditions}。",
                       references=refs),
-        ScriptSection(label=close, copy=CLOSING[goal], editorial="采用已确认可用的渠道入口。发布前核对素材、资源和文案。"),
+        ScriptSection(label=close, wording=CLOSING[goal], editorial="采用已确认可用的渠道入口。发布前核对素材、资源和文案。"),
     )
 
 
@@ -94,6 +94,7 @@ def build_content_script(strategy: MessageStrategy, campaign: CampaignPlan, brie
         lead = next((msg for msg in strategy.messages if msg.action == "lead"), None)
         require(lead and lead.routes and lead.routes[0] == message.route and lead.point == message.point
                 and lead.proposed_angle == message.angle and lead.confidence == message.confidence
+                and {q.evidence_id for q in message.point.quotes} <= campaign.sources.keys()
                 and all(strategy.sources.get(key) == source for key, source in campaign.sources.items()),
                 "核心信息无法追溯到同题首位卖点")
         people = message.route.local_audiences or {a.local: a.name for a in message.route.audiences}

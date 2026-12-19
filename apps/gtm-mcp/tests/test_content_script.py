@@ -15,11 +15,11 @@ def test_script_formats_and_evidence(profiles):
     for channel in channels:
         script = build_content_script(strategy, campaign, ScriptBrief(channel=channel.channel))
         assert script.state == "draft" and script.selection.audience == "A2" and script.selection.scene == "U1"
-        assert len(script.sections) == 4 and "定期备餐" in script.sections[0].copy
+        assert len(script.sections) == 4 and "定期备餐" in script.sections[0].wording
         assert "同题另一客群" not in script.model_dump_json()
         assert script.sections[1].references == ("raw-S1",)
         assert "按说明分区" in script.sections[2].editorial
-        assert "分区存放" in script.sections[2].copy
+        assert "分区存放" in script.sections[2].wording
         assert script.sources["raw-S1"].raw_row_id == "S1"
         assert script == ContentScript.model_validate_json(script.model_dump_json())
         titles.append(script.sections[0].label)
@@ -53,8 +53,8 @@ def test_one_sku_can_select_two_different_same_topic_variants(profiles):
     assert not build_content_script(strategy, campaign, ScriptBrief()).sections
     first = build_content_script(strategy, campaign, ScriptBrief(audience="A2", scene="U1"))
     second = build_content_script(strategy, campaign, ScriptBrief(audience="A3", scene="U2"))
-    assert first.sections[0].copy != second.sections[0].copy
-    assert "家庭聚餐" in second.sections[0].editorial and "周末聚餐" in second.sections[0].copy
+    assert first.sections[0].wording != second.sections[0].wording
+    assert "家庭聚餐" in second.sections[0].editorial and "周末聚餐" in second.sections[0].wording
     assert first.sections[2].references == second.sections[2].references == ("raw-S1",)
 
 
@@ -69,3 +69,5 @@ def test_rejects_cross_route_or_version(profiles):
     bad = campaign.message.model_copy(update={"angle": "未经核对的利益"})
     with pytest.raises(ValueError, match="无法追溯"):
         build_content_script(strategy, campaign.model_copy(update={"message": bad}), ScriptBrief())
+    with pytest.raises(ValueError, match="无法追溯"):
+        build_content_script(strategy, campaign.model_copy(update={"sources": {}}), ScriptBrief())
