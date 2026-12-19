@@ -11,6 +11,8 @@ from .definition import ProductDefinition, read_product_definitions
 from .demand import read_consumer_demands
 from .demand_report import DemandData, describe_demand
 from .message_strategy import ACTION_LABELS, MessageStrategy, build_message_strategy, describe_message
+from .purchase_decision import read_purchase_decision
+from .purchase_decision_report import PurchaseDecisionData, describe_purchase_decision
 from .recommendations import Suggestions
 from .release import Snapshot
 
@@ -20,8 +22,9 @@ SECTIONS = {"core": "核心价值", "support": "配套价值", "endorsement": "�
 class ProfileRequest(CategoryInput, Options):
     sku: Text = Field(max_length=256, description="已授权的我品或竞品编码。按完整型号查询时设置 lookup=model")
     lookup: Literal["sku", "model"] = "sku"
-    profile_type: Literal["product_definition", "consumer_demand", "message_strategy"] = Field(
-        default="product_definition", description="产品定义、单款消费者需求或卖点调整方案")
+    profile_type: Literal["product_definition", "consumer_demand", "purchase_decision", "message_strategy"] = Field(
+        default="product_definition",
+        description="产品定义、单款消费者需求、购买决策分析或卖点调整方案")
     version: Text | None = Field(default=None, description="指定上次返回的版本，避免混用不同批次")
     focus_need: Text | None = Field(default=None, max_length=64, description="仅卖点调整可传本款 CI-04 选购问题编号")
 
@@ -65,6 +68,10 @@ class ProfileReport(ProfileData, _CompleteReport):
 
 
 class DemandReport(DemandData, _CompleteReport):
+    pass
+
+
+class PurchaseDecisionReport(PurchaseDecisionData, _CompleteReport):
     pass
 
 
@@ -190,8 +197,13 @@ def _section(w, pool, d, group, i):
         pool.offer("extra", 5, f"配套价值「{group.benefit}」具体怎么实现？", text, ref)
 
 
-def get_sku_profile(snapshots: dict[str, Snapshot], query: ProfileRequest) -> ProfileReport | DemandReport | MessageReport:
+def get_sku_profile(
+    snapshots: dict[str, Snapshot], query: ProfileRequest,
+) -> ProfileReport | DemandReport | PurchaseDecisionReport | MessageReport:
     snap, sel = _lookup(snapshots, query)
+    if query.profile_type == "purchase_decision":
+        decision = read_purchase_decision(snap, sel, version=query.version)
+        return PurchaseDecisionReport(**describe_purchase_decision(decision, query))
     if query.profile_type == "consumer_demand":
         demand, = read_consumer_demands(snap, [sel], version=query.version).values()
         return DemandReport(**describe_demand(demand, query))
