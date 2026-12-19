@@ -28,7 +28,7 @@
 | [MR-04](https://github.com/zssggle-rgb/catforge/issues/162) | 市场研究 · 品类 | 市场规模、结构与份额表 | 第2批 | [隔离回放通过，待独立评审](#mr-04) | [get_market_size](../apps/gtm-mcp/market-size.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [MR-05](https://github.com/zssggle-rgb/catforge/issues/163) | 市场研究 · SKU | 单款市场位置表 | 第3批 | 待核对 | — | — |
 | [MR-06](https://github.com/zssggle-rgb/catforge/issues/164) | 市场研究 · SKU | 单款市场空间情景表 | 第4批 | 待核对 | — | — |
-| [CI-01](https://github.com/zssggle-rgb/catforge/issues/165) | 消费者洞察 · 品牌 | 品牌服务人群画像 | 第4批 | 待核对 | — | — |
+| [CI-01](https://github.com/zssggle-rgb/catforge/issues/165) | 消费者洞察 · 品牌 | 品牌服务人群画像 | 第4批 | [隔离验证记录](expert-qa/CI-01.md) | [批量画像与 get_sku_profile 回查](../apps/gtm-mcp/brand-audience.md) | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) |
 | [CI-02](https://github.com/zssggle-rgb/catforge/issues/166) | 消费者洞察 · 品牌 | 品牌认知画像 | 待数据 | 待数据 | — | — |
 | [CI-03](https://github.com/zssggle-rgb/catforge/issues/167) | 消费者洞察 · 品类 | 消费者洞察地图 | 第3批 | 待核对 | — | — |
 | [CI-04](https://github.com/zssggle-rgb/catforge/issues/168) | 消费者洞察 · SKU | 单款消费者需求画像 | 第1批 | [已隔离验证](#ci-04) | [get_sku_profile](../apps/gtm-mcp/consumer-demand.md) · consumer_demand | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) |
@@ -69,6 +69,14 @@
 - **来源与方法**　按需读取 T2 厂家定位、本款价值分组、卖点、原文及直接相连的配置。[read_product_definitions](../apps/gtm-mcp/src/catforge_gtm/definition.py) 支持单款及同版批量。程序保留分组和资料差异，Skill 指导选工具和表达。标称效果不能代替实测或顾客评价。
 - **调用与复用**　`get_sku_profile` 传 `{"sku":"A","profile_type":"product_definition"}`。按项目、实例、来源、品类、SKU、数据版本和方法版本保存 `structuredContent.definition`（ProductDefinition 1.0）。供 PR-06、CI-05、CR-06、PR-03、CS-01 使用。
 - **交付**　2026-12-19 已在隔离环境验证三款授权冰箱的 MCP、追问与程序重读。[PR #198](https://github.com/zssggle-rgb/catforge/pull/198) 已合入主干，尚未发布或在 OpenClaw 实机验证。详见单题验收。
+
+## CI-01
+
+**品牌服务人群画像**　[单题 Issue](https://github.com/zssggle-rgb/catforge/issues/165) · [程序和 MCP](../apps/gtm-mcp/brand-audience.md) · [隔离回放](expert-qa/CI-01.md)
+
+- **来源与方法**　按同版授权目录的品类和登记品牌选款。批量复用 CI-04 的同题客群、任务及直接关联的关注点，按通用编码和 SKU 分别去重，保留本款未映射的人群。目录本品标记沿用原授权。
+- **调用与复用**　`read_brand_audience` 或对应 CLI 生成 BrandAudience 1.0，授权调用者保存并重读。复用 `query_monitored_products` 核对有权访问的机型目录，用同版 `get_sku_profile` 的 `consumer_demand` 回查具体人群及任务依据。共用消费者需求 Skill。
+- **交付边界**　冰箱品类隔离验证；产品覆盖记录可供人群和需求定位讨论，真实购买者结构及跨品类差异待对应资料。独立评审、部署与业务验收分别登记。
 
 ## CI-04
 
