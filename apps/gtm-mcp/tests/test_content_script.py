@@ -11,7 +11,7 @@ def test_script_formats_and_evidence(profiles):
     channels = tuple(CampaignChannel(channel=item, availability="available")
                      for item in ("short_video", "livestream", "product_page", "store"))
     campaign = build_campaign(strategy, CampaignBrief(goal="comparison", channels=channels))
-    titles = []
+    scripts = {}
     for channel in channels:
         script = build_content_script(strategy, campaign, ScriptBrief(channel=channel.channel))
         assert script.state == "draft" and script.selection.audience == "A2" and script.selection.scene == "U1"
@@ -22,8 +22,13 @@ def test_script_formats_and_evidence(profiles):
         assert "分区存放" in script.sections[2].wording
         assert script.sources["raw-S1"].raw_row_id == "S1"
         assert script == ContentScript.model_validate_json(script.model_dump_json())
-        titles.append(script.sections[0].label)
-    assert len(set(titles)) == len(titles)
+        scripts[channel.channel] = script.sections
+    assert len({tuple(beat.wording for beat in sections) for sections in scripts.values()}) == 4
+    assert "定格并圈出" in scripts["short_video"][1].editorial
+    assert "场控复述" in scripts["livestream"][1].editorial
+    assert "左侧写选择标准" in scripts["product_page"][1].editorial
+    assert "左栏记录顾客条件" in scripts["store"][1].editorial
+    assert len({sections[2].references for sections in scripts.values()}) == 1
     assert not build_content_script(strategy, campaign, ScriptBrief()).sections
 
 
