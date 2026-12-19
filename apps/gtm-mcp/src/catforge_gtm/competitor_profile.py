@@ -1,14 +1,16 @@
 """CR-01. Compare the observed category layouts of authorized named brands."""
 
+from collections import defaultdict
 from typing import Literal
 
 from .brand_audience import read_brand_audience
 from .brief import Options, Presentation, Writer, answer
-from .catalog import ProductScope, Record, Text, known
+from .catalog import Material, ProductScope, Record, Text, known
 from .categories import LABELS, RoutingError
 from .market_size import (ChannelSize, Component, MarketSlice, MarketStudy, SizingFilter, Windows, channel_sizes,
                           composition, market_members)
 from .product_value import ProductValueMember, read_product_value_map
+from .portfolio import registered_series
 from .release import Snapshot
 from .retail import WeeklyEdition
 from .semantic import Edition
@@ -39,6 +41,11 @@ class LayoutChannel(Record):
     price_mix: tuple[Component, ...]
 
 
+class RegisteredGroup(Record):
+    series: Text
+    member_evidence: dict[Text, tuple[Material, ...]]
+
+
 class CompetitorProfile(Record):
     question_id: Literal["CR-01"] = "CR-01"
     method_version: Literal["1.0"] = "1.0"
@@ -55,7 +62,9 @@ class CompetitorProfile(Record):
     value_groups: tuple[ValuePlacement, ...]
     audience_groups: tuple[AudienceGroup, ...]
     no_common_audience_skus: tuple[Text, ...]
-    series_status: Literal["unavailable"] = "unavailable"
+    series_status: Literal["available", "partial", "unavailable"]
+    series_groups: tuple[RegisteredGroup, ...]
+    series_unknown_skus: tuple[Text, ...]
     layouts: tuple[LayoutChannel, ...]
 
 
@@ -95,6 +104,14 @@ def read_competitor_profile(snapshot: Snapshot, study: MarketStudy, selection: S
                     for totals in channel_sizes(study, selected) if channel is None or channel == totals.channel)
     unknown = tuple(sku for sku in audience.no_common_audience_skus if sku in skus)
     mapped = sum(m.coverage == "mapped" for m in value_members)
+    registered, unknown_series = defaultdict(dict), []
+    for sku in sorted(skus):
+        name, evidence = registered_series(snapshot.catalog.materials.get(sku, ()))
+        if name:
+            registered[name][sku] = evidence
+        else:
+            unknown_series.append(sku)
+    series_groups = tuple(RegisteredGroup(series=name, member_evidence=data) for name, data in sorted(registered.items()))
     category = LABELS.get(value_map.scope.category_code, value_map.scope.category_code)
     summary = (f"{brand}在所选{category}范围内有 {len(selected)} 款授权机型，"
                f"{mapped} 款有价值依据，{len(selected) - len(unknown)} 款有厂家资料的共性客群依据。")
@@ -102,7 +119,9 @@ def read_competitor_profile(snapshot: Snapshot, study: MarketStudy, selection: S
                              summary=summary, windows=value_map.windows, weekly_edition=value_map.weekly_edition,
                              value_editions=value_map.editions, audience_editions=audience.editions,
                              members=value_members, value_groups=groups, audience_groups=audience_groups,
-                             no_common_audience_skus=unknown, layouts=layouts)
+                             no_common_audience_skus=unknown, layouts=layouts, series_groups=series_groups,
+                             series_status="unavailable" if not series_groups else "partial" if unknown_series else "available",
+                             series_unknown_skus=unknown_series)
 
 
 def competitor_profile_report(data: CompetitorProfile, query: Options) -> CompetitorProfileReport:
@@ -121,7 +140,8 @@ def competitor_profile_report(data: CompetitorProfile, query: Options) -> Compet
                                 for label, row in (("基础市场", market), ("价带", band)) if row)
             w.add(layout.totals.channel, details + "。", f"/layouts/{index}", "MR-04 同渠道观察销额", "conditional")
     ref = w.add("品牌覆盖", data.summary, "/summary", "同品类授权名册", "coverage")
-    w.gaps.append("授权资料缺经核实的产品系列字段。产品组合按基础市场、已登记机型和成交价带展示。")
+    if data.series_unknown_skus:
+        w.gaps.append(f"{len(data.series_unknown_skus)} 款缺可唯一确认的登记系列。保留原机型和市场价格依据。")
     questions = (
         answer("怎样核实品牌主打的价值？", "回到关联机型和厂家引文，确认各价值的具体回应和使用条件。", ref),
         answer("这里的人群是实际买家吗？", "人群来自授权产品资料，实际买家组成需要销售或消费者资料。", ref),

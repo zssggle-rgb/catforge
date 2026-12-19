@@ -105,7 +105,9 @@ def test_competitor_profile_uses_exact_brand_and_retains_value_proof(valued):
             assert not reply.isError, reply.content
             data = reply.structuredContent
             validate(data, tool.outputSchema)
-            assert data["question_id"] == "CR-01" and data["series_status"] == "unavailable"
+            assert data["question_id"] == "CR-01" and data["series_status"] == "available"
+            assert data["series_groups"][0]["member_evidence"]["X"][0]["evidence_id"] == "series-X"
+            assert not data["series_unknown_skus"]
             member, = data["members"]
             assert member["market"]["sku"] == "X" and member["role"] == "competitor"
             assert member["values"]["VALUE1"][0]["source"]["evidence_id"]
@@ -114,4 +116,6 @@ def test_competitor_profile_uses_exact_brand_and_retains_value_proof(valued):
             for change in (dict(brand=None), dict(brand="不存在"), dict(brand=valued.catalog.products["A"].brand),
                            dict(category_code="TV"), dict(version="stale")):
                 assert (await session.call_tool(tool.name, dict(args, **change))).isError
+    valued.catalog.materials["X"] += (Material(kind="parameter", label="product_series", value="系列示例",
+                                               evidence_id="series-X", source="test"),)
     asyncio.run(run())
