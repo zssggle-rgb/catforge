@@ -15,6 +15,8 @@ from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
 from .categories import RoutingError
 from .market_size import SizingFilter, Windows, read_market_study
+from .new_product import read_new_product_plan
+from .new_product_report import NewProductReport, describe_new_product
 from .product_value import ProductValueMember, ValueIntersection, ValueRetail, ValueSolution, read_product_value_map
 from .retail import WeeklyEdition
 from .semantic import Definition, Edition
@@ -43,16 +45,21 @@ class ValueMapInput(Options, SizingFilter):
 
 
 class ValueMapRequest(ValueMapInput):
-    view: Literal["solutions", "members", "battlefield_strength", "capabilities"] = "solutions"
+    view: Literal["solutions", "members", "battlefield_strength", "capabilities", "new_product"] = "solutions"
     market: Text | None = None
     channel: Text | None = Field(None, max_length=128, description="战场布局或同档能力的已发布渠道")
     field: Text | None = None
+    need: Text | None = Field(None, max_length=100)
+    band: Text | None = Field(None, max_length=100)
     conditions: tuple[InstallationCondition, ...] = Field((), max_length=3)
     metric: Literal["body_width", "body_depth", "drawer_removal_90"] | None = None
 
     @model_validator(mode="after")
     def view_selection(self):
-        if self.view == "battlefield_strength":
+        if self.view == "new_product":
+            require(self.market and self.channel and not (self.brand or self.value_code or self.field or self.offset)
+                    and self.weeks == 1, "新品定义需指定市场、渠道和单周，可进一步指定价带及需求")
+        elif self.view == "battlefield_strength":
             require(not self.brand and not self.value_code and (not self.field or self.market),
                     "战场布局请用 market 与 field 选择同一基础市场内的战场")
         elif self.view == "capabilities":
@@ -62,6 +69,7 @@ class ValueMapRequest(ValueMapInput):
                     "同档能力使用已发布价格带的业务期")
         else:
             require(not any((self.market, self.channel, self.field)), "战场、市场或渠道筛选需要战场布局视图")
+        require(self.view == "new_product" or not (self.need or self.band), "需求和价带参数仅用于新品定义")
         require(self.view == "capabilities" or (not self.conditions and self.metric is None),
                 "安装条件及指标仅适用于同档能力视图")
         return self
@@ -69,6 +77,9 @@ class ValueMapRequest(ValueMapInput):
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         data = super().serialize(handler)
+        if self.view != "new_product":
+            data.pop("need", None)
+            data.pop("band", None)
         # Keep each existing view's paging and follow-up request signature.
         for key in ("market", "field") if self.view == "capabilities" else ("conditions", "metric"):
             data.pop(key, None)
@@ -157,7 +168,7 @@ def _page(data, query):
 
 def get_product_value_map(
     snapshots, query: ValueMapRequest,
-) -> ValueMapReport | BrandValueReport | BrandCapabilityReport | StrengthReport:
+) -> ValueMapReport | BrandValueReport | BrandCapabilityReport | StrengthReport | NewProductReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot:
         raise RoutingError("请指定已授权的品类。")
@@ -167,6 +178,10 @@ def get_product_value_map(
         return describe_brand_capability(result, query)
     selection = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
     source = read_product_value_map(snapshot, selection, version=query.version)
+    if query.view == "new_product":
+        plan = read_new_product_plan(snapshot, selection, market=query.market, channel=query.channel,
+                                     band=query.band, need=query.need, version=query.version, value=source, limit=query.limit)
+        return describe_new_product(plan, query)
     if query.view == "battlefield_strength":
         study = read_market_study(snapshot, selection, version=query.version)
         if query.channel and query.channel not in study.channels:
