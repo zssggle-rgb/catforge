@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import Field, model_serializer, model_validator
 
+from .brand_performance import read_brand_performance
+from .brand_performance_report import BrandPerformanceReport, brand_performance_report
 from .brand_position import BrandPosition, read_brand_position
 from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
@@ -35,17 +37,19 @@ class CompetitionInput(SizingInput):
 
 
 class SizingRequest(CompetitionInput):
-    view: Literal["size", "competition", "portfolio", "pricing_ladder"] = "size"
-    brand: Text | None = Field(None, description="主品牌原名。可筛选市场地位图或价格体系中的授权本品")
+    view: Literal["size", "competition", "portfolio", "brand_performance", "pricing_ladder"] = "size"
+    brand: Text | None = Field(None, description="主品牌原名。可用于市场地位、品牌经营或价格体系")
     compare_channel: Text | None = Field(None, description="仅价格体系可选其他已发布成交渠道，按同款同周对照")
 
     @model_validator(mode="after")
     def pagination(self):
         require(not self.offset or (self.version and (self.channel or self.brand)),
                 "翻页需固定原版本，市场构成翻页还需指定渠道")
-        require(not self.brand or (self.view in ("size", "pricing_ladder") and not self.fields and self.coverage == "all"
+        require(not self.brand or (self.view in ("size", "brand_performance", "pricing_ladder") and not self.fields
+                                   and self.coverage == "all"
                                    and self.dimension == "market"),
                 "品牌地位图只接受品类、市场、渠道及期间条件")
+        require(self.view != "brand_performance" or self.brand, "经营表现需要指定主品牌")
         return self
 
 
@@ -153,8 +157,9 @@ def _brand_report(study, query: SizingRequest) -> BrandReport:
     return BrandReport(**page.model_dump(), **meta)
 
 
-def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest
-                    ) -> SizingReport | CompetitionReport | BrandReport | PortfolioReport | PricingLadderReport:
+def get_market_size(
+    snapshots: dict[str, Snapshot], query: SizingRequest,
+) -> SizingReport | CompetitionReport | BrandReport | PortfolioReport | BrandPerformanceReport | PricingLadderReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
@@ -167,6 +172,9 @@ def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest
     if query.view == "pricing_ladder":
         return pricing_ladder_report(read_pricing_ladder(snapshot, study, channel=query.channel, brand=query.brand,
                                                          compare_channel=query.compare_channel), query)
+    if query.view == "brand_performance":
+        result = read_brand_performance(snapshot, study, query.brand, market=query.market, channel=query.channel)
+        return brand_performance_report(result, query)
     if query.brand:
         return _brand_report(study, query)
     selection = MarketSlice(market=query.market, fields=query.fields, operation=query.operation,
