@@ -204,14 +204,18 @@ def _channel(snapshot, study, scope_size, own_size, members):
 
 
 def read_portfolio(snapshot: Snapshot, study: MarketStudy, selection: MarketSlice = MarketSlice(), *,
-                   brand: str | None = None, channel: str | None = None) -> Portfolio:
+                   brand: str | None = None, channel: str | None = None, brand_universe: bool = False) -> Portfolio:
     snapshot.check_current()
     if (study.market_map.version != snapshot.version or study.market_map.scope != snapshot.scope
             or study.weekly_edition != snapshot.weekly_edition):
         raise RoutingError("组合与市场周表的授权范围或版本不一致。")
     market = market_members(study, selection)
-    own = tuple(m for m in market if m.sku in snapshot.catalog.grant.own and (brand is None or m.brand == brand))
-    if brand is not None and not own:
+    grant = snapshot.catalog.grant
+    if brand_universe and brand is None:
+        raise RoutingError("品牌组合需要明确的事实主品牌。")
+    eligible = grant.own | grant.competitors if brand_universe else grant.own
+    own = tuple(m for m in market if m.sku in eligible and (brand is None or m.brand == brand))
+    if brand is not None and not own and not brand_universe:
         raise RoutingError("所选范围没有该品牌的授权本品。")
     members = {m.sku: _member(snapshot, m, study.windows) for m in own}
     channels = tuple(_channel(snapshot, study, market_size, own_size, members)
