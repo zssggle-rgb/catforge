@@ -7,10 +7,11 @@ import pytest
 from jsonschema import validate
 
 from catforge_gtm.benchmark import ProductBenchmark, read_product_benchmarks
-from catforge_gtm.catalog import Material, Selector, Weekly
+from catforge_gtm.catalog import Material, Selector, Weekly, canonical_hash
 from catforge_gtm.categories import RoutingError
 from catforge_gtm.cli import PROFILE, application
 from catforge_gtm.conditions import Dimension
+from catforge_gtm.profile import DemandData, ProfileData, PurchaseDecisionData
 from catforge_gtm.retail import MarketBands, WeeklyEdition
 from catforge_gtm.semantic import Membership, Profile
 from test_market import bundle, snap
@@ -117,9 +118,37 @@ def test_sdk_variant_reuses_profile_tool(cohort):
             validate(data, tool.outputSchema)
             assert data["benchmark"]["market"]["sku"] == "A"
             assert "同档参考 4 款" in result.content[0].text
+            follow = dict(analysis_id=data["analysis_id"], question=data["follow_ups"][0]["question"])
+            changed = await session.call_tool(tool.name, {**args, "version": data["version"], "follow_up": follow,
+                "conditions": [dict(metric="body_width", maximum=650, unit="mm")]})
+            assert changed.isError and not changed.structuredContent
             for changes in (dict(channel=None), dict(conditions=args["conditions"] * 2), dict(category_code="TV")):
                 rejected = await session.call_tool(tool.name, args | changes)
                 assert rejected.isError and not rejected.structuredContent
             old = await session.call_tool(tool.name, {"sku": "A"})
             assert old.structuredContent["definition"]["question_id"] == "PR-05"
+    asyncio.run(run())
+
+
+def test_existing_profile_receipts_retain_their_analysis_signature(snap):
+    async def run():
+        async with client(application(snap, "fixture")) as session:
+            for kind, model in (("product_definition", ProfileData), ("consumer_demand", DemandData),
+                                ("purchase_decision", PurchaseDecisionData)):
+                args = {"sku": "A", "profile_type": kind}
+                result = await session.call_tool(PROFILE.name, args)
+                assert not result.isError, result.content
+                report = result.structuredContent
+                # Existing clients signed these request keys before the benchmark profile
+                # added any installation limits or channel selection.
+                legacy_id = canonical_hash([
+                    "suggestions-v1", model.__name__, {key: report[key] for key in model.model_fields},
+                    args | {"category_code": "REFRIGERATOR", "displayed_summary": None},
+                    report["report"], report["follow_ups"], report["provenance"]["evidence"],
+                ])
+                assert report["analysis_id"] == legacy_id
+                follow_up = {"analysis_id": legacy_id, "question": report["follow_ups"][0]["question"]}
+                reply = await session.call_tool(PROFILE.name, args | {"version": report["version"], "follow_up": follow_up})
+                assert not reply.isError, reply.content
+                assert reply.structuredContent["reply"] == report["follow_ups"][0]
     asyncio.run(run())

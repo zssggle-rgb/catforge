@@ -20,13 +20,16 @@ from .release import Snapshot
 SECTIONS = {"core": "核心价值", "support": "配套价值", "endorsement": "品牌背书"}
 
 
-class ProfileRequest(CategoryInput, Options):
+class ProfileSelection(CategoryInput, Options):
     sku: Text = Field(max_length=256, description="已授权的我品或竞品编码。按完整型号查询时设置 lookup=model")
     lookup: Literal["sku", "model"] = "sku"
     profile_type: Literal["product_definition", "consumer_demand", "product_benchmark", "purchase_decision"] = Field(
         default="product_definition",
         description="可查产品定义、消费者需求、冰箱同档能力对照或购买决策分析")
     version: Text | None = Field(default=None, description="指定上次返回的版本，避免混用不同批次")
+
+
+class ProfileRequest(ProfileSelection):
     channel: Text | None = Field(default=None, max_length=128, description="同档对照使用的 MR-03 已发布渠道")
     conditions: tuple[InstallationCondition, ...] = Field(
         default=(), max_length=3, description="同档对照选填的机身宽深及 90° 抽屉条件")
@@ -156,19 +159,28 @@ def _section(w, pool, d, group, i):
         pool.offer("extra", 5, f"配套价值「{group.benefit}」具体怎么实现？", text, ref)
 
 
-def get_sku_profile(snapshots: dict[str, Snapshot], query: ProfileRequest
-                    ) -> ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport:
+def get_sku_profile(
+    snapshots: dict[str, Snapshot], query: ProfileRequest,
+) -> ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport:
     snap, sel = _lookup(snapshots, query)
-    if query.profile_type == "purchase_decision":
-        decision = read_purchase_decision(snap, sel, version=query.version)
-        return PurchaseDecisionReport(**describe_purchase_decision(decision, query))
-    if query.profile_type == "consumer_demand":
-        demand, = read_consumer_demands(snap, [sel], version=query.version).values()
-        return DemandReport(**describe_demand(demand, query))
     if query.profile_type == "product_benchmark":
         benchmark, = read_product_benchmarks(
             snap, [sel], channel=query.channel, version=query.version, conditions=query.conditions).values()
         return BenchmarkReport(**describe_benchmark(benchmark, query))
+
+    # Keep the request signature used by existing profile receipts. Benchmark-only
+    # inputs belong to the new profile's signature even when the condition list is empty.
+    selection = ProfileSelection.model_validate(query.model_dump(include=set(ProfileSelection.model_fields)))
+    if selection.profile_type == "purchase_decision":
+        decision = read_purchase_decision(snap, sel, version=selection.version)
+        return PurchaseDecisionReport(**describe_purchase_decision(decision, selection))
+    if selection.profile_type == "consumer_demand":
+        demand, = read_consumer_demands(snap, [sel], version=selection.version).values()
+        return DemandReport(**describe_demand(demand, selection))
+    return _definition_report(snap, sel, selection)
+
+
+def _definition_report(snap, sel, query: ProfileSelection) -> ProfileReport:
     d, = read_product_definitions(snap, [sel], version=query.version).values()
     w = Writer()
     summary = _summary(d)
