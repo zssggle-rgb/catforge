@@ -1,10 +1,10 @@
 """Brand-manager view of the same PR-06 result consumed by downstream research."""
 
-from catforge_gtm.benchmark import ProductBenchmark
-from catforge_gtm.brief import Writer
-from catforge_gtm.catalog import Record, Text, known
-from catforge_gtm.conditions import Dimension
-from catforge_gtm.recommendations import Suggestions
+from .benchmark import ProductBenchmark
+from .brief import Writer
+from .catalog import Record, Text, known
+from .conditions import Dimension
+from .recommendations import Suggestions
 
 STATUS = {"leading": "领先", "comparable": "相当", "lagging": "落后", "not_comparable": "不可比",
           "insufficient": "证据不足"}
@@ -49,6 +49,10 @@ def describe_benchmark(data, query):
     scope_ref = w.add("参考组", scope + note, "/benchmark/market", "市场归属与同周同渠道成交均价")
     peer_ref = w.cite(note, "/benchmark/same_market_without_band", "同市场分档覆盖")
     pool.offer("scope", 2, "参考组怎么确定？", scope + note, scope_ref, peer_ref)
+    factors = tuple(dict.fromkeys(q.factor for field in m.fields for q in field.questions))
+    if factors:
+        w.add("本款已关联的选购问题", "、".join(factors) + "。", "/benchmark/market/fields",
+              "MR-03 战场直接关联", "conditional")
     for index, row in enumerate(data.capabilities):
         name, own = _condition(row.target)
         coverage = f"参考款满足 {row.passed}、不满足 {row.failed}、待核 {row.unknown}。"

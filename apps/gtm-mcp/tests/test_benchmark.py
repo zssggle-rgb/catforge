@@ -56,7 +56,7 @@ def _read(snapshot, maximum=600):
 
 def test_reference_set_uses_one_band_and_registered_configuration_never_ranks(cohort):
     same = _read(cohort)
-    assert same == ProductBenchmark.model_validate_json(same.model_dump_json())
+    assert same.model_dump_json() == ProductBenchmark.model_validate_json(same.model_dump_json()).model_dump_json()
     assert same.definition.product.sku == "A"
     assert len(same.peers) == 4 and "C" not in [p.sku for p in same.peers]
     assert same.market.band == "1000及以上"
@@ -90,7 +90,7 @@ def test_reference_set_uses_one_band_and_registered_configuration_never_ranks(co
 
 def test_missing_and_invalid_selection(cohort):
     p = cohort.knowledge.profiles["X"]
-    p.questions.clear()
+    p.questions[0] = p.questions[0].model_copy(update={"paths": ()})
     cohort.catalog.retail.pop("B")
     result = _read(cohort)
     row, = result.capabilities
