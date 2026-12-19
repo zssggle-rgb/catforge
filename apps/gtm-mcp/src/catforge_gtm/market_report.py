@@ -10,6 +10,7 @@ from .categories import LABELS, RoutingError
 from .market import MarketFilter, MarketMap, read_market_map
 from .market_size import SizingFilter
 from .product_position import ProductPosition, read_product_position
+from .product_space import ProductSpace, SpaceSelection, read_product_space
 from .recommendations import Suggestions
 from .release import Snapshot
 
@@ -26,15 +27,21 @@ class MarketInput(Options, MarketFilter):
         return self
 
 
-class MarketRequest(MarketInput, SizingFilter):
+class MarketPositionInput(MarketInput, SizingFilter):
     view: Literal["map", "position"] = "map"
+
+
+class MarketRequest(MarketPositionInput, SpaceSelection):
+    view: Literal["map", "position", "space"] = "map"
 
     @model_validator(mode="after")
     def position_selection(self):
-        if self.view == "position":
+        if self.view in ("position", "space"):
             require(self.sku and not self.fields and not self.band, "单款市场地位须指定机型，可按渠道筛选")
         else:
             require(not self.week and not self.compare_week and self.weeks == 1, "业务周设置只适用于单款市场位置")
+        require(self.view == "space" or (not self.reference_fields and self.target_share_pct is None),
+                "参考战场与参考份额仅适用于可争取空间")
         return self
 
 
@@ -43,6 +50,23 @@ class PositionData(ProductPosition):
 
 
 class PositionReport(PositionData, Presentation):
+    pass
+
+
+class SpaceData(ProductSpace):
+    version: Text
+    summary: Text
+
+    @property
+    def scope(self):
+        return self.position.scope
+
+    @property
+    def weekly_edition(self):
+        return self.position.weekly_edition
+
+
+class SpaceReport(SpaceData, Presentation):
     pass
 
 
@@ -194,17 +218,58 @@ def _position(snapshot: Snapshot, query: MarketRequest) -> PositionReport:
                "同渠道计算，份额分母为选定市场或战场当期已观察成交。")
     if not data.places:
         writer.gaps.append("市场归属尚未确认，可读取本款分渠道成交。")
+    identity = MarketPositionInput.model_validate(query.model_dump(exclude={"reference_fields", "target_share_pct"}) | {
+        "sku": member.sku,
+    })
     meta = writer.finish(data, "单款市场位置", context, "结合销量、销额、观察覆盖和排名查看该款位置。",
-                         questions, query.model_copy(update={"sku": member.sku}))
+                         questions, identity)
     return PositionReport(**data.model_dump(), **meta)
 
 
-def get_market_map(snapshots: dict[str, Snapshot], query: MarketRequest) -> MarketReport | PositionReport:
+def _space(snapshot: Snapshot, query: MarketRequest) -> SpaceReport:
+    window = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
+    selection = SpaceSelection(reference_fields=query.reference_fields, target_share_pct=query.target_share_pct)
+    result = read_product_space(snapshot, query.sku, window, selection, lookup=query.lookup,
+                                channel=query.channel, version=query.version)
+    model = result.position.product
+    label = model.market or "市场归属待核"
+    data = SpaceData(**result.model_dump(), version=result.position.version,
+                     summary=f"{model.model} · {label} · {len(result.scenarios)} 个观察渠道。")
+    writer = Writer()
+    ref = writer.add("本款位置", f"基础市场 {label}，直接战场 {len(model.fields)} 项。"
+                     f"参考战场范围 {'、'.join(selection.reference_fields) or '基础市场'}。",
+                     "/position", "MR-05 本款位置", "coverage")
+    for i, scenario in enumerate(result.scenarios):
+        if scenario.missing:
+            detail = f"观察市场容量 {_fmt(scenario.observed_market_units)} 台。{scenario.missing}。"
+        else:
+            detail = (f"观察市场容量 {_fmt(scenario.observed_market_units)} 台。"
+                      f"同档样本 {len(scenario.comparable_peers)} 款参考机型，含本款容量 {_fmt(scenario.comparable_units)} 台。"
+                      f"本款目前份额 {_fmt(scenario.current_share_pct)}%，目标 {_fmt(scenario.reference_share_pct)}%。"
+                      f"按均价 {_fmt(scenario.price_assumption_cny)} 元，情景增量 "
+                      f"{_fmt(scenario.added_units)} 台、{_fmt(scenario.added_revenue)} 元。")
+        writer.add(scenario.channel, detail, f"/scenarios/{i}", "同渠道同档证据",
+                   "coverage" if scenario.missing else "conditional")
+    questions = (
+        answer("参考份额如何选？", "使用同市场、同渠道、同档且期内每周有量额的参考机型。可传指定目标，"
+               "也可使用参考机型销量份额中位数。", ref),
+        answer("目标低于当前份额时怎么算？", "在固定可比容量的情景下，新增量按零计。", ref),
+        answer("两个战场如何统计？", "同渠道取本款直接战场的成员并集，再查符合价带和完整周的参考机型。", ref),
+    )
+    context = ("可比容量和本款成交均价固定。增量用于份额情景比较，需另行核实渠道、供给及业务可达性。")
+    meta = writer.finish(data, "单款市场空间情景", context, "核对参考机型和新增量额成立的条件。",
+                         questions, query.model_copy(update={"sku": model.sku}))
+    return SpaceReport(**data.model_dump(), **meta)
+
+
+def get_market_map(snapshots: dict[str, Snapshot], query: MarketRequest) -> MarketReport | PositionReport | SpaceReport:
     snap = snapshots.get(query.category_code)
     if not snap or snap.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
     if query.view == "position":
         return _position(snap, query)
+    if query.view == "space":
+        return _space(snap, query)
     selection = MarketFilter.model_validate(query.model_dump(include=set(MarketFilter.model_fields)))
     result = read_market_map(snap, selection, version=query.version)
     start, stop = query.offset, query.offset + query.limit

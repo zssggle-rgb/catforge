@@ -18,12 +18,12 @@ from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, get_cons
 from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
 from .market import available as market_available
 from .market_competition_report import CompetitionReport
-from .market_report import MarketReport, MarketRequest, PositionReport, get_market_map
+from .market_report import MarketReport, MarketRequest, PositionReport, SpaceReport, get_market_map
 from .market_size import sizing_available
 from .market_size_report import BrandReport, SizingReport, SizingRequest, get_market_size
 from .portfolio_report import PortfolioReport
 from .product_value import value_map_available
-from .product_value_report import ValueMapReport, ValueMapRequest, get_product_value_map
+from .product_value_report import BrandValueReport, ValueMapReport, ValueMapRequest, get_product_value_map
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import (
     BenchmarkReport, CampaignReport, ContentScriptReport, DemandReport, MessageReport, ProfileReport,
@@ -79,9 +79,11 @@ PROFILE = types.Tool(
 MARKET = types.Tool(
     name="get_market_map",
     description="指定 category_code 查询授权基础市场、规格及价格带、价值战场和选购问题。"
-                "可查两战场交并差集、单款反查或按版本翻页。view=position 查看单款的容量、份额和排位。",
+                "可查两战场交并差集或单款反查。view=position 查看单款容量、份额和排位。"
+                "view=space 估算单款达到参考份额的增量情景。",
     inputSchema=MarketRequest.model_json_schema(),
-    outputSchema={"type": "object", **TypeAdapter(MarketReport | PositionReport).json_schema(mode="serialization")},
+    outputSchema={"type": "object", **TypeAdapter(MarketReport | PositionReport | SpaceReport).json_schema(
+        mode="serialization")},
     annotations=TOOL.annotations)
 
 MARKET_SIZE = types.Tool(
@@ -101,9 +103,11 @@ VALUE_MAP = types.Tool(
     name="get_product_value_map",
     description="按授权品类查询产品价值地图，按 value_code 查询同一价值的产品方案或机型原文，"
                 "并读取 MR-04 同周同渠道的可观察成交规模。重叠方案及价值不能相加。"
+                "传 brand 查询品牌产品价值画像。"
                 "view=battlefield_strength 对照同战场、同渠道价带的我品和竞品布局。",
     inputSchema=ValueMapRequest.model_json_schema(),
-    outputSchema={"type": "object", **TypeAdapter(ValueMapReport | StrengthReport).json_schema(mode="serialization")},
+    outputSchema={"type": "object", **TypeAdapter(ValueMapReport | BrandValueReport |
+                                                  StrengthReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 CONSUMER_MAP = types.Tool(

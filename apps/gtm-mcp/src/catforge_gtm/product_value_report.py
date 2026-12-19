@@ -2,10 +2,12 @@
 
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from .battlefield_strength import read_battlefield_strength
 from .battlefield_strength_report import StrengthReport, strength_report
+from .brand_value import project_brand_product_value
+from .brand_value_report import BrandValueReport, describe_brand_value
 from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
 from .categories import RoutingError
@@ -17,6 +19,7 @@ from .semantic import Definition, Edition
 
 class ValueMapInput(Options, SizingFilter):
     category_code: Text = Field(max_length=64)
+    brand: Text | None = Field(None, max_length=100, description="查品牌产品价值时传授权主品牌登记名称")
     value_code: Text | None = Field(None, max_length=100)
     view: Literal["solutions", "members"] = "solutions"
     version: Text | None = None
@@ -28,6 +31,13 @@ class ValueMapInput(Options, SizingFilter):
         require(not self.offset or self.version, "翻页须带回原版本")
         return self
 
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.brand is None:
+            data.pop("brand", None)
+        return data
+
 
 class ValueMapRequest(ValueMapInput):
     view: Literal["solutions", "members", "battlefield_strength"] = "solutions"
@@ -38,7 +48,7 @@ class ValueMapRequest(ValueMapInput):
     @model_validator(mode="after")
     def strength_selection(self):
         if self.view == "battlefield_strength":
-            require(not self.value_code and (not self.field or self.market),
+            require(not self.brand and not self.value_code and (not self.field or self.market),
                     "战场布局请用 market 与 field 选择同一基础市场内的战场")
         else:
             require(not any((self.market, self.channel, self.field)), "战场、市场或渠道筛选需要战场布局视图")
@@ -125,7 +135,7 @@ def _page(data, query):
         members=members, matches=len(rows), next_offset=stop if stop < len(rows) else None)
 
 
-def get_product_value_map(snapshots, query: ValueMapRequest) -> ValueMapReport | StrengthReport:
+def get_product_value_map(snapshots, query: ValueMapRequest) -> ValueMapReport | BrandValueReport | StrengthReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot:
         raise RoutingError("请指定已授权的品类。")
@@ -139,6 +149,8 @@ def get_product_value_map(snapshots, query: ValueMapRequest) -> ValueMapReport |
                                             market=query.market, channel=query.channel)
         return strength_report(strength, query, field=query.field, offset=query.offset, limit=query.limit)
     baseline = ValueMapInput.model_validate(query.model_dump(exclude={"market", "channel", "field"}))
+    if baseline.brand:
+        return describe_brand_value(project_brand_product_value(snapshot, source, baseline.brand), baseline)
     page = _page(source, baseline)
     w = Writer()
     coverage = (f"共 {page.mapped}/{page.authorized} 款有关联，其中 {page.multiple_values} 款跨价值。"
