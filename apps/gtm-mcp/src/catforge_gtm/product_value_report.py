@@ -2,8 +2,10 @@
 
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
+from .brand_value import project_brand_product_value
+from .brand_value_report import BrandValueReport, describe_brand_value
 from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
 from .categories import RoutingError
@@ -15,6 +17,7 @@ from .semantic import Definition, Edition
 
 class ValueMapRequest(Options, SizingFilter):
     category_code: Text = Field(max_length=64)
+    brand: Text | None = Field(None, max_length=100, description="查品牌产品价值时传授权主品牌登记名称")
     value_code: Text | None = Field(None, max_length=100)
     view: Literal["solutions", "members"] = "solutions"
     version: Text | None = None
@@ -25,6 +28,13 @@ class ValueMapRequest(Options, SizingFilter):
     def paging(self):
         require(not self.offset or self.version, "翻页须带回原版本")
         return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.brand is None:
+            data.pop("brand", None)
+        return data
 
 
 class ValueSummary(Record):
@@ -107,12 +117,15 @@ def _page(data, query):
         members=members, matches=len(rows), next_offset=stop if stop < len(rows) else None)
 
 
-def get_product_value_map(snapshots, query: ValueMapRequest) -> ValueMapReport:
+def get_product_value_map(snapshots, query: ValueMapRequest) -> ValueMapReport | BrandValueReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot:
         raise RoutingError("请指定已授权的品类。")
     selection = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
-    page = _page(read_product_value_map(snapshot, selection, version=query.version), query)
+    data = read_product_value_map(snapshot, selection, version=query.version)
+    if query.brand:
+        return describe_brand_value(project_brand_product_value(snapshot, data, query.brand), query)
+    page = _page(data, query)
     w = Writer()
     coverage = (f"共 {page.mapped}/{page.authorized} 款有关联，其中 {page.multiple_values} 款跨价值。"
                 f"缺少通用卖点审阅 {page.claim_review_missing} 款，已审阅但暂无直接价值证据 {page.no_confirmed_value} 款。")
