@@ -38,7 +38,7 @@
 | [CR-02](https://github.com/zssggle-rgb/catforge/issues/172) | 竞争对手研究 · 品牌 | 竞争品牌动作与策略研判表 | 第5批 | 待核对 | — | — |
 | [CR-03](https://github.com/zssggle-rgb/catforge/issues/173) | 竞争对手研究 · 品类 | 品类竞争格局图 | 第3批 | 待核对 | — | — |
 | [CR-04](https://github.com/zssggle-rgb/catforge/issues/174) | 竞争对手研究 · 品类 | 战场强弱与产品布局对照表 | 第4批 | 待核对 | — | — |
-| [CR-05](https://github.com/zssggle-rgb/catforge/issues/175) | 竞争对手研究 · SKU | 双向竞品关系表 | 第1批 | 已有工具，待逐题验收 | [analyze_new_competitor_impact](../apps/gtm-mcp/README.md) | — |
+| [CR-05](https://github.com/zssggle-rgb/catforge/issues/175) | 竞争对手研究 · SKU | 双向竞品关系表 | 第1批 | [冰箱隔离验证，待独立评审](#cr-05) | [analyze_new_competitor_impact](../apps/gtm-mcp/competitor-relations.md) · own / competitor | [catforge-competitor-relations](../tools/openclaw/skills/catforge-competitor-relations/SKILL.md) |
 | [CR-06](https://github.com/zssggle-rgb/catforge/issues/176) | 竞争对手研究 · SKU | 双品比较报告 | 第2批 | 已有工具，待逐题验收 | [compare_products](../apps/gtm-mcp/README.md) | — |
 | [CR-07](https://github.com/zssggle-rgb/catforge/issues/177) | 竞争对手研究 · SKU | 竞品动态与影响清单 | 第3批 | 待核对 | — | — |
 | [BA-01](https://github.com/zssggle-rgb/catforge/issues/178) | 经营分析 · 品牌 | 品牌经营表现与增长分解表 | 第5批 | 待核对 | — | — |
@@ -109,6 +109,14 @@
 - **来源与方法**　读取同版已发布通用卖点及直接厂家原文，按同款同栏对照 PR-05 的卖点与可回查的选购问题。按 MR-04 分渠道计算观察量额和价带，同价值同方案范围内按 SKU 去重，保留交集及未知覆盖。
 - **调用与复用**　`get_product_value_map` 指定 `category_code`，用 `value_code` 查方案、用 `view=members` 查机型与证据。[read_product_value_map](../apps/gtm-mcp/src/catforge_gtm/product_value.py) 返回 ProductValueMap 1.0，由授权调用方按版本、期间及范围保存。供 PR-01、PR-04、CR-01、CR-04 使用。
 - **交付边界**　冰箱全品类隔离回放。方案沿用有据的单款表述，近义方案归并需要业务复核。渠道量额是同范围观察结果，用户偏好和价值的实际贡献待独立验证。
+
+## CR-05
+
+**双向竞品关系表**　[单题 Issue 与 PR](https://github.com/zssggle-rgb/catforge/issues/175) · [调用说明](../apps/gtm-mcp/competitor-relations.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/impact.py) · [测试](../apps/gtm-mcp/tests/test_choices.py) · [冰箱回放](expert-qa/CR-05.md)
+
+- **来源与方法**　按查询读取同版 T4 已发布的有向选购关系、补充关联与原榜。以授权角色与完整型号定位。选购关系保留两端任务、必要条件、证据与置信说明。原榜沿用发布范围、原名次和并列。
+- **调用与复用**　同一 MCP 传 `{"own":"A","view":"both"}` 查我品，或 `{"competitor":"X","view":"both"}` 反查。程序内调用 `impact`，调用方保存 `OwnCompetitors 1.0` 及同版反查的 `matches`、`coverage` 和 `rankings`。CR-07 用同版 SKU、关系方向和证据定位受影响我品，再结合周成交与明确动作。
+- **交付**　在隔离冰箱快照完成五款回放，16 款我品有原榜。记录并列、补充本品、未命中和证据缺口。独立评审、主干合并、部署和业务验收分别由对应流程确认。
 
 ## MR-04
 
