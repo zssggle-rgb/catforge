@@ -17,7 +17,7 @@
 | 编号与 Issue | 领域与层次 | 研究成果 | 批次 | 交付进度 | MCP 工具及类型 | Skill |
 | --- | --- | --- | --- | --- | --- | --- |
 | [PR-01](https://github.com/zssggle-rgb/catforge/issues/153) | 产品研究 · 品牌 | 品牌价值与产品依据对照表 | 第4批 | [冰箱隔离验证](#pr-01) | [get_product_value_map](../apps/gtm-mcp/brand-product-value.md) · brand | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md#品牌产品价值画像) |
-| [PR-02](https://github.com/zssggle-rgb/catforge/issues/154) | 产品研究 · 品牌 | 品牌产品能力对比表 | 第5批 | 待核对 | — | — |
+| [PR-02](https://github.com/zssggle-rgb/catforge/issues/154) | 产品研究 · 品牌 | 品牌产品能力对比表 | 第5批 | [冰箱隔离验证](#pr-02) | [复用品牌画像及单款同档画像](../apps/gtm-mcp/brand-capability.md) | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md#品牌产品优势与短板) |
 | [PR-03](https://github.com/zssggle-rgb/catforge/issues/155) | 产品研究 · 品类 | 产品价值地图 | 第3批 | [冰箱隔离验证](#pr-03) | [get_product_value_map](../apps/gtm-mcp/product-value-map.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md#产品价值地图) |
 | [PR-04](https://github.com/zssggle-rgb/catforge/issues/156) | 产品研究 · 品类 | 产品布局与覆盖表 | 第4批 | [冰箱隔离验证](#pr-04) | [复用产品及需求地图](../apps/gtm-mcp/product-layout.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md#产品布局与覆盖) |
 | [PR-05](https://github.com/zssggle-rgb/catforge/issues/157) | 产品研究 · SKU | 单款产品定义画像 | 第1批 | [已隔离验证](#pr-05) | [get_sku_profile](../apps/gtm-mcp/product-definition.md) · product_definition | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
@@ -53,7 +53,7 @@
 | [PI-03](https://github.com/zssggle-rgb/catforge/issues/187) | 产品创新 | 产品布局方案 | 第6批 | [隔离验证记录](expert-qa/PI-03.md) | [get_market_size](../apps/gtm-mcp/portfolio-plan.md) · portfolio_plan | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 第5批 | [冰箱隔离验收](#ps-01) | [analyze_key_product_performance](../apps/gtm-mcp/price-adjustment.md) · price_adjustment | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第6批 | 待核对 | — | — |
-| [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第6批 | 待核对 | — | — |
+| [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第6批 | [冰箱隔离验收](#ps-03) | [get_market_size](../apps/gtm-mcp/pricing-ladder.md) · pricing_ladder | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | [冰箱回放完成，待独立复核](#cs-01) | [get_sku_profile](../apps/gtm-mcp/message-strategy.md) · message_strategy | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
 | [CS-02](https://github.com/zssggle-rgb/catforge/issues/192) | 传播策略 | 宣传方案 | 第4批 | [冰箱隔离验收](#cs-02) | [get_sku_profile](../apps/gtm-mcp/campaign.md) · campaign_plan | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
 | [CS-03](https://github.com/zssggle-rgb/catforge/issues/193) | 传播策略 | 分客群、分场景的内容脚本与文案 | 第5批 | [冰箱隔离验收](#cs-03) | [get_sku_profile](../apps/gtm-mcp/content-script.md) · content_script | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
@@ -198,6 +198,14 @@
 - **调用与复用**　`get_product_value_map` 传 `category_code` 及 `brand`。`read_brand_product_value` 或 `project_brand_product_value` 输出 BrandProductValue 1.0，由授权调用方按品牌和版本保存，供 PR-02 核对品牌产品范围。
 - **交付边界**　冰箱授权品类验证。当前快照的系列登记、品牌价值的跨期持续性、跨品类比较及消费者认知需补证。独立评审、OpenClaw 实机、部署和业务验收分别跟踪。
 
+## PR-02
+
+**品牌产品能力对比表**　[原问题](https://github.com/zssggle-rgb/catforge/issues/154) · [程序与调用](../apps/gtm-mcp/brand-capability.md) · [冰箱隔离验收](expert-qa/PR-02.md)
+
+- **来源与方法**　固定同一品类、渠道、业务周和安装条件，按 PR-01 品牌范围逐款取 PR-06 同档结果。按确认系列显示实例、证据覆盖和无法比较的分母，明确使用限制与相对短板分别依据。缺明示旗舰归属时保留待核。
+- **调用与复用**　`read_brand_capability` 或对应 CLI 返回 BrandCapability 1.0。MCP 复用 `get_product_value_map` 的 `view=capabilities` 查看汇总与分页，`get_sku_profile` 的同档画像回查详细原文。授权程序可保存并按同版 PR-01/PR-06 结构重读。
+- **交付边界**　冰箱品类隔离验证。单款明确超限支持验证动作，系列或旗舰优势随授权资料覆盖变化。独立评审、部署、实机及业务验收分别跟踪。
+
 ## PR-04
 
 **产品布局与覆盖表**　[问题范围](https://github.com/zssggle-rgb/catforge/issues/156) · [调用说明](../apps/gtm-mcp/product-layout.md) · [隔离验收](expert-qa/PR-04.md)
@@ -253,6 +261,13 @@
 - **程序与时机**　市场图和同批正式周成交可用后，[read_market_study](../apps/gtm-mcp/src/catforge_gtm/market_size.py) 读取完整 `MarketStudy` 1.0。按市场、战场交或并、渠道、窗口取分母，按品牌、机型、价带查构成。T2 提供成员和规格，周表提供各机型同渠道成交，T7/T8 共用其证据。
 - **调用与复用**　`get_market_size({"category_code":"REFRIGERATOR","dimension":"brand"})`。文字简报和结构化回执共用计算，可用版本和渠道分页。MR-01、MR-02、MR-05、PR-03、CI-03、CR-03、BA-03、BA-04、CR-01、PI-01、PS-03 可复用成员、覆盖、同期分母和证据。
 - **验证边界**　完整冰箱授权范围隔离对账，按渠道分别解释池内观察份额。跨渠道结构占比需要额外的渠道可加证据，本期份额的使用范围随冻结版本留档。待独立评审，未部署及业务验收。
+
+## PS-03
+
+**冰箱价格体系方案**　[验收](expert-qa/PS-03.md) · [调用](../apps/gtm-mcp/pricing-ladder.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/pricing_ladder.py)
+
+- **来源与方法**　明确品类、品牌、成交周和渠道后，用 MR-04 的授权市场及交易、BA-04 的本品组合与 PR-04 的同题价值和需求。给出已发布价带、系列成交区间、相邻型号价差与同款同周跨渠道观察。保留机型全集及未知项。Skill 指导核对实际常规和活动价单、权利条件与成本。
+- **调用与复用**　用 `get_market_size` 传 `view=pricing_ladder`、`category_code=REFRIGERATOR` 和 `channel`。保存 `structuredContent.pricing_ladder`（`PricingLadder` 1.0）及中文审核稿。可加事实主品牌和对照渠道，保持整类市场参考。本品价格政策与促销权限须由品牌方核实。
 
 ## PS-01
 
