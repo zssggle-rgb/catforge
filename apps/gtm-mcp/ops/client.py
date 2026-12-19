@@ -110,9 +110,11 @@ def main():
     parser.add_argument("--own", help="我品完整型号或编码。与竞品同时传入时做双款对比")
     parser.add_argument("--profile", help="读取我品或竞品的单款画像，默认按完整型号查")
     parser.add_argument("--profile-type",
-                        choices=["product_definition", "consumer_demand", "product_benchmark", "purchase_decision"],
-                        help="选择产品定义、消费者需求、冰箱同档对照或购买决策分析")
+                        choices=["product_definition", "consumer_demand", "purchase_decision", "message_strategy",
+                                 "product_benchmark"],
+                        help="选择产品定义、消费者需求、购买决策、卖点调整或冰箱同档对照")
     parser.add_argument("--conditions", type=json.loads, help="冰箱同档对照的安装条件 JSON 数组")
+    parser.add_argument("--focus-need", help="配合卖点调整画像传入本款 CI-04 选购问题编号")
     parser.add_argument("--category", help="品类代码，例如 RANGE_HOOD、WASHER")
     markets = parser.add_mutually_exclusive_group()
     markets.add_argument("--market-map", metavar="JSON", type=json.loads,
@@ -140,6 +142,8 @@ def main():
         parser.error("同档对照需要 --channel")
     if options.conditions is not None and (not benchmark or not isinstance(options.conditions, list)):
         parser.error("--conditions 仅用于同档对照，须为 JSON 数组")
+    if options.focus_need and options.profile_type != "message_strategy":
+        parser.error("--focus-need 仅适用于 message_strategy")
     options.verify |= options.verify_weekly
     if options.verify and (options.lookup != "model" or options.view != "auto"):
         parser.error("验证模式要求完整型号及默认视图")
@@ -168,6 +172,8 @@ def main():
             args["profile_type"] = options.profile_type
         if options.conditions is not None:
             args["conditions"] = options.conditions
+        if options.focus_need:
+            args["focus_need"] = options.focus_need
     if market is not None:
         name = MARKET if options.market_map is not None else MARKET_SIZE
         args = dict(category_code=options.category, **market)
