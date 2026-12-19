@@ -48,17 +48,21 @@ def blind_review(src, catalogue, ask):
     passages = src.passages()
 
     def parse(data):
-        needs = {}
+        needs, positioning = {}, {}
         for i, (benefit, rank, refs, limit) in enumerate(data["needs"], 1):
             require(benefit and rank in ("主", "配") and refs and set(refs) <= passages.keys(),
                     "验收依据必须来自原文编号")
             need = dict(benefit=benefit, rank=rank, refs=refs, limit=limit)
-            if rank == "主" and not any(src.source["source_slots"][passages[r][0]]["kind"] == "positioning"
-                                       for r in refs):
+            kinds = {src.source["source_slots"][passages[r][0]]["kind"] for r in refs}
+            if kinds == {"positioning"}:
+                positioning[f"R{i}"] = need
+                continue
+            if rank == "主" and "positioning" not in kinds:
                 need.update(rank="配", unconfirmed_rank=rank)
             needs[f"R{i}"] = need
         require(needs and isinstance(data["watch"], list), "缺独立判例")
-        return dict(evidence=src.checksum, catalogue=fingerprint(catalogue), needs=needs, watch=data["watch"])
+        return dict(evidence=src.checksum, catalogue=fingerprint(catalogue), needs=needs,
+                    positioning=positioning, watch=data["watch"])
 
     return ask_json(ask, BLIND, dict(**src.packet(), hints=hints), parse)
 
@@ -160,8 +164,11 @@ def review(src, candidate, blind, ask):
     points = candidate["points"]
     subjects = set(points) | {"position"}
     form = dict(coverage={k: [] for k in blind["needs"]}, checks={k: "" for k in sorted(subjects)})
+    promises = blind.get("positioning", {})
     payload = dict(**src.packet(), requirements=blind["needs"], position=candidate["position"],
                    points=points, bindings=candidate["bindings"], answer_form=form)
+    if promises:
+        payload["仅由定位原文提出的承诺，请在position检查，不绑定具体卖点"] = list(promises.values())
 
     def parse(result):
         coverage, checks = result["coverage"], result["checks"]
@@ -190,6 +197,8 @@ def review(src, candidate, blind, ask):
         leads = _recover_leads(src, candidate, blind["needs"], coverage, changes, pending)
         return dict(candidate=fingerprint(candidate), blind=fingerprint(blind), coverage=coverage,
                     pending=pending, changes=changes, attributes=audit, watch=blind["watch"],
+                    positioning={k: dict(v, cited=sorted(set(v["refs"]) & set(candidate["position"]["refs"])))
+                                 for k, v in promises.items()},
                     recover_leads=leads, unconfirmed_rank=[k for k, need in blind["needs"].items()
                                                           if need.get("unconfirmed_rank")],
                     passed=not changes and not pending)

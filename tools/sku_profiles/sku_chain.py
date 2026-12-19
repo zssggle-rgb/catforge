@@ -48,7 +48,9 @@ def _reviewed(src, blind, step, tag, generate, reviewer, revise, accept, *, prod
         if decision["passed"]:
             return candidate, decision
         pending = decision["pending"]
-        if pending and (not product or not pending.keys() <= candidate["bindings"].keys()):
+        if product and pending and not pending.keys() <= candidate["bindings"].keys():
+            break
+        if not product and not demand_profile.can_revise(decision):
             break
         if not (pending or decision["changes"]):
             break
@@ -177,6 +179,7 @@ def build(raw, catalogue, book, expected):
         groups["reasons"] = dict(value=result, view=view)
     except (ReviewNeeded, InvalidProposal) as error:
         return dict(package, state="review", blocked=book.group, reason=str(error))
-    partial = (product.get("withheld") or approval.get("unconfirmed_rank") or data.view["pending"]
+    partial = (product.get("withheld") or approval.get("unconfirmed_rank")
+               or any(not v["cited"] for v in approval.get("positioning", {}).values()) or data.view["pending"]
                or any(not v["passed"] for _, v in pairs) or case.links["held"] or not view["complete"])
     return dict(package, state="partial" if partial else "complete")

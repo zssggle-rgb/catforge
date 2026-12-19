@@ -150,9 +150,18 @@ def generate(src, product, approval, ask):
     return result
 
 
+def can_revise(decision):
+    # An unmatched reference has no assigned question. Preserve it while addressing
+    # named, disjoint issues. A hold on a question or the whole scope still blocks.
+    pending = decision["pending"]
+    return bool(decision["changes"]) and all(
+        key in decision["coverage"] and not decision["coverage"][key]
+        and "new-" + key not in decision["changes"] for key in pending)
+
+
 def revise(src, before, decision, ask):
     require(decision["candidate"] == fingerprint(before) and before["evidence"] == src.checksum
-            and decision["changes"] and not decision["pending"] and not decision["passed"], "无法定向修订")
+            and can_revise(decision) and not decision["passed"], "无法定向修订")
     questions = deepcopy(before["questions"])
     jobs = {}
     targets = {}

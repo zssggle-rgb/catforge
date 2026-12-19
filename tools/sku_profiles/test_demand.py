@@ -137,6 +137,18 @@ class DemandTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             revise(self.src, self.out, dec, Mock(return_value=self.local))
 
+    def test_missing_match_does_not_block_disjoint_repair(self):
+        dec = self.check(status=self.fault)
+        dec["coverage"]["R1"] = []
+        dec["pending"]["R1"] = "原文待对齐"
+        fixed = revise(self.src, self.out, dec, Mock(return_value=self.local))
+        self.assertEqual(fixed["questions"]["Q1"], self.out["questions"]["Q1"])
+        self.assertNotEqual(fixed["questions"]["Q2"], self.out["questions"]["Q2"])
+        self.assertIn("R1", dec["pending"])
+        dec["changes"]["new-R1"] = self.blind["tests"]["R1"]
+        with self.assertRaises(ValueError):
+            revise(self.src, self.out, dec, Mock())
+
     def test_summary_withholds_uncertain_directions_and_surfaces_extra(self):
         one = (self.out, self.check())
         other = deepcopy(self.out)

@@ -168,6 +168,18 @@ class ProductTests(unittest.TestCase):
         miss = self.check(dict(self.judge, coverage=dict(R1=[], R2=["S2"])))
         self.assertIn("new-R1", miss["changes"])
 
+    def test_position_only_promise_cannot_force_a_detail_link(self):
+        src = deepcopy(self.src)
+        src.source["source_slots"]["E8"] = dict(src.source["source_slots"]["E7"], kind="positioning")
+        src.source["origins"]["E8"] = src.source["origins"]["E7"]
+        self.targets["needs"].append(["整机体验", "主", ["E8.1"], "仅限定位"])
+        reference = blind_review(src, self.catalogue, Mock(return_value=self.targets))
+        self.assertNotIn("R3", reference["needs"])
+        decision = review(src, self.out, reference, Mock(side_effect=[self.audit, self.judge]))
+        self.assertEqual(decision["positioning"]["R3"]["cited"], [])
+        self.assertNotIn("R3", decision["coverage"])
+        self.assertFalse(decision["recover_leads"])
+
     def test_joint_position_needs_both_full_reading_and_specific_product_evidence(self):
         src = deepcopy(self.src)
         src.source["source_slots"]["E8"] = dict(src.source["source_slots"]["E7"], kind="positioning")

@@ -38,6 +38,8 @@ def inspect_groups(raw, groups, steps):
     view = project(final)
     require(view == reasons["view"] and view["primary"], "整机视图不符或缺主线")
     return dict(points=len(data.points), withheld=len(product["withheld"]), directions=len(data.directions),
+                primary_with_comparison=sum(bool(x["standards"]) for x in view["primary"].values()),
+                unlinked_primary=[k for k, x in view["primary"].items() if not x["standards"]],
                 pending=len(data.view["pending"]), held=len(selected["held"]),
                 direct=sum(bool(case.responses(k)) for k in case.rows), drivers=len(final["drivers"]),
                 primary=[item["text"] for item in view["primary"].values()],
