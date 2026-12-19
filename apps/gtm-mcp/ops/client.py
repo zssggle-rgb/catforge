@@ -134,7 +134,9 @@ def main():
     performance_views.add_argument("--diagnosis", action="store_true", help="配合 --own 查看单款经营诊断")
     performance_views.add_argument("--iteration-plan", action="store_true",
                                    help="配合 --own、竞品和 --channel 查看冰箱迭代方案")
-    parser.add_argument("--sibling", help="在单款总览或诊断中指定授权同门，沿用同一查找方式")
+    performance_views.add_argument("--price-adjustment", action="store_true", help="按 --own 和 --channel 试算调价情景")
+    parser.add_argument("--sibling", help="在单款总览、诊断或调价中指定授权同门")
+    parser.add_argument("--price-step-pct", help="调价案上下调试算幅度，缺省为 5%")
     parser.add_argument("--report", action="store_true", help="打印中文简报和三组问答，省略技术回执")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--lookup", default="model", choices=["model", "sku"])
@@ -180,10 +182,15 @@ def main():
         parser.error("单品量价视图需要单独指定 --own")
     if options.iteration_plan and not (options.own and options.competitor and options.channel):
         parser.error("产品迭代须指定 --own、竞品和 --channel")
+    if options.price_adjustment and (not options.own or not options.channel):
+        parser.error("调价案需要 --own 和 --channel")
+    if options.price_step_pct and not options.price_adjustment:
+        parser.error("--price-step-pct 用于调价案")
     if options.diagnosis and (not options.own or options.competitor):
         parser.error("单品诊断需要指定 --own")
-    if options.sibling and (not options.own or options.competitor or options.business_performance):
-        parser.error("同门参数适用于单品总览或诊断")
+    if options.sibling and (not options.own or options.business_performance
+                            or (options.competitor and not options.price_adjustment)):
+        parser.error("同门参数适用于单品总览、诊断或调价")
     if options.channel and not (options.own or options.monitor or benchmark):
         parser.error("筛选周成交需要指定我品")
     name = (COMPARE if options.competitor else PERFORMANCE) if options.own else TOOL
@@ -199,6 +206,11 @@ def main():
             args["conditions"] = options.conditions
     if options.diagnosis:
         args["view"] = "diagnosis"
+    if options.price_adjustment:
+        name = PERFORMANCE
+        args["view"] = "price_adjustment"
+        if options.price_step_pct:
+            args["price_step_pct"] = options.price_step_pct
     if options.category:
         args["category_code"] = options.category
     if options.profile:
