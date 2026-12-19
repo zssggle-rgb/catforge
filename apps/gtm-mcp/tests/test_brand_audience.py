@@ -99,6 +99,7 @@ def test_brand_mcp_reassembles_report_and_checks_scope(snap):
     async def run():
         async with client(application(snap, "fixture")) as session:
             tool = next(t for t in (await session.list_tools()).tools if t.name == BRAND.name)
+            assert "brand_audience" in tool.outputSchema["required"]
             first = await session.call_tool(tool.name, args)
             p1 = first.structuredContent["brand_audience"]
             assert not first.isError and p1["offset"] == 0 and p1["next_offset"] == 1 and p1["total_skus"] == 2

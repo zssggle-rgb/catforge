@@ -8,7 +8,8 @@ import uvicorn
 from mcp import types
 from pydantic import TypeAdapter
 
-from .brand_report import BrandReport, BrandRequest, brand_profiles_available, get_brand_profile
+from .brand_report import BrandReport as BrandAudienceReport
+from .brand_report import BrandRequest, brand_profiles_available, get_brand_profile
 from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, get_consumer_map
@@ -90,7 +91,7 @@ BRAND = types.Tool(
     name="get_brand_profile",
     description="按已授权品类和准确品牌读取品牌画像。consumer_audience 返回人群、共同任务、关注点和机型明细。",
     inputSchema=BrandRequest.model_json_schema(),
-    outputSchema=BrandReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
+    outputSchema=BrandAudienceReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
 
 
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):
