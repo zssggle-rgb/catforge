@@ -10,7 +10,7 @@ from .catalog import ProductScope, Record, Scope, Selector, Text, canonical_hash
 from .categories import RoutingError
 from .choices import ChoiceScope
 from .release import Snapshot
-from .retail import mean
+from .retail import mean, price_band
 from .semantic import Edition, Membership, Profile
 
 
@@ -154,10 +154,8 @@ def _member(snapshot: Snapshot, sku: str, channel: str | None) -> MarketMember:
     if channel and bands and base.market in bands.cuts:
         for w in snapshot.catalog.retail.get(sku, ()):
             if w.week == bands.period and w.channel == channel and w.quantity and w.amount:
-                # Compare before rounding. A price exactly on a cut belongs to the higher band.
-                i = sum(w.amount >= cut * w.quantity for cut in bands.cuts[base.market])
                 data.update(price_cny=mean(w.quantity, w.amount), price_evidence=w.evidence_id,
-                            band=bands.labels[base.market][i] if bands.cuts[base.market] else None)
+                            band=price_band(w, bands.cuts[base.market], bands.labels[base.market]))
     return MarketMember(**data, source="supplement" if supplement else "graph", market=base.market,
                         market_node=base.node, evidence_id=base.basis, fields=areas)
 
