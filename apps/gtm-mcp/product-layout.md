@@ -19,4 +19,12 @@ PYTHONPATH=.:src python -B -m catforge_gtm.product_layout --release 受权快照
 
 每个组合的成交按同周同渠道的成员集合去重，保留观察单元覆盖。不同组合可关联同一款，量额分列。重复定位候选保留本品相同市场和价带内的两两交集与并集。共同组合等于并集时标记当前已证组合相同，其他非空交集为部分重叠候选。
 
-通过已有 MCP 回查证据。用同版 `get_product_value_map` 的 `value_code` 与 `view=members` 打开产品原文；用 `get_consumer_map` 的需求分组查同款问题；用 `get_market_size` 核对同周同渠道价格分档及量额。PR-04 无单独 MCP 工具。PI-01、PI-03、PS-03 可复用授权环境中保存的结构和未知范围。
+## MCP 直接读取
+
+统一入口 `get_consumer_map` 支持 `view=layout`。指定品类、已发布渠道和可选业务周。默认展示覆盖表，切换 `section=members` 查看机型与证据节点，切换 `section=overlaps` 查看定位重叠的两两交集。布局页最多 150 条，返回 `next_offset` 时使用同版、同渠道、同周和同专题翻页。
+
+```json
+{"name":"get_consumer_map","arguments":{"category_code":"REFRIGERATOR","view":"layout","channel":"专业电商","section":"coverage","limit":15}}
+```
+
+`structuredContent.product_layout` 内含全局覆盖状态、授权成员数、未知范围和当前专题的分页记录。三个专题全部翻页后可重建 ProductLayout 1.0。通过同版 `get_product_value_map` 的 `value_code` 和 `view=members` 回查产品原文，通过需求地图查同款问题，通过 `get_market_size` 核对价格分档及量额。PI-01、PI-03、PS-03 可复用授权环境中保存的结构和未知范围。
