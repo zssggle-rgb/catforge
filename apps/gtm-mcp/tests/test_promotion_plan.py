@@ -63,6 +63,7 @@ def test_promotion_mcp_and_authorization(promotional):
             validate(data, tool.outputSchema)
             assert data["promotion_plan"]["items"][0]["revenue_neutral_units"] == "71"
             assert "活动安排" in first.content[0].text
+            assert all(item in first.content[0].text for item in ("店铺券", "平台券", "568.00 元", "85.00 元", "130.00 元"))
             follow = dict(analysis_id=data["analysis_id"], question=data["follow_ups"][0]["question"])
             next_turn = await session.call_tool(tool.name, dict(args, version=data["version"], follow_up=follow))
             assert next_turn.structuredContent["reply"] == data["follow_ups"][0]
