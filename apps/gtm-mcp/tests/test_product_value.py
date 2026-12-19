@@ -5,7 +5,7 @@ import pytest
 from jsonschema import validate
 
 from catforge_gtm import cli
-from catforge_gtm.catalog import Material
+from catforge_gtm.catalog import Material, Weekly
 from catforge_gtm.product_value import ProductValueMap, read_product_value_map
 from catforge_gtm.semantic import Definition, Relation
 from test_market_size import bundle, sized, snap
@@ -91,4 +91,35 @@ def test_mcp_directory_member_pages_and_missing_prerequisite(valued, sized):
         async with client(cli.application(sized, "fixture")) as session:
             assert cli.VALUE_MAP.name not in {t.name for t in (await session.list_tools()).tools}
 
+    asyncio.run(run())
+
+
+def test_battlefield_strength_keeps_unknown_price_and_one_side_observations(valued):
+    valued.catalog.retail["X"] = (
+        Weekly(sku="X", week="26W03", channel="电商", quantity=1, amount=150, source="test", evidence_id="X-pay"),
+    )
+
+    async def run():
+        async with client(cli.application(valued, "fixture")) as session:
+            tool = next(t for t in (await session.list_tools()).tools if t.name == cli.VALUE_MAP.name)
+            args = dict(category_code="REFRIGERATOR", view="battlefield_strength", market="厨房",
+                        channel="电商", limit=1)
+            validate(args, tool.inputSchema)
+            first = await session.call_tool(tool.name, args)
+            assert not first.isError, first.content
+            data = first.structuredContent
+            validate(data, tool.outputSchema)
+            assert data["total_battlefields"] == 2 and data["next_offset"] == 1
+            assert data["field_intersections"][0]["members"] == 1
+            field, = data["battlefields"]
+            assert field["member_skus"] == ["X"]
+            row, = field["channels"]
+            high = next(c for c in row["price_cells"] if c["band"] == "高")
+            assert high["competitor_skus"] == ["X"] and high["position"] == "own_not_observed"
+            assert high["own_revenue"] is None and high["competitor_revenue"] == "150"
+            assert {v["code"] for v in high["values"]} == {"VALUE1", "VALUE2"}
+            second = await session.call_tool(tool.name, dict(args, offset=1, version=data["version"]))
+            assert not second.isError and second.structuredContent["next_offset"] is None
+            invalid = await session.call_tool(tool.name, dict(args, field="不存在"))
+            assert invalid.isError and not invalid.structuredContent
     asyncio.run(run())
