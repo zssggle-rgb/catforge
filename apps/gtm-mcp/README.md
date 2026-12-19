@@ -18,6 +18,7 @@
 | [`get_sku_profile`](product-definition.md) | PR-05，按同一规则查看授权我品或竞品的单款产品定义、价值、卖点、登记配置和原文 | `{"sku":"A","profile_type":"product_definition"}` |
 | [`get_sku_profile`](consumer-demand.md) | CI-04，目标人群、场景、任务、需求与本款直接回应 | `{"sku":"A","profile_type":"consumer_demand"}` |
 | [`get_sku_profile`](purchase-decision.md) | CI-05，候选入选条件、比较因素和可核验的消费者自述 | `{"sku":"A","profile_type":"purchase_decision"}` |
+| [`get_brand_profile`](brand-audience.md) | CI-01，按冰箱授权目录读取品牌服务人群、共同任务、关注点和机型明细 | `{"brand":"登记品牌","category_code":"REFRIGERATOR"}` |
 | [`get_market_map`](market-map.md) | MR-03，规格与价格带、战场成员、交集及单款回查。需要授权战场图，样例包不含此图 | `{"category_code":"REFRIGERATOR"}` |
 | [`get_market_size`](market-environment.md) | BA-03，逐渠道看市场、需求关联货品、竞争与本品变化 | `{"category_code":"REFRIGERATOR","view":"environment"}` |
 | [`get_market_size`](portfolio-performance.md) | BA-04，逐渠道查看授权本品组合及单款增减贡献 | `{"category_code":"REFRIGERATOR","view":"portfolio","weeks":4}` |
