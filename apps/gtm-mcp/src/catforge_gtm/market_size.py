@@ -207,7 +207,7 @@ def _totals(rows: list[Weekly], expected: int) -> Totals:
                   units=_sum(r.quantity for r in rows), revenue=_sum(r.amount for r in rows))
 
 
-def _growth(current: list[Weekly], previous: list[Weekly], windows: Windows) -> Growth:
+def comparable_skus(current: list[Weekly], previous: list[Weekly], windows: Windows) -> set[str]:
     def complete(rows):
         by_sku = defaultdict(list)
         for row in rows:
@@ -215,7 +215,11 @@ def _growth(current: list[Weekly], previous: list[Weekly], windows: Windows) -> 
                 by_sku[row.sku].append(row)
         return {sku for sku, cells in by_sku.items() if len(cells) == len(windows.current)}
 
-    matched = complete(current) & complete(previous)
+    return complete(current) & complete(previous)
+
+
+def _growth(current: list[Weekly], previous: list[Weekly], windows: Windows) -> Growth:
+    matched = comparable_skus(current, previous, windows)
     now = _totals([r for r in current if r.sku in matched], len(matched) * len(windows.current))
     prior = _totals([r for r in previous if r.sku in matched], now.expected_cells)
     return Growth(matched_skus=len(matched), previous_units=prior.units, current_units=now.units,

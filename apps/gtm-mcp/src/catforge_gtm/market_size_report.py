@@ -1,10 +1,13 @@
-"""Bounded MCP presentation of the shared MR-04 calculations."""
+"""Bounded MCP presentation of the shared market measurements."""
+
+from typing import Literal
 
 from pydantic import Field, model_validator
 
 from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
 from .categories import LABELS, RoutingError
+from .market_competition_report import CompetitionReport, competition_report
 from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, MarketSlice,
                           SizingFilter, Windows, channel_sizes, composition, coverage_counts,
                           market_members, read_market_study)
@@ -18,12 +21,16 @@ class SizingRequest(Options, SizingFilter, MarketSlice):
     version: Text | None = None
     channel: Text | None = None
     dimension: Dimension = "market"
+    view: Literal["size", "competition"] = "size"
     offset: int = Field(0, ge=0, strict=True)
     limit: int = Field(5, ge=1, le=30, strict=True)
 
     @model_validator(mode="after")
     def pagination(self):
         require(not self.offset or (self.version and self.channel), "翻页需固定原版本和渠道")
+        if self.view == "competition":
+            require(len(self.fields) <= 1 and self.coverage == "all" and self.dimension == "market",
+                    "战场竞争格局支持全品类、基础市场或单个战场")
         return self
 
 
@@ -57,17 +64,19 @@ def _format(value):
     return f"{value:,.2f}" if value is not None else "未知"
 
 
-def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> SizingReport:
+def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> SizingReport | CompetitionReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
     study = read_market_study(snapshot, SizingFilter(week=query.week, weeks=query.weeks,
                                                    compare_week=query.compare_week), version=query.version)
+    if query.channel and query.channel not in study.channels:
+        raise RoutingError("周表未发布指定渠道。")
+    if query.view == "competition":
+        return competition_report(study, query)
     selection = MarketSlice(market=query.market, fields=query.fields, operation=query.operation,
                             coverage=query.coverage)
     members = market_members(study, selection)
-    if query.channel and query.channel not in study.channels:
-        raise RoutingError("周表未发布指定渠道。")
     channels = []
     for result in channel_sizes(study, members):
         if query.channel and query.channel != result.channel:
