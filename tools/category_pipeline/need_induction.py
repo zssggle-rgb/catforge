@@ -170,7 +170,7 @@ def _answer(stage, prompt, library, batch, ask, depth=0):
     return result
 
 
-def _a_labels(rows, audience, index, labels, assign, ask, workers):
+def _a_labels(rows, audience, index, labels, assign, ask, workers, plan):
     supported = defaultdict(set)
     prompts, allowed, origins = {}, {}, {}
     for key, (raw, cited) in audience.items():
@@ -184,7 +184,7 @@ def _a_labels(rows, audience, index, labels, assign, ask, workers):
                 labels[key]["audiences"].add(name)
                 entries[name] = quote
         origins[key] = entries
-    rejected = unsupported(origins, ask, workers)
+    rejected = unsupported(origins, ask, workers, plan)
     for key, entries in origins.items():
         cited = audience[key][1]
         for r, (question, criterion, passage) in cited.items():
@@ -248,7 +248,7 @@ def generate(scope, docs, cc, ask, workers, size, *, seed=None, quotes=False):
     graph = collect(scope, docs, cc)
     audience, fields = materials(graph, docs, quotes)
     products = graph["products"]
-    plan = seed or propose(audience, fields, products, ask, workers)
+    plan = dict(seed) if seed else propose(audience, fields, products, ask, workers)
     library = plan["seeds"]
     labels = {k: {axis: set() for axis in graph["catalogue"]} for k in fields}
 
@@ -260,7 +260,7 @@ def generate(scope, docs, cc, ask, workers, size, *, seed=None, quotes=False):
         return {k: v for result in results for k, v in result.items()}
 
     a = assign("audiences", AUDIENCE, {k: row[0] for k, row in audience.items()}, ["audiences"])
-    supported, lost, origins, rejected = _a_labels(a, audience, library["audiences"], labels, assign, ask, workers)
+    supported, lost, origins, rejected = _a_labels(a, audience, library["audiences"], labels, assign, ask, workers, plan)
     bc = assign("questions", CLASSIFY, fields, ["tasks", "scenes", "criteria"])
     bc.update(_recover(sorted(fields.keys() - bc.keys()), fields, library, ask))
     _bc_labels(bc, fields, library, labels)

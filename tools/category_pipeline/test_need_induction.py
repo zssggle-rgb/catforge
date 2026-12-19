@@ -144,10 +144,13 @@ class InductionTests(TestCase):
         def ask(stage, prompt, data):
             self.assertEqual(stage, "audience_proof")
             self.assertEqual(len(data), 1)
-            return dict(rows={"1": 0})
+            return dict(reject={"1": "未明示职业"})
 
         origins = {"a/E3": {"专业音乐人": "听音乐"}, "b/E3": {"专业音乐人": "听音乐", "室内用户": "主要室内用户"}}
-        self.assertEqual(unsupported(origins, ask, 1), {("听音乐", "专业音乐人")})
+        plan = {}
+        expected = {("听音乐", "专业音乐人"): "未明示职业"}
+        self.assertEqual(unsupported(origins, ask, 1, plan), expected)
+        self.assertEqual(unsupported(origins, None, 1, plan), expected)
 
     def test_numeric_recovery_cannot_invent_labels_or_rewrite_missing_scene(self):
         def ask(stage, prompt, data):
