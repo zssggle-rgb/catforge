@@ -4,6 +4,8 @@
 
 ## 工具调用
 
+同一工具也支持 [CI-04 单款消费者需求画像](consumer-demand.md)。省略 `profile_type` 时仍返回产品定义。两份结果可按同版、同款、同节点对照。
+
 在已经配置好的客户端连接 `/mcp/gtm`，通过 `tools/list` 确认有 `get_sku_profile`。以下为 `tools/call` 的参数示例，型号为示意值。
 
 ```json

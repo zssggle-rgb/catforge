@@ -1,0 +1,12 @@
+---
+name: catforge-consumer-demand
+description: 用 CatForge MCP 解读单款产品为谁解决什么问题、适用场景、用户任务、关注点、选择标准和本款回应。适用于我品及竞品的单款消费者需求画像。
+---
+
+# 单款消费者需求画像
+
+1. 确认已授权的 get_sku_profile 支持 profile_type=consumer_demand。使用明确的 SKU 编码或完整型号。简称命中多款时先用可用机型目录确认，仍有歧义再请用户选择。
+2. 调用 get_sku_profile，传 sku、profile_type=consumer_demand。完整型号加 lookup=model，已知品类时传 category_code。追问沿用版本和本画像的 analysis_id。工具不可用或权限不足时说明可查范围。
+3. 从 structuredContent.demand 先读厂家目标人群与核心选购问题。按需要展开场景、用户任务、关注点、选择标准、本款的直接回应和条件。引用同题关系。多个标签可以来自一条客群，同一标准可有多条回应。
+4. 给品牌经理用自然语言说明。保留资料限制，缺少场景或任务时不要补写。产品设定的目标人群不能代表实际买家。没有消费者自述或反馈时不推定购买原因、偏好强度或满意度。
+5. 仅在需要补充产品定义时，用同款、同品类、同版本再取 product_definition。核对产品节点和直接关系，不能把整个产品组里的卖点都当作需求回应。有推荐追问时沿用工具给出的问答。
