@@ -35,7 +35,7 @@ class ValueTests(TestCase):
         if stage == "value_align":
             return dict(groups={VALUE: [1, 1, 999]})
         if stage == "value_outcomes":
-            return dict(goals=data["rows"])
+            return dict(goals={i: r[2] for i, r in data["rows"].items()})
         self.assertEqual(stage, "value_check")
         return dict(choices={i: [OTHER] if "超大字体" in row[1] else [1] for i, row in data["rows"].items()})
 
@@ -139,6 +139,18 @@ class ValueTests(TestCase):
         graph, counts = self.run_graph(ask=responses)
         self.assertEqual((counts["unmapped"], counts["pending_goals"]), (1, 1))
         self.assertEqual(len(graph["plan"]["decisions"]), 2)
+
+    def test_recurring_same_task_and_standard_collect_routes_with_split_option(self):
+        from value_induction import _outcomes
+        decisions = {str(i): [("route-A", "route-B")[i % 2]] for i in range(4)}
+        distinct = {k: ("signature", [["criterion"], [], ["task"]]) for k in decisions}
+        def joint(stage, prompt, data):
+            self.assertEqual(data["rows"]["1"][2], ["route-A", "route-B"])
+            return dict(goals={"1": VALUE})
+        goals = _outcomes(decisions, distinct, {}, joint, 1)
+        self.assertEqual(goals, {"route-A": VALUE, "route-B": VALUE})
+        separate = Mock(return_value=dict(goals={"1": [VALUE, OTHER]}))
+        self.assertEqual(_outcomes(decisions, distinct, {}, separate, 1)["route-B"], OTHER)
 
     def test_independent_check_for_forged_link_scope_or_membership(self):
         result, _ = self.run_graph()
