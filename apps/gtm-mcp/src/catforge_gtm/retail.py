@@ -5,7 +5,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from pydantic import Field
+from pydantic import Field, PositiveInt, model_validator
 
 from .catalog import (Catalog, Digest, Material, Product, ProductScope, Record, Text, Weekly,
                       known, normalized, require, weekly_fact)
@@ -29,6 +29,28 @@ class WeeklyEdition(Record):
     release_sha256: Digest
     input_sha256: Digest
     weekly_sha256: Digest
+
+
+class MarketBands(Record):
+    """Published market boundaries. Never learn thresholds from the caller's subset."""
+
+    facts: Digest
+    battle: Digest
+    summary_sha256: Digest
+    config_sha256: Digest
+    period: Text
+    channels: tuple[Text, ...] = Field(min_length=1)
+    cuts: dict[Text, tuple[PositiveInt, ...]]
+    labels: dict[Text, tuple[Text, ...]]
+
+    @model_validator(mode="after")
+    def ordered(self):
+        require(self.cuts.keys() == self.labels.keys() and len(set(self.channels)) == len(self.channels),
+                "价格带范围不符")
+        for name, values in self.cuts.items():
+            require(list(values) == sorted(set(values)) and len(self.labels[name]) == len(values) + 1
+                    and len(set(self.labels[name])) == len(self.labels[name]), "价格带分界或标签错误")
+        return self
 
 
 class ManufacturerClaim(Record):

@@ -1,0 +1,175 @@
+"""A bounded, versioned page of MR-03 and its brand-manager interpretation."""
+
+from pydantic import Field, model_validator
+
+from .brief import Options, Presentation, Writer
+from .catalog import Record, Text, require
+from .categories import LABELS, RoutingError
+from .market import MarketFilter, MarketMap, read_market_map
+from .recommendations import Suggestions
+from .release import Snapshot
+
+
+class MarketRequest(Options, MarketFilter):
+    category_code: Text = Field(max_length=64, description="必填，使用已授权品类代码")
+    version: Text | None = None
+    offset: int = Field(0, ge=0, strict=True)
+    limit: int = Field(5, ge=1, le=30, strict=True)
+
+    @model_validator(mode="after")
+    def paging(self):
+        require(not self.offset or self.version and not self.sku, "翻页须传原版本，单款不分页")
+        return self
+
+
+class MarketPage(MarketMap):
+    offset: int
+    next_offset: int | None
+
+
+class MarketData(Record):
+    version: Text
+    summary: Text
+    market_map: MarketPage
+
+    @property
+    def scope(self):
+        return self.market_map.scope
+
+
+class MarketReport(MarketData, Presentation):
+    def text(self):
+        lines = [self.report.title, self.summary, self.report.context]
+        if self.reply:
+            lines.insert(0, self.reply.answer)
+        lines.extend(f"• {f.label}　{f.detail}" for f in self.report.findings)
+        lines.extend(self.gaps)
+        lines.append("你可能还想问\n" + "\n".join(f"{i}. {q.question}" for i, q in enumerate(self.follow_ups, 1)))
+        return "\n\n".join(lines)
+
+
+def _short(name, market):
+    return name.removeprefix(market + " · ")
+
+
+def _describe(w, page, pool):
+    q = page.selection
+    row = page.members[0] if q.sku else None
+    if row:
+        if not row.market:
+            return f"{row.model} 的市场归属待核，暂不推断其参与的价值战场。"
+        summary = f"{row.brand or ''} {row.model} 属于{row.market}。"
+        summary += f"已关联 {len(row.fields)} 个价值战场。" if row.fields else "已知基础市场，暂无直接战场关系。"
+        for i, f in enumerate(row.fields):
+            detail = "、".join(dict.fromkeys(v.factor for v in f.questions)) or "具体选购问题待核"
+            if f.role:
+                detail += f"（{f.role}）"
+            label = _short(f.name, row.market)
+            ref = w.add(label, detail, f"/market_map/members/0/fields/{i}", "本款入场问题")
+            if f.questions:
+                pool.offer("why", 0 if len(f.questions) > 1 else 1, f"这款产品为什么进入「{label}」？",
+                           " ".join(x.question for x in f.questions), ref, anchors=(label,))
+        if q.channel:
+            summary += f"{q.channel}位于「{row.band}」元价格带。" if row.band else f"{q.channel}未确定价格带。"
+        return summary
+    if not q.market and q.coverage == "all":
+        return f"授权范围内共 {page.authorized} 款，已确认 {len(page.markets)} 个基础市场。"
+    title = q.market or {"unassigned": "尚未归属", "conflict": "归属冲突", "base_only": "只有基础市场"}[q.coverage]
+    if q.band:
+        title += f"（{q.channel}，{q.band}）"
+    if q.fields:
+        group = next(m for m in page.markets if m.name == q.market)
+        names = {f.code: _short(f.name, group.name) for f in group.fields}
+        a = names[q.fields[0]]
+        if page.overlap:
+            b, overlap = names[q.fields[1]], page.overlap
+            full = (f"共同 {overlap.intersection} 款，去重合计 {overlap.union} 款。"
+                    f"仅关联「{a}」{overlap.left_only} 款，仅关联「{b}」{overlap.right_only} 款。")
+            ref = w.add("两战场交叉", full, "/market_map/overlap", "同一范围成员集合")
+            pool.offer("overlap", 1, "两个战场各有多少款独有机型？",
+                       full + "查看对应的单侧清单可逐款核对，仅比较这两个战场。", ref)
+            label = dict(intersection="同时关联", union="至少关联一项",
+                         left_only=f"仅关联「{a}」", right_only=f"仅关联「{b}」")[q.operation]
+            return f"{title}中，对照「{a}」和「{b}」，{label}的有 {page.matches} 款。"
+        else:
+            title += f"「{a}」"
+    if q.market and q.coverage == "base_only":
+        title += "中仅有基础市场归属的机型"
+    return f"{title}，本次符合条件的机型共 {page.matches} 款。"
+
+
+def _segments(w, page, pool):
+    q = page.selection
+    selected = page.members[0].market if q.sku else q.market
+    for i, m in enumerate(page.markets):
+        if (selected and m.name != selected) or (q.sku and not selected):
+            continue
+        path = f"/market_map/markets/{i}"
+        content = (f"共 {m.count} 款，其中 {m.with_fields} 款关联 {len(m.fields)} 个战场，"
+                   f"{m.count - m.with_fields} 款仅有基础市场归属。")
+        if m.specs:
+            content += "规格组合为" + "、".join("＋".join(v) for v in m.specs) + "。"
+        if m.labels and m.cuts_cny:
+            content += "价格带（元）为" + "、".join(m.labels) + "。"
+        if m.priced is not None:
+            content += f"{q.channel}同期可计算均价 {m.priced} 款，缺有效均价 {m.count - m.priced} 款。"
+        ref = w.add(m.name + "（全部授权机型）", content, path, "基础市场与已发布分界", "coverage")
+        if m.fields:
+            high = max(f.count for f in m.fields)
+            leaders = [_short(f.name, m.name) for f in m.fields if f.count == high]
+            names = "、".join(f"「{name}」" for name in leaders)
+            lead = f"{names}并列，各关联" if len(leaders) > 1 else f"{names}关联"
+            ref = w.cite(f"{lead} {high} 款。", path + "/fields", "同一基础市场授权机型数")
+            pool.offer("reach", 3, f"{m.name}中，哪个选购方向关联的机型最多？",
+                       f"{lead} {high} 款。机型覆盖数不能代表消费者偏好强弱。", ref)
+        if q.market:
+            for j, f in enumerate(m.fields):
+                if q.fields and f.code not in q.fields:
+                    continue
+                detail = f"市场内共 {f.count} 款。" + (f"选购问题示例为“{f.example.question}”" if f.example else "")
+                w.add(_short(f.name, m.name), detail, f"{path}/fields/{j}", "授权战场成员和选购问题")
+        if m.supplement:
+            pool.offer("extra", 2, f"{m.name}有多少款只有补充市场资料？",
+                       f"{m.supplement} 款。仅计入基础市场，不推断其参与的战场。",
+                       w.cite(str(m.supplement), path + "/supplement", "补充市场归属"))
+
+
+def get_market_map(snapshots: dict[str, Snapshot], query: MarketRequest) -> MarketReport:
+    snap = snapshots.get(query.category_code)
+    if not snap or snap.scope.category_code != query.category_code:
+        raise RoutingError("请指定已授权的品类。")
+    selection = MarketFilter.model_validate(query.model_dump(include=set(MarketFilter.model_fields)))
+    result = read_market_map(snap, selection, version=query.version)
+    start, stop = query.offset, query.offset + query.limit
+    if start and start >= result.matches:
+        raise RoutingError("该页超出查询范围。")
+    page = MarketPage(**result.model_dump(exclude={"members"}), members=result.members[start:stop],
+                      offset=start, next_offset=stop if stop < result.matches else None)
+    w = Writer()
+    pool = Suggestions(query.displayed_summary or "")
+    summary = _describe(w, page, pool)
+    _segments(w, page, pool)
+    coverage = f"本品类授权 {page.authorized} 款，未归属 {page.unassigned} 款，归属冲突 {page.conflicts} 款。"
+    ref = w.add("查询范围", coverage, "/market_map", "品类授权范围", "coverage")
+    if page.members and not query.sku:
+        names = "、".join(f"{m.brand or ''} {m.model}" for m in page.members)
+        w.add(f"第 {start + 1} 至 {start + len(page.members)} 款", names,
+              "/market_map/members", "授权机型清单")
+    ctx = "机型数按授权清单去重。不同战场可重叠，机型数量不能代表市场销量或份额。"
+    if page.price_period:
+        ctx += f"价格带依据 {page.price_period} 的" + "、".join(page.channels) + "。"
+    else:
+        w.gaps.append("未绑定同版价格带，不用当前报价补划。")
+    if query.channel:
+        ctx += f"本次按{query.channel}同期周成交均价归档。仅销量和销额均为正时分档。"
+    if page.next_offset:
+        ctx += f"本页显示 {len(page.members)} 款，仍有 {page.matches - stop} 款可翻页。"
+    pool.offer("scope", 8, "还有多少款没有确定市场归属？", coverage + "待核机型单列，不分摊到市场。", ref)
+    pool.offer("sum", 9, "跨战场的机型怎么统计？", "以机型为单位，同款可参与多个战场。看合计时取并集去重。", ref)
+    pool.offer("size", 10, "能从机型数判断市场份额吗？", "还需要同渠道、同业务期的成交量额及可比市场分母。", ref)
+    data = MarketData(version=page.version, summary=summary, market_map=page)
+    title = LABELS.get(query.category_code, query.category_code) + "市场地图"
+    meta = w.finish(data, title, ctx, "从市场查看战场成员，再按完整型号回查入场问题。", pool.choose(),
+                    query.model_copy(update={"sku": page.selection.sku}))
+    meta["provenance"] = meta["provenance"].model_copy(update={"weekly_version": page.weekly_version})
+    return MarketReport(**data.model_dump(), **meta)

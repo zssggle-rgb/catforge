@@ -24,7 +24,7 @@
 | [PR-06](https://github.com/zssggle-rgb/catforge/issues/158) | 产品研究 · SKU | 单款能力与同档基准对照表 | 第2批 | 待核对 | — | — |
 | [MR-01](https://github.com/zssggle-rgb/catforge/issues/159) | 市场研究 · 品牌 | 品牌市场地位图 | 第4批 | 待核对 | — | — |
 | [MR-02](https://github.com/zssggle-rgb/catforge/issues/160) | 市场研究 · 品牌 | 品牌增长空间分布表 | 第5批 | 待核对 | — | — |
-| [MR-03](https://github.com/zssggle-rgb/catforge/issues/161) | 市场研究 · 品类 | 品类市场地图 | 第1批 | 待核对 | — | — |
+| [MR-03](https://github.com/zssggle-rgb/catforge/issues/161) | 市场研究 · 品类 | 品类市场地图 | 第1批 | [已隔离验证](#mr-03) | [get_market_map](../apps/gtm-mcp/market-map.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [MR-04](https://github.com/zssggle-rgb/catforge/issues/162) | 市场研究 · 品类 | 市场规模、结构与份额表 | 第2批 | 待核对 | — | — |
 | [MR-05](https://github.com/zssggle-rgb/catforge/issues/163) | 市场研究 · SKU | 单款市场位置表 | 第3批 | 待核对 | — | — |
 | [MR-06](https://github.com/zssggle-rgb/catforge/issues/164) | 市场研究 · SKU | 单款市场空间情景表 | 第4批 | 待核对 | — | — |
@@ -76,4 +76,12 @@
 
 - **来源与方法**　按需读取 T2 的厂家目标人群、本款选购问题及直接关联的场景、任务、选择标准、产品回应和原文。[read_consumer_demands](../apps/gtm-mcp/src/catforge_gtm/demand.py) 支持同版批量查询。程序保留缺失关系，Skill 指导选用和解读。购买动因、真实买家构成和用户评价需另查。
 - **调用与复用**　`get_sku_profile` 传 `{"sku":"A","profile_type":"consumer_demand"}`。保存 `structuredContent.demand`（ConsumerDemand 1.0）。与 PR-05 同版按 SKU 和节点对照，供 CI-05、CR-06、CI-03、CS-01、CI-01、PI-02、CI-06 使用。
-- **交付**　2026-12-19 [PR #200](https://github.com/zssggle-rgb/catforge/pull/200) 隔离环境回放四款授权冰箱，分别有 8、9、10、8 个选购问题。保留场景和任务缺口，单独展示选择标准明列但未归入通用标签的客群。未上线，待 OpenClaw 实机验证。
+- **交付**　2026-12-19 [PR #200](https://github.com/zssggle-rgb/catforge/pull/200) 已合入主干。隔离回放四款冰箱的 35 个选购问题及 40 条直接回应。保留场景和任务缺口，单独展示选择标准明列但未归入通用标签的客群。未上线，待 OpenClaw 实机验证。
+
+## MR-03
+
+**品类市场地图**　[单题验收与 PR](https://github.com/zssggle-rgb/catforge/issues/161) · [接口与样例](../apps/gtm-mcp/market-map.md) · [报告程序](../apps/gtm-mcp/src/catforge_gtm/market_report.py) · [测试](../apps/gtm-mcp/tests/test_market.py)
+
+- **来源与方法**　按需从 T2 读基础市场规格、直接战场关系和本款选购问题，另取已发布补充市场、指标图分界和同周同渠道成交。按授权机型去重，分开统计补充、仅基础市场、未归属及冲突。Skill 指导调用和解读，无需模型重新分类。
+- **调用与复用**　`get_market_map` 传 `{"category_code":"REFRIGERATOR"}`。MCP 读取 `structuredContent.market_map`（MarketPage 1.0），按版本和 offset 翻页。内部 [read_market_map](../apps/gtm-mcp/src/catforge_gtm/market.py) 输出选定范围完整 MarketMap 1.0，供 MR-04、PR-06 同版复用。成员数不能代替销量和市场份额。
+- **交付**　2026-12-19 隔离回放授权冰箱、彩电两个品类，验证单款、战场交并差集、价格带、分页、追问和命令行。未上线，待 OpenClaw 实机验证。

@@ -10,6 +10,8 @@ from pydantic import TypeAdapter
 
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .impact_report import ChoiceReport, ImpactRequest, RankingReport, explain_impact
+from .market import available as market_available
+from .market_report import MarketReport, MarketRequest, get_market_map
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import DemandReport, ProfileReport, ProfileRequest, get_sku_profile
 from .release import Snapshot, load_collection
@@ -43,6 +45,14 @@ PROFILE = types.Tool(
     annotations=TOOL.annotations)
 
 
+MARKET = types.Tool(
+    name="get_market_map",
+    description="指定 category_code 查询授权基础市场、规格及价格带、价值战场和选购问题。"
+                "可查同市场两战场的交并差集、按 sku 反查或按版本翻页。机型数不表示市场容量与份额。",
+    inputSchema=MarketRequest.model_json_schema(),
+    outputSchema=MarketReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
+
+
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):
     handlers = {}
     if snapshot.rankings or snapshot.choices:
@@ -54,6 +64,9 @@ def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None 
         if snapshot.catalog.grant.own:
             handlers[PROFILE.name] = PROFILE, ProfileRequest, lambda q: get_sku_profile(
                 {snapshot.scope.category_code: snapshot}, q)
+    if market_available(snapshot):
+        handlers[MARKET.name] = MARKET, MarketRequest, lambda q: get_market_map(
+            {snapshot.scope.category_code: snapshot}, q)
     if not handlers:
         raise ValueError("当前快照没有可授权的分析工具")
     return create_app(token, workflows=handlers, check_current=snapshot.check_current, developer_grant=developer_grant)
@@ -99,8 +112,10 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
         PERFORMANCE.name: handler(PERFORMANCE, CategoryPerformance, PerformanceRequest, performance),
         PAIR.name: handler(PAIR, CategoryPair, PairRequest, compare),
         PROFILE.name: (PROFILE, ProfileRequest, lambda q: get_sku_profile(snapshots, q)),
-        MONITOR: (overview, MonitorRequest, lambda q: monitor(snapshots, q)),
     }
+    if any(map(market_available, snapshots.values())):
+        handlers[MARKET.name] = MARKET, MarketRequest, lambda q: get_market_map(snapshots, q)
+    handlers[MONITOR] = overview, MonitorRequest, lambda q: monitor(snapshots, q)
     return create_app(token, workflows=handlers, check_current=check_current, developer_grant=developer_grant)
 
 
