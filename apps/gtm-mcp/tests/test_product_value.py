@@ -1,0 +1,94 @@
+import asyncio
+from decimal import Decimal
+
+import pytest
+from jsonschema import validate
+
+from catforge_gtm import cli
+from catforge_gtm.catalog import Material
+from catforge_gtm.product_value import ProductValueMap, read_product_value_map
+from catforge_gtm.semantic import Definition, Relation
+from test_market_size import bundle, sized, snap
+from test_transport import client
+
+
+@pytest.fixture
+def valued(sized):
+    def attach(sku, code, quote="节能"):
+        p = sized.knowledge.profiles[sku]
+        p.covered.add("claim")
+        node = "claim:" + code
+        p.definitions[node] = Definition(domain="claim", node=node, kind="common_selling_point",
+                                         code=code, title=code, attributes={})
+        source = next(m.evidence_id for m in sized.catalog.materials[sku] if m.kind == "selling_point")
+        p.relations.extend((
+            Relation(domain="claim", source=sized.catalog.products[sku].node, target=node, name="具有通用卖点",
+                     evidence={"source_ids":[source]}),
+            Relation(domain="claim", source=source, target=node, name="表达", evidence={"quote":quote}),
+        ))
+        p.relations.append(p.relations[-1])  # identical evidence must count only once
+    sized.catalog.materials["B"] = (Material(evidence_id="b:4", kind="selling_point", source="test", value="节能"),)
+    sized.knowledge.versions["claim"] = sized.knowledge.versions["parsed"]
+    attach("A", "VALUE1")
+    attach("X", "VALUE1")
+    attach("B", "VALUE1")
+    attach("X", "VALUE2")
+    sized.knowledge.profiles["Y"].covered.add("claim")
+    return sized
+
+
+def test_full_map_keeps_authorization_overlap_and_observed_ranges(valued):
+    data = read_product_value_map(valued)
+    assert data.model_dump_json() == ProductValueMap.model_validate_json(data.model_dump_json()).model_dump_json()
+    assert {m.market.sku for m in data.members} == {"A","B","X","Y","Z"}
+    assert (data.mapped, data.multiple_values, data.claim_review_missing, data.no_confirmed_value) == (3,1,1,1)
+    one, two = data.values
+    assert one.skus == ("A","B","X") and two.skus == ("X",)
+    relation, = data.intersections
+    assert (relation.intersection, relation.union) == (1,3)
+    assert one.solution_unknown == ("B",)
+    assert one.solutions[0].skus == ("A","X")
+    assert one.retail[-1].channel.current.revenue == Decimal("399.999")
+    assert one.solutions[0].retail[-1].channel.current.revenue == 300
+    assert two.retail[-1].channel.current.revenue is None
+    assert sum(b.revenue for b in one.retail[-1].bands if b.revenue is not None) == Decimal("399.999")
+    a = data.members[0]
+    proof, = a.values["VALUE1"]
+    assert proof.quote == "节能" and proof.solutions[0].question_nodes
+    assert proof.source.evidence_id and proof.solutions[0].point_node
+
+
+def test_reject_disagreeing_membership(valued):
+    p = valued.knowledge.profiles["B"]
+    e = p.relations[0]
+    assert e.name == "具有通用卖点"
+    p.relations[0] = e.model_copy(update={"evidence":{"source_ids":["different"]}})
+    with pytest.raises(ValueError, match="原文范围不同"):
+        read_product_value_map(valued)
+
+
+def test_mcp_directory_member_pages_and_missing_prerequisite(valued, sized):
+    async def run():
+        async with client(cli.application(valued, "fixture")) as session:
+            tool = next(t for t in (await session.list_tools()).tools if t.name == cli.VALUE_MAP.name)
+            args = {"category_code":"REFRIGERATOR", "limit":1}
+            validate(args, tool.inputSchema)
+            first = await session.call_tool(tool.name, args)
+            assert not first.isError, first.content
+            data = first.structuredContent
+            validate(data, tool.outputSchema)
+            assert data["matches"] == 2 and data["next_offset"] == 1
+            version = data["version"]
+            members = await session.call_tool(tool.name, args | {"view":"members", "value_code":"VALUE1",
+                                                                   "version":version, "offset":2})
+            assert members.structuredContent["members"][0]["market"]["sku"] == "X"
+            assert list(members.structuredContent["members"][0]["values"]) == ["VALUE1"]
+            solutions = await session.call_tool(tool.name, args | {"value_code":"VALUE1", "version":version})
+            assert solutions.structuredContent["solutions"][0]["skus"] == ["A","X"]
+            for bad in ({"offset":1}, {"value_code":"unknown"}, {"version":"stale"}, {"category_code":"TV"}):
+                assert (await session.call_tool(tool.name, args | bad)).isError
+        sized.knowledge.versions.pop("claim")
+        async with client(cli.application(sized, "fixture")) as session:
+            assert cli.VALUE_MAP.name not in {t.name for t in (await session.list_tools()).tools}
+
+    asyncio.run(run())

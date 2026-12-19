@@ -14,6 +14,8 @@ from .market import available as market_available
 from .market_report import MarketReport, MarketRequest, get_market_map
 from .market_size import sizing_available
 from .market_size_report import SizingReport, SizingRequest, get_market_size
+from .product_value import value_map_available
+from .product_value_report import ValueMapReport, ValueMapRequest, get_product_value_map
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import DemandReport, ProfileReport, ProfileRequest, PurchaseDecisionReport, get_sku_profile
 from .release import Snapshot, load_collection
@@ -62,6 +64,13 @@ MARKET_SIZE = types.Tool(
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema=SizingReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
 
+VALUE_MAP = types.Tool(
+    name="get_product_value_map",
+    description="按授权品类查询产品价值地图，按 value_code 查询同一价值的产品方案或机型原文，"
+                "并读取 MR-04 同周同渠道的可观察成交规模。重叠方案及价值不能相加。",
+    inputSchema=ValueMapRequest.model_json_schema(),
+    outputSchema=ValueMapReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
+
 
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):
     handlers = {}
@@ -79,6 +88,9 @@ def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None 
             {snapshot.scope.category_code: snapshot}, q)
     if sizing_available(snapshot):
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(
+            {snapshot.scope.category_code: snapshot}, q)
+    if value_map_available(snapshot):
+        handlers[VALUE_MAP.name] = VALUE_MAP, ValueMapRequest, lambda q: get_product_value_map(
             {snapshot.scope.category_code: snapshot}, q)
     if not handlers:
         raise ValueError("当前快照没有可授权的分析工具")
@@ -130,6 +142,8 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
         handlers[MARKET.name] = MARKET, MarketRequest, lambda q: get_market_map(snapshots, q)
     if any(map(sizing_available, snapshots.values())):
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(snapshots, q)
+    if any(map(value_map_available, snapshots.values())):
+        handlers[VALUE_MAP.name] = VALUE_MAP, ValueMapRequest, lambda q: get_product_value_map(snapshots, q)
     handlers[MONITOR] = overview, MonitorRequest, lambda q: monitor(snapshots, q)
     return create_app(token, workflows=handlers, check_current=check_current, developer_grant=developer_grant)
 

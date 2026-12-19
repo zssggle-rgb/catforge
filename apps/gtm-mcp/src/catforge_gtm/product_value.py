@@ -1,0 +1,226 @@
+"""PR-03. Authorized value, product solutions and observed retail from one release."""
+
+from collections import defaultdict
+from itertools import combinations
+from typing import Literal
+
+from .catalog import MAX_OWN, Material, ProductScope, Record, Selector, Text, canonical_hash, normalized, require
+from .categories import RoutingError
+from .definition import ProductDefinition, read_product_definitions
+from .knowledge import Knowledge, read_products
+from .market import MarketMember
+from .market_size import (ChannelSize, Component, SizingFilter, Windows, channel_sizes, composition,
+                          read_market_study, sizing_available)
+from .release import Snapshot
+from .retail import WeeklyEdition
+from .semantic import Definition, Edition
+
+
+class SolutionProof(Record):
+    solution_id: Text
+    name: Text
+    point_code: Text
+    point_node: Text
+    evidence_scope: Literal["manufacturer_only", "linked_parameters", "check_parameters"]
+    quote: Text
+    question_nodes: tuple[Text, ...]
+
+
+class ValueProof(Record):
+    source: Material
+    quote: Text
+    solutions: tuple[SolutionProof, ...]
+    confidence: Literal["manufacturer_statement"] = "manufacturer_statement"
+
+
+class ProductValueMember(Record):
+    market: MarketMember
+    role: Literal["own", "competitor"]
+    coverage: Literal["mapped", "claim_review_missing", "no_confirmed_value"]
+    values: dict[str, tuple[ValueProof, ...]]
+
+
+class ValueRetail(Record):
+    channel: ChannelSize
+    bands: tuple[Component, ...]
+
+
+class ValueSolution(Record):
+    solution_id: Text
+    name: Text
+    skus: tuple[Text, ...]
+    retail: tuple[ValueRetail, ...]
+
+
+class ValueGroup(Record):
+    definition: Definition
+    skus: tuple[Text, ...]
+    solutions: tuple[ValueSolution, ...]
+    solution_unknown: tuple[Text, ...]
+    multiple_solutions: int
+    retail: tuple[ValueRetail, ...]
+
+
+class ValueIntersection(Record):
+    left: Text
+    right: Text
+    intersection: int
+    union: int
+
+
+class ProductValueMap(Record):
+    question_id: Literal["PR-03"] = "PR-03"
+    method_version: Literal["1.0"] = "1.0"
+    version: Text
+    scope: ProductScope
+    editions: dict[str, Edition]
+    definition_method: Literal["1.0"] = "1.0"
+    market_method: Literal["1.0"] = "1.0"
+    sizing_method: Literal["1.0"] = "1.0"
+    weekly_edition: WeeklyEdition
+    windows: Windows
+    price_period: Text | None
+    band_basis: Text | None
+    members: tuple[ProductValueMember, ...]
+    values: tuple[ValueGroup, ...]
+    intersections: tuple[ValueIntersection, ...]
+    mapped: int
+    multiple_values: int
+    claim_review_missing: int
+    no_confirmed_value: int
+    retail: tuple[ValueRetail, ...]
+
+
+def _point_index(product: Knowledge, definition: ProductDefinition):
+    by_fact = defaultdict(list)
+    questions = defaultdict(set)
+    for question in product.questions:
+        for path in question.paths:
+            if path.point:
+                questions[path.point].add(question.node)
+    for point in definition.points.values():
+        for quote in point.quotes:
+            by_fact[quote.evidence_id].append((point, quote.excerpt, tuple(sorted(questions[point.code]))))
+    return by_fact
+
+
+def _solutions(claim, column, excerpt, by_fact):
+    matched = {}
+    phrase = normalized(excerpt).strip()
+    for point, quote, questions in by_fact[column]:
+        text = normalized(quote).strip()
+        # Share the exact source column and an inclusive original quotation. Similar
+        # headings or a different quote elsewhere in the column do not establish a link.
+        if text != phrase and (min(len(text), len(phrase)) < 4 or (text not in phrase and phrase not in text)):
+            continue
+        title_key = " ".join(normalized(point.name).split())
+        key = canonical_hash([claim.node, title_key])
+        item = SolutionProof(solution_id=key, name=point.name, point_code=point.code, point_node=point.node,
+                             evidence_scope=point.evidence_scope, quote=quote, question_nodes=questions)
+        matched[item.point_node, item.quote] = item
+    return tuple(matched[key] for key in sorted(matched))
+
+
+def _proofs(product, definition):
+    claims = {d.node: d for d in product.definitions if d.kind == "common_selling_point"}
+    materials = {m.evidence_id: m for m in product.materials}
+    memberships, expresses = {}, defaultdict(dict)
+    for edge in product.relations:
+        if edge.domain != "claim":
+            continue
+        if edge.name == "具有通用卖点":
+            require(edge.source == product.identity.node and edge.target in claims and edge.target not in memberships,
+                    "通用卖点归属错误或重复")
+            memberships[edge.target] = set(edge.evidence["source_ids"])
+        elif edge.name == "表达":
+            require(edge.source in materials and edge.target in claims, "通用卖点缺少本款原文端点")
+            excerpt = edge.evidence["quote"]
+            expresses[edge.target][edge.source, excerpt] = True
+    require(memberships.keys() == expresses.keys(), "通用卖点归属缺少对应原文")
+    by_fact = _point_index(product, definition)
+    for node in sorted(memberships):
+        claim, sources = claims[node], expresses[node]
+        require({column for column, _ in sources} == memberships[node], "通用卖点归属和原文范围不同")
+        yield claim, tuple(ValueProof(source=materials[column], quote=excerpt,
+                                     solutions=_solutions(claim, column, excerpt, by_fact))
+                           for column, excerpt in sorted(sources))
+
+
+def _retail(study, members):
+    return tuple(ValueRetail(channel=ch, bands=composition(study, members, ch, "price_band"))
+                 for ch in channel_sizes(study, members))
+
+
+def _groups(study, registry, mapped, schemes, unknown):
+    members = {row.sku: row for row in study.market_map.members}
+    for code, definition in sorted(registry.items()):
+        solutions = []
+        for key, matches in sorted(schemes[code].items()):
+            sku_set = tuple(sorted(matches))
+            name = min(matches.values())
+            solutions.append(ValueSolution(solution_id=key, name=name, skus=sku_set,
+                                          retail=_retail(study, tuple(members[sku] for sku in sku_set))))
+        skus = tuple(sorted(mapped[code]))
+        yield ValueGroup(definition=definition, skus=skus, solutions=solutions,
+                         solution_unknown=tuple(sorted(unknown[code])),
+                         multiple_solutions=sum(len(keys) > 1 for keys in mapped[code].values()),
+                         retail=_retail(study, tuple(members[sku] for sku in skus)))
+
+
+def value_map_available(snapshot: Snapshot) -> bool:
+    return sizing_available(snapshot) and {"claim", "parsed"} <= snapshot.knowledge.versions.keys()
+
+
+def read_product_value_map(snapshot: Snapshot, selection: SizingFilter = SizingFilter(), *,
+                           version: str | None = None) -> ProductValueMap:
+    """Read the full map once for PR-01, PR-04 and other product range analyses."""
+    if not value_map_available(snapshot):
+        raise RoutingError("产品价值地图需要同版通用卖点、产品定义和正式周成交。")
+    study = read_market_study(snapshot, selection, version=version)
+    market = study.market_map
+    own = snapshot.catalog.grant.own
+    selectors = [Selector(value=m.sku, role="own" if m.sku in own else "competitor") for m in market.members]
+    products, definitions = {}, {}
+    for offset in range(0, len(selectors), MAX_OWN):
+        batch = selectors[offset:offset + MAX_OWN]
+        products.update(read_products(snapshot, batch, version=market.version).products)
+        definitions.update(read_product_definitions(snapshot, batch, version=market.version))
+
+    registry, mapped, schemes, unknown = {}, defaultdict(dict), defaultdict(lambda: defaultdict(dict)), defaultdict(set)
+    members, overlaps = [], defaultdict(int)
+    for row in market.members:
+        product = products[row.sku]
+        proofs = {}
+        for claim, evidence in _proofs(product, definitions[row.sku]):
+            code = claim.code
+            require(registry.setdefault(code, claim) == claim, "通用卖点代码冲突")
+            proofs[code] = evidence
+            keys = set()
+            for proof in evidence:
+                for option in proof.solutions:
+                    names = schemes[code][option.solution_id]
+                    names[row.sku] = min(names.get(row.sku, option.name), option.name)
+                    keys.add(option.solution_id)
+            mapped[code][row.sku] = keys
+            if not keys:
+                unknown[code].add(row.sku)
+        for pair in combinations(sorted(proofs), 2):
+            overlaps[pair] += 1
+        coverage = ("mapped" if proofs else "no_confirmed_value" if "claim" in product.covered
+                    else "claim_review_missing")
+        members.append(ProductValueMember(market=row, role="own" if row.sku in own else "competitor",
+                                          coverage=coverage, values=proofs))
+    values = tuple(_groups(study, registry, mapped, schemes, unknown))
+    snapshot.check_current()
+    return ProductValueMap(
+        version=market.version, scope=market.scope, editions=snapshot.knowledge.versions,
+        weekly_edition=study.weekly_edition, windows=study.windows, price_period=market.price_period,
+        band_basis=market.band_basis, members=members, values=values, retail=_retail(study, market.members),
+        mapped=sum(member.coverage == "mapped" for member in members),
+        multiple_values=sum(len(member.values) > 1 for member in members),
+        claim_review_missing=sum(member.coverage == "claim_review_missing" for member in members),
+        no_confirmed_value=sum(member.coverage == "no_confirmed_value" for member in members),
+        intersections=[ValueIntersection(left=a, right=b, intersection=overlaps[a, b],
+                                         union=len(mapped[a]) + len(mapped[b]) - overlaps[a, b])
+                       for a, b in combinations(sorted(mapped), 2)],
+    )
