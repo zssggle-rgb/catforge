@@ -3,14 +3,16 @@
 from collections import defaultdict
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_serializer, model_validator
 
+from .benchmark import InstallationCondition, read_product_benchmarks
 from .brief import Options, Presentation, Writer
 from .business_performance import business_report
 from .catalog import Material, Product, ProductScope, Record, Selector, Text, require
 from .choices import Alternative
 from .comparison import ComparisonData, Placement, compare_products, product_side
 from .competitive_comparison import competitive_report, read_competitive_comparison
+from .iteration_plan import build_iteration_plan, iteration_report
 from .knowledge import read_t7
 from .observations import CopyRevision, Feedback, PriceChoice, Window
 from .release import Snapshot
@@ -41,7 +43,24 @@ class PairInput(ProductRequest):
 
 
 class PairRequest(PairInput):
-    view: Literal["overview", "competitive_comparison"] = "overview"
+    view: Literal["overview", "competitive_comparison", "iteration_plan"] = "overview"
+    conditions: tuple[InstallationCondition, ...] = Field(default=(), max_length=3)
+
+    @model_validator(mode="after")
+    def iteration_conditions(self):
+        if self.view == "iteration_plan":
+            require(self.channel is not None, "产品迭代需指定同档对照渠道")
+            require(len({c.metric for c in self.conditions}) == len(self.conditions), "同一安装条件重复")
+        else:
+            require(not self.conditions, "安装条件仅用于产品迭代")
+        return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.view != "iteration_plan":
+            data.pop("conditions", None)
+        return data
 
 
 class Profile(Record):
@@ -429,6 +448,11 @@ def compare(snapshot: Snapshot, query: PairRequest):
                             version=query.version)
     if query.view == "competitive_comparison":
         return competitive_report(read_competitive_comparison(snapshot, pair, channel=query.channel), query)
+    if query.view == "iteration_plan":
+        benchmark, = read_product_benchmarks(snapshot, [query.selector(query.own)], channel=query.channel,
+                                             version=pair.version, conditions=query.conditions).values()
+        comparison = read_competitive_comparison(snapshot, pair, channel=query.channel)
+        return iteration_report(build_iteration_plan(benchmark, comparison), query)
     own, other = pair.left.identity.sku, pair.right.identity.sku
     selections = snapshot.observations.choices(own, other) if snapshot.observations else ()
     baseline = PairInput.model_validate(query.model_dump(exclude={"view"}))

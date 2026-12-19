@@ -129,6 +129,8 @@ def main():
     parser.add_argument("--channel", help="筛选周成交渠道或指定同档对照的已发布渠道")
     parser.add_argument("--business-performance", action="store_true",
                         help="配合 --own 查看单款长期量价、渠道和店铺报价")
+    parser.add_argument("--iteration-plan", action="store_true",
+                        help="配合 --own、竞品和 --channel 查看冰箱迭代方案")
     parser.add_argument("--report", action="store_true", help="打印中文简报和三组问答，省略技术回执")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--lookup", default="model", choices=["model", "sku"])
@@ -148,8 +150,8 @@ def main():
     benchmark = options.profile_type == "product_benchmark"
     if benchmark and not options.channel:
         parser.error("同档对照需要 --channel")
-    if options.conditions is not None and (not benchmark or not isinstance(options.conditions, list)):
-        parser.error("--conditions 仅用于同档对照，须为 JSON 数组")
+    if options.conditions is not None and (not (benchmark or options.iteration_plan) or not isinstance(options.conditions, list)):
+        parser.error("--conditions 仅用于同档对照或产品迭代，须为 JSON 数组")
     if options.focus_need and options.profile_type not in ("message_strategy", "campaign_plan"):
         parser.error("--focus-need 仅适用于传播方案")
     if options.campaign_brief is not None and (options.profile_type != "campaign_plan"
@@ -169,6 +171,8 @@ def main():
         parser.error("选购视图和验证模式只适用于竞品反查")
     if options.business_performance and (not options.own or options.competitor):
         parser.error("单品量价视图需要单独指定 --own")
+    if options.iteration_plan and not (options.own and options.competitor and options.channel):
+        parser.error("产品迭代须指定 --own、竞品和 --channel")
     if options.channel and not (options.own or options.monitor or benchmark):
         parser.error("筛选周成交需要指定我品")
     name = (COMPARE if options.competitor else PERFORMANCE) if options.own else TOOL
@@ -178,6 +182,10 @@ def main():
         args["view"] = options.view
     if options.business_performance:
         args["view"] = "business_performance"
+    if options.iteration_plan:
+        args["view"] = "iteration_plan"
+        if options.conditions is not None:
+            args["conditions"] = options.conditions
     if options.category:
         args["category_code"] = options.category
     if options.profile:
