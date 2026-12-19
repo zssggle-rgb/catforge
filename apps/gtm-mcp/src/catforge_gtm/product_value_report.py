@@ -4,18 +4,20 @@ from typing import Literal
 
 from pydantic import Field, model_serializer, model_validator
 
+from .battlefield_strength import read_battlefield_strength
+from .battlefield_strength_report import StrengthReport, strength_report
 from .brand_value import project_brand_product_value
 from .brand_value_report import BrandValueReport, describe_brand_value
 from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
 from .categories import RoutingError
-from .market_size import SizingFilter, Windows
+from .market_size import SizingFilter, Windows, read_market_study
 from .product_value import ProductValueMember, ValueIntersection, ValueRetail, ValueSolution, read_product_value_map
 from .retail import WeeklyEdition
 from .semantic import Definition, Edition
 
 
-class ValueMapRequest(Options, SizingFilter):
+class ValueMapInput(Options, SizingFilter):
     category_code: Text = Field(max_length=64)
     brand: Text | None = Field(None, max_length=100, description="查品牌产品价值时传授权主品牌登记名称")
     value_code: Text | None = Field(None, max_length=100)
@@ -35,6 +37,22 @@ class ValueMapRequest(Options, SizingFilter):
         if self.brand is None:
             data.pop("brand", None)
         return data
+
+
+class ValueMapRequest(ValueMapInput):
+    view: Literal["solutions", "members", "battlefield_strength"] = "solutions"
+    market: Text | None = None
+    channel: Text | None = None
+    field: Text | None = None
+
+    @model_validator(mode="after")
+    def strength_selection(self):
+        if self.view == "battlefield_strength":
+            require(not self.brand and not self.value_code and (not self.field or self.market),
+                    "战场布局请用 market 与 field 选择同一基础市场内的战场")
+        else:
+            require(not any((self.market, self.channel, self.field)), "战场、市场或渠道筛选需要战场布局视图")
+        return self
 
 
 class ValueSummary(Record):
@@ -117,15 +135,23 @@ def _page(data, query):
         members=members, matches=len(rows), next_offset=stop if stop < len(rows) else None)
 
 
-def get_product_value_map(snapshots, query: ValueMapRequest) -> ValueMapReport | BrandValueReport:
+def get_product_value_map(snapshots, query: ValueMapRequest) -> ValueMapReport | BrandValueReport | StrengthReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot:
         raise RoutingError("请指定已授权的品类。")
     selection = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
-    data = read_product_value_map(snapshot, selection, version=query.version)
-    if query.brand:
-        return describe_brand_value(project_brand_product_value(snapshot, data, query.brand), query)
-    page = _page(data, query)
+    source = read_product_value_map(snapshot, selection, version=query.version)
+    if query.view == "battlefield_strength":
+        study = read_market_study(snapshot, selection, version=query.version)
+        if query.channel and query.channel not in study.channels:
+            raise RoutingError("周表未发布指定渠道。")
+        strength = read_battlefield_strength(study, source, snapshot.catalog.grant.own,
+                                            market=query.market, channel=query.channel)
+        return strength_report(strength, query, field=query.field, offset=query.offset, limit=query.limit)
+    baseline = ValueMapInput.model_validate(query.model_dump(exclude={"market", "channel", "field"}))
+    if baseline.brand:
+        return describe_brand_value(project_brand_product_value(snapshot, source, baseline.brand), baseline)
+    page = _page(source, baseline)
     w = Writer()
     coverage = (f"共 {page.mapped}/{page.authorized} 款有关联，其中 {page.multiple_values} 款跨价值。"
                 f"缺少通用卖点审阅 {page.claim_review_missing} 款，已审阅但暂无直接价值证据 {page.no_confirmed_value} 款。")
@@ -154,5 +180,5 @@ def get_product_value_map(snapshots, query: ValueMapRequest) -> ValueMapReport |
         answer("同一机型归在多种方案里，成交怎么算？", note, window_ref),
         answer("这些方案如何回查原文？", "按价值编码查询 members 页，核对原始材料和本款卖点的引文。", proof_ref),
     )
-    meta = w.finish(page, "产品价值地图", "查看同一价值的产品方案及观察成交范围。", note, questions, query)
+    meta = w.finish(page, "产品价值地图", "查看同一价值的产品方案及观察成交范围。", note, questions, baseline)
     return ValueMapReport(**page.model_dump(), **meta)
