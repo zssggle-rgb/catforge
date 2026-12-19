@@ -16,18 +16,25 @@ from .retail import WeeklyEdition
 from .semantic import Edition
 
 
-class SizingRequest(Options, SizingFilter, MarketSlice):
+class SizingInput(Options, SizingFilter, MarketSlice):
     category_code: Text = Field(max_length=64)
     version: Text | None = None
     channel: Text | None = None
     dimension: Dimension = "market"
-    view: Literal["size", "competition"] = "size"
     offset: int = Field(0, ge=0, strict=True)
     limit: int = Field(5, ge=1, le=30, strict=True)
 
     @model_validator(mode="after")
     def pagination(self):
         require(not self.offset or (self.version and self.channel), "翻页需固定原版本和渠道")
+        return self
+
+
+class SizingRequest(SizingInput):
+    view: Literal["size", "competition"] = "size"
+
+    @model_validator(mode="after")
+    def competition_selection(self):
         if self.view == "competition":
             require(len(self.fields) <= 1 and self.coverage == "all" and self.dimension == "market",
                     "战场竞争格局支持全品类、基础市场或单个战场")
@@ -133,8 +140,10 @@ def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> Siz
         answer("市场增速怎样保持可比？", "两期等长，每个渠道只用两期每周都具有销量与销额的同一组机型。", windows_ref),
         answer("这里的份额面向哪个范围？", "同渠道、同本期、同选择条件的授权机型观察量额为分母，缺记录留空。", ref),
     )
+    # Keep the pre-CR-03 identity usable for saved MR-04 follow-ups.
+    size_query = SizingInput.model_validate(query.model_dump(exclude={"view"}))
     meta = writer.finish(data, name + "市场容量与份额",
                          f"本期 {current}，对比期 {previous}。实际周成交按成员归集，未执行模型分摊。"
                          "观测渠道单列。池内观察量额与份额只适用于本次授权范围。",
-                         "按市场和战场核对成交覆盖，再比较品牌或机型份额。", questions, query)
+                         "按市场和战场核对成交覆盖，再比较品牌或机型份额。", questions, size_query)
     return SizingReport(**data.model_dump(), **meta)

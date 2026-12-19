@@ -6,10 +6,11 @@ import pytest
 from jsonschema import validate
 
 from catforge_gtm import cli
-from catforge_gtm.catalog import Weekly
+from catforge_gtm.catalog import Weekly, canonical_hash
 from catforge_gtm.market_competition import concentration
 from catforge_gtm.market_size import (Component, MarketSlice, MarketStudy, SizingFilter, battlefield_intersections,
                                      channel_sizes, composition, coverage_counts, market_members, read_market_study)
+from catforge_gtm.market_size_report import SizingData
 from catforge_gtm.retail import MarketBands, WeeklyEdition
 from test_knowledge import bundle
 from test_market import snap
@@ -100,6 +101,17 @@ def test_protocol_and_version(sized):
             assert "市场容量与份额" in result.content[0].text
             assert data["coverage"]["members"] == 5 and data["channels"][0]["next_offset"] == 2
             assert data["provenance"]["weekly_version"] == sized.weekly_edition.version
+            old_request = dict(args, offset=0, displayed_summary=None, week=None, weeks=1,
+                               compare_week=None, market=None, fields=[], operation="intersection", coverage="all")
+            old_id = canonical_hash([
+                "suggestions-v1", "SizingData", {key: data[key] for key in SizingData.model_fields},
+                old_request, data["report"], data["follow_ups"], data["provenance"]["evidence"],
+            ])
+            assert data["analysis_id"] == old_id
+            question = data["follow_ups"][0]["question"]
+            continued = await session.call_tool(tool.name, dict(args, view="size", version=data["version"],
+                                                follow_up={"analysis_id": old_id, "question": question}))
+            assert not continued.isError and continued.structuredContent["reply"] == data["follow_ups"][0]
             second = await session.call_tool(tool.name, dict(args, offset=2, version=data["version"]))
             assert not second.isError and second.structuredContent["channels"][0]["next_offset"] == 4
             for bad in (dict(args, version="stale"), dict(args, market="未知"), dict(args, channel="未知"),
