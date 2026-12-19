@@ -18,7 +18,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | [PR-01](https://github.com/zssggle-rgb/catforge/issues/153) | 产品研究 · 品牌 | 品牌价值与产品依据对照表 | 第4批 | 待核对 | — | — |
 | [PR-02](https://github.com/zssggle-rgb/catforge/issues/154) | 产品研究 · 品牌 | 品牌产品能力对比表 | 第5批 | 待核对 | — | — |
-| [PR-03](https://github.com/zssggle-rgb/catforge/issues/155) | 产品研究 · 品类 | 产品价值地图 | 第3批 | 待核对 | — | — |
+| [PR-03](https://github.com/zssggle-rgb/catforge/issues/155) | 产品研究 · 品类 | 产品价值地图 | 第3批 | [冰箱隔离验证](#pr-03) | [get_product_value_map](../apps/gtm-mcp/product-value-map.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md#产品价值地图) |
 | [PR-04](https://github.com/zssggle-rgb/catforge/issues/156) | 产品研究 · 品类 | 产品布局与覆盖表 | 第4批 | 待核对 | — | — |
 | [PR-05](https://github.com/zssggle-rgb/catforge/issues/157) | 产品研究 · SKU | 单款产品定义画像 | 第1批 | [已隔离验证](#pr-05) | [get_sku_profile](../apps/gtm-mcp/product-definition.md) · product_definition | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
 | [PR-06](https://github.com/zssggle-rgb/catforge/issues/158) | 产品研究 · SKU | 单款能力与同档基准对照表 | 第2批 | 待核对 | — | — |
@@ -101,6 +101,14 @@
 - **来源与方法**　按需从 T2 读基础市场规格、直接战场关系和本款选购问题，另取已发布补充市场、指标图分界和同周同渠道成交。按授权机型去重，分开统计补充、仅基础市场、未归属及冲突。Skill 指导调用和解读，无需模型重新分类。
 - **调用与复用**　`get_market_map` 传 `{"category_code":"REFRIGERATOR"}`。MCP 读取 `structuredContent.market_map`（MarketPage 1.0），按版本和 offset 翻页。内部 [read_market_map](../apps/gtm-mcp/src/catforge_gtm/market.py) 输出选定范围完整 MarketMap 1.0，供 MR-04、PR-06 同版复用。成员数不能代替销量和市场份额。
 - **交付**　2026-12-19 隔离回放授权冰箱、彩电两个品类，验证单款、战场交并差集、价格带、分页、追问和命令行。未上线，待 OpenClaw 实机验证。
+
+## PR-03
+
+**产品价值地图**　[子 Issue](https://github.com/zssggle-rgb/catforge/issues/155) · [接口](../apps/gtm-mcp/product-value-map.md) · [冰箱隔离验收](expert-qa/PR-03.md)
+
+- **来源与方法**　读取同版已发布通用卖点及直接厂家原文，按同款同栏对照 PR-05 的卖点与可回查的选购问题。按 MR-04 分渠道计算观察量额和价带，同价值同方案范围内按 SKU 去重，保留交集及未知覆盖。
+- **调用与复用**　`get_product_value_map` 指定 `category_code`，用 `value_code` 查方案、用 `view=members` 查机型与证据。[read_product_value_map](../apps/gtm-mcp/src/catforge_gtm/product_value.py) 返回 ProductValueMap 1.0，由授权调用方按版本、期间及范围保存。供 PR-01、PR-04、CR-01、CR-04 使用。
+- **交付边界**　冰箱全品类隔离回放。方案沿用有据的单款表述，近义方案归并需要业务复核。渠道量额是同范围观察结果，用户偏好和价值的实际贡献待独立验证。
 
 ## MR-04
 
