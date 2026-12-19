@@ -25,8 +25,8 @@ from .product_value import value_map_available
 from .product_value_report import ValueMapReport, ValueMapRequest, get_product_value_map
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import (
-    BenchmarkReport, CampaignReport, DemandReport, MessageReport, ProfileReport, ProfileRequest,
-    PurchaseDecisionReport, get_sku_profile,
+    BenchmarkReport, CampaignReport, ContentScriptReport, DemandReport, MessageReport, ProfileReport,
+    ProfileRequest, PurchaseDecisionReport, get_sku_profile,
 )
 from .release import Snapshot, load_collection
 from .sample import sample
@@ -68,10 +68,11 @@ PROFILE = types.Tool(
                 "为谁解决什么问题、客群、使用场景、任务、关注点、标准及本款回应请指定 profile_type=consumer_demand。"
                 "冰箱同档配置及安装条件对照请指定 profile_type=product_benchmark 和已发布渠道。"
                 "用 purchase_decision 查入选与比较假设、可核验的消费者自述及具名取舍记录。"
-                "卖点调整方案用 message_strategy，宣传方案用 campaign_plan。",
+                "卖点调整方案用 message_strategy，宣传方案用 campaign_plan，内容脚本用 content_script。",
     inputSchema=ProfileRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
         ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport | MessageReport | CampaignReport
+        | ContentScriptReport
     ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
