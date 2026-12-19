@@ -16,9 +16,11 @@ class Incomplete(Exception):
 
 
 def validate_policy(policy):
-    require(isinstance(policy, dict) and set(policy) <= {"version", "limit", "slice_chars", "test_view"}
+    require(isinstance(policy, dict) and set(policy) <= {"version", "limit", "slice_chars", "test_view", "scope_check"}
             and policy.get("version") == VERSION, "未知单款流程")
     limit, size = policy.get("limit", 10), policy.get("slice_chars", 12000)
+    require(type(policy.get("scope_check", False)) is bool and (not policy.get("scope_check") or
+            (type(limit) is int and limit >= 5)), "独立范围审核至少需要五次预算")
     require(type(limit) is int and 4 <= limit <= 10 and type(size) is int and 1000 <= size <= 24000,
             "单款预算或分片配置错误")
     if "test_view" in policy:
@@ -58,6 +60,7 @@ class Ledger:
         validate_policy(policy)
         self.folder, self.reuse, self.replay = folder, reuse, replay
         self.model, self.identity = model, identity
+        self.scope_check = policy.get("scope_check", False)
         self.view = policy.get("test_view", {})
         self.limit = policy.get("limit", 10)
         self.gate, self.lock = gate, Lock()

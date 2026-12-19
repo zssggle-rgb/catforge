@@ -22,6 +22,10 @@ def inspect(raw, bundle):
     final = g["reasons"]["value"]
     primary = g["reasons"]["view"]["primary"]
     review = audit["review"]
+    for key, status in audit.get("boundary", {}).items():
+        if status != "OK":
+            require(key in bundle["pending"] and key not in dirs and key not in final["whole"],
+                    "越界结论未隔离")
     applied = {k: audit["patches"][k] for k, vote in audit.get("votes", {}).items() if vote == "OK"}
     require(primary and final["drivers"] and not bundle["pending"].keys() & (points.keys() | dirs.keys() |
             final["whole"].keys()), "待核项流入使用范围或缺主线")
@@ -95,6 +99,10 @@ def audit_one(batch, sku, raw, rec, bundle):
     book = Ledger(batch.out / sku, batch.cfg["engine"], raw.identity, policy, batch.gate, replay=True)
     candidate = build_compact(raw, book, batch.rows[sku]["evidence_sha256"], policy)
     stats = book.summary()
+    if policy.get("scope_check"):
+        evidence = bundle["audit"]
+        require(evidence["boundary"].keys() == (evidence["profiles"]["directions"].keys() |
+                evidence["forward"]["motives"].keys()), "原文范围复核缺项")
     require(rec["pipeline"] == bundle["pipeline"] == VERSION and stats == rec["metrics"]
             and rec["calls"] == stats["issued"] + stats["reused"] and book.steps == rec["steps"]
             and packed(candidate) == packed(bundle), "预算或离线回放不一致")

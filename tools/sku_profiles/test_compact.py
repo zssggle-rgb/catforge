@@ -106,6 +106,18 @@ class CompactTests(TestCase):
         self.assertEqual(data["state"], "review")
         self.assertNotIn("C", self.seen)
 
+    def test_separate_scope_veto_beats_both_nominations(self):
+        self.case.config.update(run_id="guarded", pipeline=dict(version=VERSION, scope_check=True))
+        self.case.create()
+        self.answers["独"] = dict(checks=dict(R1="OK：依据成立", R2="HOLD 局部不能代表全部", H1="OK"))
+        _, result = self.run_case(5)
+        self.assertEqual(self.case.inspect()["S"]["direct"], 1)
+        self.assertIn("R2", result["pending"])
+        self.assertNotIn("R2", result["groups"]["reasons"]["value"]["drivers"])
+        self.assertIn("S2", result["groups"]["product"]["value"]["points"])
+        with self.assertRaises(ValueError):
+            validate_policy(dict(version=VERSION, scope_check=True, limit=4))
+
     def test_budget_survives_restart(self):
         self.case.config.update(run_id="capped", pipeline=dict(version=VERSION, limit=4))
         self.case.create()

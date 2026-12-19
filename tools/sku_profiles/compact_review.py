@@ -98,3 +98,37 @@ def review(book, data, profiles, forward):
     payload = dict(**data, position=profiles["position"], S=points, R=directions,
                    H={k: motives[k]["text"] for k in sorted(motives, reverse=True)})
     return book.ask("D", REVERSE, payload, parse)
+
+
+BOUNDARY = """独立检查每条选购愿望中的作用对象。候选全部是顾客想比较什么，不是产品效果承诺。
+仅拒绝两类错误。第一，原文明确是某个部件、某个局部、某种风险或单一环节的属性，却推为整机的安全、
+品质、耐久、可靠性，或者推给另一个对象。即使原文说更可靠，也要保留它的主语。第二，纯宣传背书推为实际品质。
+除此一律 OK。时间、多少、比较条件、使用周期、措辞差异都不属于对象变化。原文表明一种结果，顾客即可关心该方向。
+不判断效果幅度、是否真实发生、是否有量化实测、偏好或使用频次。
+输出 {"checks":{"每个输入编号":"OK"}}。全部编号均要填。通过只写 OK，不要附解释。拒绝才填 HOLD 加对象变化的原因。"""
+
+
+def check_boundaries(book, data, profiles, forward):
+    sources = data["materials"]
+
+    def scoped(line, refs):
+        return [line, sorted({k.split(".")[0] for k in refs})]
+
+    claims = {r: scoped(v["compare"], v["refs"]) for r, v in profiles["directions"].items()}
+    for h, row in forward["motives"].items():
+        claims[h] = scoped(row["text"], [k for s in row["points"] for k in profiles["points"][s]["basis"]])
+
+    def parse(reply):
+        checks = reply["checks"]
+        require(checks.keys() == claims.keys(), "逐项核对范围，不能漏号")
+        result = {}
+        for key, value in checks.items():
+            status = text(value)
+            if status.startswith(("OK：", "OK:")) and "HOLD" not in status:
+                status = "OK"
+            require(status == "OK" or status.startswith("HOLD"), "不明确的审核决定")
+            result[key] = status
+        return result
+
+    return book.ask("boundary", BOUNDARY, dict(sources={k: list(v["quotes"].values())
+                                                        for k, v in sources.items()}, claims=claims), parse)

@@ -5,7 +5,7 @@ from analysis import require
 from compact_calls import Incomplete, VERSION
 from compact_projection import assemble, reconcile
 from compact_readings import Direction, Point, ids, packet, readings, text
-from compact_review import Motive, synthesize, review
+from compact_review import Motive, check_boundaries, synthesize, review
 from sku_chain import facts
 
 REPAIR = """E 只局部修复指定争议。每个输入编号填 [] 或以下一行。不能推断真实偏好或额外效果。
@@ -148,8 +148,18 @@ def generate(src, book, policy):
     original = dict(profiles=profiles, forward=forward, review=decision, original_questions=original_questions)
     audit = deepcopy(original)
     audit["omitted"] = omitted
+    if book.scope_check:
+        checks = check_boundaries(book, data, profiles, forward)
+        audit["boundary"] = checks
+        for k, status in checks.items():
+            if status != "OK":
+                decision["checks"][k] = status
     resolved = reconcile(profiles, forward, decision)
     _, _, pending, issues = resolved
+    # Do not restore broader inferences. Keep the specific product claim and source.
+    for k, status in audit.get("boundary", {}).items():
+        if status != "OK":
+            issues.pop(k, None)
     audit["issues"] = deepcopy(issues)
     try:
         audit["scope"] = recheck_motives(book, src, profiles, forward, decision, resolved)

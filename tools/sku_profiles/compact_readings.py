@@ -156,7 +156,7 @@ def supplement(book, which, index, page, items):
 
 def readings(book, data, size):
     pages = slices(data, size)
-    if len(pages) * 2 + 2 > book.limit:
+    if len(pages) * 2 + 2 + int(book.scope_check) > book.limit:
         raise Incomplete("分片将耗尽独立复核预算")
 
     def scan(which):
