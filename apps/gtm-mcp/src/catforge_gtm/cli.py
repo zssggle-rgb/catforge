@@ -8,6 +8,7 @@ import uvicorn
 from mcp import types
 from pydantic import TypeAdapter
 
+from .brand_performance_report import BrandPerformanceReport
 from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .competitive_comparison import CompetitiveReport
@@ -87,10 +88,12 @@ MARKET_SIZE = types.Tool(
     description="按品类、基础市场、价值战场和观察渠道计算授权范围周成交、可比增速及品牌、机型或价带份额。"
                 "跨战场用集合运算去重，量额按本期同渠道观察值计算。"
                 "view=competition 查看战场竞争格局。提供 brand 主品牌名返回品牌市场地位与排位。"
-                "view=portfolio 查看授权本品组合的增减贡献、覆盖、登记上线与价带。",
+                "view=portfolio 查看授权本品组合的增减贡献、覆盖、登记上线与价带。"
+                "view=brand_performance 指定 brand 查看分渠道品牌量价、份额和贡献。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        SizingReport | CompetitionReport | BrandReport | PortfolioReport).json_schema(mode="serialization")},
+        SizingReport | CompetitionReport | BrandReport | PortfolioReport | BrandPerformanceReport
+    ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 VALUE_MAP = types.Tool(
