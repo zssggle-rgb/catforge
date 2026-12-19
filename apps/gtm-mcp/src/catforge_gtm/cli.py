@@ -11,7 +11,7 @@ from pydantic import TypeAdapter
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .impact_report import ChoiceReport, ImpactRequest, RankingReport, explain_impact
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
-from .profile import ProfileReport, ProfileRequest, get_sku_profile
+from .profile import DemandReport, ProfileReport, ProfileRequest, get_sku_profile
 from .release import Snapshot, load_collection
 from .sample import sample
 from .transport import create_app
@@ -35,9 +35,11 @@ PERFORMANCE = _product_tool("analyze_key_product_performance", "复盘我品近�
 PAIR = _product_tool("compare_products", "指定我品和竞品，对照产品配置、卖点和同周同渠道的成交量价。", PairRequest)
 PROFILE = types.Tool(
     name="get_sku_profile",
-    description="读取我品或竞品的单款产品定义画像。查厂家定位、核心价值、配套卖点、技术方案、登记配置和依据。"
-                "请使用准确编码或完整型号。仅有产品资料时不推断用户体验、购买动机或经营表现。",
-    inputSchema=ProfileRequest.model_json_schema(), outputSchema=ProfileReport.model_json_schema(mode="serialization"),
+    description="按我品或竞品准确编码或完整型号读取单款画像。默认 product_definition 查厂家定位、价值、卖点与配置。"
+                "为谁解决什么问题、客群、使用场景、任务、关注点、标准及本款回应请指定 profile_type=consumer_demand。"
+                "不推断实际买家、购买动机、使用效果或经营表现。",
+    inputSchema=ProfileRequest.model_json_schema(),
+    outputSchema={"type": "object", **TypeAdapter(ProfileReport | DemandReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 

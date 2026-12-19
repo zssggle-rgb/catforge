@@ -107,6 +107,8 @@ def main():
     parser.add_argument("competitor", nargs="?", help="竞品完整型号或编码。只传 --own 时做单款分析")
     parser.add_argument("--own", help="我品完整型号或编码。与竞品同时传入时做双款对比")
     parser.add_argument("--profile", help="读取我品或竞品的产品定义画像，默认按完整型号查")
+    parser.add_argument("--profile-type", choices=["product_definition", "consumer_demand"],
+                        help="配合 --profile 使用，查目标客群与需求时传 consumer_demand")
     parser.add_argument("--category", help="品类代码，例如 RANGE_HOOD、WASHER")
     parser.add_argument("--monitor", action="store_true", help="列出品类或按品类、机型查询监控池周成交")
     parser.add_argument("--channel", help="仅筛选单款或双款的周成交渠道")
@@ -117,6 +119,8 @@ def main():
     parser.add_argument("--verify", action="store_true")
     parser.add_argument("--verify-weekly", action="store_true", help="核验三工具及正式周成交")
     options = parser.parse_args()
+    if options.profile_type and not options.profile:
+        parser.error("--profile-type 需要同时指定 --profile")
     options.verify |= options.verify_weekly
     if options.verify and (options.lookup != "model" or options.view != "auto"):
         parser.error("验证模式要求完整型号及默认视图")
@@ -141,6 +145,8 @@ def main():
     if options.profile:
         name = PROFILE
         args["sku"] = options.profile
+        if options.profile_type:
+            args["profile_type"] = options.profile_type
     if options.monitor:
         name = MONITOR
         if options.competitor:

@@ -8,6 +8,8 @@ from .brief import Options, Presentation, Writer
 from .catalog import ProductScope, Record, Selector, Text, known
 from .categories import CategoryInput, RoutingError
 from .definition import ProductDefinition, read_product_definitions
+from .demand import read_consumer_demands
+from .demand_report import DemandData, describe_demand
 from .recommendations import Suggestions
 from .release import Snapshot
 
@@ -17,7 +19,8 @@ SECTIONS = {"core": "核心价值", "support": "配套价值", "endorsement": "�
 class ProfileRequest(CategoryInput, Options):
     sku: Text = Field(max_length=256, description="已授权的我品或竞品编码。按完整型号查询时设置 lookup=model")
     lookup: Literal["sku", "model"] = "sku"
-    profile_type: Literal["product_definition"] = "product_definition"
+    profile_type: Literal["product_definition", "consumer_demand"] = Field(
+        default="product_definition", description="产品提供什么选 product_definition，为谁解决什么问题选 consumer_demand")
     version: Text | None = Field(default=None, description="指定上次返回的版本，避免混用不同批次")
 
 
@@ -29,7 +32,7 @@ class ProfileData(Record):
     definition: ProductDefinition
 
 
-class ProfileReport(ProfileData, Presentation):
+class _CompleteReport(Presentation):
     def text(self):
         # This is a complete profile. Do not truncate to six findings as in a weekly brief.
         parts = [self.report.title, self.summary, self.report.context]
@@ -41,6 +44,14 @@ class ProfileReport(ProfileData, Presentation):
         if self.follow_ups:
             parts.append("你可能还想问\n" + "\n".join(f"{i}. {q.question}" for i, q in enumerate(self.follow_ups, 1)))
         return "\n\n".join(parts)
+
+
+class ProfileReport(ProfileData, _CompleteReport):
+    pass
+
+
+class DemandReport(DemandData, _CompleteReport):
+    pass
 
 
 def _lookup(snapshots, query):
@@ -60,7 +71,7 @@ def _lookup(snapshots, query):
     snap, sel = found[0]
     if query.version is not None and snap.version != query.version:
         raise RoutingError("产品资料版本已切换，请重新查询。")
-    return next(iter(read_product_definitions(snap, [sel], version=query.version).values()))
+    return snap, sel
 
 
 def _summary(d):
@@ -120,8 +131,12 @@ def _section(w, pool, d, group, i):
         pool.offer("extra", 5, f"配套价值「{group.benefit}」具体怎么实现？", text, ref)
 
 
-def get_sku_profile(snapshots: dict[str, Snapshot], query: ProfileRequest) -> ProfileReport:
-    d = _lookup(snapshots, query)
+def get_sku_profile(snapshots: dict[str, Snapshot], query: ProfileRequest) -> ProfileReport | DemandReport:
+    snap, sel = _lookup(snapshots, query)
+    if query.profile_type == "consumer_demand":
+        demand, = read_consumer_demands(snap, [sel], version=query.version).values()
+        return DemandReport(**describe_demand(demand, query))
+    d, = read_product_definitions(snap, [sel], version=query.version).values()
     w = Writer()
     summary = _summary(d)
     pool = Suggestions(query.displayed_summary or summary)
