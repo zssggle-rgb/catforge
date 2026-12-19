@@ -1,25 +1,73 @@
-#!/usr/bin/env bash
-set -euo pipefail
-: "${FM_QA_WORKSPACE:?}" "${FM_QA_SHA:?}" "${FM_QA_SSH_CONFIG:?}" "${FM_QA_HOST:?}" "${FM_QA_URL:?}"
-tools=$(cd "$(dirname "$0")/../.." && pwd)
-[[ $FM_QA_SHA =~ ^[a-f0-9]{40}$ && $(git -C "$FM_QA_WORKSPACE" rev-parse HEAD) == "$FM_QA_SHA" ]]
-port=$(python3 - "$FM_QA_URL" <<'PY'
+#!/usr/bin/env python3
+"""Apply only changed hot-reloadable files from the selected Git tree."""
+import io
+import json
+import os
 import sys
-from urllib.parse import urlsplit
-url = urlsplit(sys.argv[1])
-if url.scheme != "http" or not url.hostname or url.username or url.password or url.query or url.fragment:
-    sys.exit("Expected the paired test VM's HTTP URL")
-print(url.port or 80)
-PY
-)
-peer=(ssh -F "$FM_QA_SSH_CONFIG" -o BatchMode=yes -- "$FM_QA_HOST")
-stage=$("${peer[@]}" 'umask 077; mkdir -p ~/.local/share/catforge-qa; mktemp -d ~/.local/share/catforge-qa/build.XXXXXXXX' </dev/null)
-[[ $stage =~ ^/[A-Za-z0-9._/-]+/build\.[A-Za-z0-9]+$ ]]
-trap '"${peer[@]}" "rm -rf -- $stage" </dev/null' EXIT
-"${peer[@]}" "mkdir '$stage/src' '$stage/tools'" </dev/null
-git -C "$FM_QA_WORKSPACE" archive --format=tar.gz "$FM_QA_SHA" | "${peer[@]}" "tar xzf - -C '$stage/src'"
-# Keep deployment definitions on ForgeMind's trusted scripts revision while
-# building the application from the exact candidate checkout.
-tar -C "$tools" -czf - docker-compose.yml scripts/compose-apply.sh scripts/qa/compose.yaml scripts/qa/ensure-compose scripts/qa/activate | \
-  "${peer[@]}" "tar xzf - -C '$stage/tools'"
-"${peer[@]}" "cd '$stage' && flock -w 60 ../deploy.lock bash tools/scripts/qa/activate '$FM_QA_SHA' '$port'" </dev/null
+import shlex
+import tarfile
+import tempfile
+from hot_update import (HERE, DecisionRequired, candidate_sha, changed, classify, git, owner_consent, peer, scope)
+
+
+def remote(action, **kwargs):
+    return peer("python3 -c " + shlex.quote((HERE / "target.py").read_text()) + " " + action, **kwargs)
+
+
+def path_in_container(path):
+    if path.startswith(("apps/factory-web/src/", "apps/factory-web/public/")) or path == "apps/factory-web/index.html":
+        return path.removeprefix("apps/factory-web/")
+    if path.startswith("apps/api-server/app/"):
+        return path.removeprefix("apps/api-server/")
+    if path.startswith("examples/"):
+        return path
+    raise DecisionRequired(f"{path} requires a dependency, configuration or migration decision by the developer")
+
+
+def put(tar, name, content):
+    item = tarfile.TarInfo(name)
+    item.size = len(content)
+    tar.addfile(item, io.BytesIO(content))
+
+
+def main():
+    sha = candidate_sha()
+    parts = scope(sha, classify)
+    if not parts:
+        print("No paired runtime component changed")
+        return
+    actual = json.loads(remote("inspect", capture_output=True).stdout)
+    plans = {}
+    for part in sorted(parts):
+        old = actual[part]
+        if old.startswith("pending:") and old.endswith(":" + sha):
+            old = old.split(":")[1]
+        files = sorted(p for p in changed(old, sha) if part in classify(p))
+        if files:
+            plans[part] = old, [(p, path_in_container(p)) for p in files]
+    if "api" in plans:
+        owner_consent(os.environ["FM_QA_HOST"], sha)
+    for part, (old, files) in plans.items():
+        with tempfile.TemporaryFile() as stream:
+            with tarfile.open(fileobj=stream, mode="w:gz") as tar:
+                entries = []
+                for i, (source, dest) in enumerate(files):
+                    info = git("ls-tree", "-z", sha, "--", source)
+                    entries.append((dest, bool(info)))
+                    if info:
+                        mode = info.split(b" ", 1)[0]
+                        if mode != b"100644":
+                            raise DecisionRequired(f"Special file requires developer review: {source}")
+                        put(tar, str(i), git("show", sha + ":" + source))
+                put(tar, "manifest", json.dumps(dict(part=part, old=old, new=sha, files=entries)).encode())
+            stream.seek(0)
+            remote("apply", stdin=stream, timeout=180)
+    print("Updated " + (", ".join(plans) or "no components"))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except DecisionRequired as error:
+        print(error, file=sys.stderr)
+        sys.exit(75)
