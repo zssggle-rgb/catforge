@@ -169,7 +169,7 @@ def test_invalid_and_duplicate_limits(snapshot):
         compare_products(snapshot, OWN, OTHER, scenarios=(scenario, scenario))
 
 
-def price_release(tmp_path, scope, fault=""):
+def price_release(tmp_path, scope, fault="", kind="competitor_prices"):
     directory = tmp_path / "facts"
     manifest = json.loads((directory / "manifest.json").read_bytes())
     for name in ("nodes", "edges"):
@@ -178,7 +178,7 @@ def price_release(tmp_path, scope, fault=""):
         for idx, sku in enumerate(("A", "X"), 1):
             tags = [scope.project_id, scope.category_code]
             key = tags + ["checker", idx]
-            uid = "competitor_prices-" + canonical_hash(key)
+            uid = kind + "-" + canonical_hash(key)
             if name == "nodes":
                 evidence = dict(row_id=idx, source_table="checker")
                 data = dict(evidence, sku=sku, model=sku + "型-1", platform="shop", platform_sku=sku,
@@ -192,10 +192,10 @@ def price_release(tmp_path, scope, fault=""):
                     data["row_id"] = 3
                 if fault == "bad":
                     data["low_hand_price_cny"] = "-"
-                rows.append(dict(id=uid, data=data, kind="competitor_prices", key=key, evidence=evidence))
+                rows.append(dict(id=uid, data=data, kind=kind, key=key, evidence=evidence))
             elif fault != "orphan":
                 anchor = "sku-" + canonical_hash(tags + ["B" if fault == "cross" else sku])
-                rows.append({"from": anchor, "to": uid, "kind": "sku_competitor_prices"})
+                rows.append({"from": anchor, "to": uid, "kind": "sku_" + kind})
         path.write_text("".join(json.dumps(row) + "\n" for row in rows))
         manifest["output_sha256"][name] = hashlib.sha256(path.read_bytes()).hexdigest()
     (directory / "manifest.json").write_text(json.dumps(manifest))

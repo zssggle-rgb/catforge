@@ -9,11 +9,13 @@ from mcp import types
 from pydantic import TypeAdapter
 
 from .brand_report import BrandReport, BrandRequest, brand_profiles_available, get_brand_profile
+from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
 from .market import available as market_available
 from .market_report import MarketReport, MarketRequest, get_market_map
 from .market_size import sizing_available
+from .market_competition_report import CompetitionReport
 from .market_size_report import SizingReport, SizingRequest, get_market_size
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import DemandReport, MessageReport, ProfileReport, ProfileRequest, PurchaseDecisionReport, get_sku_profile
@@ -37,8 +39,14 @@ def _product_tool(name, description, request):
                       outputSchema=ProductReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
 
 
-PERFORMANCE = _product_tool("analyze_key_product_performance", "复盘我品近期成交、渠道变化、卖点与同门差异。",
-                            PerformanceRequest)
+PERFORMANCE = types.Tool(
+    name="analyze_key_product_performance",
+    description="复盘我品近期成交、渠道变化、卖点与同门差异。"
+                "指定 view=business_performance 查看单款近四周和近十三周量价、渠道及店铺报价。",
+    inputSchema=PerformanceRequest.model_json_schema(),
+    outputSchema={"type": "object", **TypeAdapter(ProductReport | BusinessReport).json_schema(mode="serialization")},
+    annotations=TOOL.annotations,
+)
 PAIR = _product_tool("compare_products", "指定我品和竞品，对照产品配置、卖点和同周同渠道的成交量价。", PairRequest)
 PROFILE = types.Tool(
     name="get_sku_profile",
@@ -62,9 +70,11 @@ MARKET = types.Tool(
 MARKET_SIZE = types.Tool(
     name="get_market_size",
     description="按品类、基础市场、价值战场和观察渠道计算授权范围周成交、可比增速及品牌、机型或价带份额。"
-                "跨战场用集合运算去重，量额按本期同渠道观察值计算。",
+                "跨战场用集合运算去重，量额按本期同渠道观察值计算。"
+                "view=competition 查看各战场领先品牌、集中度、接近对手和可比期变化。",
     inputSchema=SizingRequest.model_json_schema(),
-    outputSchema=SizingReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
+    outputSchema={"type": "object", **TypeAdapter(
+        SizingReport | CompetitionReport).json_schema(mode="serialization")}, annotations=TOOL.annotations)
 
 BRAND = types.Tool(
     name="get_brand_profile",
