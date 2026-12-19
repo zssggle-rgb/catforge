@@ -35,7 +35,7 @@
 | [CI-05](https://github.com/zssggle-rgb/catforge/issues/169) | 消费者洞察 · SKU | 单款消费者购买决策分析 | 第2批 | [隔离验证记录](expert-qa/CI-05.md) | [get_sku_profile](../apps/gtm-mcp/purchase-decision.md) · purchase_decision | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) |
 | [CI-06](https://github.com/zssggle-rgb/catforge/issues/170) | 消费者洞察 · SKU | 单款用户评价分析 | 待数据 | 待数据 | — | — |
 | [CR-01](https://github.com/zssggle-rgb/catforge/issues/171) | 竞争对手研究 · 品牌 | 竞争品牌画像 | 第4批 | [冰箱隔离验证，待独立评审](#cr-01) | [get_market_size](../apps/gtm-mcp/competitor-profile.md) · competitor_profile | [catforge-competitor-profile](../tools/openclaw/skills/catforge-competitor-profile/SKILL.md) |
-| [CR-02](https://github.com/zssggle-rgb/catforge/issues/172) | 竞争对手研究 · 品牌 | 竞争品牌动作与策略研判表 | 第5批 | 待核对 | — | — |
+| [CR-02](https://github.com/zssggle-rgb/catforge/issues/172) | 竞争对手研究 · 品牌 | 竞争品牌动作与策略研判表 | 第5批 | [冰箱隔离验证，待独立评审](#cr-02) | [get_market_size](../apps/gtm-mcp/competitor-strategy.md) · competitor_strategy | [catforge-competitor-strategy](../tools/openclaw/skills/catforge-competitor-strategy/SKILL.md) |
 | [CR-03](https://github.com/zssggle-rgb/catforge/issues/173) | 竞争对手研究 · 品类 | 品类竞争格局图 | 第3批 | [冰箱隔离验证，待独立评审](#cr-03) | [get_market_size](../apps/gtm-mcp/market-competition.md) · competition | [catforge-market-competition](../tools/openclaw/skills/catforge-market-competition/SKILL.md) |
 | [CR-04](https://github.com/zssggle-rgb/catforge/issues/174) | 竞争对手研究 · 品类 | 战场强弱与产品布局对照表 | 第4批 | 待核对 | — | — |
 | [CR-05](https://github.com/zssggle-rgb/catforge/issues/175) | 竞争对手研究 · SKU | 双向竞品关系表 | 第1批 | [冰箱隔离验证，待独立评审](#cr-05) | [analyze_new_competitor_impact](../apps/gtm-mcp/competitor-relations.md) · own / competitor | [catforge-competitor-relations](../tools/openclaw/skills/catforge-competitor-relations/SKILL.md) |
@@ -109,6 +109,14 @@
 - **来源与方法**　按本款同版读取 CI-04 和 PR-05。用图谱的核心及重点比较角色组织待核的入选条件与比较因素。按本款节点追溯对应的卖点和配置。已发布且授权的原评购买理由及具名选择另取，沿用 T7/T8 的观察契约。
 - **调用与复用**　`get_sku_profile` 传 `{"sku":"A","profile_type":"purchase_decision"}`。记录 `structuredContent.purchase_decision`（PurchaseDecision 1.0），保存快照、上游方法版本、因素和证据。可供新产品定义、产品迭代和调研设计补充使用。
 - **交付边界**　冰箱隔离验证覆盖不同角色及弱资料案例。快照缺少可核验的买家原评及明确选择记录，实际购买理由、取舍和支付意愿待补证。独立评审、部署与业务验收分别登记。
+
+## CR-02
+
+**竞争品牌动作与策略研判表**　[单题 Issue](https://github.com/zssggle-rgb/catforge/issues/172) · [调用](../apps/gtm-mcp/competitor-strategy.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/competitor_strategy.py) · [隔离验收](expert-qa/CR-02.md)
+
+- **来源与时机**　用 CR-01 同版冰箱品牌画像选择市场和机型，CR-07 读取同条件采价与同源文案变化，另取已登记上线周。成交按同渠道比较三个窗口均报齐量额的同一组机型。
+- **调用与复用**　`get_market_size` 传 `{"category_code":"REFRIGERATOR","brand":"登记主品牌","view":"competitor_strategy","weeks":4}`。保存 `StrategyData 1.0` 和三个周窗、条件、动作证据及同成员分母。实际策略和配置历史作为待核项。
+- **交付**　冰箱品牌层只限授权品类，成交、报价、登记资料各保留来源与日期，待独立评审和业务验收。
 
 ## CR-01
 
