@@ -158,7 +158,11 @@ def assemble(src, profiles, forward, review, resolved, audit):
     # A sparse matching result must not pass just because one comparison survived.
     if not (main and points and directions and drivers) or len(unpaired) * 2 > len(rows):
         state = "review"
+    # A non-selective reader may confirm evidence, but cannot establish an order.
+    undifferentiated = len(audit["forward"]["motives"]) > 1 and (
+        not review["main"] or set(review["main"]) == audit["forward"]["motives"].keys())
     view = dict(primary=main, other=other, supporting=supporting, disagreements=conflicts, additional=additional,
+                priority_undetermined=undifferentiated,
                 uncovered_core=unranked, complete=state == "complete")
     groups = dict(facts=dict(value=src.source, sha256=src.checksum, unknown=src.source["unknown"]),
                   product=dict(value=product, unaccounted=missing, withheld_fields=withheld_fields,

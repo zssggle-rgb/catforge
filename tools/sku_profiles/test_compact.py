@@ -210,6 +210,7 @@ class CompactTests(TestCase):
         self.assertFalse(view["disagreements"])
         self.assertEqual(self.case.inspect()["S"]["primary"], ["目的甲"])
         self.assertEqual(list(view["additional"].values()), ["重要"])
+        self.assertTrue(view["priority_undetermined"])
         view["additional"].clear()
         bundle["result_sha256"] = fingerprint(bundle["groups"])
         with self.assertRaises(ValueError):
@@ -233,6 +234,14 @@ class CompactTests(TestCase):
         self.assertEqual(self.case.inspect()["S"]["drivers"], 2)
         self.assertEqual(data["audit"]["votes"], dict(R2="OK"))
         self.assertNotIn("F", self.seen)
+
+    def test_copied_citations_without_a_proposal_are_an_abstention(self):
+        self.gap_case("emptyfix")
+        self.answers["E"]["patch"]["R2"] = [""] * 6 + [["E7.3"]]
+        _, data = self.run_case(6)
+        self.assertFalse(data["audit"]["patches"])
+        self.assertNotIn("repair_unavailable", data["audit"])
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 1)
 
     def test_title_alone_cannot_fill_a_gap(self):
         self.gap_case("title")

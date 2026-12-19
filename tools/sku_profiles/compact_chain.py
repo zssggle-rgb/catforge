@@ -107,6 +107,9 @@ def amendments(book, data, profiles, pending, issues):
             if not row:
                 continue
             sid, benefit, q, compare, scene, purpose, refs = row
+            if all(v == "" for v in (sid, benefit, q, compare, scene, purpose)):
+                # An empty recommendation with copied citations is still an abstention.
+                continue
             item = scope[key]
             if sid:
                 require(sid in item["options"], "不能引入范围外卖点")
@@ -200,7 +203,7 @@ def generate(src, book, policy):
                 pending[k] = status
                 issues.pop(k, None)
                 if k in votes:
-                    votes[k] = "HOLD 原判断越界"
+                    votes[k] = "HOLD 原判断未通过范围核验"
     audit.update(patches=proposals, votes=votes)
     apply_verified(profiles, forward, resolved, proposals, votes)
     return assemble(src, profiles, forward, decision, resolved, audit)

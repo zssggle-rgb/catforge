@@ -28,6 +28,8 @@ def inspect(raw, bundle):
     expected = {h: line for h, line in final["whole"].items() if line["role"] == "核心"}
     extras = {h: line["role"] for h, line in final["whole"].items() if h in review["main"] and h not in expected}
     conflicts = {h: ["核心", False] for h in expected if h not in review["main"]}
+    n = len(audit["forward"]["motives"])
+    require(view["priority_undetermined"] == (n > 1 and len(review["main"]) in (0, n)), "遗漏未区分主次的复核")
     require(primary == expected and extras == view["additional"] and conflicts == view["disagreements"],
             "主线、补充提名与主次分歧混淆")
     for key, status in audit.get("boundary", {}).items():
