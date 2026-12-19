@@ -8,6 +8,7 @@ import uvicorn
 from mcp import types
 from pydantic import TypeAdapter
 
+from .brand_performance_report import BrandPerformanceReport
 from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .competitive_comparison import CompetitiveReport
@@ -25,8 +26,8 @@ from .product_value import value_map_available
 from .product_value_report import ValueMapReport, ValueMapRequest, get_product_value_map
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import (
-    BenchmarkReport, CampaignReport, DemandReport, MessageReport, ProfileReport, ProfileRequest,
-    PurchaseDecisionReport, get_sku_profile,
+    BenchmarkReport, CampaignReport, ContentScriptReport, DemandReport, MessageReport, ProfileReport,
+    ProfileRequest, PurchaseDecisionReport, get_sku_profile,
 )
 from .release import Snapshot, load_collection
 from .sample import sample
@@ -66,10 +67,11 @@ PROFILE = types.Tool(
                 "为谁解决什么问题、客群、使用场景、任务、关注点、标准及本款回应请指定 profile_type=consumer_demand。"
                 "冰箱同档配置及安装条件对照请指定 profile_type=product_benchmark 和已发布渠道。"
                 "用 purchase_decision 查入选与比较假设、可核验的消费者自述及具名取舍记录。"
-                "卖点调整方案用 message_strategy，宣传方案用 campaign_plan。",
+                "卖点调整方案用 message_strategy，宣传方案用 campaign_plan，内容脚本用 content_script。",
     inputSchema=ProfileRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
         ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport | MessageReport | CampaignReport
+        | ContentScriptReport
     ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
@@ -88,11 +90,13 @@ MARKET_SIZE = types.Tool(
                 "跨战场用集合运算去重，量额按本期同渠道观察值计算。"
                 "view=competition 查看战场竞争格局。提供 brand 主品牌名返回品牌市场地位与排位。"
                 "view=competitor_profile 查看该竞争品牌在本品类的人群、价值与布局。"
-                "view=portfolio 查看授权本品组合的增减贡献、覆盖、登记上线与价带。",
+                "view=portfolio 查看授权本品组合的增减贡献、覆盖、登记上线与价带。"
+                "view=brand_performance 指定 brand 查看分渠道品牌量价、份额和贡献。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        SizingReport | CompetitionReport | BrandReport | PortfolioReport |
-        CompetitorProfileReport).json_schema(mode="serialization")},
+        SizingReport | CompetitionReport | BrandReport | PortfolioReport | BrandPerformanceReport |
+        CompetitorProfileReport
+    ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 VALUE_MAP = types.Tool(
