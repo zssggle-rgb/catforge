@@ -7,7 +7,9 @@ from jsonschema import validate
 
 from catforge_gtm.catalog import Material, Selector
 from catforge_gtm.cli import PROFILE, application, collection_application
+from catforge_gtm.definition import CORE, read_product_definitions
 from catforge_gtm.demand import ConsumerDemand, read_consumer_demands
+from catforge_gtm.message_strategy import MessageStrategy, build_message_strategy
 from catforge_gtm.profile import ProfileRequest, get_sku_profile
 from catforge_gtm.semantic import Definition, Relation
 from test_categories import samples
@@ -57,6 +59,48 @@ def snap(tmp_path, bundle):
 
 def report(s, sku="A"):
     return get_sku_profile({"REFRIGERATOR": s}, ProfileRequest(**{**ARGS, "sku": sku}))
+
+
+def test_mcp_exposes_message_strategy_with_the_same_evidence(snap):
+    anchor = snap.catalog.products["A"].node
+    product = snap.knowledge.profiles["A"]
+    point = next(d for d in product.definitions.values() if d.kind == "sku_parsed_selling_point")
+    product.definitions["M1"].attributes.update({"角色": CORE, "卖点明细": [point.code]})
+    product.relations.extend((
+        Relation(domain="battlefield", source=anchor, target="M1", name=CORE, evidence={"group": "M1"}),
+        Relation(domain="battlefield", source="M1", target=point.node, name="产品分组卖点",
+                 evidence={"group": "M1", "point": point.code}),
+    ))
+    selector = Selector(role="own", value="A")
+    definition = read_product_definitions(snap, [selector])["A"]
+    demand = read_consumer_demands(snap, [selector])["A"]
+    expected = build_message_strategy(definition, demand, focus_need="Q1")
+
+    async def run():
+        async with client(application(snap, "fixture")) as session:
+            tool = next(t for t in (await session.list_tools()).tools if t.name == PROFILE.name)
+            args = dict(sku="A", profile_type="message_strategy", focus_need="Q1")
+            validate(args, tool.inputSchema)
+            result = await session.call_tool(tool.name, args)
+            assert not result.isError
+            data = result.structuredContent
+            validate(data, tool.outputSchema)
+            assert MessageStrategy.model_validate(data["strategy"]) == expected
+            assert expected.status == "draft" and "首位候选" in result.content[0].text
+            assert "适用" in result.content[0].text and len(data["follow_ups"]) == 3
+            alias = await session.call_tool(tool.name, dict(args, sku="A型-1", lookup="model", version=snap.version))
+            assert alias.structuredContent == data
+            no_focus = await session.call_tool(tool.name, dict(sku="X", profile_type="message_strategy"))
+            assert not no_focus.isError and no_focus.structuredContent["status"] == "partial"
+            for bad in [dict(args, version="stale"), dict(args, category_code="TV"), dict(args, sku="no grant"),
+                        dict(args, focus_need="Q99"), dict(args, profile_type="consumer_demand")]:
+                denied = await session.call_tool(tool.name, bad)
+                assert denied.isError and not denied.structuredContent
+            snap.catalog.grant = snap.catalog.grant.model_copy(update={"evidence": False})
+            denied = await session.call_tool(tool.name, args)
+            assert denied.isError and not denied.structuredContent
+
+    asyncio.run(run())
 
 
 def test_common_labels_are_not_people_and_context_is_local(snap):
