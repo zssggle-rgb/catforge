@@ -1,5 +1,36 @@
 # CatForge 品类图谱分段执行
 
+## 封存单款五组接入（#199）
+
+作为品类建图的独立第一步，读取已签收的 compact-v2 批次。此动作没有单款生成、目录归纳或发布权限。原五维入口保持独立。
+
+使用隔离工作目录，将以下配置写入接入部署单。source 是相对本单的源工作目录，含原 deployment.json 和 candidates/<source_run>/report.json。报告摘要取自原签收。scope 的四项按源批次登记，excluded 列出所有不可用款及其原状态（review 或 failed），无排除时用空对象。不能排除 complete 或 partial。program_sha256 由本版 tools/category_pipeline 下的 intake.program_hash() 计算。
+
+```json
+{
+  "action": "intake_sku_profiles",
+  "run_id": "<新的唯一任务编号>",
+  "source": "<封存工作目录>",
+  "source_run": "<封存批次>",
+  "program_sha256": "<接入程序摘要>",
+  "report_sha256": "<源报告摘要>",
+  "scope": {
+    "project_id": "<项目>", "category_code": "<品类>",
+    "version": "<源字典版本>", "fact_snapshot": "<事实批次>"
+  },
+  "excluded": {}
+}
+```
+
+```sh
+python3 -B tools/category_pipeline/intake_openclaw.py "$PLAN" "$PLAN_SHA256" \
+  --agent "$OPENCLAW" --workspace "$AGENT_WORKSPACE"
+```
+
+OpenClaw 按登记单提交并核收。执行器调用 start.py --await-intake-order，逐款对照原件和 semantic.material 的回读结果。完整性或范围错误不得交接。单款错误留在清单的 errors，其他款继续检查，整批状态为 blocked。相同登记可补签收，不覆盖结果；中断且无清单时另建批次。
+
+下游从 intake.verified_materials(manifest, checksum) 读取，manifest 为 intake/<run_id>/manifest.json，checksum 从本次 OpenClaw 签收单读取。逐款按 identity 和局部编号寻址。groups 完整保留五组候选和待核信息，passages 回到原文，point_whole 反查整机理由，provenance 保存原审计摘要、资料疑点及状态。semantic.material(doc) 提供客群、任务、场景、选择标准和产品利益。客群不自动套用到各题。补充依据、前提、未知与否定均保留原语义。不得让旧版目录任务直接扫描此目录。
+
 ## 全机型池竞品任务
 
 ### 全池补查和复核口径

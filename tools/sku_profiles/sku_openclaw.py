@@ -12,13 +12,13 @@ from sku_batch import Batch
 from sku_checkpoint import atomic, read
 
 
-def submit(agent, workspace, folder, session, phase, payload):
+def submit(agent, workspace, folder, session, phase, payload, *, task="单款画像"):
     name = f"{session}-{phase}.json"
     path = workspace / name
     target = folder / (phase + ".json")
     request = ("只使用一次 write 工具，在工作区根目录新建 " + name +
                "，原样写入以下 JSON 对象。只回复文件名和是否成功。\n" + packed(payload))
-    message = ("提交已登记的 CatForge 单款画像批次，执行器将自动检查、纠错、复验并汇总。不得改范围。"
+    message = (f"提交已登记的 CatForge {task}批次，执行器将按登记范围处理、检查并汇总。不得改范围。"
                if phase == "order" else "核收 CatForge 执行器的最终批次状态。不得改写结果或再派任务。")
     if not target.exists():
         require(not path.exists() and not path.is_symlink(), "任务文件已被占用")
