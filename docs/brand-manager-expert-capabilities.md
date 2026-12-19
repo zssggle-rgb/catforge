@@ -98,7 +98,7 @@
 
 **单品经营表现与渠道价格表**　[单题验收与 PR](https://github.com/zssggle-rgb/catforge/issues/182) · [调用说明](../apps/gtm-mcp/business-performance.md) · [研究程序](../apps/gtm-mcp/src/catforge_gtm/business_performance.py) · [冰箱回放](expert-qa/BA-05.md)
 
-- **来源与方法**　按需复用 T2 的授权、身份、版本与 T7 周成交计算。本品价格秩序与竞品搜索采价单列，回查店铺、时间、链接、条件和原始证据。Skill 指导读覆盖、分清成交价与监测报价、核实异常日期。官方店铺身份需要经营方证明。
+- **来源与方法**　按需复用 T2 的授权、身份、版本与 T7 单渠道成交计算。依 MR-04 口径，渠道可加性未核时按渠道报告，跨渠道量额及变化留空。本品价格秩序与竞品搜索采价单列，回查店铺、时间、链接、条件和原始证据。Skill 指导读覆盖、分清成交价与监测报价、核实异常日期。官方店铺身份需要经营方证明。
 - **调用与复用**　`analyze_key_product_performance` 传 `{"own":"A","view":"business_performance"}`，保存 `structuredContent.business_performance`（BusinessPerformance 1.0）。同版程序按授权身份读取，供 BA-04、BA-06、CR-06、CR-07、MR-05、PS-01、BA-07 复用。市场份额等待 MR-05 的相同市场、期间和渠道分母。
 - **交付**　已在授权冰箱快照隔离回放。本品经 MCP 查完整型号、过滤渠道和追问，竞品经同版程序复用。独立评审、正式服务上线和业务验收另行跟踪。
 

@@ -69,6 +69,7 @@ class BusinessPerformance(Record):
     in_pool: bool | None
     channels: tuple[Text, ...]
     retail: Series
+    total_basis: Literal["single_channel", "unverified_channel_additivity", "no_channel"]
     total_trend: ChannelTrend | None
     channel_trends: dict[Text, ChannelTrend]
     offers: tuple[ListingPrices, ...]
@@ -200,7 +201,10 @@ def read_business_performance(snapshot: Snapshot, selector: Selector, *, channel
     sku = catalog.resolve_sku(selector)
     identity = catalog.view(sku).model_copy(update={"facts": ()})
     channels = (channel,) if channel else tuple(sorted({r.channel for rows in catalog.retail.values() for r in rows}))
-    retail = series(snapshot, sku, channel, expected_channels=set(channels))
+    # MR-04 provides separate channel observation ledgers. The release does not
+    # establish whether channels overlap, so calculate only within one channel.
+    single_channel = len(channels) == 1
+    retail = series(snapshot, sku, channel, include_totals=single_channel)
     edition = snapshot.weekly_edition
     end = monday(edition.weeks[-1]) if edition else max(
         (monday(r.week) for rows in catalog.retail.values() for r in rows), default=None)
@@ -208,7 +212,8 @@ def read_business_performance(snapshot: Snapshot, selector: Selector, *, channel
     result = BusinessPerformance(
         version=snapshot.version, scope=snapshot.scope, weekly_edition=edition, identity=identity,
         role=selector.role, in_pool=catalog.in_pool.get(sku), channels=channels, retail=retail,
-        total_trend=_trend(retail.totals, end) if end else None,
+        total_basis="single_channel" if single_channel else "unverified_channel_additivity" if channels else "no_channel",
+        total_trend=_trend(retail.totals, end) if end and single_channel else None,
         channel_trends={c: _trend(retail.channels.get(c, ()), end) for c in channels} if end else {},
         offers=offers, excluded_quote_count=excluded)
     snapshot.check_current()
@@ -236,22 +241,21 @@ def business_report(snapshot: Snapshot, selector: Selector, query: Options, *, c
                     version: str | None) -> BusinessReport:
     result = read_business_performance(snapshot, selector, channel=channel, version=version)
     w = Writer()
-    trend = result.total_trend
     channels = "、".join(result.channels) or "未提供"
-    w.gaps.append("市场份额待 MR-05 提供同周、同渠道和同细分范围的分母。")
+    share_gap = "市场份额待 MR-05 提供同周、同渠道和同细分范围的分母。"
+    w.gaps.append(share_gap)
+    if result.total_basis == "unverified_channel_additivity":
+        w.gaps.append("成交渠道的可加性未核，量额、成交均价及变化均按各渠道分别报告。")
     if result.retail.observations:
-        for field, label in (("recent", "近四周"), ("long_term", "近十三周")):
-            detail = _period_text(label, getattr(trend, field))
-            w.add(label, detail, "/business_performance/total_trend/" + field, "已发布周成交")
         for channel, t in result.channel_trends.items():
-            detail = _period_text(channel, t.recent)
+            detail = _period_text(f"{channel}近四周", t.recent) + _period_text("近十三周", t.long_term)
             if t.lowest_week:
                 low = t.lowest_week
                 detail += f"发布窗内最低周成交均价见 {low.week}，{low.average_cny:,.2f} 元/台。"
             pointer = channel.replace("~", "~0").replace("/", "~1")
             w.add(channel, detail, f"/business_performance/channel_trends/{pointer}", "已发布渠道周表")
         if any(t.recent.current.units is None or t.recent.previous.units is None
-               for t in (trend, *result.channel_trends.values())):
+               for t in result.channel_trends.values()):
             w.gaps.append("近期对照有渠道或周次缺报。覆盖周数随各窗口返回，缺报保留未知。")
     else:
         w.gaps.append("所选范围没有本款周成交，销量未知。")
@@ -283,7 +287,7 @@ def business_report(snapshot: Snapshot, selector: Selector, query: Options, *, c
             answer("缺报周怎么处理？", "同一观察窗内需每周、每个所选渠道都有记录才能计算总量。"
                    "基期为零或缺报时不算增幅。", ref),
             answer("哪家店观察到低价？", w.findings[-1].detail if best else "没有可判定的店铺到手价观测。", quote_ref),
-            answer("市场份额需要什么依据？", w.gaps[0], ref),
+            answer("市场份额需要什么依据？", share_gap, ref),
         ]
     return BusinessReport(**data.model_dump(), **w.finish(
         data, result.identity.model + " 单品经营表现", f"{result.scope.category_code} · 成交渠道 {channels}",

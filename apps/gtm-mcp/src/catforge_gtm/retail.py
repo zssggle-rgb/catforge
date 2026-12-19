@@ -209,14 +209,14 @@ def _points(rows, expected):
     return tuple(result)
 
 
-def series(snapshot, sku, channel=None, *, expected_channels=None):
+def series(snapshot, sku, channel=None, *, include_totals: bool = True):
     require(snapshot.catalog.grant.evidence, "未授权周表资料")
     snapshot.catalog.view(sku)
     rows = [r for r in snapshot.catalog.retail.get(sku, ()) if channel is None or r.channel == channel]
     rows.sort(key=lambda r: (monday(r.week), r.channel))
     channels = sorted({r.channel for r in rows})
     require(len({(monday(r.week), r.channel) for r in rows}) == len(rows), "重复渠道周")
-    return Series(sku=sku, observations=rows, totals=_points(rows, expected_channels or set(channels)),
+    return Series(sku=sku, observations=rows, totals=_points(rows, set(channels)) if include_totals else (),
                   channels={c: _points([r for r in rows if r.channel == c], {c}) for c in channels})
 
 

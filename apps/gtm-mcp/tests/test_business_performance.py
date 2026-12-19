@@ -14,7 +14,7 @@ from test_transport import client
 OWN = Selector(role="own", value="A")
 
 
-def test_windows_align_fixed_channels_and_retain_zero():
+def test_windows_keep_channels_separate_and_retain_zero():
     source = sample()
     source.catalog.retail = {
         "A": tuple(period("A", f"26W{i:02}", q, a) for i, (q, a) in enumerate(
@@ -22,8 +22,9 @@ def test_windows_align_fixed_channels_and_retain_zero():
         "B": (period("B", "26W26", 1, 200, "平台"),),
     }
     result = read_business_performance(source, OWN)
-    assert result.total_trend.recent.current.units is None
-    assert result.retail.totals[-1].missing_channels == ("平台",)
+    assert result.total_basis == "unverified_channel_additivity"
+    assert result.total_trend is None and not result.retail.totals
+    assert result.retail.channels["专业"][-1].units == 1
     assert result.channel_trends["平台"].recent.current.reported_volume_weeks == 0
     trend = result.channel_trends["专业"]
     assert trend.recent.previous.units == trend.recent.previous.revenue == 0
@@ -96,7 +97,8 @@ def test_ba05_mcp_opt_in_and_alias_followup():
             reply = await session.call_tool(PERFORMANCE.name, args)
             assert not reply.isError
             data = reply.structuredContent
-            assert data["status"] == "partial" and data["business_performance"]["retail"]["totals"]
+            assert data["status"] == "partial" and data["business_performance"]["retail"]["channels"]
+            assert data["business_performance"]["total_basis"] == "single_channel"
             assert data["business_performance"]["offers"] == []
             full = await session.call_tool(PERFORMANCE.name, dict(args, own=snap.catalog.view("A").model, lookup="model"))
             assert full.structuredContent == data
@@ -109,5 +111,26 @@ def test_ba05_mcp_opt_in_and_alias_followup():
                 assert (await session.call_tool(PERFORMANCE.name, dict(args, **patch))).isError
             empty = await session.call_tool(PERFORMANCE.name, dict(args, channel="未覆盖渠道"))
             assert empty.structuredContent["status"] == "unavailable"
+
+    asyncio.run(run())
+
+
+def test_ba05_mcp_omits_cross_channel_values_from_payload_and_text():
+    async def run():
+        snap = sample()
+        snap.catalog.retail["A"] += (period("A", "26W02", 400, 700, "平台"),)
+        args = {"own": "A", "view": "business_performance"}
+        async with client(application(snap, "fixture")) as session:
+            combined = (await session.call_tool(PERFORMANCE.name, args))
+            data = combined.structuredContent["business_performance"]
+            assert data["total_trend"] is None and not data["retail"]["totals"]
+            assert "成交渠道的可加性未核" in combined.content[0].text
+            assert "/business_performance/total_trend" not in str(combined.structuredContent["provenance"])
+            narrowed = await session.call_tool(PERFORMANCE.name, dict(args, channel="平台"))
+            only = narrowed.structuredContent["business_performance"]
+            assert only["total_basis"] == "single_channel"
+            assert only["total_trend"] == data["channel_trends"]["平台"]
+            assert len(only["retail"]["totals"]) == 1
+            assert only["retail"]["totals"][0]["units"] == "400"
 
     asyncio.run(run())
