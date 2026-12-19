@@ -19,6 +19,17 @@ python3 -B tools/expert_queue/status.py --lane market --check MR-04
 - 开工在原子 Issue 回填依赖版本与验证范围。每题一个草稿 PR，目标为 `codex/expert-152`。同步更新能力登记表、题目调用说明和验证记录。独立复核者核对依赖、当前代码、测试和真实输出，写明评分与退回原因或通过依据，只有通过才能合入隔离分支。用合入提交刷新子 Issue 和 #152。保留主干合并、部署、业务验收各自状态。
 - 六条队列分别为市场 market、经营 operations、竞争 competition、产品 product、消费者与创新 consumer、传播与价格 strategy。只在各自队列内选已就绪的题。同一题只由一个会话处理。变更共享接口时合并最新集成分支并补回归。
 
+### 每题沿用 PR-05 的交付方式
+
+| 交付项 | 独立评审需要复核的内容 | PR-05 参考 |
+| --- | --- | --- |
+| 分析程序与成果 | 授权输入、方法版本、证据、结构化结果，重读后能供下游直接使用。写明由调用方保存还是已有存储 | [程序](../../apps/gtm-mcp/src/catforge_gtm/definition.py) · `read_product_definitions` · `ProductDefinition` |
+| MCP | 在同一授权入口发现工具，按最小参数调用，检查业务摘要、结构化字段、追问与缺失情形。核对程序与接口口径，分页工具核对合并后的成员 | [调用说明](../../apps/gtm-mcp/product-definition.md) · `get_sku_profile` · `profile_type=product_definition` · `structuredContent.definition` |
+| 专家 Skill | 名称、适用问题、对象消歧、工具选择、证据边界和品牌经理看到的回答顺序。区分规则审查、MCP 回放与 OpenClaw 实机验证 | [catforge-product-definition](../../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
+| 能力登记与实证 | 在登记表可按原编号找到程序、工具参数、Skill、成果和验证记录，原子 Issue 与 PR 可相互定位 | [PR-05](../brand-manager-expert-capabilities.md#pr-05) · [#157](https://github.com/zssggle-rgb/catforge/issues/157) · [#198](https://github.com/zssggle-rgb/catforge/pull/198) |
+
+可共用程序、MCP 工具或 Skill。每题都要给出自己的调用路径、研究成果和验证依据。比如 CI-04 与 PR-05 共用 `get_sku_profile`，传 `profile_type=consumer_demand`，读取 `structuredContent.demand`。内部程序直接读同一版本的结构化成果。Skill 用于智能体选择和解释，工作台可以直接调用 MCP。程序输出可保存、可重读，不默认长期落库。策略建议应标出智能体推断和适用条件。
+
 ## 冰箱验收记录
 
 1. 写明问题、业务结论示例、输入与下游用途。列出复用程序、计算方法、Skill 负责的判断、工具及结构化输出。共用接口需验证真实调用，避免重复建图或重复实现同一指标。
