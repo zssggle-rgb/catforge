@@ -16,7 +16,7 @@
 
 | 编号与 Issue | 领域与层次 | 研究成果 | 批次 | 交付进度 | MCP 工具及类型 | Skill |
 | --- | --- | --- | --- | --- | --- | --- |
-| [PR-01](https://github.com/zssggle-rgb/catforge/issues/153) | 产品研究 · 品牌 | 品牌价值与产品依据对照表 | 第4批 | 待核对 | — | — |
+| [PR-01](https://github.com/zssggle-rgb/catforge/issues/153) | 产品研究 · 品牌 | 品牌价值与产品依据对照表 | 第4批 | [冰箱隔离验证](#pr-01) | [get_product_value_map](../apps/gtm-mcp/brand-product-value.md) · brand | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md#品牌产品价值画像) |
 | [PR-02](https://github.com/zssggle-rgb/catforge/issues/154) | 产品研究 · 品牌 | 品牌产品能力对比表 | 第5批 | 待核对 | — | — |
 | [PR-03](https://github.com/zssggle-rgb/catforge/issues/155) | 产品研究 · 品类 | 产品价值地图 | 第3批 | [冰箱隔离验证](#pr-03) | [get_product_value_map](../apps/gtm-mcp/product-value-map.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md#产品价值地图) |
 | [PR-04](https://github.com/zssggle-rgb/catforge/issues/156) | 产品研究 · 品类 | 产品布局与覆盖表 | 第4批 | 待核对 | — | — |
@@ -133,6 +133,14 @@
 - **来源与方法**　读取同版已发布通用卖点及直接厂家原文，按同款同栏对照 PR-05 的卖点与可回查的选购问题。按 MR-04 分渠道计算观察量额和价带，同价值同方案范围内按 SKU 去重，保留交集及未知覆盖。
 - **调用与复用**　`get_product_value_map` 指定 `category_code`，用 `value_code` 查方案、用 `view=members` 查机型与证据。[read_product_value_map](../apps/gtm-mcp/src/catforge_gtm/product_value.py) 返回 ProductValueMap 1.0，由授权调用方按版本、期间及范围保存。供 PR-01、PR-04、CR-01、CR-04 使用。
 - **交付边界**　冰箱全品类隔离回放。方案沿用有据的单款表述，近义方案归并需要业务复核。渠道量额是同范围观察结果，用户偏好和价值的实际贡献待独立验证。
+
+## PR-01
+
+**品牌价值与产品依据对照表**　[问题范围](https://github.com/zssggle-rgb/catforge/issues/153) · [调用说明](../apps/gtm-mcp/brand-product-value.md) · [验收](expert-qa/PR-01.md)
+
+- **来源与方法**　按需从 PR-03 全量同版地图取同品类的授权主品牌成员。保留角色、子品牌、方案原文、证据和已确认系列。跨系列与历史持续性需各自满足数据条件。Skill 指导解释覆盖及下钻。
+- **调用与复用**　`get_product_value_map` 传 `category_code` 及 `brand`。`read_brand_product_value` 或 `project_brand_product_value` 输出 BrandProductValue 1.0，由授权调用方按品牌和版本保存，供 PR-02 核对品牌产品范围。
+- **交付边界**　冰箱授权品类验证。当前快照的系列登记、品牌价值的跨期持续性、跨品类比较及消费者认知需补证。独立评审、OpenClaw 实机、部署和业务验收分别跟踪。
 
 ## BA-05
 
