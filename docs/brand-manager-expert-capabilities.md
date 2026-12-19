@@ -30,7 +30,7 @@
 | [MR-06](https://github.com/zssggle-rgb/catforge/issues/164) | 市场研究 · SKU | 单款市场空间情景表 | 第4批 | 待核对 | — | — |
 | [CI-01](https://github.com/zssggle-rgb/catforge/issues/165) | 消费者洞察 · 品牌 | 品牌服务人群画像 | 第4批 | [隔离验证记录](expert-qa/CI-01.md) | [批量画像与 get_sku_profile 回查](../apps/gtm-mcp/brand-audience.md) | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) |
 | [CI-02](https://github.com/zssggle-rgb/catforge/issues/166) | 消费者洞察 · 品牌 | 品牌认知画像 | 待数据 | 待数据 | — | — |
-| [CI-03](https://github.com/zssggle-rgb/catforge/issues/167) | 消费者洞察 · 品类 | 消费者洞察地图 | 第3批 | 待核对 | — | — |
+| [CI-03](https://github.com/zssggle-rgb/catforge/issues/167) | 消费者洞察 · 品类 | 消费者洞察地图 | 第3批 | [隔离验证记录](expert-qa/CI-03.md) | [get_consumer_map](../apps/gtm-mcp/consumer-map.md) | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) |
 | [CI-04](https://github.com/zssggle-rgb/catforge/issues/168) | 消费者洞察 · SKU | 单款消费者需求画像 | 第1批 | [已隔离验证](#ci-04) | [get_sku_profile](../apps/gtm-mcp/consumer-demand.md) · consumer_demand | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) |
 | [CI-05](https://github.com/zssggle-rgb/catforge/issues/169) | 消费者洞察 · SKU | 单款消费者购买决策分析 | 第2批 | [隔离验证记录](expert-qa/CI-05.md) | [get_sku_profile](../apps/gtm-mcp/purchase-decision.md) · purchase_decision | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) |
 | [CI-06](https://github.com/zssggle-rgb/catforge/issues/170) | 消费者洞察 · SKU | 单款用户评价分析 | 待数据 | 待数据 | — | — |
@@ -77,6 +77,14 @@
 - **来源与方法**　按同版授权目录的品类和登记品牌选款。批量复用 CI-04 的同题客群、任务及直接关联的关注点，按通用编码和 SKU 分别去重，保留本款未映射的人群。目录本品标记沿用原授权。
 - **调用与复用**　`read_brand_audience` 或对应 CLI 生成 BrandAudience 1.0，授权调用者保存并重读。复用 `query_monitored_products` 核对有权访问的机型目录，用同版 `get_sku_profile` 的 `consumer_demand` 回查具体人群及任务依据。共用消费者需求 Skill。
 - **交付边界**　冰箱品类隔离验证；产品覆盖记录可供人群和需求定位讨论，真实购买者结构及跨品类差异待对应资料。独立评审、部署与业务验收分别登记。
+
+## CI-03
+
+**消费者洞察地图**　[单题 Issue](https://github.com/zssggle-rgb/catforge/issues/167) · [调用说明](../apps/gtm-mcp/consumer-map.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/consumer_map.py) · [隔离回放](expert-qa/CI-03.md)
+
+- **来源与方法**　以 MR-04 当前授权周表与全品类成员为基准。复用 CI-04 同题的客群、场景、任务、关注点及本款产品回应。按通用任务或同题通用关注点分组，保留关联、交集与缺失状态。按渠道、周和 SKU 去重对账。
+- **调用与复用**　`get_consumer_map` 传 `{"category_code":"REFRIGERATOR"}`。保存 `structuredContent.consumer_map` 的同版完整页，或用 `read_consumer_map` 直接生成 ConsumerMap 1.0，供 PR-04、BA-03 和 PI-01 按成员与证据回查。
+- **范围**　冰箱全品类隔离验证。分组覆盖对应的是关联机型及观察成交，实际偏好和购买动因需要消费者证据。
 
 ## CI-04
 
