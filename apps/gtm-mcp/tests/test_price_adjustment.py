@@ -27,7 +27,7 @@ def test_revenue_neutral_threshold_and_sibling_order():
     sibling = read_business_performance(snap, Selector(role="own", value="B"), channel="专业")
     plan = build_price_adjustment(own, "专业", step_pct=Decimal(5), sibling=sibling)
     assert plan == PriceAdjustment.model_validate_json(plan.model_dump_json())
-    hold, raise_price, lower_price = plan.scenarios
+    hold, raise_price, lower_price = plan.price_options
     assert (hold.test_price_cny, hold.revenue_neutral_units) == (100, 100)
     assert (raise_price.test_price_cny, raise_price.revenue_neutral_units) == (105, 96)
     assert (lower_price.test_price_cny, lower_price.revenue_neutral_units) == (95, 106)
@@ -46,7 +46,7 @@ def test_mcp_one_view_and_legacy_performance():
             data = result.structuredContent
             validate(args, PERFORMANCE.inputSchema)
             validate(data, PERFORMANCE.outputSchema)
-            assert data["price_adjustment"]["scenarios"][2]["revenue_neutral_units"] == "112"
+            assert data["price_adjustment"]["price_options"][2]["revenue_neutral_units"] == "112"
             assert "复查及恢复" in result.content[0].text
             alias = await session.call_tool(PERFORMANCE.name, dict(args, lookup="model",
                 own=snap.catalog.view("A").model, sibling=snap.catalog.view("B").model))
@@ -57,7 +57,7 @@ def test_mcp_one_view_and_legacy_performance():
             snap.catalog.retail["A"] = snap.catalog.retail["A"][:-1]
             missing = await session.call_tool(PERFORMANCE.name, args)
             assert missing.structuredContent["status"] == "unavailable"
-            assert not missing.structuredContent["price_adjustment"]["scenarios"]
+            assert not missing.structuredContent["price_adjustment"]["price_options"]
             for bad in (dict(channel=None), dict(channel="无"), dict(own="X"), dict(version="stale"),
                         dict(price_step_pct="0"), dict(sibling="A"), dict(view="business_performance")):
                 denied = await session.call_tool(PERFORMANCE.name, dict(args, **bad))

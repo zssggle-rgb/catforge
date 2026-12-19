@@ -44,7 +44,7 @@ class PriceAdjustment(Record):
     sibling_baseline: Period | None
     step_pct: Decimal
     status: Literal["draft", "partial", "unavailable"]
-    scenarios: tuple[PriceScenario, ...]
+    price_options: tuple[PriceScenario, ...]
     review_after_weeks: Literal[4] = 4
     apply_checks: tuple[Text, ...]
     rollback_checks: tuple[Text, ...]
@@ -141,12 +141,13 @@ def build_price_adjustment(own: BusinessPerformance, channel: str, *, step_pct: 
                 "遇断货、渠道混入或促销权益变更，先暂停试行并复查对照口径。")
     status = "unavailable" if not options else "draft" if len(options) == 3 and place and peer_same_market \
         and peer_period and peer_period.average_cny is not None else "partial"
-    return PriceAdjustment(version=own.version, scope=own.scope, weekly_edition=own.weekly_edition, product=own.identity,
+    scope = ProductScope.model_validate(own.scope.model_dump(include=set(ProductScope.model_fields)))
+    return PriceAdjustment(version=own.version, scope=scope, weekly_edition=own.weekly_edition, product=own.identity,
                            channel=channel, baseline=baseline, observed_trend=trend.recent if trend else None,
                            market_position=place, competitor=peer,
                            competitor_baseline=peer_period, competitor_same_market=peer_same_market,
                            sibling=sibling.identity if sibling else None, sibling_baseline=sibling_period,
-                           step_pct=step_pct, status=status, scenarios=options,
+                           step_pct=step_pct, status=status, price_options=options,
                            apply_checks=checks, rollback_checks=rollback, gaps=tuple(gaps))
 
 

@@ -26,20 +26,20 @@ class PriceReport(PriceData, Presentation):
 
 def price_report(plan, query):
     w = Writer()
-    summary = "先维持已核准的可执行价格，以下为试行情景。" if plan.scenarios else "本期成交证据不足以形成调价情景。"
+    summary = "先维持已核准的可执行价格，以下为试行情景。" if plan.price_options else "本期成交证据不足以形成调价情景。"
     if plan.baseline and plan.baseline.average_cny is not None:
         base = plan.baseline
         w.add("计算锚点", f"{plan.channel} {base.first_week}–{base.last_week} 的观察成交均价 {base.average_cny:,.2f} 元。",
               "/price_adjustment/baseline", "BA-05 同渠道近四周", "conditional")
     labels = {"hold": "维持", "raise": "上调试算", "lower": "下调试算"}
-    for i, scenario in enumerate(plan.scenarios):
+    for i, scenario in enumerate(plan.price_options):
         detail = (f"参考价 {scenario.test_price_cny:,.2f} 元，变动 {scenario.delta_cny:+,.2f} 元。"
                   f"销量持平时销额 {scenario.constant_volume_revenue_cny:,.2f} 元。"
                   f"当前销额持平需至少 {scenario.revenue_neutral_units:,.0f} 台，"
                   f"相对基线销量变化 {scenario.required_units_change_pct:+,.2f}%。")
         if scenario.sibling_price_order_changes:
             detail += "试算价会改变与授权同门的观测价序，先复核现行价差。"
-        w.add(labels[scenario.action], detail, f"/price_adjustment/scenarios/{i}", "按同渠道成交试算", "conditional")
+        w.add(labels[scenario.action], detail, f"/price_adjustment/price_options/{i}", "按同渠道成交试算", "conditional")
     if plan.market_position:
         place = plan.market_position
         rank = f"观察销额排位 {place.revenue_rank}" if place.revenue_rank is not None else "观察销额排位待核"
