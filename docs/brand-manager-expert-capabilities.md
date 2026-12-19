@@ -49,7 +49,7 @@
 | [BA-06](https://github.com/zssggle-rgb/catforge/issues/183) | 经营分析 · SKU | 单品经营诊断 | 第4批 | [冰箱隔离回放](#ba-06) | [analyze_key_product_performance](../apps/gtm-mcp/product-diagnosis.md) · diagnosis | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [BA-07](https://github.com/zssggle-rgb/catforge/issues/184) | 经营分析 · SKU | 单品经营动作复盘表 | 待数据 | 待数据 | — | — |
 | [PI-01](https://github.com/zssggle-rgb/catforge/issues/185) | 产品创新 | 新品定义书 | 第5批 | 待核对 | — | — |
-| [PI-02](https://github.com/zssggle-rgb/catforge/issues/186) | 产品创新 | 产品迭代方案 | 第5批 | 待核对 | — | — |
+| [PI-02](https://github.com/zssggle-rgb/catforge/issues/186) | 产品创新 | 产品迭代方案 | 第5批 | [隔离验证记录](expert-qa/PI-02.md) | [compare_products](../apps/gtm-mcp/iteration-plan.md) · iteration_plan | [catforge-competitive-comparison](../tools/openclaw/skills/catforge-competitive-comparison/SKILL.md) |
 | [PI-03](https://github.com/zssggle-rgb/catforge/issues/187) | 产品创新 | 产品布局方案 | 第6批 | 待核对 | — | — |
 | [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 第5批 | [冰箱隔离验收](#ps-01) | [analyze_key_product_performance](../apps/gtm-mcp/price-adjustment.md) · price_adjustment | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第6批 | 待核对 | — | — |
@@ -276,6 +276,14 @@
 - **来源与方法**　确定传播对象后，用两份同版 T2 画像连接本款卖点、选择标准、客群、场景、利益、原文和配置。程序按证据提出首位、辅助、弱化和暂缓建议。专家 Skill 指导消歧、选用同题依据和表达限制。历史投放、实测效果和实际受众需独立证据。
 - **调用与复用**　`get_sku_profile` 传 `profile_type=message_strategy` 直接返回 `structuredContent.strategy`（`MessageStrategy` 1.0）及中文审核稿。`build_message_strategy` 供研究程序处理同版 PR-05、CI-04 结果。调用方可保存 JSON 和审核稿，供 CS-02、CS-03 重读。
 - **交付**　五款冰箱 MCP 隔离回放通过，含弱证据、场景缺失与仅厂家原文。待独立复核，主干、生产、OpenClaw 实机和业务验收待完成。
+
+## PI-02
+
+**产品迭代方案**　[隔离回放](expert-qa/PI-02.md) · [调用说明](../apps/gtm-mcp/iteration-plan.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/iteration_plan.py)
+
+- **来源与方法**　取得同版 PR-06 的现款条件、CI-04 的购买问题和 CR-06 的双品对照后，列保留、补强、新增与精简候选、证据、约束和样机验收条件。业务周、渠道、竞品和产品条件随结果保留。
+- **调用与复用**　`compare_products` 传 `view=iteration_plan`，指定本品、竞品、已发布渠道和适用的安装条件。保存 `structuredContent.iteration_plan`，可用 IterationPlan 1.0 重读。共用双品对照 Skill。
+- **验证边界**　仅冰箱隔离样本。正式产品取舍需核对使用体验、成本和可制造性，本次给出待验证的候选与验收要求。
 
 ## CS-02
 
