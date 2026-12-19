@@ -118,11 +118,11 @@ def profiles(src, catalogue, step):
             continue
         if pair:
             product_review.structural_check(src, pair[0])
-            return pair
+            return (*pair, blind)
     raise ReviewNeeded("产品定义未通过同源核验")
 
 
-def demands(src, product, approval, step):
+def demands(src, product, approval, product_blind, step):
     def repair(source, candidate, verdict, ask):
         return demand_profile.revise(source, candidate, verdict, ask, independent=True)
 
@@ -139,7 +139,8 @@ def demands(src, product, approval, step):
         if len(pairs) == 2:
             if not demand_review.common_subset(src, blind, pairs):
                 break
-            view = step("view", lambda ask: demand_view.build(src, blind, pairs, ask, partial=True))
+            view = step("view", lambda ask: demand_view.build(
+                src, blind, pairs, ask, partial=True, product_review=(product, approval, product_blind)))
             if view["directions"]:
                 return validate_inputs(src, product, approval, view, blind, pairs, partial=True), pairs
             break
@@ -202,10 +203,10 @@ def build(raw, catalogue, book, expected):
         src = facts(raw, book.begin("facts"))
         require(expected is None or src.checksum == expected, "原始证据与登记版本不符")
         groups["facts"] = dict(value=src.source, sha256=src.checksum, unknown=src.source["unknown"])
-        product, approval = profiles(src, catalogue, book.begin("product"))
+        product, approval, product_blind = profiles(src, catalogue, book.begin("product"))
         groups["product"] = dict(value=product, approval=approval, withheld=product.get("withheld", {}),
                                  unconfirmed_rank=approval.get("unconfirmed_rank", []))
-        data, pairs = demands(src, product, approval, book.begin("demand"))
+        data, pairs = demands(src, product, approval, product_blind, book.begin("demand"))
         groups["demand"] = dict(value=data.view, pairs=pairs, pending=data.view["pending"])
         case, proposals = links(data, book.begin("links"))
         groups["links"] = dict(value=case.links, proposals=proposals, held=case.links["held"])
@@ -213,7 +214,7 @@ def build(raw, catalogue, book, expected):
         groups["reasons"] = dict(value=result, view=view)
     except (ReviewNeeded, InvalidProposal) as error:
         return dict(package, state="review", blocked=book.group, reason=str(error))
-    partial = (product.get("withheld") or product.get("isolated") or approval.get("unconfirmed_rank")
+    partial = (data.view.get("narrowed") or product.get("withheld") or product.get("isolated") or approval.get("unconfirmed_rank")
                or any(not v["cited"] for v in approval.get("positioning", {}).values()) or data.view["pending"]
                or any(not v["passed"] for _, v in pairs) or case.links["held"] or not view["complete"])
     return dict(package, state="partial" if partial else "complete")

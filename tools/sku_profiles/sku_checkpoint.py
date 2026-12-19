@@ -14,7 +14,7 @@ from sku_chain import InvalidProposal
 GROUPS = {
     "facts": ("sku_evidence", "source_material", "evidence_check", "../fact_graph/review"),
     "product": ("product_definition", "product_review", "product_alignment", "parameter_edges"),
-    "demand": ("demand_profile", "demand_review", "demand_view"),
+    "demand": ("demand_profile", "demand_review", "demand_view", "demand_evidence"),
     "links": ("link_inputs", "profile_links", "link_review", "reason_inputs"),
     "reasons": ("whole_reasons", "whole_review", "whole_view"),
 }

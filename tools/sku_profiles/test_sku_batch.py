@@ -12,6 +12,7 @@ from sku_acceptance import audit
 from sku_batch import ACTION, Batch
 from sku_checkpoint import CheckpointError, atomic, program_hash, read
 from sku_openclaw import execute
+from replay_evidence import compare_batch
 
 
 class BatchTests(TestCase):
@@ -66,6 +67,21 @@ class BatchTests(TestCase):
         atomic(path, dict(read(path), reply={}))
         with self.assertRaises(CheckpointError):
             self.inspect()
+
+    def test_read_only_comparison_checks_every_recorded_prompt(self):
+        self.run_batch(self.answers)
+        report = self.batch.out / "report.json"
+        sha = digest(report.read_bytes())
+        with patch("model_api.deepseek", side_effect=AssertionError):
+            checked = compare_batch(self.path, self.sha, sha)["results"]["S"]
+            self.assertEqual(checked["before"], checked["after"])
+            self.assertEqual(checked["prior"], checked["current"])
+            self.assertEqual(checked["replies"], 5)
+            with patch("demand_view.SYNTHESIZE", "changed"), self.assertRaises(CheckpointError):
+                compare_batch(self.path, self.sha, sha)
+            with self.assertRaises(ValueError):
+                compare_batch(self.path, self.sha, "stale")
+        self.assertEqual(sha, digest(report.read_bytes()))
 
     def test_restart_at_interrupted_question_and_reuse_by_fingerprint(self):
         answers = self.answers[:10] + [RuntimeError("simulated interruption")] + self.answers[10:]

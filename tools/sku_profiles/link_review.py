@@ -23,8 +23,9 @@ def reference(data, ask):
         details = [r for r in data.evidence(sid) if
                    data.source.source["source_slots"][raw[r][0]]["kind"] == "selling_point"]
         excerpts[sid] = [raw[r][1] for r in sorted(details or p["basis"])]
-    goals = {k: d["compare"] for k, d in data.directions.items()}
-    result = classify(ask, REVERSE, dict(passages=excerpts, goals=goals), data.points, goals)
+    goals = {k: d["compare"] for k, d in data.model_directions.items()}
+    result = (classify(ask, REVERSE, dict(passages=excerpts, goals=goals), data.points, goals)
+              if goals else {k: [] for k in data.points})
     return dict(seal=data.seal, roles=result)
 
 
@@ -40,7 +41,7 @@ def _validate(data, candidate, ref):
     index = {}
     for sid, labels in ref["roles"].items():
         require(isinstance(labels, list) and all(isinstance(v, str) and
-                v.removeprefix("?") in data.directions for v in labels)
+                v.removeprefix("?") in data.model_directions for v in labels)
                 and len(set(v.removeprefix("?") for v in labels)) == len(labels), "原文反查编号不符")
         index[sid] = {}
     for key, row in candidate["rows"].items():
@@ -96,9 +97,23 @@ def review(data, candidate, ref):
     _validate(data, candidate, ref)
     edits, pending, notes = {}, {}, {}
     owners = Counter(r for sid in data.points for r in data.evidence(sid))
-    uses = Counter(r for d in data.directions.values() for r in d["refs"])
+    uses = Counter(r for d in data.model_directions.values() for r in d["refs"])
     for key, d in data.directions.items():
         edges = candidate["rows"][key]["edges"]
+        if key in data.narrowed:
+            # No reverse model vote was requested for a narrowed question. Check it
+            # against the original product reading and each occurrence independently.
+            proof = data.narrowed[key]["support"]
+            sid = proof["point"]
+            anchors = set(d["refs"])
+            need = data.view["product_reference"]["needs"][proof["product_need"]]
+            expected = _trace(data, sid, d, anchors, False)
+            additional = set(data.view["evidence_review"][key]["additional"])
+            extra = additional.intersection(need["refs"], data.points[sid]["basis"]) - anchors
+            expected.update(scope=d["question"], origin="原文回查", context_only=sorted(extra))
+            require(anchors and anchors <= set(data.points[sid]["basis"]) and anchors.intersection(need["refs"])
+                    and all(expected["standards"]) and edges == {sid: expected}, "回查关联越界")
+            continue
         for sid, labels in ref["roles"].items():
             actual = edges.get(sid)
             condition = "?" + key in labels

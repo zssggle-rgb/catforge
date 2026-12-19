@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from analysis import packed, require
+from demand_evidence import reconcile
 from demand_review import common_subset, compare
 from product_material import Calls, ask_json, fingerprint, material, pinned, write_new
 
@@ -22,7 +23,7 @@ VERIFY = """输入为单款资料和从厂家原文推导的需求假设。只�
 资料不支持的作用范围、虚构用户观点、丢失了必要条件或偷换核心结果时填 HOLD 加原因，其他填 OK。"""
 
 
-def build(src, blind, pairs, ask, *, partial=False):
+def build(src, blind, pairs, ask, *, partial=False, product_review=None):
     matches = (common_subset if partial else compare)(src, blind, pairs)
     require(matches, "无核实方向")
     groups, evidence, audiences, unmatched = {}, {}, {}, []
@@ -82,10 +83,13 @@ def build(src, blind, pairs, ask, *, partial=False):
         question, task, scene, concern, standard = row
         accepted[key] = dict(question=question, task=task, scene=scene or None, concern=concern,
                              compare=standard, audience=audiences[key], refs=evidence[key], links=matches[key])
-    return dict(identity=src.source["identity"], evidence=src.checksum, blind=fingerprint(blind),
+    view = dict(identity=src.source["identity"], evidence=src.checksum, blind=fingerprint(blind),
                 candidates=[fingerprint(d) for d, _ in pairs], review_status="candidate", status="需求假设",
                 feedback="未验证", directions=accepted, pending=held, supplemental=unmatched,
                 skipped=blind["skipped"])
+    if product_review is not None:
+        return reconcile(src, blind, pairs, matches, view, *product_review)
+    return view
 
 
 def main():
@@ -98,13 +102,17 @@ def main():
         parser.add_argument("--" + key, required=True, type=Path)
     parser.add_argument("--pair", nargs=4, action="append", required=True,
                         metavar=("FILE", "SHA", "CHECK", "CHECK_SHA"))
+    parser.add_argument("--product-review", nargs=6, metavar=("PRODUCT", "SHA", "APPROVAL", "SHA", "BLIND", "SHA"))
     args = parser.parse_args()
     require(not args.output.exists(), "输出已存在")
     pairs = [(pinned(Path(p), h), pinned(Path(v), w)) for p, h, v, w in args.pair]
     ask = Calls(args.engine)
-    view = build(material(args), pinned(args.blind, args.blind_sha), pairs, ask)
+    context = None
+    if args.product_review:
+        context = [pinned(Path(p), h) for p, h in zip(args.product_review[::2], args.product_review[1::2])]
+    view = build(material(args), pinned(args.blind, args.blind_sha), pairs, ask, product_review=context)
     print(packed(dict(sha256=write_new(args.output, view), calls=ask.log)))
-    if view["pending"]:
+    if view["pending"] or view.get("narrowed"):
         raise SystemExit(1)
 
 

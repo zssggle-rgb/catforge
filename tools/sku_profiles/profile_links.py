@@ -1,7 +1,7 @@
 """Attach product responses to existing demand standards, retaining original occurrence IDs."""
 
 from copy import deepcopy
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from analysis import require
 from link_inputs import classify
@@ -21,16 +21,21 @@ class Link(TypedDict):
     scope: str
     anchors: list[str]
     standards: list[list[str]]
+    context_only: NotRequired[list[str]]
+    origin: NotRequired[str]
 
 
 def build(data, selected):
     """Do not expand a product group into an answer, or a question into all its standards."""
     groups = data.product["产品定义画像"]["产品分组"]
+    require(selected.keys() == data.model_directions.keys(), "模型提名不得覆盖原文核定的方向")
     reverse = {key: {} for key in data.points}
     rows = {}
     for key, d in data.directions.items():
         edges = {}
-        for label in selected[key]:
+        scoped = data.narrowed.get(key)
+        labels = [scoped["support"]["point"]] if scoped else selected[key]
+        for label in labels:
             sid = label.lstrip("?")
             point = data.points[sid]
             support = data.evidence(sid)
@@ -41,6 +46,10 @@ def build(data, selected):
                          for i, ids in enumerate(d["links"])]
             edges[sid] = Link(role=role, group_ids=sorted(g["编号"] for g in groups if sid in g["卖点明细"]),
                               scope=point["benefit"], anchors=anchors, standards=standards)
+            if scoped:
+                require(set(anchors) == set(d["refs"]) and all(standards), "局部关联缺少逐次原文")
+                edges[sid].update(scope=d["question"], origin="原文回查",
+                                  context_only=scoped["support"]["context_only"])
             reverse[sid][key] = role
         rows[key] = dict(standard=d["compare"], context=d.get("scene"), edges=edges,
                          state="有厂家依据" if any(e["role"] == "直接回应" for e in edges.values()) else "未核实")
@@ -49,9 +58,9 @@ def build(data, selected):
 
 
 def generate(data, ask):
-    goals = {k: [d["question"], d.get("scene"), d["compare"]] for k, d in data.directions.items()}
+    goals = {k: [d["question"], d.get("scene"), d["compare"]] for k, d in data.model_directions.items()}
     claims = {k: [p["name"], p["benefit"]] for k, p in data.points.items()}
-    proposed = classify(ask, FORWARD, dict(goals=goals, benefits=claims), goals, claims)
+    proposed = classify(ask, FORWARD, dict(goals=goals, benefits=claims), goals, claims) if goals else {}
     return build(data, proposed)
 
 

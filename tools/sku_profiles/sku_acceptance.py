@@ -16,6 +16,29 @@ from whole_reasons import prepare
 from whole_view import project
 
 
+def inspect_recoveries(data, selected):
+    """Walk back from the accepted graph, excluding context-only quotes from comparison proof."""
+    case = Case(data, selected)
+    for key, entry in data.narrowed.items():
+        proof = entry["support"]
+        sid = proof["point"]
+        edges = case.responses(key)
+        require(set(edges) == {sid} and selected["reverse"][sid].get(key) == "直接回应"
+                and key not in selected["aliases"] and key + "/" + sid not in selected["held"],
+                "局部恢复方向缺少双向证据")
+        edge = edges[sid]
+        demand = data.directions[key]
+        require(edge.get("origin") == "原文回查" and edge["scope"] == demand["question"]
+                and edge["standards"] == demand["links"] and edge["anchors"] == proof["anchors"]
+                and edge["context_only"] == proof["context_only"]
+                and set(case.sources(key)).isdisjoint(proof["context_only"]),
+                "辅助原文被当成比较证据或关联范围扩大")
+        for i, ids in enumerate(edge["standards"]):
+            for uid in ids:
+                require(set(case.sources(key)).intersection(data.standard(i, uid)["refs"], data.points[sid]["basis"]),
+                        "独立需求缺少卖点原文")
+
+
 def inspect_groups(raw, groups, steps):
     require(list(groups) == list(GROUPS), "五组缺失或次序错误")
     facts, product, demand, links, reasons = (groups[key] for key in GROUPS)
@@ -25,6 +48,7 @@ def inspect_groups(raw, groups, steps):
                            read(steps / "demand/reference.json")["value"], demand["pairs"], partial=True)
     selected = confirmed_subset(data, links["proposals"], read(steps / "links/reference.json")["value"])
     require(selected == links["value"], "争议边被采用")
+    inspect_recoveries(data, selected)
     case = Case(data, selected)
     reading = prepare(case, dict(omit=[], shuffle_seed=None))
     final = reasons["value"]
@@ -40,7 +64,7 @@ def inspect_groups(raw, groups, steps):
     return dict(points=len(data.points), withheld=len(product["withheld"]), directions=len(data.directions),
                 primary_with_comparison=sum(bool(x["standards"]) for x in view["primary"].values()),
                 unlinked_primary=[k for k, x in view["primary"].items() if not x["standards"]],
-                pending=len(data.view["pending"]), held=len(selected["held"]),
+                pending=len(data.view["pending"]), narrowed=sorted(data.narrowed), held=len(selected["held"]),
                 direct=sum(bool(case.responses(k)) for k in case.rows), drivers=len(final["drivers"]),
                 primary=[item["text"] for item in view["primary"].values()],
                 other=[item["text"] for item in view["other"].values()], complete=view["complete"])
