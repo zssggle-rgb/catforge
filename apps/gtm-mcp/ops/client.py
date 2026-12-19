@@ -109,8 +109,9 @@ def main():
     parser.add_argument("competitor", nargs="?", help="竞品完整型号或编码。只传 --own 时做单款分析")
     parser.add_argument("--own", help="我品完整型号或编码。与竞品同时传入时做双款对比")
     parser.add_argument("--profile", help="读取我品或竞品的单款画像，默认按完整型号查")
-    parser.add_argument("--profile-type", choices=["product_definition", "consumer_demand", "product_benchmark"],
-                        help="配合 --profile 使用，查冰箱同档对照时传 product_benchmark 和 --channel")
+    parser.add_argument("--profile-type",
+                        choices=["product_definition", "consumer_demand", "product_benchmark", "purchase_decision"],
+                        help="选择产品定义、消费者需求、冰箱同档对照或购买决策分析")
     parser.add_argument("--conditions", type=json.loads, help="冰箱同档对照的安装条件 JSON 数组")
     parser.add_argument("--category", help="品类代码，例如 RANGE_HOOD、WASHER")
     markets = parser.add_mutually_exclusive_group()
