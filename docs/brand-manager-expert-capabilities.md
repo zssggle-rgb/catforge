@@ -21,7 +21,7 @@
 | [PR-03](https://github.com/zssggle-rgb/catforge/issues/155) | 产品研究 · 品类 | 产品价值地图 | 第3批 | 待核对 | — | — |
 | [PR-04](https://github.com/zssggle-rgb/catforge/issues/156) | 产品研究 · 品类 | 产品布局与覆盖表 | 第4批 | 待核对 | — | — |
 | [PR-05](https://github.com/zssggle-rgb/catforge/issues/157) | 产品研究 · SKU | 单款产品定义画像 | 第1批 | [已隔离验证](#pr-05) | [get_sku_profile](../apps/gtm-mcp/product-definition.md) · product_definition | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
-| [PR-06](https://github.com/zssggle-rgb/catforge/issues/158) | 产品研究 · SKU | 单款能力与同档基准对照表 | 第2批 | 待核对 | — | — |
+| [PR-06](https://github.com/zssggle-rgb/catforge/issues/158) | 产品研究 · SKU | 单款能力与同档基准对照表 | 第2批 | [冰箱隔离验证](#pr-06) | [get_sku_profile](../apps/gtm-mcp/product-benchmark.md) · product_benchmark | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md#单款同档能力对照) |
 | [MR-01](https://github.com/zssggle-rgb/catforge/issues/159) | 市场研究 · 品牌 | 品牌市场地位图 | 第4批 | 待核对 | — | — |
 | [MR-02](https://github.com/zssggle-rgb/catforge/issues/160) | 市场研究 · 品牌 | 品牌增长空间分布表 | 第5批 | 待核对 | — | — |
 | [MR-03](https://github.com/zssggle-rgb/catforge/issues/161) | 市场研究 · 品类 | 品类市场地图 | 第1批 | [已隔离验证](#mr-03) | [get_market_map](../apps/gtm-mcp/market-map.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
@@ -69,6 +69,14 @@
 - **来源与方法**　按需读取 T2 厂家定位、本款价值分组、卖点、原文及直接相连的配置。[read_product_definitions](../apps/gtm-mcp/src/catforge_gtm/definition.py) 支持单款及同版批量。程序保留分组和资料差异，Skill 指导选工具和表达。标称效果不能代替实测或顾客评价。
 - **调用与复用**　`get_sku_profile` 传 `{"sku":"A","profile_type":"product_definition"}`。按项目、实例、来源、品类、SKU、数据版本和方法版本保存 `structuredContent.definition`（ProductDefinition 1.0）。供 PR-06、CI-05、CR-06、PR-03、CS-01 使用。
 - **交付**　2026-12-19 已在隔离环境验证三款授权冰箱的 MCP、追问与程序重读。[PR #198](https://github.com/zssggle-rgb/catforge/pull/198) 已合入主干，尚未发布或在 OpenClaw 实机验证。详见单题验收。
+
+## PR-06
+
+**单款能力与同档基准对照表**　[问题范围](https://github.com/zssggle-rgb/catforge/issues/158) · [接口与样例](../apps/gtm-mcp/product-benchmark.md) · [冰箱隔离验收](expert-qa/PR-06.md)
+
+- **来源与方法**　按需以 MR-03 确定冰箱基础市场、同渠道同周价格档和授权参考组。用 T2 字典与 PR-05 核对登记配置及产品主张，复用 T8 对同一安装条件的厂家原文判定。Skill 指导型号消歧、阈值选择、比较口径与补证顺序。
+- **调用与复用**　`get_sku_profile` 使用 `profile_type=product_benchmark`，传入授权 SKU 和 MR-03 渠道。保存 `structuredContent.benchmark`（ProductBenchmark 1.0）。[read_product_benchmarks](../apps/gtm-mcp/src/catforge_gtm/benchmark.py) 同版批量读取，供 PR-02 汇总可比能力、PI-02 回查短板前提。调用方按授权保存，键包含项目、品类、数据、方法、渠道、条件和 SKU。
+- **交付边界**　程序、MCP 和 Skill 随单题 PR 提交。按已知参考款的同条件证据比较，报告参与数、缺档及不可比项。体验、能效标准和登记单位缺口留待补证。OpenClaw 实机及业务验收待验证。
 
 ## CI-04
 
