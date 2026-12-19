@@ -2,10 +2,14 @@
 
 import re
 from decimal import Decimal
+from typing import Literal
+
+from pydantic import model_validator
 
 from .analysis import Report
 from .brief import Options, Presentation, Writer, answer
 from .catalog import require
+from .competitor_dynamics import dynamics_report, read_competitor_dynamics
 from .impact import Impact, ImpactQuery, impact
 from .own_competitors import OwnCompetitors
 from .release import Snapshot
@@ -13,7 +17,12 @@ from .recommendations import Suggestions
 
 
 class ImpactRequest(ImpactQuery, Options):
-    pass
+    view: Literal["auto", "choices", "rankings", "both", "dynamics"] = "auto"
+
+    @model_validator(mode="after")
+    def dynamics_requires_competitor(self):
+        require(self.view != "dynamics" or self.competitor is not None, "竞争变化请按竞品反查")
+        return self
 
 
 class ChoiceReport(Impact, Presentation):
@@ -153,6 +162,8 @@ def _rankings(w, data, query):
 
 def explain_impact(snapshot: Snapshot, query: ImpactRequest):
     require(snapshot.choices or snapshot.rankings, "缺少竞品关系")
+    if query.view == "dynamics":
+        return dynamics_report(read_competitor_dynamics(snapshot, query), query)
     return format_impact(impact(snapshot, query), query)
 
 
