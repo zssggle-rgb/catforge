@@ -55,3 +55,15 @@ same = MarketMap.model_validate_json(saved)
 ## 发布
 
 导出时读取已验证指标图的 band_basis，核对批次、项目、品类、事实摘要、战场清单及业务期。分界单存为不可变的 `market-bands.json` 并绑定摘要，保留原周表字节和已有选购审批。缺分界时仍可查市场和战场，错版或篡改时拒绝装载。重建服务发布包才会带入新字段，不触发上游图谱重算。
+
+## MR-05 单款市场位置
+
+同一工具传 `view=position`、品类和单款编码，或同时传 `lookup=model` 使用完整型号。依赖正式周成交。可指定 `channel`、末周 `week`、窗口长度 `weeks` 及对比期末周 `compare_week`。
+
+```json
+{"name":"get_market_map","arguments":{"category_code":"REFRIGERATOR","sku":"完整型号","lookup":"model","view":"position","week":"26W50","weeks":4}}
+```
+
+`question_id=MR-05`，`product` 保留基础市场、入场依据及直接关联战场，`retail` 为各渠道本款期间成交。每个 `places` 同时包含观察容量、完整量额样本的两期同成员增速、本款两种份额和名次。份额分母是同一行内的当期观察容量。各指标排名仅使用选定窗口每周均可见该指标的机型。并列共享位次，后续位次跳过被占用的名次。仅补充资料的机型可查看基础市场。归属未知时保留可见成交，市场位置留空。战场占比随各自分母变化。
+
+`read_product_position(snapshot, sku, SizingFilter(weeks=4))` 返回可保存和重读的 `ProductPosition` 1.0。调用方按项目、品类、版本、机型、渠道及业务周保存。对应 BA-05 近四周可直接核对本款量额。MR-06、BA-06 和 PS-01 可复用同范围分母、名次和证据。

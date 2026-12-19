@@ -10,13 +10,14 @@ from pydantic import TypeAdapter
 
 from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
+from .competitive_comparison import CompetitiveReport
 from .competitor_dynamics import DynamicsReport
 from .competitor_profile import CompetitorProfileReport
 from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, get_consumer_map
 from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
 from .market import available as market_available
 from .market_competition_report import CompetitionReport
-from .market_report import MarketReport, MarketRequest, get_market_map
+from .market_report import MarketReport, MarketRequest, PositionReport, get_market_map
 from .market_size import sizing_available
 from .market_size_report import BrandReport, SizingReport, SizingRequest, get_market_size
 from .portfolio_report import PortfolioReport
@@ -43,11 +44,6 @@ TOOL = types.Tool(
 )
 
 
-def _product_tool(name, description, request):
-    return types.Tool(name=name, description=description, inputSchema=request.model_json_schema(),
-                      outputSchema=ProductReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
-
-
 PERFORMANCE = types.Tool(
     name="analyze_key_product_performance",
     description="复盘我品近期成交、渠道变化、卖点与同门差异。"
@@ -56,7 +52,14 @@ PERFORMANCE = types.Tool(
     outputSchema={"type": "object", **TypeAdapter(ProductReport | BusinessReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations,
 )
-PAIR = _product_tool("compare_products", "指定我品和竞品，对照产品配置、卖点和同周同渠道的成交量价。", PairRequest)
+PAIR = types.Tool(
+    name="compare_products",
+    description="指定我品和竞品，对照产品配置、卖点和同周同渠道的成交量价。"
+                "view=competitive_comparison 可读选购问题、价值回应、近四周及十三周的可比成交和观察份额。",
+    inputSchema=PairRequest.model_json_schema(),
+    outputSchema={"type": "object", **TypeAdapter(ProductReport | CompetitiveReport).json_schema(mode="serialization")},
+    annotations=TOOL.annotations,
+)
 PROFILE = types.Tool(
     name="get_sku_profile",
     description="按我品或竞品准确编码或完整型号读取单款画像。默认 product_definition 查厂家定位、价值、卖点与配置。"
@@ -74,9 +77,10 @@ PROFILE = types.Tool(
 MARKET = types.Tool(
     name="get_market_map",
     description="指定 category_code 查询授权基础市场、规格及价格带、价值战场和选购问题。"
-                "可查同市场两战场的交并差集、按 sku 反查或按版本翻页。机型数不表示市场容量与份额。",
+                "可查两战场交并差集、单款反查或按版本翻页。view=position 查看单款的容量、份额和排位。",
     inputSchema=MarketRequest.model_json_schema(),
-    outputSchema=MarketReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
+    outputSchema={"type": "object", **TypeAdapter(MarketReport | PositionReport).json_schema(mode="serialization")},
+    annotations=TOOL.annotations)
 
 MARKET_SIZE = types.Tool(
     name="get_market_size",
