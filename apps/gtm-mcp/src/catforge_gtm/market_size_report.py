@@ -15,6 +15,8 @@ from .market_environment_report import EnvironmentReport, environment_report
 from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, MarketSlice,
                           SizingFilter, Windows, channel_sizes, composition, coverage_counts,
                           market_members, read_market_study)
+from .portfolio import read_portfolio
+from .portfolio_report import PortfolioReport, portfolio_report
 from .release import Snapshot
 from .retail import WeeklyEdition
 from .semantic import Edition
@@ -34,7 +36,7 @@ class CompetitionInput(SizingInput):
 
 
 class SizingRequest(CompetitionInput):
-    view: Literal["size", "competition", "environment"] = "size"
+    view: Literal["size", "competition", "environment", "portfolio"] = "size"
     brand: Text | None = Field(None, description="主品牌原名。返回同品类的市场地位图，可加 market 和 channel")
 
     @model_validator(mode="after")
@@ -54,6 +56,8 @@ class SizingRequest(CompetitionInput):
                     "战场竞争格局支持全品类、基础市场或单个战场")
         if self.view == "environment":
             require(self.dimension == "market", "经营环境视图同时返回市场、战场和需求组，无需选择构成维度")
+        if self.view == "portfolio":
+            require(self.dimension == "market", "组合视图返回全部贡献分组，无需选择构成维度")
         return self
 
 
@@ -139,7 +143,7 @@ def _brand_report(study, query: SizingRequest) -> BrandReport:
 
 
 def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest
-                    ) -> SizingReport | CompetitionReport | BrandReport | EnvironmentReport:
+                    ) -> SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
@@ -156,6 +160,8 @@ def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest
     if query.view == "environment":
         consumer = read_consumer_map(snapshot, period, version=study.market_map.version)
         return environment_report(read_environment(snapshot, study, consumer, selection, channel=query.channel), query)
+    if query.view == "portfolio":
+        return portfolio_report(read_portfolio(snapshot, study, selection, channel=query.channel), query)
     members = market_members(study, selection)
     channels = []
     for result in channel_sizes(study, members):

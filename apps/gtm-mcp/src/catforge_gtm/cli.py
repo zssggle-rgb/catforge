@@ -19,11 +19,13 @@ from .market_environment_report import EnvironmentReport
 from .market_report import MarketReport, MarketRequest, get_market_map
 from .market_size import sizing_available
 from .market_size_report import BrandReport, SizingReport, SizingRequest, get_market_size
+from .portfolio_report import PortfolioReport
 from .product_value import value_map_available
 from .product_value_report import ValueMapReport, ValueMapRequest, get_product_value_map
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import (
-    CampaignReport, DemandReport, MessageReport, ProfileReport, ProfileRequest, PurchaseDecisionReport, get_sku_profile,
+    BenchmarkReport, CampaignReport, DemandReport, MessageReport, ProfileReport, ProfileRequest,
+    PurchaseDecisionReport, get_sku_profile,
 )
 from .release import Snapshot, load_collection
 from .sample import sample
@@ -59,11 +61,12 @@ PROFILE = types.Tool(
     name="get_sku_profile",
     description="按我品或竞品准确编码或完整型号读取单款画像。默认 product_definition 查厂家定位、价值、卖点与配置。"
                 "为谁解决什么问题、客群、使用场景、任务、关注点、标准及本款回应请指定 profile_type=consumer_demand。"
+                "冰箱同档配置及安装条件对照请指定 profile_type=product_benchmark 和已发布渠道。"
                 "用 purchase_decision 查入选与比较假设、可核验的消费者自述及具名取舍记录。"
                 "卖点调整方案用 message_strategy，宣传方案用 campaign_plan。",
     inputSchema=ProfileRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        ProfileReport | DemandReport | PurchaseDecisionReport | MessageReport | CampaignReport
+        ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport | MessageReport | CampaignReport
     ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
@@ -80,10 +83,12 @@ MARKET_SIZE = types.Tool(
     description="按品类、基础市场、价值战场和观察渠道计算授权范围周成交、可比增速及品牌、机型或价带份额。"
                 "跨战场用集合运算去重，量额按本期同渠道观察值计算。"
                 "view=competition 查看战场竞争格局。提供 brand 主品牌名返回品牌市场地位与排位。"
-                "view=environment 查看市场、需求关联货品、竞争格局和本品的同期变化。",
+                "view=environment 查看市场、需求关联货品、竞争格局和本品的同期变化。"
+                "view=portfolio 查看授权本品组合的增减贡献、覆盖、登记上线与价带。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        SizingReport | CompetitionReport | BrandReport | EnvironmentReport).json_schema(mode="serialization")},
+        SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport
+    ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 VALUE_MAP = types.Tool(
