@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import Field
 
 from .brief import Options, Presentation, Writer
+from .business_performance import business_report
 from .catalog import Material, Product, ProductScope, Record, Selector, Text, require
 from .choices import Alternative
 from .comparison import ComparisonData, Placement, compare_products, product_side
@@ -30,6 +31,8 @@ class ProductRequest(Options):
 
 class PerformanceRequest(ProductRequest):
     sibling: Text | None = Field(default=None, max_length=256, description="可选的同门我品，使用相同查找方式")
+    view: Literal["overview", "business_performance"] = Field(
+        default="overview", description="business_performance 查询单款近期和长期成交、渠道价格与店铺报价")
 
 
 class PairRequest(ProductRequest):
@@ -401,6 +404,9 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=(), place
 
 
 def performance(snapshot: Snapshot, query: PerformanceRequest):
+    if query.view == "business_performance":
+        require(query.sibling is None, "单品量价视图只接受一款型号")
+        return business_report(snapshot, query.selector(query.own), query, channel=query.channel, version=query.version)
     sibling = (query.selector(query.sibling),) if query.sibling else ()
     result = read_t7(snapshot, query.selector(query.own), portfolio=sibling, version=query.version)
     require(len(result.products) == 1 + len(sibling), "请指定不同的同门型号")
