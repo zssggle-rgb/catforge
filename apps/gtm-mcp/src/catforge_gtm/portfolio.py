@@ -83,12 +83,21 @@ class Portfolio(Record):
     channels: tuple[PortfolioChannel, ...]
 
 
+SERIES_FIELDS = {"product_series", "three_series_brand"}
+
+
+def registered_series(materials: tuple[Material, ...]) -> tuple[str | None, tuple[Material, ...]]:
+    evidence = tuple(row for row in materials if row.kind == "parameter" and row.label in SERIES_FIELDS
+                     and known(row.value) is not None)
+    values = {str(row.value).strip() for row in evidence}
+    return (next(iter(values)) if len(values) == 1 else None), evidence
+
+
 def _member(snapshot, m: MarketMember, windows: Windows):
-    series_fields = {"product_series", "three_series_brand"}
     launch_fields = {"online_week", "online_month"}
     proofs = tuple(row for row in snapshot.catalog.materials.get(m.sku, ())
-                   if row.kind == "parameter" and row.label in series_fields | launch_fields)
-    series = {str(row.value).strip() for row in proofs if row.label in series_fields and known(row.value) is not None}
+                   if row.kind == "parameter" and row.label in SERIES_FIELDS | launch_fields)
+    series, _ = registered_series(proofs)
     weeks = {str(row.value).strip() for row in proofs if row.label == "online_week" and known(row.value) is not None}
     registered = None
     cohort = "unknown"
@@ -109,7 +118,7 @@ def _member(snapshot, m: MarketMember, windows: Windows):
                 else:
                     cohort = "registered_in_window"
     return PortfolioMember(sku=m.sku, model=m.model, brand=m.brand, in_pool=snapshot.catalog.in_pool.get(m.sku),
-                           market=m.market, series=next(iter(series)) if len(series) == 1 else None,
+                           market=m.market, series=series,
                            registered_online_week=registered, online_cohort=cohort, metadata=proofs)
 
 
