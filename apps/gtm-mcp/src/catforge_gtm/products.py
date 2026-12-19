@@ -1,9 +1,10 @@
 """Read-only T7 and T8 workflows. Computations share T2 knowledge and T5 time series."""
 
 from collections import defaultdict
+from decimal import Decimal
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_serializer, model_validator
 
 from .brief import Options, Presentation, Writer
 from .business_performance import business_report
@@ -13,6 +14,8 @@ from .comparison import ComparisonData, Placement, compare_products, product_sid
 from .competitive_comparison import competitive_report, read_competitive_comparison
 from .knowledge import read_t7
 from .observations import CopyRevision, Feedback, PriceChoice, Window
+from .price_adjustment import read_price_adjustment
+from .price_adjustment_report import price_report
 from .product_diagnosis import diagnosis_report, read_diagnosis
 from .release import Snapshot
 from .recommendations import Suggestions
@@ -33,8 +36,27 @@ class ProductRequest(Options):
 
 class PerformanceRequest(ProductRequest):
     sibling: Text | None = Field(default=None, max_length=256, description="可选的同门我品，使用相同查找方式")
-    view: Literal["overview", "business_performance", "diagnosis"] = Field(
-        default="overview", description="business_performance 查长期量价与报价，diagnosis 对照大盘、同门和竞品")
+    view: Literal["overview", "business_performance", "diagnosis", "price_adjustment"] = Field(
+        default="overview", description="按视图选择单款总览、量价、经营诊断或调价试算")
+    competitor: Text | None = Field(default=None, max_length=256, description="调价案的授权竞品")
+    price_step_pct: Decimal | None = Field(default=None, ge=Decimal("0.01"), le=20, decimal_places=2,
+                                          description="上下调试算的对称幅度，缺省以 5% 进行比较")
+
+    @model_validator(mode="after")
+    def price_inputs(self):
+        if self.view == "price_adjustment":
+            require(self.channel, "调价案需指定已发布成交渠道")
+        else:
+            require(self.competitor is None and self.price_step_pct is None, "竞品和试算幅度仅用于调价案")
+        return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.view != "price_adjustment":
+            data.pop("competitor", None)
+            data.pop("price_step_pct", None)
+        return data
 
 
 class PairInput(ProductRequest):
@@ -413,6 +435,13 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=(), place
 
 
 def performance(snapshot: Snapshot, query: PerformanceRequest):
+    if query.view == "price_adjustment":
+        peer = query.selector(query.competitor, "competitor") if query.competitor else None
+        sibling = query.selector(query.sibling) if query.sibling else None
+        plan = read_price_adjustment(snapshot, query.selector(query.own), channel=query.channel,
+                                     step_pct=query.price_step_pct or Decimal(5), competitor=peer,
+                                     sibling=sibling, version=query.version)
+        return price_report(plan, query)
     if query.view == "business_performance":
         require(query.sibling is None, "单品量价视图只接受一款型号")
         return business_report(snapshot, query.selector(query.own), query, channel=query.channel, version=query.version)
