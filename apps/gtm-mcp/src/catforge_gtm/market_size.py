@@ -46,7 +46,7 @@ class Windows(Record):
 
 
 class Totals(Record):
-    expected_cells: int
+    expected_cells: int | None
     observed_cells: int
     units_cells: int
     revenue_cells: int
@@ -252,6 +252,15 @@ def _price_band(row: Weekly, segment: Segment | None) -> str | None:
     if segment and segment.cuts_cny and segment.labels:
         return price_band(row, segment.cuts_cny, segment.labels)
     return None
+
+
+def band_study(study: MarketStudy, segment: Segment, band: str, channel: str) -> MarketStudy:
+    """Keep only paid observations assigned to this fixed, published band."""
+    require(channel in study.market_map.channels and band in (segment.labels or ()), "未发布所选渠道价带")
+    members = {member.sku for member in study.market_map.members if member.market == segment.name}
+    rows = tuple(row for row in study.observations if row.channel == channel and row.sku in members
+                 and _price_band(row, segment) == band)
+    return study.model_copy(update={"observations": rows, "channels": (channel,)})
 
 
 def composition(study: MarketStudy, members: tuple[MarketMember, ...], channel: ChannelSize,
