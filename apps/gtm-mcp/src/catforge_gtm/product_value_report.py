@@ -6,6 +6,9 @@ from pydantic import Field, model_serializer, model_validator
 
 from .battlefield_strength import read_battlefield_strength
 from .battlefield_strength_report import StrengthReport, strength_report
+from .benchmark import InstallationCondition
+from .brand_capability import read_brand_capability
+from .brand_capability_report import BrandCapabilityReport, describe_brand_capability
 from .brand_value import project_brand_product_value
 from .brand_value_report import BrandValueReport, describe_brand_value
 from .brief import Options, Presentation, Writer, answer
@@ -40,19 +43,36 @@ class ValueMapInput(Options, SizingFilter):
 
 
 class ValueMapRequest(ValueMapInput):
-    view: Literal["solutions", "members", "battlefield_strength"] = "solutions"
+    view: Literal["solutions", "members", "battlefield_strength", "capabilities"] = "solutions"
     market: Text | None = None
-    channel: Text | None = None
+    channel: Text | None = Field(None, max_length=128, description="战场布局或同档能力的已发布渠道")
     field: Text | None = None
+    conditions: tuple[InstallationCondition, ...] = Field((), max_length=3)
+    metric: Literal["body_width", "body_depth", "drawer_removal_90"] | None = None
 
     @model_validator(mode="after")
-    def strength_selection(self):
+    def view_selection(self):
         if self.view == "battlefield_strength":
             require(not self.brand and not self.value_code and (not self.field or self.market),
                     "战场布局请用 market 与 field 选择同一基础市场内的战场")
+        elif self.view == "capabilities":
+            require(self.brand and self.channel and not any((self.value_code, self.market, self.field)),
+                    "同档能力须指定主品牌及渠道")
+            require(self.week is None and self.weeks == 1 and self.compare_week is None,
+                    "同档能力使用已发布价格带的业务期")
         else:
             require(not any((self.market, self.channel, self.field)), "战场、市场或渠道筛选需要战场布局视图")
+        require(self.view == "capabilities" or (not self.conditions and self.metric is None),
+                "安装条件及指标仅适用于同档能力视图")
         return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = super().serialize(handler)
+        # Keep each existing view's paging and follow-up request signature.
+        for key in ("market", "field") if self.view == "capabilities" else ("conditions", "metric"):
+            data.pop(key, None)
+        return data
 
 
 class ValueSummary(Record):
@@ -135,10 +155,16 @@ def _page(data, query):
         members=members, matches=len(rows), next_offset=stop if stop < len(rows) else None)
 
 
-def get_product_value_map(snapshots, query: ValueMapRequest) -> ValueMapReport | BrandValueReport | StrengthReport:
+def get_product_value_map(
+    snapshots, query: ValueMapRequest,
+) -> ValueMapReport | BrandValueReport | BrandCapabilityReport | StrengthReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot:
         raise RoutingError("请指定已授权的品类。")
+    if query.view == "capabilities":
+        result = read_brand_capability(snapshot, query.brand, channel=query.channel, version=query.version,
+                                       conditions=query.conditions)
+        return describe_brand_capability(result, query)
     selection = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
     source = read_product_value_map(snapshot, selection, version=query.version)
     if query.view == "battlefield_strength":
