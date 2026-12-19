@@ -47,12 +47,16 @@ def load_inputs(src, bundle: Path, sha):
         return pinned(bundle.parent / name, checksum)
 
     product, approved = read(manifest["product"]), read(manifest["approval"])
+    view, blind = read(manifest["view"]), read(manifest["reference"])
+    pairs = [(read(p), read(v)) for p, v in manifest["pairs"]]
+    return validate_inputs(src, product, approved, view, blind, pairs)
+
+
+def validate_inputs(src, product, approved, view, blind, pairs):
     structural_check(src, product)
     require(approved["candidate"] == fingerprint(product) and approved["passed"]
             and not approved["changes"] and not approved["pending"] and approved["coverage"]
             and all(approved["coverage"].values()), "产品画像未经复验")
-    view, blind = read(manifest["view"]), read(manifest["reference"])
-    pairs = [(read(p), read(v)) for p, v in manifest["pairs"]]
     links = compare(src, blind, pairs)
     data = Inputs(src, product, view, [p for p, _ in pairs])
     require(view["evidence"] == src.checksum and view["identity"] == src.source["identity"]

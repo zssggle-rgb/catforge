@@ -46,7 +46,7 @@ def pool_result(result):
 
 def start(deployment, until=None, request=None, resume_review=None):
     settings = read(deployment)
-    if settings.get("action") == "publish_purchase_graph":
+    if settings.get("action") in ("publish_purchase_graph", "build_sku_profiles"):
         raise ValueError("发布须使用已登记摘要和 OpenClaw 任务单")
     if settings.get("action") == "review_model_pool":
         from pool_job import run_pool
@@ -128,10 +128,19 @@ if __name__ == "__main__":
     parser.add_argument("--until")
     parser.add_argument("--request", type=Path)
     parser.add_argument("--await-pool-order", metavar="DEPLOYMENT_SHA256")
+    parser.add_argument("--await-sku-order", metavar="DEPLOYMENT_SHA256")
     parser.add_argument("--verify-purchase", action="store_true")
     parser.add_argument("--resume-review")
     args = parser.parse_args()
-    if args.verify_purchase:
+    if args.await_sku_order:
+        if args.verify_purchase or args.await_pool_order or args.until or args.resume_review or not args.request:
+            parser.error("单款画像批次只能使用已登记任务单")
+        import subprocess
+        import sys
+        runner = Path(__file__).resolve().parents[1] / "sku_profiles/sku_batch.py"
+        raise SystemExit(subprocess.call([sys.executable, "-B", str(runner), str(args.deployment.resolve()),
+                                          args.await_sku_order, str(args.request.absolute())]))
+    elif args.verify_purchase:
         if args.await_pool_order or args.until or args.resume_review:
             parser.error("只读复验不可与其他动作同时使用")
         from purchase_release import run_release

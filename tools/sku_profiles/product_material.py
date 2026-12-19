@@ -65,7 +65,7 @@ def ask_json(ask, prompt, data, validate, attempts=3):
             if "form" in data and isinstance(reply, dict) and set(reply) == {"form"}:
                 reply = reply["form"]
             return validate(reply)
-        except (ValueError, KeyError, TypeError, IndexError) as error:
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
             if attempt + 1 == attempts:
                 raise
             correction = "\n校验失败，请核对输出格式与引文编号后返回完整 JSON。" + str(error)[:220]
