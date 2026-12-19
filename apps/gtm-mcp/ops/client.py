@@ -110,9 +110,10 @@ def main():
     parser.add_argument("--own", help="我品完整型号或编码。与竞品同时传入时做双款对比")
     parser.add_argument("--profile", help="读取我品或竞品的产品定义画像，默认按完整型号查")
     parser.add_argument("--profile-type",
-                        choices=["product_definition", "consumer_demand", "purchase_decision", "message_strategy"],
-                        help="配合 --profile 使用，选择产品定义、消费者需求、购买决策或卖点调整")
-    parser.add_argument("--focus-need", help="配合卖点调整画像传入本款 CI-04 选购问题编号")
+                        choices=["product_definition", "consumer_demand", "purchase_decision", "message_strategy",
+                                 "campaign_plan"], help="配合 --profile 选择画像或传播方案")
+    parser.add_argument("--focus-need", help="配合传播方案传入本款 CI-04 选购问题编号")
+    parser.add_argument("--campaign-brief", type=json.loads, metavar="JSON", help="宣传方案的目标与渠道资源")
     parser.add_argument("--category", help="品类代码，例如 RANGE_HOOD、WASHER")
     markets = parser.add_mutually_exclusive_group()
     markets.add_argument("--market-map", metavar="JSON", type=json.loads,
@@ -135,8 +136,11 @@ def main():
         parser.error("市场查询请指定 --category 和市场工具参数对象")
     if options.profile_type and not options.profile:
         parser.error("--profile-type 需要同时指定 --profile")
-    if options.focus_need and options.profile_type != "message_strategy":
-        parser.error("--focus-need 仅适用于 message_strategy")
+    if options.focus_need and options.profile_type not in ("message_strategy", "campaign_plan"):
+        parser.error("--focus-need 仅适用于传播方案")
+    if options.campaign_brief is not None and (options.profile_type != "campaign_plan"
+                                               or not isinstance(options.campaign_brief, dict)):
+        parser.error("--campaign-brief 仅适用于 campaign_plan，须为 JSON 对象")
     options.verify |= options.verify_weekly
     if options.verify and (options.lookup != "model" or options.view != "auto"):
         parser.error("验证模式要求完整型号及默认视图")
@@ -165,6 +169,8 @@ def main():
             args["profile_type"] = options.profile_type
         if options.focus_need:
             args["focus_need"] = options.focus_need
+        if options.campaign_brief is not None:
+            args["campaign_brief"] = options.campaign_brief
     if market is not None:
         name = MARKET if options.market_map is not None else MARKET_SIZE
         args = dict(category_code=options.category, **market)
