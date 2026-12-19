@@ -121,6 +121,8 @@ def main():
                          help='配合 --category 查询市场容量和份额，传 {} 或指定条件')
     parser.add_argument("--monitor", action="store_true", help="列出品类或按品类、机型查询监控池周成交")
     parser.add_argument("--channel", help="仅筛选单款或双款的周成交渠道")
+    parser.add_argument("--business-performance", action="store_true",
+                        help="配合 --own 查看单款长期量价、渠道和店铺报价")
     parser.add_argument("--report", action="store_true", help="打印中文简报和三组问答，省略技术回执")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--lookup", default="model", choices=["model", "sku"])
@@ -149,6 +151,8 @@ def main():
         parser.error("请指定竞品或通过 --own 指定我品")
     if options.own and (options.verify or options.view != "auto"):
         parser.error("选购视图和验证模式只适用于竞品反查")
+    if options.business_performance and (not options.own or options.competitor):
+        parser.error("单品量价视图需要单独指定 --own")
     if options.channel and not (options.own or options.monitor):
         parser.error("筛选周成交需要指定我品")
     name = (COMPARE if options.competitor else PERFORMANCE) if options.own else TOOL
@@ -156,6 +160,8 @@ def main():
             if getattr(options, key) is not None}
     if options.view != "auto":
         args["view"] = options.view
+    if options.business_performance:
+        args["view"] = "business_performance"
     if options.category:
         args["category_code"] = options.category
     if options.profile:

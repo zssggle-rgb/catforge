@@ -8,6 +8,7 @@ import uvicorn
 from mcp import types
 from pydantic import TypeAdapter
 
+from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
 from .market import available as market_available
@@ -37,8 +38,14 @@ def _product_tool(name, description, request):
                       outputSchema=ProductReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
 
 
-PERFORMANCE = _product_tool("analyze_key_product_performance", "复盘我品近期成交、渠道变化、卖点与同门差异。",
-                            PerformanceRequest)
+PERFORMANCE = types.Tool(
+    name="analyze_key_product_performance",
+    description="复盘我品近期成交、渠道变化、卖点与同门差异。"
+                "指定 view=business_performance 查看单款近四周和近十三周量价、渠道及店铺报价。",
+    inputSchema=PerformanceRequest.model_json_schema(),
+    outputSchema={"type": "object", **TypeAdapter(ProductReport | BusinessReport).json_schema(mode="serialization")},
+    annotations=TOOL.annotations,
+)
 PAIR = _product_tool("compare_products", "指定我品和竞品，对照产品配置、卖点和同周同渠道的成交量价。", PairRequest)
 PROFILE = types.Tool(
     name="get_sku_profile",

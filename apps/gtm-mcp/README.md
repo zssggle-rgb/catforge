@@ -11,7 +11,7 @@
 | 工具 | 用途 | arguments 示例 |
 | --- | --- | --- |
 | [`analyze_new_competitor_impact`](competitor-relations.md) | CR-05，从我品查备选竞品，或从竞品反查涉及的我品 | `{"own":"A"}` 或 `{"competitor":"X"}` |
-| `analyze_key_product_performance` | 复盘一个我品，可指定同门 | `{"own":"A","sibling":"B"}` |
+| [`analyze_key_product_performance`](business-performance.md) | 复盘一个我品，可指定同门。BA-05 视图查询单款近四周、近十三周成交及店铺报价 | `{"own":"A","view":"business_performance"}` |
 | `compare_products` | 对比一款我品和一款竞品的配置、卖点、同周同渠道量价 | `{"own":"A","competitor":"X"}` |
 | [`get_sku_profile`](product-definition.md) | PR-05，按同一规则查看授权我品或竞品的单款产品定义、价值、卖点、登记配置和原文 | `{"sku":"A","profile_type":"product_definition"}` |
 | [`get_sku_profile`](consumer-demand.md) | CI-04，目标人群、场景、任务、需求与本款直接回应 | `{"sku":"A","profile_type":"consumer_demand"}` |

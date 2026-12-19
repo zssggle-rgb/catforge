@@ -92,6 +92,17 @@ class Offer(Record):
     low_hand_price_cny: Decimal = Field(gt=0, max_digits=16, decimal_places=2)
 
 
+class OfferDetail(Offer):
+    goods_id: str | None = None
+    hour: str | None = None
+    page_price_cny: Decimal | None = None
+    goods_promotion: str | None = None
+    shop_discounts: str | None = None
+    plat_discounts: str | None = None
+    is_in_stock: str | None = None
+    link_on_off: str | None = None
+
+
 class Product(Record):
     sku: Text
     model: Text
@@ -157,12 +168,14 @@ class Selector(Record):
 
 
 class Catalog:
-    def __init__(self, grant: Grant, products: dict[str, Product], materials=None, offers=None, retail=None):
+    def __init__(self, grant: Grant, products: dict[str, Product], materials=None, offers=None, retail=None,
+                 market_order_offers=None):
         require(grant.own <= products.keys(), "责任清单不完整")
         self.grant = grant
         self.products = products
         self.materials: dict[str, tuple[Material, ...]] = materials or {}
         self.offers: dict[str, tuple[Offer, ...]] = offers or {}
+        self.market_order_offers: dict[str, tuple[OfferDetail, ...]] = market_order_offers or {}
         self.retail: dict[str, tuple[Weekly, ...]] = retail or {}
         self.in_pool: dict[str, bool] = {}
 
@@ -198,9 +211,10 @@ class Catalog:
 
 def _offer(node, scope):
     data, evidence, key = node["data"], node["evidence"], node["key"]
+    kind = node["kind"]
     require(key == [scope.project_id, scope.category_code, evidence["source_table"], evidence["row_id"]]
             and key[2:] == [data["source_table"], data["row_id"]]
-            and node["id"] == "competitor_prices-" + canonical_hash(key), "报价来源与节点不符")
+            and node["id"] == kind + "-" + canonical_hash(key), "报价来源与节点不符")
     try:
         offer = Offer(evidence_id=node["id"], source=data["source_table"], raw_row_id=str(data["row_id"]),
                       platform=known(data.get("platform")), platform_sku=known(data.get("platform_sku")),
@@ -208,7 +222,17 @@ def _offer(node, scope):
                       low_hand_price_cny=data.get("low_hand_price_cny"))
     except ValueError:
         return None
-    return offer if offer.collected_at.date() == offer.day else None
+    if offer.collected_at.date() != offer.day:
+        return None
+    try:
+        page_price = Decimal(str(data.get("page_price_cny")))
+        if not page_price.is_finite() or page_price <= 0 or page_price == 99999:
+            page_price = None
+    except ArithmeticError:
+        page_price = None
+    detail = {k: str(data[k]) if known(data.get(k)) is not None else None for k in
+              ("goods_id", "hour", "goods_promotion", "shop_discounts", "plat_discounts", "is_in_stock", "link_on_off")}
+    return OfferDetail(**offer.model_dump(), page_price_cny=page_price, **detail)
 
 
 def weekly_fact(node, scope: ProductScope) -> Weekly:
@@ -235,7 +259,8 @@ def read_facts(directory: Path, scope: ProductScope, grant: Grant, *,
             "事实图版本不匹配")
     products, details, links = {}, {}, defaultdict(list)
     requested = grant.own | grant.competitors
-    observations, offers = {}, defaultdict(list)
+    observations = {}
+    offers = {"competitor_prices": defaultdict(list), "market_order_prices": defaultdict(list)}
     weekly, retail = {}, defaultdict(list)
     for node in verified_lines(directory / "nodes.jsonl", manifest["output_sha256"]["nodes"]):
         kind = node["kind"]
@@ -245,13 +270,14 @@ def read_facts(directory: Path, scope: ProductScope, grant: Grant, *,
                 require(uid not in weekly, "周表节点重复")
                 weekly[uid] = weekly_fact(node, scope)
             continue
-        if kind == "competitor_prices" and grant.evidence:
+        if kind in offers and grant.evidence:
             row = node["data"]
-            if row.get("sku") in requested and row.get("match_status") == "matched":
+            eligible = grant.own if kind == "market_order_prices" else requested
+            if row.get("sku") in eligible and row.get("match_status") == "matched":
                 offer = _offer(node, scope)
                 if offer:
                     require(node["id"] not in observations, "报价节点重复")
-                    observations[node["id"]] = row["sku"], row.get("model"), offer
+                    observations[node["id"]] = kind, row["sku"], row.get("model"), offer
             continue
         if kind not in ("sku", "positioning", "selling_point", "parameter", "audience_text"):
             continue
@@ -291,11 +317,11 @@ def read_facts(directory: Path, scope: ProductScope, grant: Grant, *,
             retail[week.sku].append(week)
             linked.add(uid)
         if uid in observations:
-            sku, model, offer = observations[uid]
-            require(edge["kind"] == "sku_competitor_prices" and products[sku].node == edge["from"]
+            kind, sku, model, offer = observations[uid]
+            require(edge["kind"] == "sku_" + kind and products[sku].node == edge["from"]
                     and uid not in linked, "报价指向其他型号或重复")
             if isinstance(model, str) and normalized(model) == normalized(products[sku].model):
-                offers[sku].append(offer)
+                offers[kind][sku].append(offer)
             linked.add(uid)
         if uid in details:
             sku, fact = details[uid]
@@ -314,5 +340,6 @@ def read_facts(directory: Path, scope: ProductScope, grant: Grant, *,
         products[sku] = product
         links[sku] = claims
     return Catalog(grant, products, {sku: tuple(facts) for sku, facts in links.items()},
-                   {sku: tuple(rows) for sku, rows in offers.items()},
-                   {sku: tuple(rows) for sku, rows in retail.items()})
+                   {sku: tuple(rows) for sku, rows in offers["competitor_prices"].items()},
+                   {sku: tuple(rows) for sku, rows in retail.items()},
+                   {sku: tuple(rows) for sku, rows in offers["market_order_prices"].items()})
