@@ -159,34 +159,35 @@ def can_revise(decision):
         and "new-" + key not in decision["changes"] for key in pending)
 
 
-def revise(src, before, decision, ask):
+def revise(src, before, decision, ask, *, independent=False):
     require(decision["candidate"] == fingerprint(before) and before["evidence"] == src.checksum
             and can_revise(decision) and not decision["passed"], "无法定向修订")
     questions = deepcopy(before["questions"])
     jobs = {}
-    targets = {}
-    n = len(questions)
     for key, reason in decision["changes"].items():
         if key.startswith("new-"):
             require(decision["coverage"][key[4:]] == [], "禁止重复补提")
-            n += 1
-            targets[key] = f"Q{n}"
         else:
             require(key in questions, "修订问题不存在")
-            targets[key] = key
         jobs[key] = dict(previous=questions.get(key), reason=reason)
 
     def parse(result):
         patch = result["patch"]
         require(isinstance(patch, dict) and patch.keys() == jobs.keys(), "修订越界")
         fixed = {}
-        for k, v in patch.items():
+        next_id = len(questions)
+        for k in jobs:
+            v = patch[k]
             if v is None:
                 continue
-            question = _question(src, targets[k], v)
+            target = k
+            if k.startswith("new-"):
+                next_id += 1
+                target = f"Q{next_id}"
+            question = _question(src, target, v)
             require(all(set(s["refs"]) <= allowed[k] for s in question["standards"].values()),
                     "修订只能引用当前问题获准的引文编号")
-            fixed[targets[k]] = question
+            fixed[target] = question
         return fixed
 
     # Only provide the source of the disputed question or review finding, not the entire catalogue.
@@ -201,6 +202,8 @@ def revise(src, before, decision, ask):
         job["source"] = {r: passages[r][1] for r in sorted(allowed[key])}
     audience = {r: text for r, (k, text) in passages.items() if src.source["source_slots"][k]["kind"] == "audience_text"}
     fixed = ask_json(ask, PATCH, dict(audience=audience, instructions=jobs), parse)
-    require(len(fixed) == len(jobs), "无依据，保留原件")
+    # A null answer never deletes a previous question or supplies a missing one.
+    # In a batch, retain unrelated proposals for an independent full recheck.
+    require(fixed and (independent or len(fixed) == len(jobs)), "无依据，保留原件")
     questions.update(fixed)
     return dict(_assemble(src, questions), product_reading=before["product_reading"])

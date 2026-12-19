@@ -92,12 +92,15 @@ def profiles(src, catalogue, step):
 
 
 def demands(src, product, approval, step):
+    def repair(source, candidate, verdict, ask):
+        return demand_profile.revise(source, candidate, verdict, ask, independent=True)
+
     blind = step("reference", lambda ask: demand_review.reference(src, ask))
     pairs = []
     for i in range(3):
         try:
             pair = _reviewed(src, blind, step, f"d{i}", lambda ask: demand_profile.generate(src, product, approval, ask),
-                             demand_review.review, demand_profile.revise, demand_review.accept)
+                             demand_review.review, repair, demand_review.accept)
         except InvalidProposal:
             continue
         if pair:

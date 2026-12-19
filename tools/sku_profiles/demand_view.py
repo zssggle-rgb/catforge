@@ -60,10 +60,12 @@ def build(src, blind, pairs, ask, *, partial=False):
     def validate(data):
         if "form" in data:
             data = data["form"]
-        require(isinstance(data, dict) and data.keys() == review.keys() and all(
-            isinstance(s, str) and (s == "OK" or s.startswith("HOLD") and len(s) > 5) for s in data.values()),
-            "复核结论不完整")
-        return data
+        require(isinstance(data, dict) and data.keys() == review.keys(), "复核结论不完整")
+        results = {}
+        for key, value in data.items():
+            require(isinstance(value, str) and (value == "OK" or value.startswith("HOLD")), "只接受 OK 或 HOLD")
+            results[key] = "HOLD 未说明原因，保留待核" if value.strip() == "HOLD" else value
+        return results
 
     answers = ask_json(ask, SYNTHESIZE, dict(groups=groups, form=dict.fromkeys(groups, [])), extract)
     passages = src.passages()

@@ -149,6 +149,17 @@ class DemandTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             revise(self.src, self.out, dec, Mock())
 
+    def test_partial_patch_preserves_unanswered_target_and_requires_recheck(self):
+        dec = self.check(status=self.fault)
+        dec["changes"]["new-R1"] = self.blind["tests"]["R1"]
+        dec["coverage"]["R1"] = []
+        patch = dict(patch=dict(self.local["patch"], **{"new-R1": None}))
+        fixed = revise(self.src, self.out, dec, Mock(return_value=patch), independent=True)
+        self.assertEqual(fixed["questions"].keys(), self.out["questions"].keys())
+        self.assertNotEqual(fixed["questions"]["Q2"], self.out["questions"]["Q2"])
+        with self.assertRaises(ValueError):
+            accept(self.out, fixed, dec, dec)
+
     def test_summary_withholds_uncertain_directions_and_surfaces_extra(self):
         one = (self.out, self.check())
         other = deepcopy(self.out)
@@ -164,6 +175,10 @@ class DemandTests(unittest.TestCase):
         self.assertEqual(view["directions"]["R1"]["refs"], ["E7.2"])
         self.assertIn("R2", view["pending"])
         self.assertEqual(view["supplemental"][1], ["Q2.K2"])
+        ask = Mock(side_effect=[rows, dict(R1="OK", R2="HOLD")])
+        result = demand_view.build(self.src, self.blind, [one, two], ask)
+        self.assertEqual(list(result["directions"]), ["R1"])
+        self.assertIn("R2", result["pending"])
         with self.assertRaises(ValueError):
             demand_view.build(self.src, self.blind, [one, two], Mock(return_value={"R1": []}))
 
