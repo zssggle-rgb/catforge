@@ -9,6 +9,7 @@ from mcp import types
 from pydantic import TypeAdapter
 
 from .brand_performance_report import BrandPerformanceReport
+from .brand_risk_report import BrandRiskReport
 from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .competitive_comparison import CompetitiveReport
@@ -100,11 +101,12 @@ MARKET_SIZE = types.Tool(
                 "view=environment 查看市场、需求关联货品、竞争格局和本品的同期变化。"
                 "view=competitor_profile 查看该竞争品牌在本品类的人群、价值与布局。"
                 "view=portfolio 查看授权本品组合的增减贡献、覆盖、登记上线与价带。"
-                "view=brand_performance 指定 brand 查看分渠道品牌量价、份额和贡献。",
+                "view=brand_performance 指定 brand 查看分渠道品牌量价、份额和贡献。"
+                "view=brand_risk 指定 brand 查看单款贡献集中度、持续失份额和增长机会。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
         SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport
-        | BrandPerformanceReport | CompetitorProfileReport
+        | BrandPerformanceReport | CompetitorProfileReport | BrandRiskReport
     ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
