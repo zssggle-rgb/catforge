@@ -191,3 +191,25 @@ def compare(src, blind, pairs):
             require(ids and set(ids) <= index.keys(), "无有效标准")
             rows[key].append(ids)
     return rows
+
+
+def common_subset(src, blind, pairs):
+    """Only use directions supported by both independent readings and clean local checks."""
+    require(len(pairs) >= 2 and blind["tests"] and blind["evidence"] == src.checksum, "缺独立需求验收")
+    rows = {key: [] for key in blind["tests"]}
+    passages = src.passages()
+    for item, verdict in pairs:
+        index = inspect(src, item)
+        blocked = set(verdict["pending"]) | set(verdict["changes"])
+        allowed = set(item["questions"]) | rows.keys() | {"new-" + k for k in rows}
+        require(verdict["candidate"] == fingerprint(item) and verdict["blind"] == fingerprint(blind)
+                and verdict["coverage"].keys() == rows.keys() and blocked <= allowed
+                and verdict["passed"] == (not blocked), "部分验收范围不符")
+        for key, ids in verdict["coverage"].items():
+            require(set(ids) <= index.keys(), "部分验收标准越界")
+            sources = {passages[r][0] for r in blind["tests"][key]["refs"]}
+            if key in blocked or "new-" + key in blocked or not ids or any(index[i][0] in blocked for i in ids):
+                continue
+            require(all(any(passages[r][0] in sources for r in index[i][1]) for i in ids), "匹配错误的原文")
+            rows[key].append(ids)
+    return {k: v for k, v in rows.items() if len(v) == len(pairs)}

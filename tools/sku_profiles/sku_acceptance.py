@@ -22,7 +22,7 @@ def inspect_groups(raw, groups, steps):
     require(inspect_candidate(raw, facts["value"])["status"] == "verified", "原件复查失败")
     src = ProductMaterial(facts["value"], raw.fields, digest((packed(facts["value"]) + "\n").encode()))
     data = validate_inputs(src, product["value"], product["approval"], demand["value"],
-                           read(steps / "demand/reference.json")["value"], demand["pairs"])
+                           read(steps / "demand/reference.json")["value"], demand["pairs"], partial=True)
     selected = confirmed_subset(data, links["proposals"], read(steps / "links/reference.json")["value"])
     require(selected == links["value"], "争议边被采用")
     case = Case(data, selected)

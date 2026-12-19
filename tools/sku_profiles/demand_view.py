@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from analysis import packed, require
-from demand_review import compare
+from demand_review import common_subset, compare
 from product_material import Calls, ask_json, fingerprint, material, pinned, write_new
 
 
@@ -22,8 +22,9 @@ VERIFY = """输入为单款资料和从厂家原文推导的需求假设。只�
 资料不支持的作用范围、虚构用户观点、丢失了必要条件或偷换核心结果时填 HOLD 加原因，其他填 OK。"""
 
 
-def build(src, blind, pairs, ask):
-    matches = compare(src, blind, pairs)
+def build(src, blind, pairs, ask, *, partial=False):
+    matches = (common_subset if partial else compare)(src, blind, pairs)
+    require(matches, "无核实方向")
     groups, evidence, audiences, unmatched = {}, {}, {}, []
     for key, runs in matches.items():
         groups[key] = []
@@ -43,7 +44,9 @@ def build(src, blind, pairs, ask):
         audiences[key] = sorted(set.intersection(*people))
     for item, verdict in pairs:
         used = {k for ids in verdict["coverage"].values() for k in ids}
-        unmatched.append(sorted(k for q in item["questions"].values() for k in q["standards"] if k not in used))
+        blocked = set(verdict["changes"]) | set(verdict["pending"])
+        unmatched.append(sorted(k for key, q in item["questions"].items() if key not in blocked
+                                for k in q["standards"] if k not in used))
 
     def extract(data):
         if "form" in data:
@@ -67,7 +70,9 @@ def build(src, blind, pairs, ask):
     review = {key: dict(summary=row, source=[passages[k][1] for k in evidence[key]])
               for key, row in answers.items() if row and evidence[key]}
     checks = ask_json(ask, VERIFY, dict(review=review, form=dict.fromkeys(review, "")), validate) if review else {}
-    accepted, held = {}, {}
+    accepted = {}
+    held = {k: dict(reason="两次审查未共同确认，保留原件", tentative=[])
+            for k in blind["tests"] if k not in matches}
     for key, row in answers.items():
         if checks.get(key) != "OK":
             held[key] = dict(reason=checks.get(key, "缺少共同原文或共同结论"), tentative=row)

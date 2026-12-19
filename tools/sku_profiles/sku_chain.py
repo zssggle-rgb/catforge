@@ -40,7 +40,9 @@ def facts(raw, step):
 def _reviewed(src, blind, step, tag, generate, reviewer, revise, accept, *, product=False):
     """Each replacement needs a new decision. Never change protected points or questions."""
     candidate = step(tag + ".generate", generate)
-    check = lambda ask: reviewer(src, candidate, blind, ask)
+    def check(ask):
+        return reviewer(src, candidate, blind, ask)
+
     decision = step(tag + ".check", check)
     for turn in range(2):
         if decision["passed"]:
@@ -51,23 +53,25 @@ def _reviewed(src, blind, step, tag, generate, reviewer, revise, accept, *, prod
         if not (pending or decision["changes"]):
             break
         prev = candidate
-        candidate = step(f"{tag}.correct{turn}", lambda ask: revise(src, prev, decision, ask))
+        try:
+            candidate = step(f"{tag}.correct{turn}", lambda ask: revise(src, prev, decision, ask))
+        except InvalidProposal:
+            break
         if candidate == prev:
             break
-        field = "points" if product else "questions"
-        for key in prev[field].keys() - decision["changes"].keys():
-            expected = prev[field][key]
-            if product:
-                expected = dict(expected, links={k: v for k, v in expected["links"].items() if k not in pending})
-            require(candidate[field].get(key) == expected, "超范围修订")
+        if product:
+            product_review.verify_delta(prev, candidate, decision)
+        else:
+            for key in prev["questions"].keys() - decision["changes"].keys():
+                require(candidate["questions"].get(key) == prev["questions"][key], "超范围修订")
         second = step(f"{tag}.recheck{turn}", check)
         if second["passed"]:
             return accept(prev, candidate, decision, second), second
-        if product:
-            # Product acceptance also verifies positioning, original leads and withheld attributes.
-            break
+        unchanged = second["changes"] == decision["changes"] and second["pending"] == pending
         decision = second
-    return None
+        if unchanged:
+            break
+    return None if product else (candidate, decision)
 
 
 def profiles(src, catalogue, step):
@@ -97,9 +101,11 @@ def demands(src, product, approval, step):
         if pair:
             pairs.append(pair)
         if len(pairs) == 2:
-            view = step("view", lambda ask: demand_view.build(src, blind, pairs, ask))
+            if not demand_review.common_subset(src, blind, pairs):
+                break
+            view = step("view", lambda ask: demand_view.build(src, blind, pairs, ask, partial=True))
             if view["directions"]:
-                return validate_inputs(src, product, approval, view, blind, pairs), pairs
+                return validate_inputs(src, product, approval, view, blind, pairs, partial=True), pairs
             break
     raise ReviewNeeded("缺两份合格需求或共同原文")
 
@@ -161,7 +167,8 @@ def build(raw, catalogue, book, expected):
         require(expected is None or src.checksum == expected, "原始证据与登记版本不符")
         groups["facts"] = dict(value=src.source, sha256=src.checksum, unknown=src.source["unknown"])
         product, approval = profiles(src, catalogue, book.begin("product"))
-        groups["product"] = dict(value=product, approval=approval, withheld=product.get("withheld", {}))
+        groups["product"] = dict(value=product, approval=approval, withheld=product.get("withheld", {}),
+                                 unconfirmed_rank=approval.get("unconfirmed_rank", []))
         data, pairs = demands(src, product, approval, book.begin("demand"))
         groups["demand"] = dict(value=data.view, pairs=pairs, pending=data.view["pending"])
         case, proposals = links(data, book.begin("links"))
@@ -170,5 +177,6 @@ def build(raw, catalogue, book, expected):
         groups["reasons"] = dict(value=result, view=view)
     except (ReviewNeeded, InvalidProposal) as error:
         return dict(package, state="review", blocked=book.group, reason=str(error))
-    partial = product.get("withheld") or data.view["pending"] or case.links["held"] or not view["complete"]
+    partial = (product.get("withheld") or approval.get("unconfirmed_rank") or data.view["pending"]
+               or any(not v["passed"] for _, v in pairs) or case.links["held"] or not view["complete"])
     return dict(package, state="partial" if partial else "complete")

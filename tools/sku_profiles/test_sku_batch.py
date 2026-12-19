@@ -93,11 +93,32 @@ class BatchTests(TestCase):
 
     def test_exhausted_approval_does_not_continue(self):
         d = self.demand
-        hold = dict(d.ok, Q1="HOLD 无共同证据")
-        result = self.run_batch(self.answers[:7] + [d.response, d.keys, hold, d.ok] * 3)
+        hold = dict(d.ok, Q1="HOLD 无共同证据", Q2="HOLD 仍有分歧")
+        result = self.run_batch(self.answers[:7] + [d.response, d.keys, hold, d.ok] * 2)
         self.assertEqual(result["S"]["blocked"], "demand")
         with self.assertRaises(ValueError):
             self.inspect()
+
+    def test_held_question_never_reaches_link_or_driver(self):
+        d = self.demand
+        hold = dict(d.ok, Q2="HOLD 仍有分歧")
+        answers = self.answers[:7] + [d.response, d.keys, hold, d.ok] * 2
+        answers += [dict(R1=self.answers[15]["R1"]), dict(R1="OK"), dict(S1=["R1"], S2=[]),
+                    dict(R1=["S1"]), dict(R1=["S1"])] + self.answers[20:]
+        self.assertEqual(self.run_batch(answers)["S"]["state"], "partial")
+        self.assertEqual(self.inspect()["S"]["directions"], 1)
+        groups = self.batch.load("S")[1]["groups"]
+        self.assertIn("R2", groups["demand"]["pending"])
+        self.assertNotIn("R2", groups["links"]["value"]["rows"])
+        self.assertNotIn("R2", groups["reasons"]["value"]["drivers"])
+
+    def test_interest_does_not_imply_manufacturer_emphasis(self):
+        self.answers[0]["needs"][0][1] = "主"
+        self.assertEqual(self.run_batch(self.answers)["S"]["state"], "partial")
+        self.inspect()
+        product = self.batch.load("S")[1]["groups"]["product"]
+        self.assertEqual(product["unconfirmed_rank"], ["R1"])
+        self.assertEqual(product["value"]["points"]["S1"]["lead"], [])
 
     def test_pinned_scope_and_technical_isolation(self):
         atomic(self.task, dict(self.batch.order, count=2))

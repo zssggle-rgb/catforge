@@ -126,7 +126,7 @@ def generate(src: ProductMaterial, ask):
     def scan(data):
         for label, refs in data["focus"]:
             require(label and refs and all(src.source["source_slots"][passages[k][0]]["kind"] == "positioning"
-                                          for k in refs), "主张只引用定位的片段编号")
+                                          for k in refs), "主张只引用定位的片段编号，允许的定位栏号 " + str(sorted(positions)))
         require(data["results"].keys() == bodies.keys(), "按正文栏号逐一返回 " + str(sorted(bodies)))
         for ref, entries in data["results"].items():
             for label, refs in entries:

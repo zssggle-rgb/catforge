@@ -110,6 +110,12 @@ class Batch:
         atomic(self.out / "report.json", report)
         return report
 
+    def outcomes(self):
+        states = [read(self.out / sku / "receipt.json")["state"]
+                  if (self.out / sku / "receipt.json").is_file() else "failed" for sku in self.rows]
+        return dict(完整=states.count("complete"), 部分可用=states.count("partial"),
+                    待复核=states.count("review"), 执行失败=states.count("failed"))
+
     def execute(self, request):
         proof = wait_for_order(request, self.order, timeout=90)
         self.out.mkdir(parents=True, exist_ok=True)
@@ -123,7 +129,7 @@ class Batch:
                 require(not any(p.name != ".lock" for p in self.out.iterdir()), "未登记的旧目录")
                 atomic(marker, registration)
             try:
-                run_queue(self, list(self.rows), Schedule.from_config(self.cfg["scheduling"]))
+                run_queue(self, list(self.rows), Schedule.from_config(self.cfg["scheduling"]), outcomes=self.outcomes)
             except Exception:
                 self.report()
                 raise

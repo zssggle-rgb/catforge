@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from analysis import require
-from demand_review import compare
+from demand_review import common_subset, compare
 from product_material import ProductMaterial, ask_json, fingerprint, pinned
 from product_review import structural_check
 
@@ -52,12 +52,12 @@ def load_inputs(src, bundle: Path, sha):
     return validate_inputs(src, product, approved, view, blind, pairs)
 
 
-def validate_inputs(src, product, approved, view, blind, pairs):
+def validate_inputs(src, product, approved, view, blind, pairs, *, partial=False):
     structural_check(src, product)
     require(approved["candidate"] == fingerprint(product) and approved["passed"]
             and not approved["changes"] and not approved["pending"] and approved["coverage"]
             and all(approved["coverage"].values()), "产品画像未经复验")
-    links = compare(src, blind, pairs)
+    links = (common_subset if partial else compare)(src, blind, pairs)
     data = Inputs(src, product, view, [p for p, _ in pairs])
     require(view["evidence"] == src.checksum and view["identity"] == src.source["identity"]
             and view["blind"] == fingerprint(blind) and view["status"] == "需求假设"
@@ -65,7 +65,8 @@ def validate_inputs(src, product, approved, view, blind, pairs):
             and view["candidates"] == [fingerprint(x) for x in data.runs]
             and all(x["product_reading"] == fingerprint(product) for x in data.runs), "输入画像不同款或不同版")
     require(data.directions and not data.directions.keys() & view["pending"].keys()
-            and data.directions.keys() | view["pending"].keys() == links.keys(), "需求方向缺失或混入待核内容")
+            and data.directions.keys() <= links.keys()
+            and data.directions.keys() | view["pending"].keys() == blind["tests"].keys(), "需求方向缺失或混入待核内容")
     for key, d in data.directions.items():
         require(d["links"] == links[key] and d["compare"].strip() and d["question"].strip(), "需求标准错配")
         shared = set.intersection(*[{r for uid in ids for r in data.standard(i, uid)["refs"]}

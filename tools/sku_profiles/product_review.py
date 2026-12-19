@@ -18,6 +18,8 @@ BLIND = """你负责独立验收厂家产品定义。输入是单款证据，不
 只列有本款原话支持且会改变对产品理解的定性利益。保留在某项约束下获得某个结果的组合意义。
 同一结果的宣传、实现手段、多个指标合并。可分开选择的不同结果即使在同一栏也分别记录。
 厂家定位中明确强调的整机核心承诺标为主，单项支撑标为配。引用最短的充分片段和关键限制。
+标主必须同时引用 kind=positioning 的明确原文。没有定位引文时仍保留其顾客利益，但不推断厂家主推。
+不将单独的规格、零件指标或宣传数字列为一个新的顾客利益。利益只写顾客希望获得的结果。
 输出 JSON {"needs":[["顾客利益","主或配",["原文片段编号"],"不可外推的范围"]],"watch":["冲突或未知"]}。
 不可把字段猜测、厂商话术当成实测或顾客评价。仅有一项产品说明的利益也保留。"""
 
@@ -50,7 +52,11 @@ def blind_review(src, catalogue, ask):
         for i, (benefit, rank, refs, limit) in enumerate(data["needs"], 1):
             require(benefit and rank in ("主", "配") and refs and set(refs) <= passages.keys(),
                     "验收依据必须来自原文编号")
-            needs[f"R{i}"] = dict(benefit=benefit, rank=rank, refs=refs, limit=limit)
+            need = dict(benefit=benefit, rank=rank, refs=refs, limit=limit)
+            if rank == "主" and not any(src.source["source_slots"][passages[r][0]]["kind"] == "positioning"
+                                       for r in refs):
+                need.update(rank="配", unconfirmed_rank=rank)
+            needs[f"R{i}"] = need
         require(needs and isinstance(data["watch"], list), "缺独立判例")
         return dict(evidence=src.checksum, catalogue=fingerprint(catalogue), needs=needs, watch=data["watch"])
 
@@ -184,7 +190,8 @@ def review(src, candidate, blind, ask):
         leads = _recover_leads(src, candidate, blind["needs"], coverage, changes, pending)
         return dict(candidate=fingerprint(candidate), blind=fingerprint(blind), coverage=coverage,
                     pending=pending, changes=changes, attributes=audit, watch=blind["watch"],
-                    recover_leads=leads,
+                    recover_leads=leads, unconfirmed_rank=[k for k, need in blind["needs"].items()
+                                                          if need.get("unconfirmed_rank")],
                     passed=not changes and not pending)
 
     return ask_json(ask, JUDGE, payload, parse)
@@ -204,7 +211,11 @@ def _recover_leads(src, candidate, needs, coverage, changes, pending):
         anchors = sorted(focus.intersection(need["refs"], candidate["position"]["refs"]))
         matched = {}
         for k in keys:
-            exact = set(need["refs"]).intersection(points[k]["basis"])
+            # A positioning quote may be supported by a documented function in the same
+            # detail slot as the benefit. A number or a component alone cannot establish it.
+            basis = points[k]["basis"]
+            owners = {raw[r][0] for r in basis}
+            exact = set(need["refs"]).intersection(basis + [r for r in points[k]["function"] if raw[r][0] in owners])
             slots = sorted({raw[r][0] for r in exact if raw[r][0] in candidate["alignment"]["emphasis"]})
             if anchors and slots and k not in changes:
                 matched[k] = dict(slots=slots, anchors=anchors)
@@ -262,6 +273,12 @@ def accept_revision(before, after, decision, second):
             and second["blind"] == decision["blind"] and second["passed"] and not second["changes"]
             and not second["pending"] and second["coverage"] and second["coverage"].keys() == decision["coverage"].keys()
             and all(second["coverage"].values()), "复验未通过，保留原版")
+    return verify_delta(before, after, decision)
+
+
+def verify_delta(before, after, decision):
+    """Protect every unlisted claim, including between two bounded repair attempts."""
+    require(decision["candidate"] == fingerprint(before), "变更原件不符")
     withheld = decision["pending"]
     expected = dict(before.get("withheld", {}))
     for field, reason in withheld.items():
