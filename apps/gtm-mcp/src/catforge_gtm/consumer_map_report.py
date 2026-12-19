@@ -1,26 +1,48 @@
 """MCP pages for the demand map and its brand-manager view."""
 
-from pydantic import Field, model_validator
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, model_serializer, model_validator
 
 from .brief import Options, Presentation, Writer, answer
 from .catalog import Record, Text, require
 from .categories import LABELS, RoutingError
 from .consumer_map import ConsumerMap, read_consumer_map
 from .market_size import SizingFilter
+from .product_layout import read_product_layout
+from .product_layout_report import LayoutReport, LayoutSection, describe_layout
 from .release import Snapshot
 
 
 class ConsumerMapRequest(Options, SizingFilter):
     category_code: Text = Field(max_length=64)
+    view: Literal["demand", "layout"] = "demand"
+    channel: Text | None = Field(None, max_length=128)
+    section: LayoutSection = "coverage"
     version: Text | None = None
     group: Text | None = Field(None, max_length=256)
     offset: int = Field(0, ge=0, strict=True)
-    limit: int = Field(5, ge=1, le=20, strict=True)
+    limit: int = Field(5, ge=1, le=150, strict=True)
 
     @model_validator(mode="after")
     def paging(self):
         require(not self.offset or self.version, "翻页须传原版本")
+        if self.view == "layout":
+            require(self.channel and not self.group and self.weeks == 1 and self.compare_week is None,
+                    "布局需要已发布渠道与单一业务周，并使用 section 分页")
+        else:
+            require(self.channel is None and self.section == "coverage" and self.limit <= 20,
+                    "消费者地图每页最多 20 款，渠道与专题分页只用于产品布局")
         return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.view == "demand":
+            for field in ("view", "channel", "section"):
+                data.pop(field, None)
+        return data
 
 
 class ConsumerMapPage(ConsumerMap):
@@ -59,10 +81,28 @@ def _coverage(group):
     return "。".join(parts) + "。" if parts else "暂无已发布观察渠道。"
 
 
-def get_consumer_map(snapshots: dict[str, Snapshot], query: ConsumerMapRequest) -> ConsumerMapReport:
+def consumer_map_handler(snapshots: dict[str, Snapshot]):
+    # Bind the cache to this server's immutable scoped snapshots and authorization.
+    @lru_cache(maxsize=4)
+    def layout_reader(category, channel, week, version):
+        return read_product_layout(snapshots[category], channel, week=week, version=version)
+
+    return lambda query: get_consumer_map(snapshots, query, layout_reader=layout_reader)
+
+
+def get_consumer_map(snapshots: dict[str, Snapshot], query: ConsumerMapRequest, *,
+                     layout_reader=None) -> ConsumerMapReport | LayoutReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权品类。")
+    if query.view == "layout":
+        snapshot.check_current()
+        if query.version not in (None, snapshot.version):
+            raise RoutingError("布局版本已切换，请重新查询。")
+        result = (layout_reader(query.category_code, query.channel, query.week, snapshot.version)
+                  if layout_reader else read_product_layout(snapshot, query.channel, week=query.week, version=query.version))
+        snapshot.check_current()
+        return describe_layout(result, query)
     result = read_consumer_map(snapshot, SizingFilter(week=query.week, weeks=query.weeks,
                                                       compare_week=query.compare_week), version=query.version)
     groups, overlaps = result.groups, result.intersections
