@@ -6,9 +6,15 @@
 
 ## 运行和复用
 
-1. 对同款调用 `get_sku_profile` 读取 [PR-05](product-definition.md) 的 `structuredContent.definition`。沿用已核对的品类、完整型号和返回的 `version`，用同一服务读取 [CI-04](consumer-demand.md) 的 `structuredContent.demand`。
-2. 研究程序用 `ProductDefinition.model_validate` 和 `ConsumerDemand.model_validate` 恢复两份结果，再调用 `catforge_gtm.message_strategy.build_message_strategy(definition, demand)`。如需限定一个选购问题，传本款 `needs[].number` 作为 `focus_need`。快照内批量处理可复用两题的读取函数。
-3. 用 `MessageStrategy.model_dump_json()` 保存结构化计划，用 `render_message_strategy(plan)` 输出中文审核稿。以范围、数据版、机型、关注问题和方法版本保存。图谱切换后从当前授权服务重取画像并计算。
+在授权的 `/mcp/gtm` 连接调用 `get_sku_profile`，获取 `structuredContent.strategy`（`MessageStrategy` 1.0）和 `content` 中文审核稿。
+
+```json
+{"name":"get_sku_profile","arguments":{"sku":"A","category_code":"REFRIGERATOR","profile_type":"message_strategy"}}
+```
+
+按完整型号查询时增加 `lookup=model`。传本款 CI-04 的 `needs[].number` 作为可选 `focus_need` 可限定一个选购问题。继续同题时带上返回的 `version`，并在 `follow_up` 传返回的 `analysis_id` 和问题。服务端按当前授权范围读取同版 [PR-05](product-definition.md) 和 [CI-04](consumer-demand.md)，核对同款节点后生成方案。换版后先重新查询。已配置凭据的服务端 SDK 客户端也可用 `python ops/client.py --profile A --lookup sku --profile-type message_strategy --report`。
+
+研究程序可用 `MessageStrategy.model_validate` 重读 `structuredContent.strategy`，或以读取的同款 `ProductDefinition` 和 `ConsumerDemand` 调用 `catforge_gtm.message_strategy.build_message_strategy` 得到相同结果。用 `MessageStrategy.model_dump_json()` 保存结构化计划，用 `render_message_strategy(plan)` 输出中文审核稿。按范围、数据版、机型、关注问题和方法版本保存。
 
 | 结构化字段 | 用法 |
 | --- | --- |

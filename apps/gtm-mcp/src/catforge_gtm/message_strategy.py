@@ -10,6 +10,7 @@ from .semantic import Edition
 
 Action = Literal["lead", "support", "deemphasize", "hold"]
 NEED_ORDER = {"核心选购因素": 0, "重点比较因素": 1, "辅助考虑因素": 2}
+ACTION_LABELS = {"lead": "首位候选", "support": "辅助", "deemphasize": "弱化", "hold": "暂缓"}
 
 
 class MessageRoute(Record):
@@ -171,30 +172,34 @@ def build_message_strategy(definition: ProductDefinition, demand: ConsumerDemand
                            unmapped_originals=unmapped, gaps=tuple(dict.fromkeys(gaps)))
 
 
+def describe_message(message: Message) -> str:
+    point = message.point
+    lines = [f"原卖点：{point.statement or point.name}", message.reason]
+    if message.proposed_angle:
+        lines.append(f"建议表达重点：{message.proposed_angle}")
+    if message.routes:
+        route = message.routes[0]
+        audience = tuple(route.local_audiences.values()) or tuple(a.name for a in route.audiences)
+        scenes = tuple(s.name for s in route.scenes)
+        lines.append(f"目标客群：{'、'.join(audience) or '待核'}。场景：{'、'.join(scenes) or '待核'}。")
+        lines.append(f"选购关注：{route.concern}。选择标准：{route.standard}")
+        lines.append("比较前提：" + ("；".join(route.prerequisites) or "发布前核对适用条件"))
+    lines.extend(f"厂家原文：{q.excerpt}（{q.evidence_id}）" for q in point.quotes)
+    for spec in point.specifications:
+        if spec.caution:
+            lines.append(spec.caution)
+        elif spec.definition.label and known(spec.material.value) is not None:
+            unit = f"，单位 {spec.definition.unit}" if spec.definition.unit else ""
+            lines.append(f"登记配置：{spec.definition.label} {spec.material.value}{unit}"
+                         f"（{spec.material.evidence_id}）")
+    return "\n".join(lines)
+
+
 def render_message_strategy(result: MessageStrategy) -> str:
-    labels = {"lead": "首位候选", "support": "辅助", "deemphasize": "弱化", "hold": "暂缓"}
     lines = [f"# {result.product.model} · 卖点调整方案", "供品牌经理审核。原卖点取自厂家资料。"]
     for message in result.messages:
-        point = message.point
-        lines.extend((f"## {message.order}. {labels[message.action]} · {point.name}",
-                      f"原卖点：{point.statement or point.name}", message.reason))
-        if message.proposed_angle:
-            lines.append(f"建议表达重点：{message.proposed_angle}")
-        if message.routes:
-            route = message.routes[0]
-            audience = tuple(route.local_audiences.values()) or tuple(a.name for a in route.audiences)
-            scenes = tuple(s.name for s in route.scenes)
-            lines.append(f"目标客群：{'、'.join(audience) or '待核'}。场景：{'、'.join(scenes) or '待核'}。")
-            lines.append(f"选购关注：{route.concern}。选择标准：{route.standard}")
-            lines.append("比较前提：" + ("；".join(route.prerequisites) or "发布前核对适用条件"))
-        lines.extend(f"厂家原文：{q.excerpt}（{q.evidence_id}）" for q in point.quotes)
-        for spec in point.specifications:
-            if spec.caution:
-                lines.append(spec.caution)
-            elif spec.definition.label and known(spec.material.value) is not None:
-                unit = f"，单位 {spec.definition.unit}" if spec.definition.unit else ""
-                lines.append(f"登记配置：{spec.definition.label} {spec.material.value}{unit}"
-                             f"（{spec.material.evidence_id}）")
+        lines.extend((f"## {message.order}. {ACTION_LABELS[message.action]} · {message.point.name}",
+                      describe_message(message)))
     for ref in result.unmapped_originals:
         material = result.sources[ref]
         lines.append(f"待核厂家原文：{material.value or material.label}（{ref}）")

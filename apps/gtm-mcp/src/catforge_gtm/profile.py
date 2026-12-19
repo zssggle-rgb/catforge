@@ -2,14 +2,15 @@
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_serializer, model_validator
 
-from .brief import Options, Presentation, Writer
-from .catalog import ProductScope, Record, Selector, Text, known
+from .brief import Options, Presentation, Writer, answer
+from .catalog import ProductScope, Record, Selector, Text, known, require
 from .categories import CategoryInput, RoutingError
 from .definition import ProductDefinition, read_product_definitions
 from .demand import read_consumer_demands
 from .demand_report import DemandData, describe_demand
+from .message_strategy import ACTION_LABELS, MessageStrategy, build_message_strategy, describe_message
 from .recommendations import Suggestions
 from .release import Snapshot
 
@@ -19,9 +20,22 @@ SECTIONS = {"core": "核心价值", "support": "配套价值", "endorsement": "�
 class ProfileRequest(CategoryInput, Options):
     sku: Text = Field(max_length=256, description="已授权的我品或竞品编码。按完整型号查询时设置 lookup=model")
     lookup: Literal["sku", "model"] = "sku"
-    profile_type: Literal["product_definition", "consumer_demand"] = Field(
-        default="product_definition", description="产品提供什么选 product_definition，为谁解决什么问题选 consumer_demand")
+    profile_type: Literal["product_definition", "consumer_demand", "message_strategy"] = Field(
+        default="product_definition", description="产品定义、单款消费者需求或卖点调整方案")
     version: Text | None = Field(default=None, description="指定上次返回的版本，避免混用不同批次")
+    focus_need: Text | None = Field(default=None, max_length=64, description="仅卖点调整可传本款 CI-04 选购问题编号")
+
+    @model_validator(mode="after")
+    def validate_focus(self):
+        require(self.focus_need is None or self.profile_type == "message_strategy", "仅卖点调整支持选购问题筛选")
+        return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if data.get("focus_need") is None:
+            data.pop("focus_need", None)
+        return data
 
 
 class ProfileData(Record):
@@ -52,6 +66,51 @@ class ProfileReport(ProfileData, _CompleteReport):
 
 class DemandReport(DemandData, _CompleteReport):
     pass
+
+
+class MessageData(Record):
+    version: Text
+    scope: ProductScope
+    summary: Text
+    status: Literal["draft", "partial", "unavailable"]
+    strategy: MessageStrategy
+
+
+class MessageReport(MessageData, _CompleteReport):
+    pass
+
+
+def _describe_strategy(strategy, query):
+    w = Writer()
+    summary = "当前缺少同时有客群、场景和产品利益依据的首位卖点。"
+    if strategy.status == "draft":
+        summary = f"首位候选围绕「{strategy.messages[0].proposed_angle}」展开，供品牌经理审核。"
+    for i, msg in enumerate(strategy.messages):
+        label = f"{ACTION_LABELS[msg.action]} · {msg.point.name}"
+        w.add(label, describe_message(msg), f"/strategy/messages/{i}", "同题直接产品依据及传播建议",
+              "conditional" if msg.confidence == "conditional" else "coverage")
+    for ref in strategy.unmapped_originals:
+        material = strategy.sources[ref]
+        key = ref.replace("~", "~0").replace("/", "~1")
+        w.add("待核厂家原文", str(material.value or material.label), f"/strategy/sources/{key}",
+              "厂家资料", "coverage")
+    w.gaps.extend(strategy.gaps)
+    questions = ()
+    focus = "核对同题依据、在投材料和实际渠道。"
+    if w.findings:
+        ref = w.cite(summary, "/summary", "首位建议")
+        questions = (
+            answer("这款的首位卖点怎么选？", summary[:1200], ref),
+            answer("发布前要核对哪些资料？", "核对厂家原文、适用条件、配置差异及在投材料。", ref),
+            answer("怎么验证卖点调整？", "可在同渠道、同类受众条件下比较卖点理解率与合格咨询率。", ref),
+        )
+    data = MessageData(version=strategy.version, scope=strategy.scope, summary=summary,
+                       status=strategy.status, strategy=strategy)
+    title = f"{strategy.product.model} · 卖点调整方案"
+    context = "供品牌经理审核。原卖点来自厂家资料，实际传播效果需独立验证。"
+    meta = w.finish(data, title, context, focus, questions,
+                    query.model_copy(update={"sku": strategy.product.sku, "category_code": strategy.scope.category_code}))
+    return MessageReport(**data.model_dump(), **meta)
 
 
 def _lookup(snapshots, query):
@@ -131,12 +190,15 @@ def _section(w, pool, d, group, i):
         pool.offer("extra", 5, f"配套价值「{group.benefit}」具体怎么实现？", text, ref)
 
 
-def get_sku_profile(snapshots: dict[str, Snapshot], query: ProfileRequest) -> ProfileReport | DemandReport:
+def get_sku_profile(snapshots: dict[str, Snapshot], query: ProfileRequest) -> ProfileReport | DemandReport | MessageReport:
     snap, sel = _lookup(snapshots, query)
     if query.profile_type == "consumer_demand":
         demand, = read_consumer_demands(snap, [sel], version=query.version).values()
         return DemandReport(**describe_demand(demand, query))
     d, = read_product_definitions(snap, [sel], version=query.version).values()
+    if query.profile_type == "message_strategy":
+        demand, = read_consumer_demands(snap, [sel], version=d.version).values()
+        return _describe_strategy(build_message_strategy(d, demand, focus_need=query.focus_need), query)
     w = Writer()
     summary = _summary(d)
     pool = Suggestions(query.displayed_summary or summary)
