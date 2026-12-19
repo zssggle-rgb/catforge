@@ -8,6 +8,7 @@ import uvicorn
 from mcp import types
 from pydantic import TypeAdapter
 
+from .brand_report import BrandReport, BrandRequest, brand_profiles_available, get_brand_profile
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .impact_report import ChoiceReport, ImpactRequest, RankingReport, explain_impact
 from .market import available as market_available
@@ -61,6 +62,12 @@ MARKET_SIZE = types.Tool(
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema=SizingReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
 
+BRAND = types.Tool(
+    name="get_brand_profile",
+    description="按已授权品类和准确品牌读取品牌画像。consumer_audience 返回人群、共同任务、关注点和机型明细。",
+    inputSchema=BrandRequest.model_json_schema(),
+    outputSchema=BrandReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
+
 
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):
     handlers = {}
@@ -78,6 +85,9 @@ def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None 
             {snapshot.scope.category_code: snapshot}, q)
     if sizing_available(snapshot):
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(
+            {snapshot.scope.category_code: snapshot}, q)
+    if brand_profiles_available(snapshot):
+        handlers[BRAND.name] = BRAND, BrandRequest, lambda q: get_brand_profile(
             {snapshot.scope.category_code: snapshot}, q)
     if not handlers:
         raise ValueError("当前快照没有可授权的分析工具")
@@ -129,6 +139,8 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
         handlers[MARKET.name] = MARKET, MarketRequest, lambda q: get_market_map(snapshots, q)
     if any(map(sizing_available, snapshots.values())):
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(snapshots, q)
+    if any(map(brand_profiles_available, snapshots.values())):
+        handlers[BRAND.name] = BRAND, BrandRequest, lambda q: get_brand_profile(snapshots, q)
     handlers[MONITOR] = overview, MonitorRequest, lambda q: monitor(snapshots, q)
     return create_app(token, workflows=handlers, check_current=check_current, developer_grant=developer_grant)
 
