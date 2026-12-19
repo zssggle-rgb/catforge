@@ -131,8 +131,11 @@ def main():
                          help='配合 --category 查询消费者洞察地图，传 {} 或指定需求分组')
     parser.add_argument("--monitor", action="store_true", help="列出品类或按品类、机型查询监控池周成交")
     parser.add_argument("--channel", help="筛选周成交渠道或指定同档对照的已发布渠道")
-    parser.add_argument("--business-performance", action="store_true",
-                        help="配合 --own 查看单款长期量价、渠道和店铺报价")
+    performance_views = parser.add_mutually_exclusive_group()
+    performance_views.add_argument("--business-performance", action="store_true",
+                                   help="配合 --own 查看单款长期量价、渠道和店铺报价")
+    performance_views.add_argument("--diagnosis", action="store_true", help="配合 --own 查看单款经营诊断")
+    parser.add_argument("--sibling", help="在单款总览或诊断中指定授权同门，沿用同一查找方式")
     parser.add_argument("--report", action="store_true", help="打印中文简报和三组问答，省略技术回执")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--lookup", default="model", choices=["model", "sku"])
@@ -177,15 +180,21 @@ def main():
         parser.error("选购视图和验证模式只适用于竞品反查")
     if options.business_performance and (not options.own or options.competitor):
         parser.error("单品量价视图需要单独指定 --own")
+    if options.diagnosis and (not options.own or options.competitor):
+        parser.error("单品诊断需要指定 --own")
+    if options.sibling and (not options.own or options.competitor or options.business_performance):
+        parser.error("同门参数适用于单品总览或诊断")
     if options.channel and not (options.own or options.monitor or benchmark):
         parser.error("筛选周成交需要指定我品")
     name = (COMPARE if options.competitor else PERFORMANCE) if options.own else TOOL
-    args = {key: getattr(options, key) for key in ("own", "competitor", "lookup", "channel")
+    args = {key: getattr(options, key) for key in ("own", "competitor", "lookup", "channel", "sibling")
             if getattr(options, key) is not None}
     if options.view != "auto":
         args["view"] = options.view
     if options.business_performance:
         args["view"] = "business_performance"
+    if options.diagnosis:
+        args["view"] = "diagnosis"
     if options.category:
         args["category_code"] = options.category
     if options.profile:

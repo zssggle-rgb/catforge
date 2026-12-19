@@ -92,3 +92,30 @@ def test_mcp_directory_member_pages_and_missing_prerequisite(valued, sized):
             assert cli.VALUE_MAP.name not in {t.name for t in (await session.list_tools()).tools}
 
     asyncio.run(run())
+
+
+def test_competitor_profile_uses_exact_brand_and_retains_value_proof(valued):
+    async def run():
+        async with client(cli.application(valued, "fixture")) as session:
+            tool = next(t for t in (await session.list_tools()).tools if t.name == cli.MARKET_SIZE.name)
+            args = dict(category_code="REFRIGERATOR", view="competitor_profile",
+                        brand=valued.catalog.products["X"].brand, channel="另渠道")
+            validate(args, tool.inputSchema)
+            reply = await session.call_tool(tool.name, args)
+            assert not reply.isError, reply.content
+            data = reply.structuredContent
+            validate(data, tool.outputSchema)
+            assert data["question_id"] == "CR-01" and data["series_status"] == "available"
+            assert data["series_groups"][0]["member_evidence"]["X"][0]["evidence_id"] == "series-X"
+            assert not data["series_unknown_skus"]
+            member, = data["members"]
+            assert member["market"]["sku"] == "X" and member["role"] == "competitor"
+            assert member["values"]["VALUE1"][0]["source"]["evidence_id"]
+            assert [row["skus"] for row in data["value_groups"]] == [["X"], ["X"]]
+            assert data["layouts"][0]["totals"]["current"]["revenue"] == "140"
+            for change in (dict(brand=None), dict(brand="不存在"), dict(brand=valued.catalog.products["A"].brand),
+                           dict(category_code="TV"), dict(version="stale")):
+                assert (await session.call_tool(tool.name, dict(args, **change))).isError
+    valued.catalog.materials["X"] += (Material(kind="parameter", label="product_series", value="系列示例",
+                                               evidence_id="series-X", source="test"),)
+    asyncio.run(run())
