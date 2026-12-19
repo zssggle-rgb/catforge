@@ -1,0 +1,196 @@
+"""Offline only. Synthetic sources, model and SKU. No real product rules or prompts as answers."""
+import json
+from copy import deepcopy
+from unittest import TestCase
+from unittest.mock import patch
+
+from analysis import digest
+from compact_acceptance import inspect
+from compact_calls import Incomplete, VERSION, present, validate_policy
+from compact_projection import anchors
+from compact_readings import slices, supplement
+from product_material import fingerprint
+from sku_checkpoint import CheckpointError, atomic, read
+import test_sku_batch
+
+
+class CompactTests(TestCase):
+    def setUp(self):
+        self.case = case = test_sku_batch.BatchTests()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.config.update(run_id="low", pipeline=dict(version=VERSION))
+        case.create()
+        self.answers = dict(
+            A=dict(position=["共同目的", ["E7.2"]], points=[
+                ["甲", "获得甲", ["E7.2"], [], [], [], [], []],
+                ["乙", "使用乙", ["E7.3"], [], [], [], [], []]]),
+            B=dict(questions=[["甲？", "", "限制", "甲", "限制下的甲", ["E7.2"], []],
+                              ["乙？", "", "", "乙", "乙的程度", ["E7.3"], []]]),
+            C=dict(links=dict(R1=["S1"], R2=["S2"]), criteria=dict(R1="限制下的甲", R2="乙的程度"),
+                   reasons=[["综合甲乙", "核心", ["S1", "S2"]]]),
+            D=dict(checks=dict(position="OK", S1="OK", S2="OK", R1="OK", R2="OK", H1="OK"),
+                   reverse=dict(S1=["R1"], S2=["R2"]), support=dict(H1=["S1", "S2"]), main=["H1"], missing=[]),
+            E=dict(patch=dict(R1=["S1", "获得甲", "比较甲", "甲程度", "", "获得甲", ["E7.2"]])),
+            F=dict(checks=dict(R1="OK")))
+        self.answers["独"] = dict(checks=dict(H1="OK"))
+        self.seen = []
+
+    def fake(self, prompt, config):
+        role = prompt[0]
+        self.seen.append(role)
+        data = json.loads(prompt.split("\n")[-1])
+        if role == "B":
+            self.assertNotIn("points", data)
+        if role == "D":
+            self.assertNotIn("links", data)
+            self.assertEqual(data["H"], {"H1": "综合甲乙"})
+        config["_usage"]["total_tokens"] = 3
+        return deepcopy(self.answers[role])
+
+    def run_case(self, count):
+        with patch("model_api.deepseek", side_effect=self.fake) as mock:
+            self.case.batch.execute(self.case.task)
+        self.assertEqual(mock.call_count, count)
+        return self.case.batch.load("S")
+
+    def test_happy_replay_and_immutable_reuse(self):
+        rec, bundle = self.run_case(4)
+        self.assertEqual(bundle["state"], "complete")
+        self.assertEqual(self.case.inspect()["S"]["metrics"]["usage"]["total_tokens"], 12)
+        self.case.config.update(run_id="reuse", reuse_from="low")
+        self.case.create()
+        rec, result = self.run_case(0)
+        self.assertEqual(bundle, result)
+        self.assertEqual(self.case.inspect()["S"]["metrics"]["issued"], 0)
+        path = next((self.case.batch.out / "S/calls").glob("*.json"))
+        atomic(path, dict(read(path), answer={}))
+        with self.assertRaises(CheckpointError):
+            self.case.inspect()
+
+    def test_scoped_repair_and_rejection(self):
+        self.answers["D"]["checks"]["R1"] = "HOLD 范围过大"
+        rec, data = self.run_case(6)
+        self.assertEqual(self.case.inspect()["S"]["direct"], 2)
+        self.assertEqual(data["groups"]["demand"]["value"]["directions"]["R1"]["scene"], "限制")
+        self.case.config.update(run_id="second")
+        self.case.create()
+        self.answers["F"]["checks"]["R1"] = "HOLD 超范围"
+        self.run_case(6)
+        self.assertEqual(self.case.inspect()["S"]["direct"], 1)
+
+    def test_no_disputed_driver(self):
+        self.answers["D"]["reverse"]["S2"] = []
+        rec, bundle = self.run_case(4)
+        self.assertEqual(bundle["state"], "partial")
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 1)
+        bundle["groups"]["links"]["value"]["rows"]["R1"]["edges"]["S1"]["anchors"] = ["E7.3"]
+        bundle["result_sha256"] = fingerprint(bundle["groups"])
+        with self.assertRaises(ValueError):
+            inspect(self.case.batch.material("S")[0], bundle)
+
+    def test_ragged_optional_columns_do_not_guess_new_claims(self):
+        points = self.answers["A"]["points"]
+        points[0].append([])
+        points[1].extend([["E7.3"], ["P.fake"]])
+        self.answers["B"]["questions"][0].pop()
+        _, data = self.run_case(4)
+        self.assertEqual(self.case.inspect()["S"]["points"], 2)
+        self.assertEqual(data["groups"]["product"]["withheld_fields"], {"S2": ["optional_layout"]})
+        self.assertFalse(data["groups"]["product"]["value"]["bindings"])
+
+    def test_reject_wrong_mandatory_source_despite_valid_optional_column(self):
+        self.answers["A"]["points"][0][2] = ["E999.1"]
+        self.answers["A"]["points"][0][4] = ["E7.2"]
+        _, data = self.run_case(3)
+        self.assertEqual(data["state"], "review")
+        self.assertNotIn("C", self.seen)
+
+    def test_budget_survives_restart(self):
+        self.case.config.update(run_id="capped", pipeline=dict(version=VERSION, limit=4))
+        self.case.create()
+        self.answers["D"]["checks"]["R1"] = "HOLD 范围过大"
+        rec, bundle = self.run_case(4)
+        self.assertEqual(bundle["state"], "partial")
+        self.assertEqual(self.case.inspect()["S"]["metrics"]["issued"], 4)
+        (self.case.batch.out / "S/receipt.json").unlink()
+        self.run_case(0)
+        self.assertEqual(self.case.inspect()["S"]["metrics"]["issued"], 4)
+
+    def test_invalid_and_incomplete(self):
+        for n in (3, 11, False):
+            with self.assertRaises(ValueError):
+                validate_policy(dict(version=VERSION, limit=n))
+        del self.answers["D"]["checks"]["S1"]
+        _, result = self.run_case(5)
+        self.assertEqual(result["state"], "review")
+        self.assertNotIn("reasons", result["groups"])
+
+    def test_shared_source_not_enough(self):
+        points = dict(S1=dict(basis=["E9.1"]), S2=dict(basis=["E9.2"]))
+        dirs = dict(R1=dict(refs=["E9.3"]))
+        self.assertFalse(anchors(points, dirs, "R1", "S1"))
+        del points["S2"]
+        self.assertEqual(anchors(points, dirs, "R1", "S1"), ["E9.1", "E9.3"])
+        pages = slices(dict(materials=dict(a="x" * 700, b="y" * 700), parameters={}), 1000)
+        self.assertEqual(len(pages), 2)
+
+    def test_explicit_subset_is_sufficient_but_not_superset(self):
+        self.answers["C"]["reasons"][0][0] = "综合甲乙"
+        self.answers["D"]["support"]["H1"] = ["S1"]
+        rec, bundle = self.run_case(4)
+        self.assertEqual(bundle["removed_support"], {"H1": ["S2"]})
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 1)
+
+    def test_transport_and_format_count_against_same_limit(self):
+        self.case.config.update(run_id="interrupt", pipeline=dict(version=VERSION, limit=5))
+        self.case.create()
+        def fail(prompt, config):
+            if prompt.startswith("C") and "C" not in self.seen:
+                self.seen.append("C")
+                raise RuntimeError("service lost")
+            return self.fake(prompt, config)
+        with patch("model_api.deepseek", side_effect=fail) as mock:
+            self.case.batch.execute(self.case.task)
+        self.assertEqual(mock.call_count, 5)
+        self.assertEqual(self.case.inspect()["S"]["metrics"]["issued"], 5)
+
+    def test_extra_review_evidence_cannot_silently_expand_a_motive(self):
+        self.answers["C"]["reasons"][0][2] = ["S1"]
+        _, result = self.run_case(5)
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 1)
+        self.assertEqual(result["audit"]["scope"]["input"]["H1"]["quotes"].keys(), {"E7.2"})
+        self.case.config.update(run_id="reject")
+        self.case.create()
+        self.answers["独"]["checks"]["H1"] = "HOLD 缺少乙"
+        _, result = self.run_case(5)
+        self.assertEqual(result["state"], "review")
+
+    def test_mask_and_missing_source(self):
+        sample = dict(materials=dict(E8="maker modelname", E9="plain"))
+        result = present(sample, dict(sku="SKU", model="modelname", brand="maker"), 42)
+        self.assertNotIn("maker", str(result))
+        self.assertIsInstance(result["materials"], list)
+        self.assertEqual(sample["materials"]["E8"], "maker modelname")
+        self.case.config.update(run_id="withdraw", pipeline=dict(version=VERSION,
+                                test_view=dict(omit={"S": ["E7"]}, shuffle_seed=None)))
+        self.case.create()
+        rec, bundle = self.run_case(0)
+        self.assertEqual(bundle["state"], "review")
+
+    def test_valid_but_sparse_reading_rechecks_missing_columns_only(self):
+        page = dict(materials={key: dict(kind="selling_point", quotes={key + ".1": key})
+                               for key in ["X", "Y", "Z"]}, parameters={})
+        class Reader:
+            def ask(reader, stage, instruction, data, parse):
+                self.assertEqual(set(data["materials"]), {"Y", "Z"})
+                return parse(dict(position=["", []], points=reader.answer, questions=[]))
+        reader = Reader()
+        reader.answer = [["补足", "独立目的", ["Y.1", "Z.1"], [], [], [], [], []]]
+        items = [dict(basis=["X.1"])]
+        self.assertEqual(len(supplement(reader, "A", 0, page, items)), 2)
+        reader.answer = []
+        with self.assertRaises(Incomplete):
+            supplement(reader, "A", 0, page, items)
+        with self.assertRaises(Incomplete):
+            supplement(reader, "B", 0, page, [dict(refs=["X.1"])])

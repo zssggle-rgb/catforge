@@ -1,0 +1,180 @@
+"""Independent, source-addressed readings. The two writers never see each other's answers."""
+from concurrent.futures import ThreadPoolExecutor
+from typing import TypedDict
+
+from analysis import packed, require
+from compact_calls import Incomplete
+
+
+class Point(TypedDict):
+    name: str
+    benefit: str
+    basis: list[str]
+    lead: list[str]
+    technology: list[str]
+    function: list[str]
+    performance: list[str]
+    parameters: list[str]
+    unverified_fields: list[str]
+
+
+class Direction(TypedDict):
+    question: str
+    task: str
+    scene: str
+    concern: str
+    compare: str
+    refs: list[str]
+    audience: list[str]
+
+
+PRODUCT = """A 产品定义。逐栏通读一款产品的厂家材料。输出
+{"position":["整款定位",["原文编号"]],"points":[["短名","定性利益",["E栏号.片段号"],[],[],[],[],[]]]}。
+八列依次为名称、定性利益、利益依据、定位强调、技术、功能、性能、同属性参数。请用材料实际编号。
+每行严格八列，后六列是编号数组，缺项填[]。前五组引用只选原文片段编号，末组只选同一属性的已确认参数编号。
+每项利益须有直接原文，不用人群代替依据。定位强调只选 positioning 中明说该利益的引文。定位不明可填["",[]]。
+技术、功能、性能各引本项自己的依据，数值及工况只用原文索引。勿把部件属性扩大到整体。
+逐栏保护独立用途，一个栏目也可能有多个结果。相同结果的多种手段可合并。定位或利益不要写实测、因果或消费者偏好。
+不用品牌背书代替使用价值。利益依据选直接说明结果的商详正文，避免只引标题，至少保留每种独立用途的正文。
+同一栏里若有两个可单独使用的功能，按目的分开写。利益用短句说顾客得到的结果，严禁照抄数字、技术名、广告语。"""
+
+DEMAND = """B 消费者研究员。根据一款产品的原始资料归纳用户真正想解决的购买问题。每个可独立改变选择的目的只出现一次。
+输出 {"questions":[["购买问题","任务","必要场景","关注点","同条件下比较的顾客结果","正文片段编号","人群片段编号"]]}。
+固定七列短字符串。第六列用空格分隔本题相关正文编号，必须选自 positioning 或 selling_point，优先写直接描述使用结果的正文。
+第七列只能引用明确关联本题的 audience_text 编号。人群、任务、场景缺少直接依据就写空字符串。不可推断实际选择。
+设想另一厂家用完全不同的方法达到同样效果。标准仅写可跨品牌比较的结果，去掉技术名、部件、特有功能名、数值和实现手段。
+同一目的的多个指标可以合写，保留限制下兼顾的收益。不能按原文栏目合并独立目的。逐一判断：如果改变一项，
+另一项仍能单独影响选择吗？若是，或受益对象不同，则分别写两行。保护仅出现一次的独特用途。避免按片段、术语重复。"""
+
+
+def text(value, optional=False):
+    require(isinstance(value, str) and (optional or value.strip()), "缺少定性文字")
+    return value.strip()
+
+
+def ids(values, allowed, required=False):
+    if isinstance(values, str):
+        values = values.split()
+    if isinstance(values, list):
+        values = [v for v in values if v != ""]
+    require(isinstance(values, list) and (values or not required)
+            and all(isinstance(v, str) and v in allowed for v in values), "缺少或超范围编号")
+    return list(dict.fromkeys(values))
+
+
+def packet(src):
+    data = src.packet()
+    params = {key: row for key, row in data["parameters"].items()
+              if row[2] == "已确认" and row[0] and key not in src.source["unknown"]
+              and src.source["origins"][key]["state"] == "recorded"}
+    return dict(materials=data["materials"], parameters=params)
+
+
+def slices(data, size):
+    pages, part = [], {}
+    for key, row in data["materials"].items():
+        if part and len(packed({**part, key: row})) > size:
+            pages.append(part)
+            part = {}
+        part[key] = row
+    if part:
+        pages.append(part)
+    if not pages or len(pages) > 4:
+        raise Incomplete("资料缺失或分片后无法保留核验预算")
+    return [dict(materials=p, parameters=data["parameters"]) for p in pages]
+
+
+def parse_reading(which, page, result):
+    kinds = {ref: row["kind"] for row in page["materials"].values() for ref in row["quotes"]}
+    quotes = {k for k, kind in kinds.items() if kind != "audience_text"}
+    people = kinds.keys() - quotes
+    if which == "A":
+        line, refs = result["position"]
+        pos = dict(text=text(line, True), refs=ids(refs, quotes, bool(line)))
+        points = []
+        for row in result["points"]:
+            require(isinstance(row, list) and len(row) >= 3, "利益须有名称、顾客结果和直接依据")
+            name, benefit, basis = row[:3]
+            optional = row[3:]
+            extra, withheld = {}, []
+            if any(v not in ([], "", None) for v in optional[5:]):
+                # Column offsets beyond the required prefix are ambiguous. No guessed bindings.
+                withheld.append("optional_layout")
+                optional = []
+            lead, tech, func, perf, params = (optional[:5] + [[]] * 5)[:5]
+            # An invalid optional citation cannot support an assertion. Isolate it instead
+            # of throwing away independently anchored benefits or guessing the intended ID.
+            for field, value, allowed in (
+                ("lead", lead, {k for k in quotes if kinds[k] == "positioning"}),
+                ("technology", tech, quotes), ("function", func, quotes), ("performance", perf, quotes),
+                ("parameters", params, page["parameters"]),
+            ):
+                try:
+                    extra[field] = ids(value, allowed)
+                except ValueError:
+                    extra[field] = []
+                    withheld.append(field)
+            points.append(Point(name=text(name), benefit=text(benefit), basis=ids(basis, quotes, True),
+                                unverified_fields=withheld, **extra))
+        return pos, points
+    questions = []
+    for row in result["questions"]:
+        require(isinstance(row, list) and len(row) >= 6 and all(x in ("", [], None) for x in row[7:]),
+                "需求须给出问题、任务、场景、关注点、比较标准和依据")
+        q, task, scene, concern, compare, basis = row[:6]
+        audience = row[6] if len(row) > 6 else []
+        questions.append(Direction(question=text(q), task=text(task, True), scene=text(scene, True),
+                                   concern=text(concern), compare=text(compare), refs=ids(basis, quotes, True),
+                                   audience=ids(audience, people)))
+    return None, questions
+
+
+def uncovered(page, rows, field):
+    """A coverage alarm, not a requirement to manufacture a benefit for every column."""
+    slots = {k for k, row in page["materials"].items() if row["kind"] == "selling_point" and row["quotes"]}
+    seen = {r.split(".")[0] for item in rows for r in item[field]}
+    return slots - seen, slots
+
+
+def supplement(book, which, index, page, items):
+    field = "basis" if which == "A" else "refs"
+    missing, slots = uncovered(page, items, field)
+    if len(missing) * 2 <= len(slots):
+        return items
+    # A syntactically complete answer may silently cover only the first source.
+    # Re-read just the unaccounted original columns. No other reader's claims are supplied.
+    excerpt = dict(materials={k: row for k, row in page["materials"].items() if k in missing},
+                   parameters=page["parameters"] if which == "A" else {})
+    instruction = (PRODUCT if which == "A" else DEMAND) + "\n仅补读所列的遗漏原栏。逐栏查漏，保留有直接依据的独立用途。"
+    _, extra = book.ask(which + ".gap" + str(index), instruction, excerpt,
+                        lambda reply: parse_reading(which, excerpt, reply))
+    combined = items + extra
+    if len(uncovered(page, combined, field)[0]) * 2 > len(slots):
+        raise Incomplete(which + " 补读后仍有多数原始商详没有可复核的依据")
+    return combined
+
+
+def readings(book, data, size):
+    pages = slices(data, size)
+    if len(pages) * 2 + 2 > book.limit:
+        raise Incomplete("分片将耗尽独立复核预算")
+
+    def scan(which):
+        positions, rows = [], []
+        for i, page in enumerate(pages):
+            payload = page if which == "A" else dict(materials=page["materials"])
+            pos, items = book.ask(which + str(i), PRODUCT if which == "A" else DEMAND, payload,
+                                  lambda result: parse_reading(which, page, result))
+            if pos and pos["text"]:
+                positions.append(pos)
+            rows.extend(supplement(book, which, i, page, items))
+        prefix = "S" if which == "A" else "R"
+        distinct = list({packed(row): row for row in rows}.values())
+        return positions, {prefix + str(i): item for i, item in enumerate(distinct, 1)}
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a, b = pool.map(scan, ("A", "B"))
+    if not a[1] or not b[1]:
+        raise Incomplete("没有可对照的产品利益或需求")
+    return dict(position=a[0][0] if a[0] else dict(text="", refs=[]), positions=a[0],
+                points=a[1], directions=b[1])

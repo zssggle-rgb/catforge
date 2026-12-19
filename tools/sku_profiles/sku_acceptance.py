@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from analysis import digest, packed, require
+from compact_acceptance import audit_one
 from evidence_check import inspect_candidate
 from link_inputs import validate_inputs
 from link_review import confirmed_subset
@@ -84,6 +85,9 @@ def audit(batch, expected):
                 and rec["state"] == row["state"] and rec["state"] in ("complete", "partial")
                 and rec["calls"] == row["calls"] and row["groups"] == list(GROUPS), "回执未齐或受阻")
         raw, catalogue = batch.material(sku)
+        if "pipeline" in batch.cfg:
+            results[sku] = audit_one(batch, sku, raw, rec, bundle)
+            continue
         book = Checkpoints(folder / sku, raw, batch.cfg["engine"], catalogue, replay=True)
         replay = build(raw, catalogue, book, batch.rows[sku]["evidence_sha256"])
         require(book.steps == rec["steps"] and book.reused == rec["calls"] and packed(replay) == packed(bundle),

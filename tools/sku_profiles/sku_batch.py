@@ -4,10 +4,12 @@ import argparse
 import fcntl
 from pathlib import Path
 import re
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from types import SimpleNamespace
 
 from analysis import digest, require
+from compact_calls import Ledger, validate_policy
+from compact_chain import build_compact
 from product_material import fingerprint, pinned
 from scheduler import Schedule, run_queue
 from sku_chain import build
@@ -26,7 +28,9 @@ def identifier(value):
 
 def order(cfg, checksum):
     require(cfg["action"] == ACTION and cfg["program_sha256"] == program_hash(), "批次程序不符")
-    require(set(cfg) == {"action", "run_id", "program_sha256", "input", "scope", "engine", "scheduling",
+    if "pipeline" in cfg:
+        validate_policy(cfg["pipeline"])
+    require(set(cfg) - {"pipeline"} == {"action", "run_id", "program_sha256", "input", "scope", "engine", "scheduling",
                          "catalogue_sha256", "reuse_from"}, "部署字段不符")
     require(isinstance(cfg["scope"], list) and cfg["scope"], "禁止空名单或自动扩大范围")
     seen = set()
@@ -38,6 +42,10 @@ def order(cfg, checksum):
         require(key not in seen, "名单重复")
         seen.add(key)
     run = identifier(cfg["run_id"])
+    view = cfg.get("pipeline", {}).get("test_view")
+    if view is not None:
+        require(set(view["omit"]) == {r["sku"] for r in cfg["scope"]} and not cfg["reuse_from"],
+                "扰动验证须逐款指定范围，禁止使用历史回复")
     if cfg["reuse_from"]:
         require(identifier(cfg["reuse_from"]) != run, "复用须指定独立批次")
     require(set(cfg["input"]) == {"run", "brain", "source", "manifest", "category", "dictionary"}, "输入范围错误")
@@ -50,6 +58,7 @@ class Batch:
     def __init__(self, deployment, checksum):
         self.cfg = cfg = pinned(deployment, checksum)
         self.order = order(cfg, checksum)
+        self.gate = BoundedSemaphore(Schedule.from_config(cfg["scheduling"]).max_workers)
         self.out = deployment.parent / "candidates" / cfg["run_id"]
         self.source = dict(cfg["input"], run=(deployment.parent / cfg["input"]["run"]).resolve())
         self.rows = {row["sku"]: row for row in cfg["scope"]}
@@ -88,6 +97,18 @@ class Batch:
     def process(self, sku):
         folder = self.out / sku
         raw, catalogue = self.material(sku)
+        if "pipeline" in self.cfg:
+            policy = self.cfg["pipeline"]
+            book = Ledger(folder, self.cfg["engine"], raw.identity, policy, self.gate,
+                          reuse=self.reuse / sku if self.reuse else None)
+            data = build_compact(raw, book, self.rows[sku]["evidence_sha256"], policy)
+            path = folder / "bundle.json"
+            atomic(path, data)
+            stats = book.summary()
+            atomic(folder / "receipt.json", dict(order=self.order, sku=sku, state=data["state"],
+                   sha256=digest(path.read_bytes()), steps=book.steps, calls=stats["issued"] + stats["reused"],
+                   reused=stats["reused"], pipeline=data["pipeline"], metrics=stats))
+            return
         book = Checkpoints(folder, raw, self.cfg["engine"], catalogue,
                            reuse=self.reuse / sku if self.reuse else None)
         data = build(raw, catalogue, book, self.rows[sku]["evidence_sha256"])
