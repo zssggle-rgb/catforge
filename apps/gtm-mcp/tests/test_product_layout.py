@@ -4,7 +4,7 @@ import pytest
 
 from catforge_gtm.consumer_map import NeedGroup, NeedLink, read_consumer_map
 from catforge_gtm.market_size import read_market_study
-from catforge_gtm.product_layout import ProductLayout, project_product_layout
+from catforge_gtm.product_layout import LayoutCombination, ProductLayout, _overlaps, project_product_layout
 from catforge_gtm.product_value import read_product_value_map
 from test_product_value import bundle, sized, snap, valued
 
@@ -46,3 +46,13 @@ def test_only_same_question_links_form_layout_pairs(valued):
     assert "A" in result.unlinked and not result.members["A"].pairs
     with pytest.raises(ValueError, match="版本不一致"):
         project_product_layout(valued, study, product, consumer.model_copy(update={"version": "other"}), "电商")
+
+
+def test_overlap_uses_intersection_and_union_of_same_band_pairs(valued):
+    result = project_product_layout(valued, *_maps(valued), "电商")
+    a = result.members["A"]
+    extra = LayoutCombination(value="extra", need="task:choice/1", question_nodes=("another",))
+    b = result.members["B"].model_copy(update={"pairs": (*a.pairs, extra)})
+    overlap, = _overlaps({"A": a, "B": b}, {("厨房", "高"): ["A", "B"]})
+    assert overlap.basis == "partial_overlap" and overlap.union_count == 2
+    assert overlap.combinations == (("VALUE1", "task:choice/1"),)
