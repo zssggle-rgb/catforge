@@ -19,6 +19,8 @@ from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, Mar
                           SizingFilter, Windows, channel_sizes, composition, coverage_counts,
                           market_members, read_market_study)
 from .portfolio import read_portfolio
+from .portfolio_plan import read_portfolio_plan
+from .portfolio_plan_report import PortfolioPlanReport, describe_portfolio_plan
 from .portfolio_report import PortfolioReport, portfolio_report
 from .release import Snapshot
 from .retail import WeeklyEdition
@@ -39,7 +41,9 @@ class CompetitionInput(SizingInput):
 
 
 class SizingRequest(CompetitionInput):
-    view: Literal["size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile"] = "size"
+    view: Literal[
+        "size", "competition", "environment", "portfolio", "portfolio_plan", "brand_performance", "competitor_profile"
+    ] = "size"
     brand: Text | None = Field(None, description="主品牌原名。返回同品类的市场地位图，可加 market 和 channel")
 
     @model_validator(mode="after")
@@ -64,6 +68,9 @@ class SizingRequest(CompetitionInput):
             require(self.dimension == "market", "经营环境视图同时返回市场、战场和需求组，无需选择构成维度")
         if self.view == "portfolio":
             require(self.dimension == "market", "组合视图返回全部贡献分组，无需选择构成维度")
+        if self.view == "portfolio_plan":
+            require(self.channel and not self.offset and not self.fields and self.coverage == "all"
+                    and self.dimension == "market", "布局方案按品类或基础市场和单渠道返回完整本品分工")
         return self
 
 
@@ -150,7 +157,7 @@ def _brand_report(study, query: SizingRequest) -> BrandReport:
 
 def get_market_size(
     snapshots: dict[str, Snapshot], query: SizingRequest
-) -> (SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport
+) -> (SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport | PortfolioPlanReport
       | BrandPerformanceReport | CompetitorProfileReport):
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
@@ -177,6 +184,9 @@ def get_market_size(
         return environment_report(read_environment(snapshot, study, consumer, selection, channel=query.channel), query)
     if query.view == "portfolio":
         return portfolio_report(read_portfolio(snapshot, study, selection, channel=query.channel), query)
+    if query.view == "portfolio_plan":
+        return describe_portfolio_plan(read_portfolio_plan(snapshot, study, market=query.market,
+                                                          channel=query.channel), query)
     members = market_members(study, selection)
     channels = []
     for result in channel_sizes(study, members):
