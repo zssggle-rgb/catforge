@@ -18,6 +18,7 @@ from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, get_cons
 from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
 from .market import available as market_available
 from .market_competition_report import CompetitionReport
+from .market_environment_report import EnvironmentReport
 from .market_report import MarketReport, MarketRequest, PositionReport, SpaceReport, get_market_map
 from .market_size import sizing_available
 from .market_size_report import BrandReport, OpportunityReport, SizingReport, SizingRequest, get_market_size
@@ -97,13 +98,14 @@ MARKET_SIZE = types.Tool(
                 "跨战场用集合运算去重，量额按本期同渠道观察值计算。"
                 "view=competition 查看战场竞争格局。提供 brand 主品牌名返回品牌市场地位与排位。"
                 "view=opportunity 筛查品牌增长空间。"
+                "view=environment 查看市场、需求关联货品、竞争格局和本品的同期变化。"
                 "view=competitor_profile 查看该竞争品牌在本品类的人群、价值与布局。"
                 "view=portfolio 查看授权本品组合的增减贡献、覆盖、登记上线与价带。"
                 "view=brand_performance 指定 brand 查看分渠道品牌量价、份额和贡献。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        SizingReport | CompetitionReport | BrandReport | PortfolioReport | BrandPerformanceReport |
-        CompetitorProfileReport | OpportunityReport
+        SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport
+        | BrandPerformanceReport | CompetitorProfileReport | OpportunityReport
     ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 

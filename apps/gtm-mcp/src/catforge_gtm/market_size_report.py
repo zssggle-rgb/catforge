@@ -12,7 +12,10 @@ from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
 from .categories import LABELS, RoutingError
 from .competitor_profile import CompetitorProfileReport, competitor_profile_report, read_competitor_profile
+from .consumer_map import read_consumer_map
 from .market_competition_report import CompetitionReport, competition_report
+from .market_environment import read_environment
+from .market_environment_report import EnvironmentReport, environment_report
 from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, MarketSlice,
                           SizingFilter, Windows, channel_sizes, composition, coverage_counts,
                           market_members, read_market_study)
@@ -41,11 +44,13 @@ class BrandInput(CompetitionInput):
 
 
 class OperatingInput(BrandInput):
-    view: Literal["size", "competition", "portfolio", "brand_performance", "competitor_profile"] = "size"
+    view: Literal["size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile"] = "size"
 
 
 class SizingRequest(OperatingInput):
-    view: Literal["size", "competition", "portfolio", "brand_performance", "competitor_profile", "opportunity"] = "size"
+    view: Literal[
+        "size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile", "opportunity"
+    ] = "size"
     rules: OpportunityRules | None = Field(None, description="品牌增长机会比较阈值，用于 opportunity")
 
     @model_validator(mode="after")
@@ -69,6 +74,8 @@ class SizingRequest(OperatingInput):
         if self.view == "competition":
             require(len(self.fields) <= 1 and self.coverage == "all" and self.dimension == "market",
                     "战场竞争格局支持全品类、基础市场或单个战场")
+        if self.view == "environment":
+            require(self.dimension == "market", "经营环境视图同时返回市场、战场和需求组，无需选择构成维度")
         if self.view == "portfolio":
             require(self.dimension == "market", "组合视图返回全部贡献分组，无需选择构成维度")
         return self
@@ -216,9 +223,10 @@ def _opportunity_report(study, query: SizingRequest) -> OpportunityReport:
     return OpportunityReport(**page.model_dump(), **meta)
 
 
-def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest
-                    ) -> (SizingReport | CompetitionReport | BrandReport | PortfolioReport |
-                          BrandPerformanceReport | CompetitorProfileReport | OpportunityReport):
+def get_market_size(
+    snapshots: dict[str, Snapshot], query: SizingRequest
+) -> (SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport
+      | BrandPerformanceReport | CompetitorProfileReport | OpportunityReport):
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
@@ -241,6 +249,11 @@ def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest
         return _brand_report(study, query)
     selection = MarketSlice(market=query.market, fields=query.fields, operation=query.operation,
                             coverage=query.coverage)
+    if query.view == "environment":
+        consumer = read_consumer_map(snapshot, window, version=study.market_map.version)
+        environment_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
+        return environment_report(read_environment(snapshot, study, consumer, selection, channel=query.channel),
+                                  environment_query)
     if query.view == "portfolio":
         portfolio_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
         return portfolio_report(read_portfolio(snapshot, study, selection, channel=query.channel), portfolio_query)
