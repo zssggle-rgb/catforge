@@ -58,7 +58,13 @@ def synthesize(book, data, profiles):
     def parse(raw):
         links = roles(raw["links"], directions, points)
         motives = {}
-        for i, (line, role, sources) in enumerate(raw["reasons"], 1):
+        for i, row in enumerate(raw["reasons"], 1):
+            require(isinstance(row, list), "购买理由应为数组")
+            # Preserve all three typed fields even if the two metadata fields
+            # arrived grouped together. No invented source, role or missing value.
+            if len(row) == 2 and isinstance(row[1], list) and len(row[1]) == 2:
+                row = [row[0], *row[1]]
+            line, role, sources = row
             if isinstance(role, list) and len(role) == 1:
                 role = role[0]
             require(role in ("核心", "重要", "辅助"), "理由角色错误")

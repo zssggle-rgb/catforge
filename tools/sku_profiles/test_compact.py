@@ -99,6 +99,16 @@ class CompactTests(TestCase):
         self.assertEqual(data["groups"]["product"]["withheld_fields"], {"S2": ["optional_layout"]})
         self.assertFalse(data["groups"]["product"]["value"]["bindings"])
 
+    def test_grouped_metadata_preserves_the_same_motive_and_checks_sources(self):
+        self.answers["C"]["reasons"] = [["综合甲乙", ["核心", ["S1", "S2"]]]]
+        self.run_case(4)
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 2)
+        self.case.config.update(run_id="badgroup")
+        self.case.create()
+        self.answers["C"]["reasons"] = [["综合甲乙", ["核心", ["S999"]]]]
+        _, bundle = self.run_case(4)
+        self.assertEqual(bundle["state"], "review")
+
     def test_reject_wrong_mandatory_source_despite_valid_optional_column(self):
         self.answers["A"]["points"][0][2] = ["E999.1"]
         self.answers["A"]["points"][0][4] = ["E7.2"]
