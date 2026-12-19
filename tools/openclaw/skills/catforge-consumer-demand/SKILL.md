@@ -3,7 +3,15 @@ name: catforge-consumer-demand
 description: 用 CatForge MCP 解读单款产品为谁解决什么问题、适用场景、用户任务、关注点、选择标准和本款回应。适用于我品及竞品的单款消费者需求画像。
 ---
 
-# 单款消费者需求画像
+# 消费者需求画像
+
+## 品牌服务人群
+
+1. 用户问品牌服务了谁时，先确认授权品类和登记品牌。用 `query_monitored_products` 按品类翻页核对型号与品牌。用目录角色辨别本品及竞品。
+2. 在授权环境取 BrandAudience 1.0 的批量结果，先说明该品牌的机型分母和资料覆盖，再说明有同题关系的人群、共同任务、共同关注点和仅在个别人群关联中观察到的差异。人数与购买者画像需要独立数据。
+3. 回查具体证据时，用同一版 `get_sku_profile` 的 `consumer_demand`。无法取得完整批量结果时，只说明已回查机型及其资料范围。保留未归类的人群与未覆盖的机型。
+
+## 单款消费者需求画像
 
 1. 确认已授权的 get_sku_profile 支持 profile_type=consumer_demand。使用明确的 SKU 编码或完整型号。简称命中多款时先用可用机型目录确认，仍有歧义再请用户选择。
 2. 调用 get_sku_profile，传 sku、profile_type=consumer_demand。完整型号加 lookup=model，已知品类时传 category_code。追问沿用版本和本画像的 analysis_id。工具不可用或权限不足时说明可查范围。
