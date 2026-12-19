@@ -126,6 +126,7 @@ def build_iteration_plan(benchmark: ProductBenchmark, pair: CompetitiveCompariso
             == pair.comparison.left.identity.node
             and competitor.definition.product.node == competitor.demand.product.node
             == pair.comparison.right.identity.node
+            and (not pair.channels or benchmark.channel in pair.channels)
             and (pair.weekly_edition is None or pair.weekly_edition.version == benchmark.weekly_version),
             "同档能力、消费者需求和双品对照的版本或机型不一致")
     records = (*_current_candidates(demand), *_installation(benchmark.capabilities), *_new_candidates(pair))

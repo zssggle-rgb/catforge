@@ -33,6 +33,19 @@ def test_confirmed_condition_gives_an_upgrade_candidate_with_measurement(sized):
     assert "实际" in actionable.gaps[0]
     with pytest.raises(ValueError, match="版本"):
         build_iteration_plan(benchmark.model_copy(update={"version": "other"}), pair)
+    with pytest.raises(ValueError, match="版本"):
+        build_iteration_plan(benchmark.model_copy(update={"channel": "其他"}), pair)
+
+    demand = pair.own.demand
+    need = demand.needs[0]
+    criterion = need.criteria[0]
+    response = next(r for r in criterion.responses if r.point)
+    second = response.model_copy(update={"point": response.point.model_copy(update={"node": "second"})})
+    extra = criterion.model_copy(update={"responses": (response, second)})
+    need = need.model_copy(update={"role": "辅助考虑因素", "criteria": (extra,)})
+    own = pair.own.model_copy(update={"demand": demand.model_copy(update={"needs": (need,)})})
+    candidate, = build_iteration_plan(benchmark, pair.model_copy(update={"own": own})).actions["simplify"]
+    assert candidate.evidence_ids and "独立收益" in candidate.constraint and "成功率" in candidate.acceptance
 
 
 def test_iteration_mcp_and_prior_request_signature(sized):
