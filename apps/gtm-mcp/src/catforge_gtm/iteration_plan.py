@@ -118,10 +118,11 @@ def _new_candidates(pair: CompetitiveComparison):
 def build_iteration_plan(benchmark: ProductBenchmark, pair: CompetitiveComparison) -> IterationPlan:
     own, demand = pair.own.definition, pair.own.demand
     competitor = pair.competitor
+    scope_fields = set(ProductScope.model_fields)
+    scope_data = pair.scope.model_dump(include=scope_fields)
     require(benchmark.version == pair.version == pair.comparison.version
-            and all(p.version == pair.version and p.scope == own.scope
-                    for p in (demand, competitor.definition, competitor.demand))
-            and benchmark.scope == own.scope and own.version == pair.version
+            and all(p.version == pair.version and p.scope.model_dump(include=scope_fields) == scope_data
+                    for p in (benchmark, own, demand, competitor.definition, competitor.demand, pair.comparison))
             and benchmark.definition.product.node == own.product.node == demand.product.node
             == pair.comparison.left.identity.node
             and competitor.definition.product.node == competitor.demand.product.node
@@ -138,7 +139,7 @@ def build_iteration_plan(benchmark: ProductBenchmark, pair: CompetitiveCompariso
         gaps.append("当前未形成可追溯的新增候选。")
     if not actions["simplify"]:
         gaps.append("当前未形成可追溯的精简候选。")
-    scope = ProductScope(**pair.scope.model_dump(include=set(ProductScope.model_fields)))
+    scope = ProductScope(**scope_data)
     return IterationPlan(scope=scope, version=pair.version, channel=benchmark.channel,
                          benchmark_week=benchmark.price_period, benchmark_cohort=len(benchmark.peers),
                          benchmark_edition=benchmark.market_edition.version, capabilities=benchmark.capabilities,
