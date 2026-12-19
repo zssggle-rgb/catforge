@@ -56,7 +56,7 @@
 | [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第6批 | 待核对 | — | — |
 | [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | [冰箱回放完成，待独立复核](#cs-01) | [get_sku_profile](../apps/gtm-mcp/message-strategy.md) · message_strategy | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
 | [CS-02](https://github.com/zssggle-rgb/catforge/issues/192) | 传播策略 | 宣传方案 | 第4批 | [冰箱隔离验收](#cs-02) | [get_sku_profile](../apps/gtm-mcp/campaign.md) · campaign_plan | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
-| [CS-03](https://github.com/zssggle-rgb/catforge/issues/193) | 传播策略 | 分客群、分场景的内容脚本与文案 | 第5批 | 待核对 | — | — |
+| [CS-03](https://github.com/zssggle-rgb/catforge/issues/193) | 传播策略 | 分客群、分场景的内容脚本与文案 | 第5批 | [冰箱隔离验收](#cs-03) | [get_sku_profile](../apps/gtm-mcp/content-script.md) · content_script | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
 | [EV-01](https://github.com/zssggle-rgb/catforge/issues/194) | 经营效果验证 | 原定目标与实际结果对照 | 待数据 | 待数据 | — | — |
 | [EV-02](https://github.com/zssggle-rgb/catforge/issues/195) | 经营效果验证 | 逐项动作效果复盘 | 待数据 | 待数据 | — | — |
 | [EV-03](https://github.com/zssggle-rgb/catforge/issues/196) | 经营效果验证 | 其他产品、产品组合及品牌整体影响分析 | 待数据 | 待数据 | — | — |
@@ -221,3 +221,11 @@
 - **来源与方法**　已有同款同版的 CS-01 卖点策略后，按传播目标和可用渠道组织核心信息、物料与投放阶段，保留资源声明、备选渠道和待补证据。Skill 负责按业务目标选择工具、识别输入条件和说明限制。
 - **调用与复用**　`get_sku_profile` 传 `profile_type=campaign_plan`。`campaign_brief` 可传已有目标和渠道资源。调用方可保存 `structuredContent.campaign`（`CampaignPlan` 1.0）和中文报告，以版本及机型重读，供 CS-03 复用。
 - **交付边界**　仅在冰箱快照验证，实际资源、预算、日期和传播结果须由品牌经理另行确认。主干、部署、OpenClaw 实机和业务验收状态单列。
+
+## CS-03
+
+**按客群、场景及渠道出内容脚本**　[单题验收](expert-qa/CS-03.md) · [调用说明](../apps/gtm-mcp/content-script.md) · [分析程序](../apps/gtm-mcp/src/catforge_gtm/content_script.py)
+
+- **来源与方法**　以同款同版 CS-01 首位卖点和 CS-02 传播目标、渠道为输入。按同题可选客群与场景组织开场、产品演示、证据及收尾。文案和制作说明分列，产品主张回查厂家原文及使用前提。Skill 指导消歧、确定采用的候选项和说明发布边界。
+- **调用与复用**　`get_sku_profile` 传 `profile_type=content_script` 返回 `structuredContent.content_script`（`ContentScript` 1.0）和中文报告。按版本和本次选择保存。预览和草案可供品牌经理核对、制作及审核。
+- **交付边界**　仅验证冰箱快照，业务方仍需核实素材授权、演示条件与发布流程。主干、开放实机与业务验收状态另计。
