@@ -8,6 +8,8 @@ from .brand_opportunity import BrandOpportunity, OpportunityRules, read_brand_op
 from .brand_performance import read_brand_performance
 from .brand_performance_report import BrandPerformanceReport, brand_performance_report
 from .brand_position import BrandPosition, read_brand_position
+from .brand_risk import read_brand_risk
+from .brand_risk_report import BrandRiskReport, brand_risk_report
 from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
 from .categories import LABELS, RoutingError
@@ -50,14 +52,15 @@ class BrandInput(CompetitionInput):
 
 class OperatingInput(BrandInput):
     view: Literal[
-        "size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile", "competitor_strategy"
+        "size", "competition", "environment", "portfolio", "brand_performance", "brand_risk",
+        "competitor_profile", "competitor_strategy",
     ] = "size"
 
 
 class PricingInput(OperatingInput):
     view: Literal[
-        "size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile",
-        "competitor_strategy", "pricing_ladder",
+        "size", "competition", "environment", "portfolio", "brand_performance", "brand_risk",
+        "competitor_profile", "competitor_strategy", "pricing_ladder",
     ] = "size"
     compare_channel: Text | None = Field(None, description="仅价格体系可选其他已发布成交渠道，按同款同周对照")
 
@@ -71,8 +74,8 @@ class PricingInput(OperatingInput):
 
 class SizingRequest(PricingInput):
     view: Literal[
-        "size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile",
-        "competitor_strategy", "pricing_ladder", "opportunity", "promotion_plan",
+        "size", "competition", "environment", "portfolio", "brand_performance", "brand_risk",
+        "competitor_profile", "competitor_strategy", "pricing_ladder", "opportunity", "promotion_plan",
     ] = "size"
     rules: OpportunityRules | None = Field(None, description="品牌增长机会比较阈值，用于 opportunity")
     promotion_brief: PromotionInput | None = None
@@ -81,14 +84,15 @@ class SizingRequest(PricingInput):
     def pagination(self):
         require(not self.offset or (self.version and (self.channel or self.brand)),
                 "翻页需固定原版本，市场构成翻页还需指定渠道")
-        require(not self.brand or (self.view in ("size", "opportunity", "brand_performance", "competitor_profile",
-                                                "competitor_strategy", "pricing_ladder")
+        require(not self.brand or (self.view in ("size", "opportunity", "brand_performance", "brand_risk",
+                                                 "competitor_profile", "competitor_strategy", "pricing_ladder")
                                    and not self.fields and self.coverage == "all"
                                    and self.dimension == "market"),
                 "品牌地位图只接受品类、市场、渠道及期间条件")
         require(self.view != "opportunity" or self.brand, "增长机会筛选须指定主品牌")
         require(self.rules is None or self.view == "opportunity", "机会筛选阈值仅适用于 opportunity")
         require(self.view != "brand_performance" or self.brand, "经营表现需要指定主品牌")
+        require(self.view != "brand_risk" or self.brand, "品牌经营分析需要指定主品牌")
         return self
 
     @model_validator(mode="after")
@@ -271,8 +275,8 @@ def _opportunity_report(study, query: SizingRequest) -> OpportunityReport:
 def get_market_size(
     snapshots: dict[str, Snapshot], query: SizingRequest,
 ) -> (SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport
-      | BrandPerformanceReport | CompetitorProfileReport | StrategyReport | PricingLadderReport | OpportunityReport
-      | PromotionReport):
+      | BrandPerformanceReport | CompetitorProfileReport | BrandRiskReport | StrategyReport
+      | PricingLadderReport | OpportunityReport | PromotionReport):
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
@@ -301,6 +305,12 @@ def get_market_size(
     if query.view == "brand_performance":
         result = read_brand_performance(snapshot, study, query.brand, market=query.market, channel=query.channel)
         return brand_performance_report(result, OperatingInput.model_validate(query.model_dump(exclude={"rules"})))
+    if query.view == "brand_risk":
+        brand = read_brand_performance(snapshot, study, query.brand, market=query.market, channel=query.channel)
+        consumer = read_consumer_map(snapshot, window, version=study.market_map.version)
+        environment = read_environment(snapshot, study, consumer, MarketSlice(market=query.market), channel=query.channel)
+        prior_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
+        return brand_risk_report(read_brand_risk(snapshot, study, brand, environment), prior_query)
     if query.brand:
         return _brand_report(study, query)
     selection = MarketSlice(market=query.market, fields=query.fields, operation=query.operation,
