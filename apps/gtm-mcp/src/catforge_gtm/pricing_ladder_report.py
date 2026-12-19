@@ -48,7 +48,7 @@ def pricing_ladder_report(data, query):
     if data.compare_channel:
         matched = own - len(data.own_unpaired_prices)
         w.add("渠道关系", f"本品两渠道同周均有成交均价 {matched} 款；{len(data.own_unpaired_prices)} 款待补。"
-              f" 参考渠道为{data.compare_channel}。", "/pricing_ladder/own_unpaired_prices", "逐款同周对照", "coverage")
+              f" 参考渠道为{data.compare_channel}。", "/pricing_ladder/members", "逐款同周对照", "coverage")
     w.gaps.append("常规和活动执行价需以核准价单、渠道权益、成本和库存为依据。")
     focus = "按品牌、系列和完整型号复核价差，核定同一渠道的常规与活动价序。"
     questions = (answer("怎样核对本品的价格梯度？", summary, ref),
