@@ -73,6 +73,22 @@ def test_audience_descriptions_are_not_product_evidence(snap):
         get_sku_profile({"REFRIGERATOR": snap}, ProfileRequest(sku="A"))
 
 
+def test_followup_keeps_performance_and_conditions_together(snap):
+    p = snap.knowledge.profiles["A"]
+    p.relations[:] = [r for r in p.relations if r.name != "关联本款参数"]
+    edge = next(r for r in p.relations if r.name == "提炼自")
+    excerpts = ["标称每天节电5%", "仅限节能模式", "省电"]
+    snap.catalog.materials["A"] += (
+        Material(kind="selling_point", evidence_id="power", source="sample", value="，".join(excerpts)),)
+    p.relations.extend(edge.model_copy(update={"target": "power", "evidence": {"excerpt": excerpt}})
+                       for excerpt in excerpts)
+    p.relations.append(edge.model_copy(update={"target": "pos", "evidence": {"excerpt": "智能节能"}}))
+    result = get_sku_profile({"REFRIGERATOR": snap}, ProfileRequest(sku="A"))
+    reply = next(q for q in result.follow_ups if "原文依据" in q.question)
+    assert all(part in reply.answer for part in excerpts) and "智能节能" not in reply.answer
+    assert len(reply.evidence_refs) >= len(excerpts) + 1
+
+
 def test_sdk_profile(snap):
     async def run():
         async with client(application(snap, "fixture")) as session:

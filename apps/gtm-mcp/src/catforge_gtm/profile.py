@@ -103,12 +103,15 @@ def _section(w, pool, d, group, i):
                        "、".join(specs) + "。配置只说明所列属性，实际效果还需同条件验证。",
                        ref, field, anchors=(group.benefit,))
         if group.section == "core" and not specs:
-            # Prefer an original performance statement over a column heading.
-            j, quote = max(enumerate(p.quotes), key=lambda pair: (
-                pair[1].excerpt != p.name, pair[1].excerpt in statement, len(pair[1].excerpt)))
-            proof = w.cite(quote.excerpt, path + f"/quotes/{j}", "厂家原句")
+            # Preserve the actual performance statements together with their conditions.
+            # A general positioning slogan or a single short outcome can omit both.
+            sources = {m.evidence_id for m in d.originals}
+            cited = [(j, q) for j, q in enumerate(p.quotes) if q.evidence_id in sources and q.excerpt != p.name]
+            cited = cited or list(enumerate(p.quotes))
+            excerpts = "、".join(f"“{q.excerpt}”" for _, q in cited)
+            proofs = [w.cite(q.excerpt, path + f"/quotes/{j}", "厂家原句") for j, q in cited]
             pool.offer("quote", 2, f"「{p.name}」有哪些原文依据？",
-                       f"厂家原文为“{quote.excerpt}”。效果和适用条件还需对照测试资料。", ref, proof,
+                       f"厂家原文提到{excerpts}。效果和适用条件还需对照测试资料。", ref, *proofs,
                        anchors=(group.benefit,))
     label = f"{SECTIONS[group.section]} · {group.benefit}"
     text = "\n".join(details)
