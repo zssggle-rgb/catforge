@@ -97,7 +97,7 @@ def _week(day):
     return f"{year % 100:02d}W{week:02d}"
 
 
-def _period(points, end, weeks):
+def summarize_period(points: tuple[Point, ...], end: date, weeks: int) -> Period:
     start = end - timedelta(weeks=weeks - 1)
     rows = [p for p in points if start <= monday(p.week) <= end]
     quantity = [p.units for p in rows if p.units is not None]
@@ -117,8 +117,8 @@ def _growth(previous, current):
 
 
 def _change(points, end, weeks):
-    current = _period(points, end, weeks)
-    previous = _period(points, end - timedelta(weeks=weeks), weeks)
+    current = summarize_period(points, end, weeks)
+    previous = summarize_period(points, end - timedelta(weeks=weeks), weeks)
     price_change = None
     if previous.average_cny is not None and current.average_cny is not None:
         price_change = current.average_cny - previous.average_cny

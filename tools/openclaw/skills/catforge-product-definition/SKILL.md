@@ -1,6 +1,6 @@
 ---
 name: catforge-product-definition
-description: 用 CatForge MCP 查询单款产品定义和卖点调整。适用于“这款主打什么”“靠什么实现”“哪条主张有配置可查”“现在优先讲什么”等问题。
+description: 用 CatForge MCP 查询单款产品定义、卖点调整和冰箱同档配置及安装条件。适用于“这款主打什么”“靠什么实现”“现在优先讲什么”“同档强弱如何”等问题。
 ---
 
 # 单款产品定义画像
@@ -12,6 +12,13 @@ description: 用 CatForge MCP 查询单款产品定义和卖点调整。适用�
 5. 优先提示影响宣传或选购的资料差异。数据不足时说明可确认的范围。缺失不等于没有功能。产品资料无法证明消费者的真实感受、购买原因或销量变化。
 6. 提供推荐追问时沿用返回的问题。若只收到文本，引用原报告并保留资料限制。工具不可用时明确说明，不复用其他型号或旧版本补全。
 
+## 单款同档能力对照
+
+1. 核实完整冰箱型号和业务渠道。用已授权 MR-03 市场图确认可选渠道，请用户提供要核对的柜位机身宽深上限及开门取物要求。缺少具体尺寸时可先看默认的 90° 抽屉条件。
+2. 通过 `get_sku_profile` 使用 `profile_type=product_benchmark`，传 `sku`、`channel`，按需传 `lookup=model`、`category_code=REFRIGERATOR` 和 `conditions`。宽深阈值保留单位。对照范围和证据取自 `structuredContent.benchmark`。
+3. 先交代基础市场、价格带、渠道、业务周、参考款数量与缺档数，再逐项解释本款的标称值、比较条件、同组可判断数和判定。领先、相当、落后均附具体条件和观察覆盖；没有同档依据或没有多数时保留不可比。缺失原文和证据冲突分列。
+4. 登记分类按原口径呈现。把耗电量、冷藏容量单位、能效标准、柜位预留及实际体验列为相应的待补证事项。用于迭代判断前核对安装图、同条件测试或可核验的 VOC。
+
 ## 卖点调整
 
 1. 对 CS-01，使用已核对的本款身份调用 `get_sku_profile`，传 `profile_type=message_strategy`。要聚焦一个已查询的 CI-04 选购问题时传它的 `needs[].number` 为 `focus_need`。接续已有分析时保持版本与筛选条件一致。
@@ -21,3 +28,7 @@ description: 用 CatForge MCP 查询单款产品定义和卖点调整。适用�
 ## 宣传方案
 
 对 CS-02 调用同一工具，传 `profile_type=campaign_plan`。若已掌握传播目标和渠道条件，按工具 schema 传入 `campaign_brief`，保留调用方提供的资源状态。先读 `structuredContent.campaign` 中的目标、客群、场景和核心信息，再讲渠道分工、物料、相对投放阶段及观察指标。目标或渠道未定时提供待选项，缺首位证据时优先说明需要补的事实。计划日历、预算和效果阈值由品牌经理核定。
+
+## 内容脚本
+
+对 CS-03 调用 `get_sku_profile` 并传 `profile_type=content_script`。沿用同款、同版的 `campaign_brief` 和选购关注点，按需传 `script_brief` 的渠道、客群和场景。先说明当前选择和目标，再按顺序给出开场、演示、证据与收尾，保留文案和制作说明。若有多个候选，从 `structuredContent.content_script` 选取返回编号后再查。素材示意、厂家原文和实测效果分别核证。
