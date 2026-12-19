@@ -47,7 +47,7 @@ def test_brand_projection_preserves_value_evidence_and_series_gaps(same_brand):
 
 def test_mcp_brand_uses_existing_map_tool(same_brand):
     async def run():
-        async with client(application(same_brand, "token")) as session:
+        async with client(application(same_brand, "fixture")) as session:
             tool = next(t for t in (await session.list_tools()).tools if t.name == VALUE_MAP.name)
             args = {"category_code": "REFRIGERATOR", "brand": "测试品牌", "limit": 1}
             first = await session.call_tool(tool.name, args)
