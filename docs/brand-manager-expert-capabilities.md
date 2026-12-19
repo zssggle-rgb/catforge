@@ -51,7 +51,7 @@
 | [PI-01](https://github.com/zssggle-rgb/catforge/issues/185) | 产品创新 | 新品定义书 | 第5批 | 待核对 | — | — |
 | [PI-02](https://github.com/zssggle-rgb/catforge/issues/186) | 产品创新 | 产品迭代方案 | 第5批 | 待核对 | — | — |
 | [PI-03](https://github.com/zssggle-rgb/catforge/issues/187) | 产品创新 | 产品布局方案 | 第6批 | 待核对 | — | — |
-| [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 第5批 | 待核对 | — | — |
+| [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 第5批 | [冰箱隔离验收](#ps-01) | [analyze_key_product_performance](../apps/gtm-mcp/price-adjustment.md) · price_adjustment | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第6批 | 待核对 | — | — |
 | [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第6批 | 待核对 | — | — |
 | [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | [冰箱回放完成，待独立复核](#cs-01) | [get_sku_profile](../apps/gtm-mcp/message-strategy.md) · message_strategy | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
@@ -206,6 +206,14 @@
 - **调用与复用**　同一 MCP 传 `{"own":"A","view":"both"}` 查我品，或 `{"competitor":"X","view":"both"}` 反查。程序内调用 `impact`，调用方保存 `OwnCompetitors 1.0` 及同版反查的 `matches`、`coverage` 和 `rankings`。CR-07 用同版 SKU、关系方向和证据定位受影响我品，再结合周成交与明确动作。
 - **交付**　在隔离冰箱快照完成五款回放，16 款我品有原榜。记录并列、补充本品、未命中和证据缺口。独立评审、主干合并、部署和业务验收分别由对应流程确认。
 
+## MR-02
+
+**品牌增长空间分布表**　[冰箱验收](expert-qa/MR-02.md) · [调用说明](../apps/gtm-mcp/market-size.md#mr-02-品牌增长空间)
+
+- **程序与时机**　MR-04 的容量及 MR-01 同窗口主品牌地位可用后，运行 [read_brand_opportunity](../apps/gtm-mcp/src/catforge_gtm/brand_opportunity.py)。按逐渠道市场规模、覆盖、同成员增速和相对份额分类，候选范围按机型并集核查。
+- **调用与复用**　`get_market_size` 传 `view=opportunity`、`brand` 和品类。可提供明确筛选阈值，读取 `BrandOpportunity` 1.0 或同版分页回执。
+- **验证边界**　仅冰箱授权观察样本。筛选条件及反例随结果保存，真实产品可达性、连续趋缓和收益待验证。待独立评审。
+
 ## MR-01
 
 **品牌市场地位图**　[冰箱验收](expert-qa/MR-01.md) · [调用说明](../apps/gtm-mcp/market-size.md#mr-01-品牌市场地位)
@@ -230,13 +238,12 @@
 - **调用与复用**　`get_market_size({"category_code":"REFRIGERATOR","dimension":"brand"})`。文字简报和结构化回执共用计算，可用版本和渠道分页。MR-01、MR-02、MR-05、PR-03、CI-03、CR-03、BA-03、BA-04、CR-01、PI-01、PS-03 可复用成员、覆盖、同期分母和证据。
 - **验证边界**　完整冰箱授权范围隔离对账，按渠道分别解释池内观察份额。跨渠道结构占比需要额外的渠道可加证据，本期份额的使用范围随冻结版本留档。待独立评审，未部署及业务验收。
 
-## MR-02
+## PS-01
 
-**品牌增长空间分布表**　[冰箱验收](expert-qa/MR-02.md) · [调用说明](../apps/gtm-mcp/market-size.md#mr-02-品牌增长空间)
+**单品调价建议书**　[单题验收](expert-qa/PS-01.md) · [调用说明](../apps/gtm-mcp/price-adjustment.md) · [分析程序](../apps/gtm-mcp/src/catforge_gtm/price_adjustment.py)
 
-- **程序与时机**　MR-04 的容量及 MR-01 同窗口主品牌地位可用后，运行 [read_brand_opportunity](../apps/gtm-mcp/src/catforge_gtm/brand_opportunity.py)。按逐渠道市场规模、覆盖、同成员增速和相对份额分类，候选范围按机型并集核查。
-- **调用与复用**　`get_market_size` 传 `view=opportunity`、`brand` 和品类。可提供明确筛选阈值，读取 `BrandOpportunity` 1.0 或同版分页回执。
-- **验证边界**　仅冰箱授权观察样本。筛选条件及反例随结果保存，真实产品可达性、连续趋缓和收益待验证。待独立评审。
+- **来源与方法**　授权我品、成交渠道及参考竞品确认后，使用同版 BA-05 本款量价、MR-05 市场位置及 CR-06 可比竞品。以近四周观察均价比较三种情景，试算销额持平销量及指定同门价序。Skill 指导核对执行价格、渠道约束和复查条件。
+- **调用与复用**　`analyze_key_product_performance` 传 `view=price_adjustment` 返回 `structuredContent.price_adjustment`（`PriceAdjustment` 1.0）及中文建议书。按同款、渠道和版本保存，供 PS-02 复用。报价、成本、销量弹性与实际调价效果须独立验证。
 
 ## MR-05
 
