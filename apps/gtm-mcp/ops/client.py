@@ -17,6 +17,7 @@ MONITOR = "query_monitored_products"
 PROFILE = "get_sku_profile"
 MARKET = "get_market_map"
 MARKET_SIZE = "get_market_size"
+CONSUMER_MAP = "get_consumer_map"
 
 
 def require(ok, message):
@@ -117,6 +118,8 @@ def main():
                          help='配合 --category 查询品类市场地图，目录传 {}，筛选传工具参数')
     markets.add_argument("--market-size", metavar="JSON", type=json.loads,
                          help='配合 --category 查询市场容量和份额，传 {} 或指定条件')
+    markets.add_argument("--consumer-map", metavar="JSON", type=json.loads,
+                         help='配合 --category 查询消费者洞察地图，传 {} 或指定需求分组')
     parser.add_argument("--monitor", action="store_true", help="列出品类或按品类、机型查询监控池周成交")
     parser.add_argument("--channel", help="仅筛选单款或双款的周成交渠道")
     parser.add_argument("--report", action="store_true", help="打印中文简报和三组问答，省略技术回执")
@@ -126,7 +129,9 @@ def main():
     parser.add_argument("--verify", action="store_true")
     parser.add_argument("--verify-weekly", action="store_true", help="核验三工具及正式周成交")
     options = parser.parse_args()
-    market = options.market_map if options.market_map is not None else options.market_size
+    market_tool, market = next(((name, args) for name, args in (
+        (MARKET, options.market_map), (MARKET_SIZE, options.market_size), (CONSUMER_MAP, options.consumer_map)
+    ) if args is not None), (None, None))
     if market is not None and (not isinstance(market, dict) or not options.category
             or "category_code" in market or options.monitor or options.profile or options.competitor
             or options.own or options.verify or options.verify_weekly or options.channel or options.view != "auto"):
@@ -160,7 +165,7 @@ def main():
         if options.profile_type:
             args["profile_type"] = options.profile_type
     if market is not None:
-        name = MARKET if options.market_map is not None else MARKET_SIZE
+        name = market_tool
         args = dict(category_code=options.category, **market)
     if options.monitor:
         name = MONITOR
