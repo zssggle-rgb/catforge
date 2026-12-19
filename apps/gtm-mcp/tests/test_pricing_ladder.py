@@ -43,9 +43,16 @@ def test_full_ladder_keeps_one_band_per_model_and_channel_ties(valued):
     pair, = result.adjacent
     assert pair.alternate_order == "ties_or_reverses" and pair.upper_observed_only == ((extra.value, extra.need),)
     assert pair.shared_value_needs and pair.coverage == "both_linked"
+    assert pair.promotion_reference is None  # The exact observed gap is smaller than one cent.
     assert result.market_observed.revenue == Decimal("399.999")
     with pytest.raises(ValueError, match="同版布局"):
         build_pricing_ladder(study, portfolio, layout.model_copy(update={"version": "another"}))
+
+    repriced = study.model_copy(update={"observations": tuple(row.model_copy(update={"amount": Decimal(330)})
+        if (row.week, row.channel, row.sku) == ("26W03", "电商", "A") else row for row in study.observations)})
+    revised_portfolio = read_portfolio(valued, repriced, channel="电商")
+    price_range = build_pricing_ladder(repriced, revised_portfolio, layout).adjacent[0].promotion_reference
+    assert price_range.minimum_cny == Decimal("100.00") and price_range.maximum_cny == Decimal("109.99")
 
 
 def test_pricing_mcp_single_week_and_full_scope(valued):

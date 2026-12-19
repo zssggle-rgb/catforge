@@ -44,6 +44,9 @@ def pricing_ladder_report(data, query):
             detail += f"共同价值和需求组合 {len(pair.shared_value_needs)} 项，上档观察到的独有组合 {len(pair.upper_observed_only)} 项。"
         else:
             detail += "同题价值差异待核。"
+        if pair.promotion_reference:
+            preview = pair.promotion_reference
+            detail += f"上档保留价序的活动试算区间为 {preview.minimum_cny:,.2f}–{preview.maximum_cny:,.2f} 元，待核准。"
         w.add("同门价差", detail, f"/pricing_ladder/adjacent/{i}", "观察价位及同题价值组合", "conditional")
     if data.compare_channel:
         matched = own - len(data.own_unpaired_prices)

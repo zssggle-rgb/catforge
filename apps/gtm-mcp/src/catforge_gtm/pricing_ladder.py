@@ -1,7 +1,7 @@
 """PS-03 portfolio pricing ladder using one verified MR-04 week and channel."""
 
 from collections import defaultdict
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 from itertools import pairwise
 from typing import Literal
 
@@ -45,6 +45,12 @@ class PriceTier(Record):
     market_members: tuple[Text, ...]
 
 
+class PromotionReference(Record):
+    minimum_cny: Decimal
+    maximum_cny: Decimal
+    basis: Literal["between_observed_adjacent_prices"] = "between_observed_adjacent_prices"
+
+
 class AdjacentModels(Record):
     market: Text
     brand: str | None
@@ -57,6 +63,7 @@ class AdjacentModels(Record):
     upper_observed_only: tuple[tuple[Text, Text], ...]
     coverage: Literal["both_linked", "unknown"]
     alternate_order: Literal["same", "ties_or_reverses", "unknown"]
+    promotion_reference: PromotionReference | None
 
 
 class SeriesRange(Record):
@@ -118,11 +125,16 @@ def _ordered_pairs(groups):
             alt_low, alt_high = low.compare_price_cny, high.compare_price_cny
             ordering = ("unknown" if alt_low is None or alt_high is None else
                         "ties_or_reverses" if alt_high <= alt_low else "same")
+            # Reference interval uses cent increments strictly inside the observed price gap.
+            floor = low.price_cny.quantize(CENT, rounding=ROUND_FLOOR) + CENT
+            ceiling = high.price_cny.quantize(CENT, rounding=ROUND_CEILING) - CENT
+            preview = PromotionReference(minimum_cny=floor, maximum_cny=ceiling) if known and floor <= ceiling else None
             yield AdjacentModels(market=market, brand=brand, series=series, lower_sku=low.sku, upper_sku=high.sku,
                                  gap_cny=(high.price_cny - low.price_cny).quantize(CENT, rounding=ROUND_HALF_UP),
                                  shared_value_needs=sorted(left & right), lower_observed_only=sorted(left-right) if known else (),
                                  upper_observed_only=sorted(right-left) if known else (),
-                                 coverage="both_linked" if known else "unknown", alternate_order=ordering)
+                                 coverage="both_linked" if known else "unknown", alternate_order=ordering,
+                                 promotion_reference=preview)
 
 
 def build_pricing_ladder(study: MarketStudy, portfolio: Portfolio, layout: ProductLayout,
@@ -170,7 +182,7 @@ def build_pricing_ladder(study: MarketStudy, portfolio: Portfolio, layout: Produ
                                    observed_market=observed_totals([ledger[sku, channel] for sku in cohort if (sku, channel) in ledger], len(cohort)),
                                    selected_own=tuple(sku for sku in cohort if sku in scope_models), market_members=cohort))
     checks = ("常规价按本款现行有效价单和同档价差核定，观察成交带作为参考。",
-              "活动到手价单独核对权益叠加、渠道承担、库存与毛利底线，保护同门上下档价序。",
+              "双方同题依据完整且有价差时，活动参考区间取两款观察价之间的分级价位。核准后还需符合实际权益、成本及价序。",
               "保留各渠道同款的可比条件。无法核定系列、价带或功能差异时保留待核，并复核实际到手价。")
     groups = _series_groups(members)
     ranges = tuple(SeriesRange(market=market_name, brand=brand, series=series,
