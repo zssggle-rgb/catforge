@@ -14,6 +14,7 @@
 | [`analyze_key_product_performance`](business-performance.md) | 复盘一个我品，可指定同门。BA-05 视图查询单款近四周、近十三周成交及店铺报价 | `{"own":"A","view":"business_performance"}` |
 | [`analyze_key_product_performance`](product-diagnosis.md) | BA-06，逐渠道与大盘、同门、主要竞品对照并列可核线索 | `{"own":"A","sibling":"B","view":"diagnosis"}` |
 | [`compare_products`](competitive-comparison.md) | CR-06，双品选购问题、产品价值、同渠道成交及观察份额 | `{"own":"A","competitor":"X","view":"competitive_comparison"}` |
+| [`compare_products`](iteration-plan.md) | PI-02，基于同档能力、需求和双品对照查看冰箱迭代候选 | `{"own":"A","competitor":"X","channel":"专业电商","view":"iteration_plan"}` |
 | [`get_sku_profile`](product-definition.md) | PR-05，按同一规则查看授权我品或竞品的单款产品定义、价值、卖点、登记配置和原文 | `{"sku":"A","profile_type":"product_definition"}` |
 | [`get_sku_profile`](consumer-demand.md) | CI-04，目标人群、场景、任务、需求与本款直接回应 | `{"sku":"A","profile_type":"consumer_demand"}` |
 | [`get_sku_profile`](purchase-decision.md) | CI-05，候选入选条件、比较因素和可核验的消费者自述 | `{"sku":"A","profile_type":"purchase_decision"}` |
