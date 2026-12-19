@@ -15,7 +15,7 @@ CLOSING: dict[Goal, str] = {
 FORMAT_SECTIONS = {
     "short_video": (
         ("开场分镜", "{scene}时怕选错？{audience}可以先看{concern}。",
-         "先拍或示意{scene}，切到同款整机与完整型号。"),
+         "面向{audience}选择或示意{scene}画面开场，切到同款整机与完整型号。"),
         ("产品演示", "镜头拉近，先认准{model}，再看厂家资料里的{point}。",
          "型号画面后切换到本款说明或产品图，定格并圈出{check}。实物部位只能在核对同款后特写。{limit}"),
         ("证据字幕", "厂家资料：{quotes}。适用前提请看本屏。",
