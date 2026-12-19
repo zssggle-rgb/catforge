@@ -23,6 +23,13 @@ def mean(quantity, amount):
     return (amount / quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def price_band(row: Weekly, cuts: tuple[int, ...], labels: tuple[str, ...]) -> str | None:
+    if not cuts or not row.quantity or not row.amount:
+        return None
+    # Use the exact ratio. A value on a cut belongs to the higher band.
+    return labels[sum(row.amount >= cut * row.quantity for cut in cuts)]
+
+
 class WeeklyEdition(Record):
     version: Digest
     weeks: tuple[Text, ...] = Field(min_length=1)
