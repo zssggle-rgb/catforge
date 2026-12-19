@@ -134,3 +134,25 @@ def test_ba05_mcp_omits_cross_channel_values_from_payload_and_text():
             assert only["retail"]["totals"][0]["units"] == "400"
 
     asyncio.run(run())
+
+
+def test_overview_resumes_legacy_t7_analysis_id():
+    # Captured from the unmodified overview on the same synthetic snapshot.
+    previous_id = "7890c1fd9cfefcbfbd906c55bcdcb9222148c67b28e61a50fcc348ed7a67679e"
+    previous_question = "「嵌入」在厂家资料里怎样呈现？"
+
+    async def run():
+        snap = sample()
+        async with client(application(snap, "fixture")) as session:
+            for view in ({}, {"view": "overview"}):
+                args = dict(own="A", version=snap.version, **view)
+                report = await session.call_tool(PERFORMANCE.name, args)
+                data = report.structuredContent
+                assert data["analysis_id"] == previous_id
+                follow_up = {"analysis_id": previous_id, "question": previous_question}
+                resumed = await session.call_tool(PERFORMANCE.name, dict(args, follow_up=follow_up))
+                assert resumed.structuredContent["reply"] == data["follow_ups"][0]
+            new_view = await session.call_tool(PERFORMANCE.name, {"own": "A", "view": "business_performance"})
+            assert new_view.structuredContent["analysis_id"] != previous_id
+
+    asyncio.run(run())

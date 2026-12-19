@@ -400,7 +400,10 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=(), place
         context += f" · 周成交 {weeks[0]} 至 {weeks[-1]}（图谱已去重）"
         if snapshot.choices:
             context += f" · 选购关系 {snapshot.scope.period}"
-    return ProductReport(**data.model_dump(), **w.finish(data, title, context, focus, qa, query))
+    # Keep overview continuation IDs compatible with the original T7 request.
+    # The sibling identity is already in the report, as it was before view routing.
+    original_query = ProductRequest(**query.model_dump(exclude={"view", "sibling"})) if single else query
+    return ProductReport(**data.model_dump(), **w.finish(data, title, context, focus, qa, original_query))
 
 
 def performance(snapshot: Snapshot, query: PerformanceRequest):
