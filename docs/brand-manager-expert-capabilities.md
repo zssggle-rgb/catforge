@@ -39,7 +39,7 @@
 | [CR-03](https://github.com/zssggle-rgb/catforge/issues/173) | 竞争对手研究 · 品类 | 品类竞争格局图 | 第3批 | [冰箱隔离验证，待独立评审](#cr-03) | [get_market_size](../apps/gtm-mcp/market-competition.md) · competition | [catforge-market-competition](../tools/openclaw/skills/catforge-market-competition/SKILL.md) |
 | [CR-04](https://github.com/zssggle-rgb/catforge/issues/174) | 竞争对手研究 · 品类 | 战场强弱与产品布局对照表 | 第4批 | 待核对 | — | — |
 | [CR-05](https://github.com/zssggle-rgb/catforge/issues/175) | 竞争对手研究 · SKU | 双向竞品关系表 | 第1批 | [冰箱隔离验证，待独立评审](#cr-05) | [analyze_new_competitor_impact](../apps/gtm-mcp/competitor-relations.md) · own / competitor | [catforge-competitor-relations](../tools/openclaw/skills/catforge-competitor-relations/SKILL.md) |
-| [CR-06](https://github.com/zssggle-rgb/catforge/issues/176) | 竞争对手研究 · SKU | 双品比较报告 | 第2批 | 已有工具，待逐题验收 | [compare_products](../apps/gtm-mcp/README.md) | — |
+| [CR-06](https://github.com/zssggle-rgb/catforge/issues/176) | 竞争对手研究 · SKU | 双品比较报告 | 第2批 | [冰箱隔离验证，待独立评审](#cr-06) | [compare_products](../apps/gtm-mcp/competitive-comparison.md) · competitive_comparison | [catforge-competitive-comparison](../tools/openclaw/skills/catforge-competitive-comparison/SKILL.md) |
 | [CR-07](https://github.com/zssggle-rgb/catforge/issues/177) | 竞争对手研究 · SKU | 竞品动态与影响清单 | 第3批 | 待核对 | — | — |
 | [BA-01](https://github.com/zssggle-rgb/catforge/issues/178) | 经营分析 · 品牌 | 品牌经营表现与增长分解表 | 第5批 | 待核对 | — | — |
 | [BA-02](https://github.com/zssggle-rgb/catforge/issues/179) | 经营分析 · 品牌 | 品牌经营风险与机会清单 | 第6批 | 待核对 | — | — |
@@ -93,6 +93,14 @@
 - **来源与方法**　按本款同版读取 CI-04 和 PR-05。用图谱的核心及重点比较角色组织待核的入选条件与比较因素。按本款节点追溯对应的卖点和配置。已发布且授权的原评购买理由及具名选择另取，沿用 T7/T8 的观察契约。
 - **调用与复用**　`get_sku_profile` 传 `{"sku":"A","profile_type":"purchase_decision"}`。记录 `structuredContent.purchase_decision`（PurchaseDecision 1.0），保存快照、上游方法版本、因素和证据。可供新产品定义、产品迭代和调研设计补充使用。
 - **交付边界**　冰箱隔离验证覆盖不同角色及弱资料案例。快照缺少可核验的买家原评及明确选择记录，实际购买理由、取舍和支付意愿待补证。独立评审、部署与业务验收分别登记。
+
+## CR-06
+
+**双品比较报告**　[单题 Issue](https://github.com/zssggle-rgb/catforge/issues/176) · [调用说明](../apps/gtm-mcp/competitive-comparison.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/competitive_comparison.py) · [隔离回放](expert-qa/CR-06.md)
+
+- **来源与时机**　指定准确的两款型号后，T8 配对共同关注点，CI-04 保留原题及回应，PR-05 读取产品价值与配置，BA-05 同窗口成交。两款属于同一基础市场时可在 MR-04 授权分母内比较近四周观察份额。
+- **调用与复用**　`compare_products` 传 `{"own":"A","competitor":"X","view":"competitive_comparison"}`。保存 `CompetitiveComparison 1.0`、版本、渠道和窗口，PI-02 使用原题和回应，PS-01 使用同周窗量额、价格和可比份额。
+- **交付**　冰箱五款、三组对照已回放，覆盖共同市场、不同市场和补充本品缺周。实际体验待 VOC，独立评审和业务验收分别进行。
 
 ## CR-03
 
