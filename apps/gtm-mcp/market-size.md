@@ -54,3 +54,17 @@ for channel in channel_sizes(study, members):
 `revenue_share_gap_pp` 是该行观察销额份额减该品牌同渠道、同周的品类观察销额份额，单位为百分点。正值为相对优势线索，负值为相对薄弱线索。按排名、量额和覆盖复核。缺该品牌成交或品类分母时保留未知。价带内的成交随周和渠道变化，不能推断缺价机型属于哪档。
 
 `read_brand_position(study, brand_name)` 可读取全部行，保存并用 `BrandPosition.model_validate_json` 重读。调用方负责按项目、品类、品牌、时间窗口、数据和方法版本保存。下游 MR-02 和 BA-01 可对照整行门槛、分母及证据，业务情景阈值需单独指定。
+
+## MR-02 品牌增长空间
+
+同一工具传 `view=opportunity`、`brand` 和品类，可选基础市场与渠道。返回 `question_id=MR-02` 的筛选行、门槛和交叠去重后的候选范围。机会基于本期和对比期的观察，渠道准入、供应及可达性仍需核实。
+
+```json
+{"name":"get_market_size","arguments":{"category_code":"REFRIGERATOR","view":"opportunity","brand":"主品牌原名","week":"26W50","compare_week":"26W49","rules":{"min_matched_pct":80}}}
+```
+
+- 增长候选同时满足规模基准、较快可比销额增速和品牌销额份额低于同渠道品类基线。规模基准默认是该渠道已知基础市场销额的中位数，可用 `min_market_revenue` 指定。高增长默认严格大于 0%，可用 `fast_growth_pct` 调整。
+- 相对优势低增长指品牌份额高于同渠道品类基线且市场销额增速不高于 `slow_growth_pct`，默认 0%。要验证持续趋缓需增加时间窗口。
+- 默认至少 80% 授权成员两期每周都有量额，可用 `min_matched_pct` 指定。份额、规模或增长证据不足时保留缺口。不可知的品牌份额不填零。完整识别的候选可按渠道取成员并集，返回的容量是历史观察值。
+
+`read_brand_opportunity(study, brand_name, rules)` 返回可保存的 `BrandOpportunity` 1.0，关联 MR-01 品类基线与每行市场证据。工具分页沿用原筛选条件和版本。
