@@ -4,9 +4,10 @@ import re
 from decimal import Decimal
 
 from .analysis import Report
-from .brief import Options, Presentation, Writer
+from .brief import Options, Presentation, Writer, answer
 from .catalog import require
 from .impact import Impact, ImpactQuery, impact
+from .own_competitors import OwnCompetitors
 from .release import Snapshot
 from .recommendations import Suggestions
 
@@ -20,6 +21,10 @@ class ChoiceReport(Impact, Presentation):
 
 
 class RankingReport(Report, Presentation):
+    pass
+
+
+class OwnCompetitorReport(OwnCompetitors, Presentation):
     pass
 
 
@@ -151,7 +156,46 @@ def explain_impact(snapshot: Snapshot, query: ImpactRequest):
     return format_impact(impact(snapshot, query), query)
 
 
-def format_impact(data: Impact | Report, query: ImpactRequest):
+def _own_report(data: OwnCompetitors, query: ImpactRequest) -> OwnCompetitorReport:
+    w = Writer()
+    title = f"{data.own.model} 与哪些竞品争取同次选购？" if data.own else "我品竞品查询"
+    focus = "用选购条件和已发布名次选择要逐款对照的竞品。"
+    questions = []
+    if data.choices or data.rankings:
+        if data.choices:
+            for index, row in enumerate(data.choices.rows[:4]):
+                direction = "own_to_competitor" if row.own_to_competitor else "competitor_to_own"
+                edge = row.own_to_competitor or row.competitor_to_own
+                anchor, peer = ((data.own, row.competitor) if row.own_to_competitor else
+                                (row.competitor, data.own))
+                detail = f"从 {anchor.model} 出发，{peer.model} 是{edge.types[0]}。"
+                if edge.rationale and _price_free(edge.rationale.decision.task, edge.rationale.quote):
+                    detail += f"对应选购任务为“{edge.rationale.decision.task}”。"
+                w.add(row.competitor.model, detail, f"/choices/rows/{index}/{direction}", "选购关系", "conditional")
+        if data.rankings:
+            for index, row in enumerate(data.rankings.rows[:4]):
+                places = []
+                if row.own_to_competitor.status == "matched":
+                    places.append(f"在我品原榜第 {row.own_to_competitor.pair.rank} 名")
+                if row.competitor_to_own.status == "matched":
+                    places.append(f"我品在该款原榜第 {row.competitor_to_own.pair.rank} 名")
+                w.add(row.competitor.model, "，".join(places) + "。", f"/rankings/rows/{index}", "原榜")
+        scope = w.add("当前范围", data.summary, "/summary", "授权清单与发布图", "coverage")
+        questions = [
+            answer("哪边把对方列为备选？", "从我品出发与从竞品出发分别读取。同款两边都命中时计作双向。", scope),
+            answer("名单的先后怎么理解？", "选购关系按类型展示。同类型内没有名次。原榜沿用原名次及其并列。", scope),
+            answer("这次未出现的对手还要核实吗？", "本次只覆盖授权机型及已发布关系，检查是否入图、是否有原榜及榜单范围。", scope),
+        ]
+    if not data.evidence_visible:
+        w.gaps.append("当前授权只包含关系和名次，选择条件与原文依据不可见。")
+    w.gaps.append("本次未命中只适用于当前清单与所选范围。")
+    fields = w.finish(data, title, "选购关系观察期 " + data.scope.period, focus, questions, query)
+    return OwnCompetitorReport(**data.model_dump(), **fields)
+
+
+def format_impact(data: Impact | Report | OwnCompetitors, query: ImpactRequest):
+    if isinstance(data, OwnCompetitors):
+        return _own_report(data, query)
     w = Writer()
     model = ChoiceReport if isinstance(data, Impact) else RankingReport
     title = (((data.competitor.brand or "") + " " + data.competitor.model).strip()
