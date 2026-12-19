@@ -8,7 +8,7 @@ from analysis import packed, require
 from product_material import fingerprint
 from sku_checkpoint import atomic, read, CheckpointError
 
-VERSION = "compact-v1"
+VERSION = "compact-v2"
 
 
 class Incomplete(Exception):
@@ -33,8 +33,12 @@ def validate_policy(policy):
 
 
 def present(data, identity, seed):
-    """Shuffle whole columns without renumbering fragments. Leave the sealed input intact."""
+    """A list survives sorted JSON encoding. Keep claims ahead of positioning hints."""
     if seed is None:
+        if "materials" in data:
+            rows = list(data["materials"].items())
+            rows.sort(key=lambda pair: (pair[1]["kind"] != "selling_point", pair[0]))
+            return dict(data, materials=rows)
         return data
     def scrub(obj):
         if isinstance(obj, str):
@@ -74,9 +78,15 @@ class Ledger:
             if receipt.get("pipeline") == VERSION:
                 self.previous = receipt["steps"]
 
+    def _ceiling(self, stage):
+        # Leave one mandatory independent check. Optional fixes may use the fifth slot.
+        if self.scope_check and stage in ("scope", "E"):
+            return min(5, self.limit - 1)
+        return self.limit
+
     def _reserve(self, stage, key, length):
         with self.lock:
-            if self.used >= self.limit:
+            if self.used >= self._ceiling(stage):
                 raise Incomplete("已到整款预算上限")
             self.used += 1
             path = self.records / f"{self.used:02}.json"
@@ -112,7 +122,8 @@ class Ledger:
         if path.exists():
             item = read(path)
         elif self.replay:
-            if self.used >= self.limit and not any(read(p)["key"] == key for p in self.records.glob("*.json")):
+            if self.used >= self._ceiling(stage) and not any(
+                    read(p)["key"] == key for p in self.records.glob("*.json")):
                 raise Incomplete("已到整款预算上限")
             raise CheckpointError("缺失已封存回复")
         elif key in self.previous:

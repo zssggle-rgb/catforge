@@ -119,11 +119,14 @@ def assemble(src, profiles, forward, review, resolved, audit):
     details = {"W" + s[1:]: dict(text=p["benefit"], point=s, sources=p["basis"], standards=linked[s])
                for s, p in points.items()}
     main, other, supporting, conflicts, whole, drivers = {}, {}, {}, {}, {}, {}
+    additional = {}
     for h, line in forward["motives"].items():
         if h in pending:
             continue
-        if (line["role"] == "核心") != (h in review["main"]):
+        if line["role"] == "核心" and h not in review["main"]:
             conflicts[h] = [line["role"], h in review["main"]]
+        elif line["role"] != "核心" and h in review["main"]:
+            additional[h] = line["role"]
         picks = line["points"]
         standards = sorted({r for s in picks for r in linked[s]})
         whole[h] = dict(**line, standards=standards, details=["W" + s[1:] for s in picks],
@@ -155,7 +158,7 @@ def assemble(src, profiles, forward, review, resolved, audit):
     # A sparse matching result must not pass just because one comparison survived.
     if not (main and points and directions and drivers) or len(unpaired) * 2 > len(rows):
         state = "review"
-    view = dict(primary=main, other=other, supporting=supporting, disagreements=conflicts,
+    view = dict(primary=main, other=other, supporting=supporting, disagreements=conflicts, additional=additional,
                 uncovered_core=unranked, complete=state == "complete")
     groups = dict(facts=dict(value=src.source, sha256=src.checksum, unknown=src.source["unknown"]),
                   product=dict(value=product, unaccounted=missing, withheld_fields=withheld_fields,

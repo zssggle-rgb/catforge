@@ -2,7 +2,7 @@
 from typing import TypedDict
 
 from analysis import require
-from compact_readings import ids, text
+from compact_readings import ids, indexed, text
 
 
 class Motive(TypedDict):
@@ -19,14 +19,16 @@ class Review(TypedDict):
     missing: list[dict]
 
 
-FORWARD = """C 品牌经理。逐条选购标准 R 找出产品利益 S 的直接回应。按相同对象、相同结果和使用条件判断。
+FORWARD = """C 品牌经理。先从本款的具体卖点辨认独立使用目的，再参考定位。按相同对象、结果和条件，为每个选购标准 R 找出利益 S。
+编号是无序索引。不要把输入顺序、笼统口号或定位反复出现当成购买优先级。人群和外部条件不能单独证明能力。
 输出 {"links":{"每个R编号":["S编号"]},"criteria":{"每个R编号":"能跨技术比较的用户结果"},"reasons":[["整机购买理由","核心或重要或辅助",["S编号"]]]}。
 criteria逐条提炼选购标准，保留必要条件和作用对象。只讲顾客使用结果，删除原理、工艺、技术路线、指定材料和配置要求。
 同一原文列举两个独立用途，绝不能将甲的效果用于乙。只用能直接比较同一对象、结果的具体 S，优先于概括性主张。
 所有 R 必须列出。证据不足给[]。明确必要能力加 ? 前缀，只有背景加 + 前缀。外部条件不关联卖点。
 独立提炼购买目的，主线讲本款最值得考虑的用途，保护独特用途。每个 H 一句自然的顾客愿望，标出支撑它的 S。
 在一种限制下兼得的结果可合讲。若拿掉其中一项仍有另一个独立购买目的，就分列，勿把功能清单拼成句子。
-先用一句最能代表整款的顾客愿望写唯一核心，保留独特用途和取舍。只有另有独立目的时列其他理由。不要逐个改写卖点。
+核心可以有一项或多项。厂家重点强调、有具体卖点支持、能独立改变取舍的用途分别列核心，保留独特用途。
+某种限制仅是选购前提时不要自动当成购买主线。不要为凑主线数量拼接或拆散利益。每个理由引用完整且最少的S。
 检查未匹配的用途，原文有依据即使暂时没有比较项也保留理由。不写品牌、技术、数字、已购买、愿付价格或效果幅度。"""
 
 REVERSE = """D 从原文独立审核。材料包含定位 position、候选利益 S、需求 R、整机用途 H。没有给出候选关联。
@@ -38,7 +40,8 @@ checks 必须包含 position 和全部 S、R、H 编号。支持填 OK，明确�
 核查定位强调、参数同属性与每个利益原文范围。reverse 每个 S 列全直接回应的 R，必要前提加 ?，仅作背景加 +，
 同一栏不等于同一作用，部件不可外推整体，无对应关系给[]。support 对每个 H 仅选共同足以支撑其完整使用目的的 S。
 如果选出的 S 未能覆盖整句的所有用途或条件，必须对 H 填 HOLD。框架性背书不能证明产品实际可靠。
-main 只填 H 编号，从 H 中独立选最能说明整款产品的主线。遗漏了足以独立改变选择的重要用途才填 missing，每项 [简述,["原文片段编号"]]。
+main 只填 H 编号。独立选择有具体原文、能各自改变取舍的主要购买用途，可以并列，无需排名。勿依据编号、定位模板或重复次数。
+遗漏了足以独立改变选择的重要用途才填 missing，每项 [简述,["原文片段编号"]]。
 不要把配套细节和已覆盖的同义利益报成重大遗漏。"""
 
 
@@ -57,8 +60,8 @@ def synthesize(book, data, profiles):
 
     def parse(raw):
         links = roles(raw["links"], directions, points)
-        motives = {}
-        for i, row in enumerate(raw["reasons"], 1):
+        proposals = []
+        for row in raw["reasons"]:
             require(isinstance(row, list), "购买理由应为数组")
             # Preserve all three typed fields even if the two metadata fields
             # arrived grouped together. No invented source, role or missing value.
@@ -68,15 +71,16 @@ def synthesize(book, data, profiles):
             if isinstance(role, list) and len(role) == 1:
                 role = role[0]
             require(role in ("核心", "重要", "辅助"), "理由角色错误")
-            motives[f"H{i}"] = Motive(text=text(line), role=role, points=ids(sources, points, True))
+            proposals.append(Motive(text=text(line), role=role, points=ids(sources, points, True)))
+        motives = indexed(proposals, "H", "text")
         require(motives and any(x["role"] == "核心" for x in motives.values()), "未给出主线")
         criteria = raw["criteria"]
         require(criteria.keys() == directions.keys(), "逐项给出可比结果")
         return dict(links=links, motives=motives, criteria={r: text(v) for r, v in criteria.items()})
 
     payload = dict(materials=data["materials"], position=profiles["position"],
-                   S={k: [v["benefit"], v["basis"], v["lead"]] for k, v in points.items()},
-                   R={k: [v["question"], v["compare"], v["scene"], v["refs"]] for k, v in directions.items()})
+                   product_benefits={k: [v["benefit"], v["basis"], v["lead"]] for k, v in points.items()},
+                   questions={k: [v["question"], v["compare"], v["scene"], v["refs"]] for k, v in directions.items()})
     return book.ask("C", FORWARD, payload, parse)
 
 
@@ -102,7 +106,7 @@ def review(book, data, profiles, forward):
 
     # No forward links, ranking, rationale or preselected supports in this request.
     payload = dict(**data, position=profiles["position"], S=points, R=directions,
-                   H={k: motives[k]["text"] for k in sorted(motives, reverse=True)})
+                   H={k: row["text"] for k, row in motives.items()})
     return book.ask("D", REVERSE, payload, parse)
 
 
@@ -114,7 +118,7 @@ BOUNDARY = """独立检查每条选购愿望中的作用对象。候选全部是
 输出 {"checks":{"每个输入编号":"OK"}}。全部编号均要填。通过只写 OK，不要附解释。拒绝才填 HOLD 加对象变化的原因。"""
 
 
-def check_boundaries(book, data, profiles, forward):
+def check_boundaries(book, data, profiles, forward, patches):
     sources = data["materials"]
 
     def scoped(line, refs):
@@ -124,9 +128,21 @@ def check_boundaries(book, data, profiles, forward):
     for h, row in forward["motives"].items():
         claims[h] = scoped(row["text"], [k for s in row["points"] for k in profiles["points"][s]["basis"]])
 
+    instruction = BOUNDARY
+    payload = dict(sources={k: list(v["quotes"].values()) for k, v in sources.items()}, claims=claims)
+    if patches:
+        instruction += """
+另对 repairs 中每项 fix_ 修订独立复验，结果放入同一个 checks。仅以该项 quotes 为据，不能借用其他栏目。
+只有利益、问题和比较标准对应同一对象和结果，且保留必要条件并能支撑购买目的，才填 OK。
+定位或荣誉不能证明具体能力。重复添加已有利益、证据不足或不匹配填 HOLD 加原因。"""
+        quotes = {k: v for row in sources.values() for k, v in row["quotes"].items()}
+        payload["repairs"] = {"fix_" + k: dict(proposal=p, quotes={r: quotes[r] for r in p["refs"]})
+                              for k, p in patches.items()}
+
     def parse(reply):
         checks = reply["checks"]
-        require(checks.keys() == claims.keys(), "逐项核对范围，不能漏号")
+        require(claims.keys() <= checks.keys() <= claims.keys() | payload.get("repairs", {}).keys(),
+                "逐项核对范围，不能漏号")
         result = {}
         for key, value in checks.items():
             status = text(value)
@@ -134,7 +150,7 @@ def check_boundaries(book, data, profiles, forward):
                 status = "OK"
             require(status == "OK" or status.startswith("HOLD"), "不明确的审核决定")
             result[key] = status
-        return result
+        return ({k: result[k] for k in claims},
+                {k: result.get("fix_" + k, "HOLD 缺少修订复核") for k in patches})
 
-    return book.ask("boundary", BOUNDARY, dict(sources={k: list(v["quotes"].values())
-                                                        for k, v in sources.items()}, claims=claims), parse)
+    return book.ask("boundary", instruction, payload, parse)

@@ -4,6 +4,7 @@ from typing import TypedDict
 
 from analysis import packed, require
 from compact_calls import Incomplete
+from product_material import fingerprint
 
 
 class Point(TypedDict):
@@ -28,7 +29,9 @@ class Direction(TypedDict):
     audience: list[str]
 
 
-PRODUCT = """A 产品定义。逐栏通读一款产品的厂家材料。输出
+PRODUCT = """A 产品定义。逐栏通读同一款产品的厂家材料。包括补充栏目，均属于本款。
+先读 selling_point 中具体能做到什么，再对照 positioning 中的厂家主张。套话、出现次数、编号顺序均不能表明重要性。
+定位不能替代产品能力证据，受众特征不能反推出产品能力。保护每个有正文支撑的独立结果。输出
 {"position":["整款定位",["原文编号"]],"points":[["短名","定性利益",["E栏号.片段号"],[],[],[],[],[]]]}。
 八列依次为名称、定性利益、利益依据、定位强调、技术、功能、性能、同属性参数。请用材料实际编号。
 每行严格八列，后六列是编号数组，缺项填[]。前五组引用只选原文片段编号，末组只选同一属性的已确认参数编号。
@@ -38,7 +41,9 @@ PRODUCT = """A 产品定义。逐栏通读一款产品的厂家材料。输出
 不用品牌背书代替使用价值。利益依据选直接说明结果的商详正文，避免只引标题，至少保留每种独立用途的正文。
 同一栏里若有两个可单独使用的功能，按目的分开写。利益用短句说顾客得到的结果，严禁照抄数字、技术名、广告语。"""
 
-DEMAND = """B 消费者研究员。根据一款产品的原始资料归纳用户真正想解决的购买问题。每个可独立改变选择的目的只出现一次。
+DEMAND = """B 消费者研究员。先读本款每栏卖点，按独立用途提出购买问题，再用定位核对遗漏和条件。
+把卖点正文作为依据，区分单纯进入候选的条件与能改变取舍的具体结果。不可从人群名称反推能力。
+定位里的模板措辞、抽象限制、排在前面或反复出现都不表示优先。每个可独立改变选择的目的只出现一次。
 输出 {"questions":[["购买问题","任务","必要场景","关注点","同条件下比较的顾客结果","正文片段编号","人群片段编号"]]}。
 固定七列短字符串。第六列用空格分隔本题相关正文编号，必须选自 positioning 或 selling_point，优先写直接描述使用结果的正文。
 第七列只能引用明确关联本题的 audience_text 编号。人群、任务、场景缺少直接依据就写空字符串。不可推断实际选择。
@@ -64,6 +69,9 @@ def ids(values, allowed, required=False):
 
 def packet(src):
     data = src.packet()
+    for row in data["materials"].values():
+        if row["kind"] == "selling_point":
+            row["role"] = "本款厂家卖点"
     params = {key: row for key, row in data["parameters"].items()
               if row[2] == "已确认" and row[0] and key not in src.source["unknown"]
               and src.source["origins"][key]["state"] == "recorded"}
@@ -124,7 +132,7 @@ def parse_reading(which, page, result):
         q, task, scene, concern, compare, basis = row[:6]
         audience = row[6] if len(row) > 6 else []
         questions.append(Direction(question=text(q), task=text(task, True), scene=text(scene, True),
-                                   concern=text(concern), compare=text(compare), refs=ids(basis, quotes, True),
+                                   concern=text(concern, True), compare=text(compare), refs=ids(basis, quotes, True),
                                    audience=ids(audience, people)))
     return None, questions
 
@@ -154,6 +162,13 @@ def supplement(book, which, index, page, items):
     return combined
 
 
+def indexed(rows, prefix, field):
+    """Assign opaque, repeatable references without carrying the writer's rank."""
+    unique = {packed(row): row for row in rows}
+    ordered = sorted(unique.values(), key=lambda row: (fingerprint(row[field]), packed(row)))
+    return {prefix + str(i): item for i, item in enumerate(ordered, 1)}
+
+
 def readings(book, data, size):
     pages = slices(data, size)
     if len(pages) * 2 + 2 + int(book.scope_check) > book.limit:
@@ -168,9 +183,8 @@ def readings(book, data, size):
             if pos and pos["text"]:
                 positions.append(pos)
             rows.extend(supplement(book, which, i, page, items))
-        prefix = "S" if which == "A" else "R"
-        distinct = list({packed(row): row for row in rows}.values())
-        return positions, {prefix + str(i): item for i, item in enumerate(distinct, 1)}
+        prefix, field = ("S", "benefit") if which == "A" else ("R", "question")
+        return positions, indexed(rows, prefix, field)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         a, b = pool.map(scan, ("A", "B"))

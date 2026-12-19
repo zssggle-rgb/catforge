@@ -8,7 +8,7 @@ from analysis import digest
 from compact_acceptance import inspect
 from compact_calls import Incomplete, VERSION, present, validate_policy
 from compact_projection import anchors
-from compact_readings import slices, supplement
+from compact_readings import indexed, slices, supplement
 from product_material import fingerprint
 from sku_checkpoint import CheckpointError, atomic, read
 import test_sku_batch
@@ -44,7 +44,7 @@ class CompactTests(TestCase):
             self.assertNotIn("points", data)
         if role == "D":
             self.assertNotIn("links", data)
-            self.assertEqual(data["H"], {"H1": "综合甲乙"})
+            self.assertCountEqual(data["H"].values(), [row[0] for row in self.answers["C"]["reasons"]])
         config["_usage"]["total_tokens"] = 3
         return deepcopy(self.answers[role])
 
@@ -187,6 +187,80 @@ class CompactTests(TestCase):
         self.answers["独"]["checks"]["H1"] = "HOLD 缺少乙"
         _, result = self.run_case(5)
         self.assertEqual(result["state"], "review")
+
+    def test_extension_requires_a_separate_verified_witness(self):
+        self.answers["C"]["reasons"][0][2] = ["S1"]
+        self.answers["独"]["checks"]["H1"] = "EXTEND"
+        _, bundle = self.run_case(5)
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 2)
+        bundle["audit"]["scope"]["input"]["H1"]["supplement"]["S2"]["E7.3"] = "编造"
+        with self.assertRaises(ValueError):
+            inspect(self.case.batch.material("S")[0], bundle)
+
+    def test_extra_nomination_does_not_promote_or_count_as_disagreement(self):
+        rows = [dict(text="目的甲", role="核心", points=["S1"]), dict(text="目的乙", role="重要", points=["S2"])]
+        keyed = indexed(rows, "H", "text")
+        self.assertEqual(keyed, indexed(rows[::-1], "H", "text"))
+        self.answers["C"]["reasons"] = [list(row.values()) for row in rows]
+        self.answers["B"]["questions"][0][3] = ""
+        self.answers["D"]["checks"]["H2"] = "OK"
+        self.answers["D"].update(support={k: v["points"] for k, v in keyed.items()}, main=list(keyed))
+        _, bundle = self.run_case(4)
+        view = bundle["groups"]["reasons"]["view"]
+        self.assertFalse(view["disagreements"])
+        self.assertEqual(self.case.inspect()["S"]["primary"], ["目的甲"])
+        self.assertEqual(list(view["additional"].values()), ["重要"])
+        view["additional"].clear()
+        bundle["result_sha256"] = fingerprint(bundle["groups"])
+        with self.assertRaises(ValueError):
+            inspect(self.case.batch.material("S")[0], bundle)
+
+    def gap_case(self, run, limit=6):
+        self.case.config.update(run_id=run, pipeline=dict(version=VERSION, scope_check=True, limit=limit))
+        self.case.create()
+        self.answers["A"]["points"].pop()
+        self.answers["C"]["links"]["R2"] = []
+        self.answers["C"]["reasons"] = [["目的甲", "核心", ["S1"]]]
+        del self.answers["D"]["checks"]["S2"]
+        self.answers["D"].update(reverse=dict(S1=["R1"]), support=dict(H1=["S1"]))
+        self.answers["E"]["patch"] = dict(R2=["", "获得乙", "乙？", "乙的程度", "", "目的乙", ["E7.3"]])
+        self.answers["独"]["checks"].update(R1="OK", R2="OK")
+
+    def test_double_omission_requires_explicit_verification(self):
+        self.gap_case("double")
+        self.answers["独"]["checks"]["fix_R2"] = "OK"
+        _, data = self.run_case(6)
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 2)
+        self.assertEqual(data["audit"]["votes"], dict(R2="OK"))
+        self.assertNotIn("F", self.seen)
+
+    def test_title_alone_cannot_fill_a_gap(self):
+        self.gap_case("title")
+        self.answers["B"]["questions"][1][5] = ["E7.1"]
+        _, bundle = self.run_case(5)
+        self.assertNotIn("E", self.seen)
+        self.assertEqual(self.case.inspect()["S"]["direct"], 1)
+        self.assertEqual(bundle["groups"]["links"]["unpaired"], ["R2"])
+
+    def test_missing_vote_keeps_the_gap(self):
+        self.gap_case("absent")
+        _, data = self.run_case(6)
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 1)
+        self.assertIn("R2", data["unresolved"])
+
+    def test_boundary_veto_overrides_positive_repair(self):
+        self.gap_case("veto")
+        self.answers["独"]["checks"].update(fix_R2="OK", R2="HOLD 越界")
+        _, data = self.run_case(6)
+        self.assertEqual(self.case.inspect()["S"]["points"], 1)
+        self.assertIn("R2", data["pending"])
+
+    def test_reserve_mandatory_review_before_optional_fix(self):
+        self.gap_case("reserve", 5)
+        _, data = self.run_case(5)
+        self.assertNotIn("E", self.seen)
+        self.assertIn("R2", data["unresolved"])
+        self.assertEqual(self.case.inspect()["S"]["direct"], 1)
 
     def test_mask_and_missing_source(self):
         sample = dict(materials=dict(E8="maker modelname", E9="plain"))

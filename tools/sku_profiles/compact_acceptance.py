@@ -15,6 +15,8 @@ def inspect(raw, bundle):
             src.checksum == bundle["evidence_sha256"] == g["facts"]["sha256"], "同款凭据不一致")
     omitted = set(bundle["audit"]["omitted"])
     passages = {k: v for k, v in src.passages().items() if v[0] not in omitted}
+    bodies = {k for k, (slot, _) in passages.items() if facts["source_slots"][slot]["kind"] == "selling_point"
+              and facts["origins"][slot]["anchors"][int(k.split(".")[-1]) - 1][0] == "description"}
     points = g["product"]["value"]["points"]
     dirs = g["demand"]["value"]["directions"]
     links = g["links"]["value"]
@@ -22,11 +24,23 @@ def inspect(raw, bundle):
     final = g["reasons"]["value"]
     primary = g["reasons"]["view"]["primary"]
     review = audit["review"]
+    view = g["reasons"]["view"]
+    expected = {h: line for h, line in final["whole"].items() if line["role"] == "核心"}
+    extras = {h: line["role"] for h, line in final["whole"].items() if h in review["main"] and h not in expected}
+    conflicts = {h: ["核心", False] for h in expected if h not in review["main"]}
+    require(primary == expected and extras == view["additional"] and conflicts == view["disagreements"],
+            "主线、补充提名与主次分歧混淆")
     for key, status in audit.get("boundary", {}).items():
         if status != "OK":
             require(key in bundle["pending"] and key not in dirs and key not in final["whole"],
                     "越界结论未隔离")
     applied = {k: audit["patches"][k] for k, vote in audit.get("votes", {}).items() if vote == "OK"}
+    cited = {k for p in audit["profiles"]["points"].values() for k in p["basis"]}
+    for r, patch in applied.items():
+        if r.startswith("R") and not patch["sid"]:
+            q = audit["profiles"]["directions"][r]
+            require(set(patch["refs"]) <= set(q["refs"]) - cited and patch["refs"] and
+                    q == dirs[r] and set(patch["refs"]) <= bodies, "补出的利益缺少同款独立卖点")
     require(primary and final["drivers"] and not bundle["pending"].keys() & (points.keys() | dirs.keys() |
             final["whole"].keys()), "待核项流入使用范围或缺主线")
     for sid, p in points.items():
@@ -69,7 +83,20 @@ def inspect(raw, bundle):
         require(row["points"] and set(row["points"]) <= points.keys() and
                 set(row["sources"]) == {k for s in row["points"] for k in points[s]["basis"]},
                 "整机结论越界")
-        if audit.get("scope", {}).get("checks", {}).get(h) == "OK":
+        vote = audit.get("scope", {}).get("checks", {}).get(h)
+        if vote == "EXTEND":
+            witness = audit["scope"]["input"][h]
+            original = audit["forward"]["motives"][h]
+            endorsed = set(review["support"][h]) & points.keys()
+            common = endorsed.intersection(original["points"])
+            quotes = {k: passages[k][1] for s in common for k in points[s]["basis"]}
+            extra = {s: {k: passages[k][1] for k in points[s]["basis"]} for s in endorsed - common
+                     if bodies.intersection(points[s]["basis"]) - quotes.keys()}
+            require(common and extra and review["checks"][h] == "OK" and
+                    row["text"] == original["text"] == witness["text"] and set(witness["points"]) == common
+                    and witness["quotes"] == quotes and extra == witness["supplement"]
+                    and set(row["points"]) == common | extra.keys(), "互补支撑未经独立核验")
+        elif vote == "OK":
             witness = audit["scope"]["input"][h]
             require(set(row["points"]) <= set(review["support"][h]) and witness["points"] == row["points"]
                     and set(row["points"]) <= set(audit["forward"]["motives"][h]["points"])
