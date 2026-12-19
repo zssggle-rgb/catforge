@@ -156,6 +156,12 @@ def test_brand_view_protocol(brand_sized):
             assert "市场地位图" in first.content[0].text
             second = await session.call_tool(cli.MARKET_SIZE.name, dict(args, offset=1, version=data["version"]))
             assert not second.isError and second.structuredContent["rows"][0]["market"] == "厨房"
+            args_without_channel = {key: value for key, value in args.items() if key != "channel"}
+            mixed = await session.call_tool(cli.MARKET_SIZE.name, args_without_channel)
+            next_page = await session.call_tool(cli.MARKET_SIZE.name, dict(args_without_channel,
+                                                offset=mixed.structuredContent["next_offset"], version=data["version"]))
+            assert not next_page.isError
+            assert mixed.structuredContent["rows"][0]["channel"] != next_page.structuredContent["rows"][0]["channel"]
             for bad in (dict(args, brand="未知"), dict(args, channel="未知"), dict(args, market="未知"),
                         dict(args, market="厨房", fields=["M1"]), dict(args, offset=10, version=data["version"])):
                 assert (await session.call_tool(cli.MARKET_SIZE.name, bad)).isError

@@ -25,7 +25,8 @@ class SizingRequest(Options, SizingFilter, MarketSlice):
 
     @model_validator(mode="after")
     def pagination(self):
-        require(not self.offset or (self.version and self.channel), "翻页需固定原版本和渠道")
+        require(not self.offset or (self.version and (self.channel or self.brand)),
+                "翻页需固定原版本，市场构成翻页还需指定渠道")
         require(not self.brand or (not self.fields and self.coverage == "all" and self.dimension == "market"),
                 "品牌地位图只接受品类、市场、渠道及期间条件")
         return self
