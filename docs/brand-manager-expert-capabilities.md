@@ -22,7 +22,7 @@
 | [PR-04](https://github.com/zssggle-rgb/catforge/issues/156) | 产品研究 · 品类 | 产品布局与覆盖表 | 第4批 | 待核对 | — | — |
 | [PR-05](https://github.com/zssggle-rgb/catforge/issues/157) | 产品研究 · SKU | 单款产品定义画像 | 第1批 | [已隔离验证](#pr-05) | [get_sku_profile](../apps/gtm-mcp/product-definition.md) · product_definition | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
 | [PR-06](https://github.com/zssggle-rgb/catforge/issues/158) | 产品研究 · SKU | 单款能力与同档基准对照表 | 第2批 | 待核对 | — | — |
-| [MR-01](https://github.com/zssggle-rgb/catforge/issues/159) | 市场研究 · 品牌 | 品牌市场地位图 | 第4批 | 待核对 | — | — |
+| [MR-01](https://github.com/zssggle-rgb/catforge/issues/159) | 市场研究 · 品牌 | 品牌市场地位图 | 第4批 | [隔离回放通过，待独立评审](#mr-01) | [get_market_size](../apps/gtm-mcp/market-size.md#mr-01-品牌市场地位) · brand | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [MR-02](https://github.com/zssggle-rgb/catforge/issues/160) | 市场研究 · 品牌 | 品牌增长空间分布表 | 第5批 | 待核对 | — | — |
 | [MR-03](https://github.com/zssggle-rgb/catforge/issues/161) | 市场研究 · 品类 | 品类市场地图 | 第1批 | [已隔离验证](#mr-03) | [get_market_map](../apps/gtm-mcp/market-map.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [MR-04](https://github.com/zssggle-rgb/catforge/issues/162) | 市场研究 · 品类 | 市场规模、结构与份额表 | 第2批 | [隔离回放通过，待独立评审](#mr-04) | [get_market_size](../apps/gtm-mcp/market-size.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
@@ -30,7 +30,7 @@
 | [MR-06](https://github.com/zssggle-rgb/catforge/issues/164) | 市场研究 · SKU | 单款市场空间情景表 | 第4批 | 待核对 | — | — |
 | [CI-01](https://github.com/zssggle-rgb/catforge/issues/165) | 消费者洞察 · 品牌 | 品牌服务人群画像 | 第4批 | [隔离验证记录](expert-qa/CI-01.md) | [批量画像与 get_sku_profile 回查](../apps/gtm-mcp/brand-audience.md) | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) |
 | [CI-02](https://github.com/zssggle-rgb/catforge/issues/166) | 消费者洞察 · 品牌 | 品牌认知画像 | 待数据 | 待数据 | — | — |
-| [CI-03](https://github.com/zssggle-rgb/catforge/issues/167) | 消费者洞察 · 品类 | 消费者洞察地图 | 第3批 | 待核对 | — | — |
+| [CI-03](https://github.com/zssggle-rgb/catforge/issues/167) | 消费者洞察 · 品类 | 消费者洞察地图 | 第3批 | [隔离验证记录](expert-qa/CI-03.md) | [get_consumer_map](../apps/gtm-mcp/consumer-map.md) | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) |
 | [CI-04](https://github.com/zssggle-rgb/catforge/issues/168) | 消费者洞察 · SKU | 单款消费者需求画像 | 第1批 | [已隔离验证](#ci-04) | [get_sku_profile](../apps/gtm-mcp/consumer-demand.md) · consumer_demand | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) |
 | [CI-05](https://github.com/zssggle-rgb/catforge/issues/169) | 消费者洞察 · SKU | 单款消费者购买决策分析 | 第2批 | [隔离验证记录](expert-qa/CI-05.md) | [get_sku_profile](../apps/gtm-mcp/purchase-decision.md) · purchase_decision | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) |
 | [CI-06](https://github.com/zssggle-rgb/catforge/issues/170) | 消费者洞察 · SKU | 单款用户评价分析 | 待数据 | 待数据 | — | — |
@@ -55,7 +55,7 @@
 | [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第6批 | 待核对 | — | — |
 | [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第6批 | 待核对 | — | — |
 | [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | [冰箱回放完成，待独立复核](#cs-01) | [get_sku_profile](../apps/gtm-mcp/message-strategy.md) · message_strategy | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
-| [CS-02](https://github.com/zssggle-rgb/catforge/issues/192) | 传播策略 | 宣传方案 | 第4批 | 待核对 | — | — |
+| [CS-02](https://github.com/zssggle-rgb/catforge/issues/192) | 传播策略 | 宣传方案 | 第4批 | [冰箱隔离验收](#cs-02) | [get_sku_profile](../apps/gtm-mcp/campaign.md) · campaign_plan | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
 | [CS-03](https://github.com/zssggle-rgb/catforge/issues/193) | 传播策略 | 分客群、分场景的内容脚本与文案 | 第5批 | 待核对 | — | — |
 | [EV-01](https://github.com/zssggle-rgb/catforge/issues/194) | 经营效果验证 | 原定目标与实际结果对照 | 待数据 | 待数据 | — | — |
 | [EV-02](https://github.com/zssggle-rgb/catforge/issues/195) | 经营效果验证 | 逐项动作效果复盘 | 待数据 | 待数据 | — | — |
@@ -77,6 +77,14 @@
 - **来源与方法**　按同版授权目录的品类和登记品牌选款。批量复用 CI-04 的同题客群、任务及直接关联的关注点，按通用编码和 SKU 分别去重，保留本款未映射的人群。目录本品标记沿用原授权。
 - **调用与复用**　`read_brand_audience` 或对应 CLI 生成 BrandAudience 1.0，授权调用者保存并重读。复用 `query_monitored_products` 核对有权访问的机型目录，用同版 `get_sku_profile` 的 `consumer_demand` 回查具体人群及任务依据。共用消费者需求 Skill。
 - **交付边界**　冰箱品类隔离验证；产品覆盖记录可供人群和需求定位讨论，真实购买者结构及跨品类差异待对应资料。独立评审、部署与业务验收分别登记。
+
+## CI-03
+
+**消费者洞察地图**　[单题 Issue](https://github.com/zssggle-rgb/catforge/issues/167) · [调用说明](../apps/gtm-mcp/consumer-map.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/consumer_map.py) · [隔离回放](expert-qa/CI-03.md)
+
+- **来源与方法**　以 MR-04 当前授权周表与全品类成员为基准。复用 CI-04 同题的客群、场景、任务、关注点及本款产品回应。按通用任务或同题通用关注点分组，保留关联、交集与缺失状态。按渠道、周和 SKU 去重对账。
+- **调用与复用**　`get_consumer_map` 传 `{"category_code":"REFRIGERATOR"}`。保存 `structuredContent.consumer_map` 的同版完整页，或用 `read_consumer_map` 直接生成 ConsumerMap 1.0，供 PR-04、BA-03 和 PI-01 按成员与证据回查。
+- **范围**　冰箱全品类隔离验证。分组覆盖对应的是关联机型及观察成交，实际偏好和购买动因需要消费者证据。
 
 ## CI-04
 
@@ -126,6 +134,14 @@
 - **调用与复用**　同一 MCP 传 `{"own":"A","view":"both"}` 查我品，或 `{"competitor":"X","view":"both"}` 反查。程序内调用 `impact`，调用方保存 `OwnCompetitors 1.0` 及同版反查的 `matches`、`coverage` 和 `rankings`。CR-07 用同版 SKU、关系方向和证据定位受影响我品，再结合周成交与明确动作。
 - **交付**　在隔离冰箱快照完成五款回放，16 款我品有原榜。记录并列、补充本品、未命中和证据缺口。独立评审、主干合并、部署和业务验收分别由对应流程确认。
 
+## MR-01
+
+**品牌市场地位图**　[冰箱验收](expert-qa/MR-01.md) · [调用说明](../apps/gtm-mcp/market-size.md#mr-01-品牌市场地位)
+
+- **程序与时机**　有同版 MR-04 的 `MarketStudy` 后运行 [read_brand_position](../apps/gtm-mcp/src/catforge_gtm/brand_position.py)。依据事实主品牌，计算冰箱品类、市场、战场、有效价带在同渠道的观察量额、份额和竞争排名。
+- **调用与复用**　`get_market_size` 传 `category_code`、`brand`。机构工作台按原条件和版本翻页，读取 `question_id=MR-01` 的 `rows`。调用方保存可复用 `BrandPosition` 1.0。供 MR-02、BA-01 核查同范围分母和可比位置。
+- **验收边界**　冻结授权冰箱快照已做隔离回放。本品名单是角色，强弱是相对同渠道品类观察基线的份额差。待独立评审及业务验收。
+
 ## MR-04
 
 **市场规模、结构与份额表**　[验收记录](expert-qa/MR-04.md) · [调用说明](../apps/gtm-mcp/market-size.md)
@@ -149,3 +165,11 @@
 - **来源与方法**　确定传播对象后，用两份同版 T2 画像连接本款卖点、选择标准、客群、场景、利益、原文和配置。程序按证据提出首位、辅助、弱化和暂缓建议。专家 Skill 指导消歧、选用同题依据和表达限制。历史投放、实测效果和实际受众需独立证据。
 - **调用与复用**　`get_sku_profile` 传 `profile_type=message_strategy` 直接返回 `structuredContent.strategy`（`MessageStrategy` 1.0）及中文审核稿。`build_message_strategy` 供研究程序处理同版 PR-05、CI-04 结果。调用方可保存 JSON 和审核稿，供 CS-02、CS-03 重读。
 - **交付**　五款冰箱 MCP 隔离回放通过，含弱证据、场景缺失与仅厂家原文。待独立复核，主干、生产、OpenClaw 实机和业务验收待完成。
+
+## CS-02
+
+**单款宣传方案**　[单题验收](expert-qa/CS-02.md) · [调用说明](../apps/gtm-mcp/campaign.md) · [分析程序](../apps/gtm-mcp/src/catforge_gtm/campaign.py)
+
+- **来源与方法**　已有同款同版的 CS-01 卖点策略后，按传播目标和可用渠道组织核心信息、物料与投放阶段，保留资源声明、备选渠道和待补证据。Skill 负责按业务目标选择工具、识别输入条件和说明限制。
+- **调用与复用**　`get_sku_profile` 传 `profile_type=campaign_plan`。`campaign_brief` 可传已有目标和渠道资源。调用方可保存 `structuredContent.campaign`（`CampaignPlan` 1.0）和中文报告，以版本及机型重读，供 CS-03 复用。
+- **交付边界**　仅在冰箱快照验证，实际资源、预算、日期和传播结果须由品牌经理另行确认。主干、部署、OpenClaw 实机和业务验收状态单列。
