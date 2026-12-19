@@ -35,7 +35,7 @@ class ValueTests(TestCase):
         if stage == "value_align":
             return dict(groups={VALUE: [1, 1, 999]})
         self.assertEqual(stage, "value_check")
-        return dict(changes={i: [OTHER] for i, row in data["rows"].items() if "超大字体" in row[2]})
+        return dict(choices={i: [OTHER] if "超大字体" in row[1] else [1] for i, row in data["rows"].items()})
 
     def run_graph(self, data=None, ask=None, workers=2):
         data = data or self.data
@@ -108,7 +108,7 @@ class ValueTests(TestCase):
     def test_multi_members_and_malformed_review(self):
         def multi(stage, prompt, data):
             if stage == "value_check":
-                return {"changes": {"1": [1, 1, OTHER], "2": [12345]}}
+                return {"choices": {"1": [1, 1, OTHER], "2": [12345]}}
             return self.ask(stage, prompt, data)
 
         _, counts = self.run_graph(ask=multi)
@@ -154,4 +154,12 @@ class ValueTests(TestCase):
         data["skus"] = sorted(data["docs"])
         _, counts = self.run_graph()
         self.assertEqual(counts["candidate"], len(data["skus"]))
-        self.assertLessEqual(len(self.calls), 7)
+        self.assertLessEqual(len(self.calls), 10)
+
+    def test_omitted_row_cannot_inherit_standard(self):
+        def partial(stage, prompt, data):
+            if stage == "value_check":
+                return {"choices": {"1": [1]}}
+            return self.ask(stage, prompt, data)
+        _, counts = self.run_graph(ask=partial)
+        self.assertEqual((counts["unchecked"], counts["candidate"], counts["corrected"]), (1, 1, 0))

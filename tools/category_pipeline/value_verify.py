@@ -11,7 +11,8 @@ def _plan(plan, data):
     checked = set(plan["checked"])
     require(plan["checked"] == sorted(checked) and plan["changes"].keys() <= checked, "复核范围重复或越界")
     names = set()
-    for table in ("mapping", "changes"):
+    require(plan["decisions"].keys() == checked, "缺少逐项证据判定")
+    for table in ("mapping", "changes", "decisions"):
         for labels in plan[table].values():
             require(isinstance(labels, list) and labels == sorted(set(labels))
                     and all(isinstance(v, str) and v.strip() and not v.isnumeric() for v in labels), "价值映射异常")
@@ -62,6 +63,8 @@ def _product(data, result, sku, ledger, counts, checked, withdrawn):
             proof = fingerprint([default, q["compare"], evidence])
             if proof in checked and default in plan["mapping"]:
                 names = plan["changes"].get(proof, plan["mapping"][default])
+                require(plan["decisions"][proof] == names and
+                        (names != plan["mapping"][default]) == (proof in plan["changes"]), "局部复核记录错位")
                 counts["corrected"] += int(proof in plan["changes"])
             else:
                 counts["unchecked"] += 1

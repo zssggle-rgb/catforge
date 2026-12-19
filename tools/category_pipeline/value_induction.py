@@ -17,18 +17,21 @@ ROLE = """以跨品牌产品经理视角提炼能影响选择的消费者价值�
 DRAFT = ROLE + """
 每行是[共同标准,关注点,任务,本款比较目标,直接利益,整机理由]。从本批独立归纳一层，
 保留相同需求在不同产品中的共同目标。只返回 JSON {"values":["消费者想实现的结果"]}。"""
-ALIGN = ROLE + """
-proposals 是不同样本独立提议的结果，可以改写、合并同义或新增。rows 每行是
-[共同标准,示例列表]。示例依次为[关注点,任务,本款比较目标,直接利益,整机理由]。
-按能共同成立的目的给每行归类，不把示例中某一款独有的附带效果加到整类。
-一行通常只有一个共同结果。若其中有几个可单独选择的结果才多归。无法归类的省略。
-只返回 JSON {"groups":{"消费者想实现的结果":[1,2,3]}}。每组列出行号，禁止逐行改写。"""
-CHECK = ROLE + """
-独立检查已有归属。values 是价值编号表。rows 每行是[暂定价值编号列表,本款比较目标,直接利益]。
-只列出明确错位、过度扩大或遗漏独立价值的行，按本款目标和直接利益改正。用能成立的完整编号列表替换。
-仅附带、技术差别、表达差别、次要细节不改。保留共同价值时，不要求单条材料证明整类所有实现方式。
-可以用新的结果短语替代编号，但只用于真实独有的购买目的。无合适归属填空列表。无异议返回空对象作为 changes。
-只返回 JSON {"changes":{"行号":[1,2],"另一行号":[]}}。"""
+SCOPE = """
+目录每项只写一个跨技术路线的消费结果。用简洁动宾短句概括，取所有成员都能支持的共同含义。
+拿走厂家实现方式、具体部件、具体使用步骤和性能承诺，仍能解释为何选购。能用不同手段实现的目标只保留一项。
+把多个可分别成立的效果分开，禁止并列拼接。功能细节放回本款证据。优先复用已确认的同义词条。"""
+ALIGN = ROLE + SCOPE + """
+proposals 是互相独立的初稿，常把细节捆在一起。请重新归纳，不能继承这种写法。
+accepted 是已确认目录，原词可用时原样复用。rows 每行是[共同标准,本款比较目标示例]。
+提取购买这些产品最值得比较的共同结果，保留真实独特结果。只返回 JSON {"groups":{"消费者目标":[行号]}}。
+列出支撑每个结果的行号。该分组仅供初步比较，不代表每行所涉全部产品都具备这些价值。"""
+CHECK = ROLE + SCOPE + """
+独立归类。values 是共同结果编号表，rows 每行是[本款比较目标,本款直接利益]。
+逐行只根据这两个信息给出最合适的价值编号。先看比较目标，再核直接利益。若目录中没有这个目的，
+请写简短的新结果短语。匹配时请使用已有编号。优先取一个主要目标，多个独立利益都明确才多选。
+资料不能支持某项的完整含义时，保留能支持的较宽结果，不补写其它效果。确实无法判断填空列表。
+每一行都要给出结论，只返回 JSON {"choices":{"1":[2],"2":[1,3],"3":["新结果短语"]}}。"""
 
 
 def _name(text):
@@ -87,9 +90,10 @@ def _defaults(groups, seed, ask, workers):
         values = answer.get("values")
         if isinstance(values, list):
             proposals.update(v.strip() for v in values if _name(v))
-    rows = [(axis, [items[0][0], [r[1:] for r in items[:2]]]) for axis, items in groups.items()]
+    rows = [(axis, [items[0][0], [r[3] for r in items[:3]]]) for axis, items in groups.items()]
     pages = list(pack(rows, 210, 45000))
-    jobs = [("value_align", ALIGN, dict(proposals=sorted(proposals), rows=indexed([x[1] for x in page])))
+    jobs = [("value_align", ALIGN, dict(proposals=sorted(proposals), accepted=seed,
+                                        rows=indexed([x[1] for x in page])))
             for page in pages]
     mapping = {axis: set() for axis in groups}
     for page, answer in zip(pages, parallel(_read, jobs, ask, workers)):
@@ -115,31 +119,29 @@ def _plan(data, contexts, ask, workers):
     seed = data.get("value_seed") or {}
     require(not seed or seed["scope"] == data["scope"], "小样价值目录范围不符")
     mapping, proposals = _defaults(groups, seed.get("values", []), ask, workers)
-    values = indexed(sorted({v for group in mapping.values() for v in group}))
-    number = {name: int(i) for i, name in values.items()}
-    # Compact veto pass over distinct local evidence, not a fresh SKU analysis.
-    rows = [(sig, [[number[n] for n in mapping[axis]], row[3], row[4]]) for sig, (axis, row) in distinct.items()]
-    pages = list(pack(rows, 400, 58000))
+    values = indexed(sorted(set(seed.get("values", [])) | {v for group in mapping.values() for v in group}))
+    # A standard may span different goals. Require a positive decision for each distinct local
+    # question + benefit, never inherit a label from an omitted or truncated answer.
+    approved = seed.get("decisions", {})
+    decisions = {sig: approved[sig] for sig in distinct if sig in approved}
+    rows = [(sig, [row[3], row[4]]) for sig, (_, row) in distinct.items() if sig not in decisions]
+    pages = list(pack(rows, 200, 32000))
     jobs = [("value_check", CHECK, dict(values=values, rows=indexed([v for _, v in page]))) for page in pages]
-    checked, changes = set(), {}
     for page, answer in zip(pages, parallel(_read, jobs, ask, workers)):
-        patch = answer.get("changes")
-        keys = indexed([sig for sig, _ in page])
-        if not isinstance(patch, dict) or not patch.keys() <= keys.keys():
+        choices = answer.get("choices")
+        if not isinstance(choices, dict):
             continue
-        checked.update(keys.values())
-        for i, ids in patch.items():
+        for i, (sig, _) in enumerate(page, 1):
+            ids = choices.get(str(i))
             if not isinstance(ids, list):
-                checked.discard(keys[i])
                 continue
-            names = [values.get(str(j), j) for j in ids]
-            if all(_name(n) for n in names):
-                changes[keys[i]] = sorted({n.strip() for n in names})
-            else:
-                checked.discard(keys[i])
-    names = set(values.values()) | {v for vs in changes.values() for v in vs}
+            labels = [values.get(str(j), j) for j in ids]
+            if all(_name(n) for n in labels):
+                decisions[sig] = sorted({n.strip() for n in labels})
+    changes = {sig: labels for sig, labels in decisions.items() if labels != mapping[distinct[sig][0]]}
+    names = {v for group in (*mapping.values(), *decisions.values()) for v in group}
     return dict(scope=data["scope"], proposals=proposals, values=sorted(names), mapping=mapping,
-                checked=sorted(checked), changes=changes)
+                checked=sorted(decisions), changes=changes, decisions=decisions)
 
 
 def generate(data, ask, workers):
