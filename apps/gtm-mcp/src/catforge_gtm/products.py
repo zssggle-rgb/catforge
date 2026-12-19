@@ -16,6 +16,7 @@ from .knowledge import read_t7
 from .observations import CopyRevision, Feedback, PriceChoice, Window
 from .price_adjustment import read_price_adjustment
 from .price_adjustment_report import price_report
+from .product_diagnosis import diagnosis_report, read_diagnosis
 from .release import Snapshot
 from .recommendations import Suggestions
 from .retail import Difference, Series, WeeklyEdition, compare_series, monday, series
@@ -35,8 +36,8 @@ class ProductRequest(Options):
 
 class PerformanceRequest(ProductRequest):
     sibling: Text | None = Field(default=None, max_length=256, description="可选的同门我品，使用相同查找方式")
-    view: Literal["overview", "business_performance", "price_adjustment"] = Field(
-        default="overview", description="business_performance 查询单款量价，price_adjustment 试算单渠道调价情景")
+    view: Literal["overview", "business_performance", "diagnosis", "price_adjustment"] = Field(
+        default="overview", description="按视图选择单款总览、量价、经营诊断或调价试算")
     competitor: Text | None = Field(default=None, max_length=256, description="调价案的授权竞品")
     price_step_pct: Decimal | None = Field(default=None, ge=Decimal("0.01"), le=20, decimal_places=2,
                                           description="上下调试算的对称幅度，缺省以 5% 进行比较")
@@ -444,6 +445,10 @@ def performance(snapshot: Snapshot, query: PerformanceRequest):
     if query.view == "business_performance":
         require(query.sibling is None, "单品量价视图只接受一款型号")
         return business_report(snapshot, query.selector(query.own), query, channel=query.channel, version=query.version)
+    if query.view == "diagnosis":
+        sibling = query.selector(query.sibling) if query.sibling else None
+        data = read_diagnosis(snapshot, query.selector(query.own), sibling, channel=query.channel, version=query.version)
+        return diagnosis_report(data, query)
     sibling = (query.selector(query.sibling),) if query.sibling else ()
     result = read_t7(snapshot, query.selector(query.own), portfolio=sibling, version=query.version)
     require(len(result.products) == 1 + len(sibling), "请指定不同的同门型号")

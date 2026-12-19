@@ -5,11 +5,11 @@ from decimal import Decimal
 from typing import Literal
 
 from .business_performance import Period, summarize_period
-from .catalog import ProductScope, Record, Scope, Text
+from .catalog import ProductScope, Record, Scope, Text, require
 from .categories import RoutingError
 from .choices import ChoiceScope
 from .market import MarketMember, resolve_market_sku
-from .market_size import (ChannelSize, CoverageCounts, MarketSlice, SizingFilter, Windows, channel_sizes,
+from .market_size import (ChannelSize, CoverageCounts, MarketSlice, MarketStudy, SizingFilter, Windows, channel_sizes,
                           composition, coverage_counts, market_members, read_market_study, share)
 from .release import Snapshot
 from .retail import WeeklyEdition, monday, series
@@ -59,6 +59,13 @@ def read_product_position(snapshot: Snapshot, sku: str, selection: SizingFilter 
                           lookup: Literal["sku", "model"] = "sku", channel: str | None = None,
                           version: str | None = None) -> ProductPosition:
     study = read_market_study(snapshot, selection, version=version)
+    return position_from_study(snapshot, study, sku, lookup=lookup, channel=channel)
+
+
+def position_from_study(snapshot: Snapshot, study: MarketStudy, sku: str, *,
+                        lookup: Literal["sku", "model"] = "sku", channel: str | None = None) -> ProductPosition:
+    require(study.market_map.version == snapshot.version and study.weekly_edition == snapshot.weekly_edition,
+            "单款市场位置需使用同版周成交与市场图")
     sku = resolve_market_sku(snapshot, sku, lookup)
     product = next(m for m in study.market_map.members if m.sku == sku)
     if channel and channel not in study.channels:
