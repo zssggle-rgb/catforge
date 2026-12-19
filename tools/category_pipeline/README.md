@@ -31,6 +31,36 @@ OpenClaw 按登记单提交并核收。执行器调用 start.py --await-intake-o
 
 下游从 intake.verified_materials(manifest, checksum) 读取，manifest 为 intake/<run_id>/manifest.json，checksum 从本次 OpenClaw 签收单读取。逐款按 identity 和局部编号寻址。groups 完整保留五组候选和待核信息，passages 回到原文，point_whole 反查整机理由，provenance 保存原审计摘要、资料疑点及状态。semantic.material(doc) 提供客群、任务、场景、选择标准和产品利益。客群不自动套用到各题。补充依据、前提、未知与否定均保留原语义。不得让旧版目录任务直接扫描此目录。
 
+## 从新版接入归纳通用卖点候选（#139）
+
+本入口只读上一步已签收的清单。单独使用隔离工作目录和新的 run_id，禁止覆盖旧目录或调用发布入口。OpenClaw 提交任务、核收回执，Python 执行器用已配置模型读取材料和复核，凭据仅由运行环境提供。
+
+在计划文件中填写以下字段，路径使用执行环境中的绝对路径。
+
+| 字段 | 内容 |
+|---|---|
+| action、run_id | `induce_common_claims`、唯一批次名 |
+| program_sha256 | 当前执行环境 `claim_order.program_hash()` 的返回值 |
+| manifest、manifest_sha256 | 新版接入清单路径及其 OpenClaw 签收摘要 |
+| skus | 去重后的机型编号数组，先取跨品牌子集 |
+| model、model_dir | 已登记的模型名、已有本地向量模型目录，文件按配置核验 |
+| workers、size | 并发数与首读每包最大原栏数，另受字符预算限制 |
+| pilot | 小样省略。全量须提供独立验收文件的 path 和 sha256 |
+| resume_calls | 可选。给定前一批响应索引的 path 和 sha256，索引和 calls 位于同一目录。索引记录 manifest_sha256、排序后 skus、requests（请求摘要到响应文件摘要）。同一输入范围、模型、阶段及完整提示一致才复用，每次回读都核对摘要。复用单列计数，不重复计费 |
+
+```sh
+python3 -B tools/category_pipeline/claim_order.py "$PLAN" "$PLAN_SHA256" \
+  --agent "$OPENCLAW" --workspace "$WORKSPACE"
+```
+
+向量只影响阅读顺序。相同原文片段和同款利益可以共用首读，覆盖按 SKU 去重。首读格式不完整的行先按最多八条重新编号，仍失败则单条核对。分别保存厂家承诺、实现方式原词及数字原词。新增用途可独立成项。复核多利益、无单款利益、购买问题未核实、低频用途和普通抽样，修改须经另一轮裁决。目录归并与复核分别使用局部编号和成员原词，跨页时另查跨品牌近义用途。原栏中独立并列的承诺发生归并冲突时保留分项。不同判断留待核。
+
+输出在 `claims/<run_id>`。graph.json 保存原栏索引、细项、目录和反向成员。audit.json 记录复核、修订、否决和暂缓归并。calls 保存逐次用量与同批次可复用的完整响应。manifest.json 记录摘要和覆盖。中断后用原登记重启。不得改写结果或用旧批次的部分文件拼接。回读时将签收摘要传给 `intake.read`，再核对清单中的图及审计摘要。使用 `claim_checks.evidence(doc, graph)` 查原文、实现、数字和同款关系。同栏利益、同片段和同栏问题只定位材料，不能自行证明因果、技术等价或消费者认可。
+
+graph.json 的 catalogue 保存细项，comparisons 存放按用途比较的汇总行。汇总只在原本都有跨品牌证据的细项间提议，复核模型独立读取原词后才允许合组。children 回到各细项，skus 和 brands 取并集。单款和单品牌细项保持独立。汇总标题适合导航，查某款是否真的这样宣传要回看该款原文，不能把组名、同组其他款的方案或同栏的另一项效果当作证据。术语近似不证明技术等价。覆盖表示该批次的候选映射，不能直接推断市场渗透率。
+
+独立审查须回到原文，对比共同用途、不同路线、独有功能及易混反例，并保留抽检记录。通过后在独立验收文件写入小样清单绝对路径 manifest、清单摘要 sha256、decision 为 pass、checks 内 common、routes、unique、negative 均为 true。全量会核对同一接入版、程序、模型与包大小，按全量材料重新归纳。验收文件由审查方提供，摘要用于完整性校验。全量结束后还须复查小样和其他品牌。候选目录不自动晋升为已批准目录。
+
 ## 全机型池竞品任务
 
 ### 全池补查和复核口径
