@@ -21,6 +21,8 @@ from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, Mar
                           SizingFilter, Windows, channel_sizes, composition, coverage_counts,
                           market_members, read_market_study)
 from .portfolio import read_portfolio
+from .portfolio_plan import read_portfolio_plan
+from .portfolio_plan_report import PortfolioPlanReport, describe_portfolio_plan
 from .portfolio_report import PortfolioReport, portfolio_report
 from .pricing_ladder import read_pricing_ladder
 from .pricing_ladder_report import PricingLadderReport, pricing_ladder_report
@@ -48,13 +50,14 @@ class BrandInput(CompetitionInput):
 
 class OperatingInput(BrandInput):
     view: Literal[
-        "size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile", "competitor_strategy"
+        "size", "competition", "environment", "portfolio", "portfolio_plan", "brand_performance",
+        "competitor_profile", "competitor_strategy",
     ] = "size"
 
 
 class PricingInput(OperatingInput):
     view: Literal[
-        "size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile",
+        "size", "competition", "environment", "portfolio", "portfolio_plan", "brand_performance", "competitor_profile",
         "competitor_strategy", "pricing_ladder",
     ] = "size"
     compare_channel: Text | None = Field(None, description="仅价格体系可选其他已发布成交渠道，按同款同周对照")
@@ -69,7 +72,7 @@ class PricingInput(OperatingInput):
 
 class SizingRequest(PricingInput):
     view: Literal[
-        "size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile",
+        "size", "competition", "environment", "portfolio", "portfolio_plan", "brand_performance", "competitor_profile",
         "competitor_strategy", "pricing_ladder", "opportunity",
     ] = "size"
     rules: OpportunityRules | None = Field(None, description="品牌增长机会比较阈值，用于 opportunity")
@@ -99,6 +102,9 @@ class SizingRequest(PricingInput):
             require(self.dimension == "market", "经营环境视图同时返回市场、战场和需求组，无需选择构成维度")
         if self.view == "portfolio":
             require(self.dimension == "market", "组合视图返回全部贡献分组，无需选择构成维度")
+        if self.view == "portfolio_plan":
+            require(self.channel and not self.offset and not self.fields and self.coverage == "all"
+                    and self.dimension == "market", "布局方案按品类或基础市场和单渠道返回完整本品分工")
         if self.view == "pricing_ladder":
             require(self.channel and self.category_code == "REFRIGERATOR" and self.weeks == 1 and not self.compare_week
                     and not self.market and not self.fields and self.coverage == "all" and self.dimension == "market"
@@ -106,6 +112,7 @@ class SizingRequest(PricingInput):
         else:
             require(self.compare_channel is None, "对照渠道仅适用于价格体系")
         return self
+
 
 class ChannelPage(ChannelSize):
     components: tuple[Component, ...]
@@ -251,7 +258,7 @@ def _opportunity_report(study, query: SizingRequest) -> OpportunityReport:
 
 def get_market_size(
     snapshots: dict[str, Snapshot], query: SizingRequest,
-) -> (SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport
+) -> (SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport | PortfolioPlanReport
       | BrandPerformanceReport | CompetitorProfileReport | StrategyReport | PricingLadderReport | OpportunityReport):
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
@@ -290,6 +297,10 @@ def get_market_size(
     if query.view == "portfolio":
         portfolio_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
         return portfolio_report(read_portfolio(snapshot, study, selection, channel=query.channel), portfolio_query)
+    if query.view == "portfolio_plan":
+        plan_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
+        return describe_portfolio_plan(read_portfolio_plan(snapshot, study, market=query.market,
+                                                          channel=query.channel), plan_query)
     members = market_members(study, selection)
     channels = []
     for result in channel_sizes(study, members):
