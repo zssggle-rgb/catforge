@@ -68,6 +68,18 @@ class BrandAudience(Record):
     unknown_brand_count: int
     buyer_profile_status: Literal["unavailable"] = "unavailable"
 
+    def describe_audience(self, row: AudienceCoverage) -> str:
+        shared = [t.target.name for t in row.tasks if t.target.code in self.shared_tasks]
+        distinct = [t.target.name for t in row.tasks if t.target.code not in self.shared_tasks]
+        shared_concerns = [c.target.name for c in row.concerns if c.target.code in self.shared_concerns]
+        distinct_concerns = [c.target.name for c in row.concerns if c.target.code not in self.shared_concerns]
+        return (f"涉及 {len(row.skus)} 款。"
+                + (f"与其他已归类人群共同涉及{'、'.join(shared)}。" if shared else "")
+                + (f"本次仅在此人群关联中记录{'、'.join(distinct)}。" if distinct else "")
+                + ("通用任务关系待补。" if not row.tasks else "")
+                + (f"共同关注点包括{'、'.join(shared_concerns)}。" if shared_concerns else "")
+                + (f"当前资料中单独关联{'、'.join(distinct_concerns)}。" if distinct_concerns else ""))
+
     def text(self):
         covered = len(self.members) - len(self.no_common_audience_skus)
         lines = [
@@ -75,18 +87,7 @@ class BrandAudience(Record):
             f"授权范围内 {len(self.members)} 款，其中 {covered} 款有通用客群依据。"
             f"{len(self.no_common_audience_skus)} 款缺通用客群依据，{len(self.no_question_skus)} 款缺选购问题。",
         ]
-        for row in self.audiences:
-            name = row.audience.name
-            shared = [t.target.name for t in row.tasks if t.target.code in self.shared_tasks]
-            distinct = [t.target.name for t in row.tasks if t.target.code not in self.shared_tasks]
-            shared_concerns = [c.target.name for c in row.concerns if c.target.code in self.shared_concerns]
-            distinct_concerns = [c.target.name for c in row.concerns if c.target.code not in self.shared_concerns]
-            lines.append(f"{name}涉及 {len(row.skus)} 款。"
-                         + (f"与其他已归类人群共同涉及{'、'.join(shared)}。" if shared else "")
-                         + (f"本次仅在此人群关联中记录{'、'.join(distinct)}。" if distinct else "")
-                         + ("通用任务关系待补。" if not row.tasks else "")
-                         + (f"共同关注点包括{'、'.join(shared_concerns)}。" if shared_concerns else "")
-                         + (f"当前资料中单独关联{'、'.join(distinct_concerns)}。" if distinct_concerns else ""))
+        lines.extend(row.audience.name + self.describe_audience(row) for row in self.audiences)
         if self.local_audiences:
             lines.append(f"另有 {len(self.local_audiences)} 条本款客群与标准的关系待归类。")
         if self.unknown_brand_count:

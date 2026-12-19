@@ -10,6 +10,9 @@ from pydantic import TypeAdapter
 
 from .battlefield_strength_report import StrengthReport
 from .brand_performance_report import BrandPerformanceReport
+from .brand_report import BrandReport as BrandAudienceReport
+from .brand_report import BrandRequest, brand_profiles_available, get_brand_profile
+from .brand_risk_report import BrandRiskReport
 from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .competitive_comparison import CompetitiveReport
@@ -24,12 +27,16 @@ from .market_competition_report import CompetitionReport
 from .market_environment_report import EnvironmentReport
 from .market_report import MarketReport, MarketRequest, PositionReport, SpaceReport, get_market_map
 from .market_size import sizing_available
-from .market_size_report import BrandReport, SizingReport, SizingRequest, get_market_size
+from .market_size_report import BrandReport, OpportunityReport, SizingReport, SizingRequest, get_market_size
+from .new_product_report import NewProductReport
+from .portfolio_plan_report import PortfolioPlanReport
 from .portfolio_report import PortfolioReport
 from .price_adjustment_report import PriceReport
+from .pricing_ladder_report import PricingLadderReport
 from .product_diagnosis import DiagnosisReport
 from .product_value import value_map_available
-from .product_value_report import BrandValueReport, ValueMapReport, ValueMapRequest, get_product_value_map
+from .product_value_report import BrandCapabilityReport, BrandValueReport, ValueMapReport, ValueMapRequest, get_product_value_map
+from .promotion_report import PromotionReport
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import (
     BenchmarkReport, CampaignReport, ContentScriptReport, DemandReport, MessageReport, ProfileReport,
@@ -102,15 +109,21 @@ MARKET_SIZE = types.Tool(
     description="按品类、基础市场、价值战场和观察渠道计算授权范围周成交、可比增速及品牌、机型或价带份额。"
                 "跨战场用集合运算去重，量额按本期同渠道观察值计算。"
                 "view=competition 查看战场竞争格局。提供 brand 主品牌名返回品牌市场地位与排位。"
+                "view=opportunity 筛查品牌增长空间。"
                 "view=environment 查看市场、需求关联货品、竞争格局和本品的同期变化。"
                 "view=competitor_profile 查看该竞争品牌在本品类的人群、价值与布局。"
                 "view=portfolio 查看授权本品组合的增减贡献、覆盖、登记上线与价带。"
+                "view=portfolio_plan 查看单渠道本品分工、缺档和替换验证条件。"
                 "view=brand_performance 指定 brand 查看分渠道品牌量价、份额和贡献。"
-                "view=competitor_strategy 查看竞争品牌同成员成交变化与可核动作。",
+                "view=brand_risk 指定 brand 查看单款贡献集中度、持续失份额和增长机会。"
+                "view=competitor_strategy 查看竞争品牌同成员成交变化与可核动作。"
+                "view=pricing_ladder 查看冰箱单周成交价带、系列价差与渠道关系。"
+                "view=promotion_plan 按单个渠道和促销简报试算活动价和投入条件。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport
-        | BrandPerformanceReport | CompetitorProfileReport | StrategyReport
+        SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport | PortfolioPlanReport
+        | BrandPerformanceReport | CompetitorProfileReport | BrandRiskReport | StrategyReport | PricingLadderReport
+        | OpportunityReport | PromotionReport
     ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
@@ -119,10 +132,13 @@ VALUE_MAP = types.Tool(
     description="按授权品类查询产品价值地图，按 value_code 查询同一价值的产品方案或机型原文，"
                 "并读取 MR-04 同周同渠道的可观察成交规模。重叠方案及价值不能相加。"
                 "传 brand 查询品牌产品价值画像。"
-                "view=battlefield_strength 对照同战场、同渠道价带的我品和竞品布局。",
+                "传 view=capabilities、brand 和 channel 查询品牌同档能力。"
+                "view=battlefield_strength 对照同战场、同渠道价带的我品和竞品布局。"
+                "view=new_product 按市场和渠道查询冰箱新品定义候选。",
     inputSchema=ValueMapRequest.model_json_schema(),
-    outputSchema={"type": "object", **TypeAdapter(ValueMapReport | BrandValueReport |
-                                                  StrengthReport).json_schema(mode="serialization")},
+    outputSchema={"type": "object", **TypeAdapter(
+        ValueMapReport | BrandValueReport | BrandCapabilityReport | StrengthReport | NewProductReport
+    ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 CONSUMER_MAP = types.Tool(
@@ -132,6 +148,12 @@ CONSUMER_MAP = types.Tool(
     inputSchema=ConsumerMapRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(ConsumerMapReport | LayoutReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
+
+BRAND = types.Tool(
+    name="get_brand_profile",
+    description="按已授权品类和准确品牌读取品牌画像。consumer_audience 返回人群、共同任务、关注点和机型明细。",
+    inputSchema=BrandRequest.model_json_schema(),
+    outputSchema=BrandAudienceReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
 
 
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):
@@ -153,6 +175,9 @@ def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None 
             {snapshot.scope.category_code: snapshot}, q)
         handlers[CONSUMER_MAP.name] = CONSUMER_MAP, ConsumerMapRequest, consumer_map_handler(
             {snapshot.scope.category_code: snapshot})
+    if brand_profiles_available(snapshot):
+        handlers[BRAND.name] = BRAND, BrandRequest, lambda q: get_brand_profile(
+            {snapshot.scope.category_code: snapshot}, q)
     if value_map_available(snapshot):
         handlers[VALUE_MAP.name] = VALUE_MAP, ValueMapRequest, lambda q: get_product_value_map(
             {snapshot.scope.category_code: snapshot}, q)
@@ -207,6 +232,8 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
     if any(map(sizing_available, snapshots.values())):
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(snapshots, q)
         handlers[CONSUMER_MAP.name] = CONSUMER_MAP, ConsumerMapRequest, consumer_map_handler(snapshots)
+    if any(map(brand_profiles_available, snapshots.values())):
+        handlers[BRAND.name] = BRAND, BrandRequest, lambda q: get_brand_profile(snapshots, q)
     if any(map(value_map_available, snapshots.values())):
         handlers[VALUE_MAP.name] = VALUE_MAP, ValueMapRequest, lambda q: get_product_value_map(snapshots, q)
     handlers[MONITOR] = overview, MonitorRequest, lambda q: monitor(snapshots, q)
