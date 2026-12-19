@@ -7,7 +7,10 @@ from pydantic import Field, model_validator
 from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
 from .categories import LABELS, RoutingError
+from .consumer_map import read_consumer_map
 from .market_competition_report import CompetitionReport, competition_report
+from .market_environment import read_environment
+from .market_environment_report import EnvironmentReport, environment_report
 from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, MarketSlice,
                           SizingFilter, Windows, channel_sizes, composition, coverage_counts,
                           market_members, read_market_study)
@@ -31,13 +34,15 @@ class SizingInput(Options, SizingFilter, MarketSlice):
 
 
 class SizingRequest(SizingInput):
-    view: Literal["size", "competition"] = "size"
+    view: Literal["size", "competition", "environment"] = "size"
 
     @model_validator(mode="after")
     def competition_selection(self):
         if self.view == "competition":
             require(len(self.fields) <= 1 and self.coverage == "all" and self.dimension == "market",
                     "战场竞争格局支持全品类、基础市场或单个战场")
+        if self.view == "environment":
+            require(self.dimension == "market", "经营环境视图同时返回市场、战场和需求组，无需选择构成维度")
         return self
 
 
@@ -71,18 +76,21 @@ def _format(value):
     return f"{value:,.2f}" if value is not None else "未知"
 
 
-def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> SizingReport | CompetitionReport:
+def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> SizingReport | CompetitionReport | EnvironmentReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
-    study = read_market_study(snapshot, SizingFilter(week=query.week, weeks=query.weeks,
-                                                   compare_week=query.compare_week), version=query.version)
+    period = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
+    study = read_market_study(snapshot, period, version=query.version)
     if query.channel and query.channel not in study.channels:
         raise RoutingError("周表未发布指定渠道。")
     if query.view == "competition":
         return competition_report(study, query)
     selection = MarketSlice(market=query.market, fields=query.fields, operation=query.operation,
                             coverage=query.coverage)
+    if query.view == "environment":
+        consumer = read_consumer_map(snapshot, period, version=study.market_map.version)
+        return environment_report(read_environment(snapshot, study, consumer, selection, channel=query.channel), query)
     members = market_members(study, selection)
     channels = []
     for result in channel_sizes(study, members):
