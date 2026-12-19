@@ -127,8 +127,12 @@ def main():
                          help='配合 --category 查询消费者洞察地图，传 {} 或指定需求分组')
     parser.add_argument("--monitor", action="store_true", help="列出品类或按品类、机型查询监控池周成交")
     parser.add_argument("--channel", help="筛选周成交渠道或指定同档对照的已发布渠道")
-    parser.add_argument("--business-performance", action="store_true",
-                        help="配合 --own 查看单款长期量价、渠道和店铺报价")
+    performance = parser.add_mutually_exclusive_group()
+    performance.add_argument("--business-performance", action="store_true",
+                             help="配合 --own 查看单款长期量价、渠道和店铺报价")
+    performance.add_argument("--price-adjustment", action="store_true", help="按 --own 和 --channel 试算调价情景")
+    parser.add_argument("--sibling", help="调价案可选同门型号，用于检查价序")
+    parser.add_argument("--price-step-pct", help="调价案上下调试算幅度，缺省为 5%")
     parser.add_argument("--report", action="store_true", help="打印中文简报和三组问答，省略技术回执")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--lookup", default="model", choices=["model", "sku"])
@@ -169,6 +173,10 @@ def main():
         parser.error("选购视图和验证模式只适用于竞品反查")
     if options.business_performance and (not options.own or options.competitor):
         parser.error("单品量价视图需要单独指定 --own")
+    if options.price_adjustment and (not options.own or not options.channel):
+        parser.error("调价案需要 --own 和 --channel")
+    if (options.sibling or options.price_step_pct) and not options.price_adjustment:
+        parser.error("--sibling 和 --price-step-pct 用于调价案")
     if options.channel and not (options.own or options.monitor or benchmark):
         parser.error("筛选周成交需要指定我品")
     name = (COMPARE if options.competitor else PERFORMANCE) if options.own else TOOL
@@ -178,6 +186,13 @@ def main():
         args["view"] = options.view
     if options.business_performance:
         args["view"] = "business_performance"
+    if options.price_adjustment:
+        name = PERFORMANCE
+        args["view"] = "price_adjustment"
+        if options.sibling:
+            args["sibling"] = options.sibling
+        if options.price_step_pct:
+            args["price_step_pct"] = options.price_step_pct
     if options.category:
         args["category_code"] = options.category
     if options.profile:
