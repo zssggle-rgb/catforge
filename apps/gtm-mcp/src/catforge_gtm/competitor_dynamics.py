@@ -31,6 +31,11 @@ class CopyChange(Record):
     current: CopyRevision
 
 
+class ObservedActions(Record):
+    quotes: tuple[QuoteObservation, ...]
+    copy: tuple[CopyChange, ...]
+
+
 class ShareObservation(Record):
     market: Text
     week: Text
@@ -103,6 +108,12 @@ def _copy_changes(snapshot, sku):
                  for source in sorted(by_source)
                  for prev, curr in pairwise(sorted(by_source[source], key=lambda row: row.period)[-2:])
                  if prev.titles != curr.titles)
+
+
+def read_observed_actions(snapshot: Snapshot, performance: BusinessPerformance) -> ObservedActions:
+    require(performance.version == snapshot.version and performance.role == "competitor",
+            "需使用同版的已授权竞品观察")
+    return ObservedActions(quotes=_quotes(performance), copy=_copy_changes(snapshot, performance.identity.sku))
 
 
 def _market_index(snapshot, weeks):
@@ -182,7 +193,8 @@ def read_competitor_dynamics(snapshot: Snapshot, query: ImpactQuery) -> Dynamics
     if peer:
         performance = read_business_performance(snapshot, Selector(role="competitor", value=peer.sku),
                                                 version=snapshot.version)
-        quotes, changes = _quotes(performance), _copy_changes(snapshot, peer.sku)
+        actions = read_observed_actions(snapshot, performance)
+        quotes, changes = actions.quotes, actions.copy
         market_index = _market_index(snapshot, weeks)
         for sku in sorted(linked | ranked):
             own = read_business_performance(snapshot, Selector(role="own", value=sku), version=snapshot.version)
