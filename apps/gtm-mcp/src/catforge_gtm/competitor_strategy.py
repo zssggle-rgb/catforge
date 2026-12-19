@@ -12,6 +12,7 @@ from .competitor_dynamics import CopyChange, QuoteObservation, read_observed_act
 from .competitor_profile import CompetitorProfile
 from .market_size import MarketSlice, MarketStudy, SizingFilter, market_members, share, week_windows
 from .portfolio import registered_online
+from .release import Snapshot
 from .retail import WeeklyEdition, mean, monday
 
 
@@ -124,7 +125,7 @@ def _observations(snapshot, profile, first, last):
         business = read_business_performance(snapshot, Selector(role="competitor", value=sku), version=profile.version)
         result = read_observed_actions(snapshot, business)
         quotes = tuple(q for q in result.quotes if first <= q.current.day <= last)
-        copy = tuple(c for c in result.copy if first <= c.current.period <= last)
+        copy = tuple(c for c in result.wording if first <= c.current.period <= last)
         if registered or quotes or copy:
             actions.append(ObservedProduct(sku=sku, model=m.market.model, market=m.market.market,
                                            registration_in_window=registered, quote_changes=quotes, wording_changes=copy))
