@@ -54,7 +54,8 @@ class PromotionReference(Record):
 class AdjacentModels(Record):
     market: Text
     brand: str | None
-    series: Text
+    series: Text | None
+    basis: Literal["confirmed_series", "brand_market_reference"]
     lower_sku: Text
     upper_sku: Text
     gap_cny: Decimal
@@ -69,7 +70,7 @@ class AdjacentModels(Record):
 class SeriesRange(Record):
     market: Text
     brand: str | None
-    series: Text
+    series: Text | None
     priced_skus: tuple[Text, ...]
     lowest_observed_cny: Decimal
     highest_observed_cny: Decimal
@@ -93,6 +94,7 @@ class PricingLadder(Record):
     members: dict[Text, PricingMember]
     tiers: tuple[PriceTier, ...]
     series_ranges: tuple[SeriesRange, ...]
+    brand_market_ranges: tuple[SeriesRange, ...]
     adjacent: tuple[AdjacentModels, ...]
     values: dict[Text, Text]
     needs: dict[Text, Text]
@@ -109,17 +111,22 @@ def _price(row):
     return None
 
 
-def _series_groups(members):
-    groups = defaultdict(list)
+def _price_groups(members):
+    series, brand_market = defaultdict(list), defaultdict(list)
     for row in members.values():
-        if row.in_brand_scope and row.market and row.series and row.price_cny is not None:
-            groups[row.market, row.brand, row.series].append(row)
-    return {key: sorted(items, key=lambda row: (row.price_cny, row.sku)) for key, items in groups.items()}
+        if row.in_brand_scope and row.market and row.brand and row.price_cny is not None:
+            brand_market[row.market, row.brand, None].append(row)
+            if row.series:
+                series[row.market, row.brand, row.series].append(row)
+    return tuple({key: sorted(items, key=lambda row: (row.price_cny, row.sku)) for key, items in groups.items()}
+                 for groups in (series, brand_market))
 
 
-def _ordered_pairs(groups):
+def _ordered_pairs(groups, basis):
     for (market, brand, series), items in groups.items():
         for low, high in pairwise(items):
+            if basis == "brand_market_reference" and low.series and high.series:
+                continue
             left, right = ({(pair.value, pair.need) for pair in row.pairs} for row in (low, high))
             known = bool(left and right)
             alt_low, alt_high = low.compare_price_cny, high.compare_price_cny
@@ -129,12 +136,20 @@ def _ordered_pairs(groups):
             floor = low.price_cny.quantize(CENT, rounding=ROUND_FLOOR) + CENT
             ceiling = high.price_cny.quantize(CENT, rounding=ROUND_CEILING) - CENT
             preview = PromotionReference(minimum_cny=floor, maximum_cny=ceiling) if known and floor <= ceiling else None
-            yield AdjacentModels(market=market, brand=brand, series=series, lower_sku=low.sku, upper_sku=high.sku,
+            yield AdjacentModels(market=market, brand=brand, series=series, basis=basis,
+                                 lower_sku=low.sku, upper_sku=high.sku,
                                  gap_cny=(high.price_cny - low.price_cny).quantize(CENT, rounding=ROUND_HALF_UP),
                                  shared_value_needs=sorted(left & right), lower_observed_only=sorted(left-right) if known else (),
                                  upper_observed_only=sorted(right-left) if known else (),
                                  coverage="both_linked" if known else "unknown", alternate_order=ordering,
                                  promotion_reference=preview)
+
+
+def _ranges(groups):
+    return tuple(SeriesRange(market=market, brand=brand, series=series,
+                             priced_skus=tuple(row.sku for row in group), lowest_observed_cny=group[0].price_cny,
+                             highest_observed_cny=group[-1].price_cny)
+                 for (market, brand, series), group in groups.items())
 
 
 def build_pricing_ladder(study: MarketStudy, portfolio: Portfolio, layout: ProductLayout,
@@ -184,18 +199,16 @@ def build_pricing_ladder(study: MarketStudy, portfolio: Portfolio, layout: Produ
     checks = ("常规价按本款现行有效价单和同档价差核定，观察成交带作为参考。",
               "双方同题依据完整且有价差时，活动参考区间取两款观察价之间的分级价位。核准后还需符合实际权益、成本及价序。",
               "保留各渠道同款的可比条件。无法核定系列、价带或功能差异时保留待核，并复核实际到手价。")
-    groups = _series_groups(members)
-    ranges = tuple(SeriesRange(market=market_name, brand=brand, series=series,
-                               priced_skus=tuple(row.sku for row in group), lowest_observed_cny=group[0].price_cny,
-                               highest_observed_cny=group[-1].price_cny)
-                   for (market_name, brand, series), group in groups.items())
+    series, brand_market = _price_groups(members)
+    adjacent = (*_ordered_pairs(series, "confirmed_series"), *_ordered_pairs(brand_market, "brand_market_reference"))
     return PricingLadder(version=layout.version, scope=scope, weekly_edition=edition, week=layout.week,
                          channel=channel, compare_channel=compare_channel, brand=portfolio.brand,
                          source_methods={"MR-04": study.method_version, "BA-04": portfolio.method_version,
                                          "PR-04": layout.method_version},
                          price_period=layout.price_period, band_basis=layout.band_basis,
                          portfolio_observed=source.own.current, market_observed=source.market.current,
-                         members=members, tiers=tiers, series_ranges=ranges, adjacent=tuple(_ordered_pairs(groups)),
+                         members=members, tiers=tiers, series_ranges=_ranges(series),
+                         brand_market_ranges=_ranges(brand_market), adjacent=adjacent,
                          values=layout.values, needs=layout.needs, unknown_market=layout.unknown_market,
                          unknown_band=layout.unknown_band,
                          own_unknown_series=tuple(sku for sku in scope_models if not layout.members[sku].series),

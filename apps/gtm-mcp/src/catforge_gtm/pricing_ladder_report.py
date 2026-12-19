@@ -32,11 +32,13 @@ def pricing_ladder_report(data, query):
     w = Writer()
     ref = w.add("价格梯度覆盖", f"发布价带 {len(data.tiers)} 个，价带待核 {len(data.unknown_band)} 款，"
                 f"本品系列待核 {len(data.own_unknown_series)} 款。", "/pricing_ladder/tiers", "MR-04 与 PR-04", "coverage")
-    for i, lineup in enumerate(data.series_ranges[:2]):
-        w.add(f"{lineup.series} · {lineup.market}",
+    ranges = data.series_ranges or data.brand_market_ranges
+    key = "series_ranges" if data.series_ranges else "brand_market_ranges"
+    for i, lineup in enumerate(ranges[:2]):
+        w.add(f"{lineup.series or lineup.brand} · {lineup.market}",
               f"同渠道观察成交价 {lineup.lowest_observed_cny:,.2f}–{lineup.highest_observed_cny:,.2f} 元，"
               f"含 {len(lineup.priced_skus)} 款。",
-              f"/pricing_ladder/series_ranges/{i}", "本品同系列观察区间", "conditional")
+              f"/pricing_ladder/{key}/{i}", "本品同口径观察区间", "conditional")
     for i, pair in enumerate(data.adjacent[:2]):
         left, right = (data.members[key].model for key in (pair.lower_sku, pair.upper_sku))
         detail = f"{left}与{right}相差 {pair.gap_cny:,.2f} 元。"
@@ -47,7 +49,8 @@ def pricing_ladder_report(data, query):
         if pair.promotion_reference:
             preview = pair.promotion_reference
             detail += f"上档保留价序的活动试算区间为 {preview.minimum_cny:,.2f}–{preview.maximum_cny:,.2f} 元，待核准。"
-        w.add("同门价差", detail, f"/pricing_ladder/adjacent/{i}", "观察价位及同题价值组合", "conditional")
+        label = "同系列价差" if pair.basis == "confirmed_series" else "同品牌同市场邻档参考"
+        w.add(label, detail, f"/pricing_ladder/adjacent/{i}", "观察价位及同题价值组合", "conditional")
     if data.compare_channel:
         matched = own - len(data.own_unpaired_prices)
         w.add("渠道关系", f"本品两渠道同周均有成交均价 {matched} 款；{len(data.own_unpaired_prices)} 款待补。"

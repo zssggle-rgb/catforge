@@ -42,7 +42,7 @@ def test_full_ladder_keeps_one_band_per_model_and_channel_ties(valued):
     assert series.priced_skus == ("B", "A") and series.highest_observed_cny == 100
     pair, = result.adjacent
     assert pair.alternate_order == "ties_or_reverses" and pair.upper_observed_only == ((extra.value, extra.need),)
-    assert pair.shared_value_needs and pair.coverage == "both_linked"
+    assert pair.shared_value_needs and pair.coverage == "both_linked" and pair.basis == "confirmed_series"
     assert pair.promotion_reference is None  # The exact observed gap is smaller than one cent.
     assert result.market_observed.revenue == Decimal("399.999")
     with pytest.raises(ValueError, match="同版布局"):
@@ -53,6 +53,11 @@ def test_full_ladder_keeps_one_band_per_model_and_channel_ties(valued):
     revised_portfolio = read_portfolio(valued, repriced, channel="电商")
     price_range = build_pricing_ladder(repriced, revised_portfolio, layout).adjacent[0].promotion_reference
     assert price_range.minimum_cny == Decimal("100.00") and price_range.maximum_cny == Decimal("109.99")
+    unknown = layout.model_copy(update={"members": {key: node.model_copy(update={"series": None})
+                                                    for key, node in layout.members.items()}})
+    fallback = build_pricing_ladder(study, portfolio, unknown)
+    assert not fallback.series_ranges and fallback.brand_market_ranges[0].priced_skus == ("B", "A")
+    assert fallback.adjacent[0].basis == "brand_market_reference" and fallback.adjacent[0].series is None
 
 
 def test_pricing_mcp_single_week_and_full_scope(valued):
