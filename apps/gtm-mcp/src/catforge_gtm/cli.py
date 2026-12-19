@@ -22,6 +22,7 @@ from .market_report import MarketReport, MarketRequest, PositionReport, SpaceRep
 from .market_size import sizing_available
 from .market_size_report import BrandReport, SizingReport, SizingRequest, get_market_size
 from .portfolio_report import PortfolioReport
+from .price_adjustment_report import PriceReport
 from .product_diagnosis import DiagnosisReport
 from .product_value import value_map_available
 from .product_value_report import BrandValueReport, ValueMapReport, ValueMapRequest, get_product_value_map
@@ -50,10 +51,11 @@ PERFORMANCE = types.Tool(
     name="analyze_key_product_performance",
     description="复盘我品近期成交、渠道变化、卖点与同门差异。"
                 "指定 view=business_performance 查看单款近四周和近十三周量价、渠道及店铺报价。"
-                "view=diagnosis 对照大盘、指定同门及有关系证据的竞品变化。",
+                "view=diagnosis 对照大盘、指定同门及有关系证据的竞品变化。"
+                "view=price_adjustment 按指定渠道试算上调、维持、下调和恢复门槛。",
     inputSchema=PerformanceRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        ProductReport | BusinessReport | DiagnosisReport).json_schema(mode="serialization")},
+        ProductReport | BusinessReport | DiagnosisReport | PriceReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations,
 )
 PAIR = types.Tool(
