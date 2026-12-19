@@ -5,6 +5,7 @@ import asyncio
 import pytest
 from jsonschema import validate
 
+from catforge_gtm.campaign import CampaignBrief, build_campaign
 from catforge_gtm.catalog import Material, Selector
 from catforge_gtm.cli import PROFILE, application, collection_application
 from catforge_gtm.definition import CORE, read_product_definitions
@@ -92,8 +93,21 @@ def test_mcp_exposes_message_strategy_with_the_same_evidence(snap):
             assert alias.structuredContent == data
             no_focus = await session.call_tool(tool.name, dict(sku="X", profile_type="message_strategy"))
             assert not no_focus.isError and no_focus.structuredContent["status"] == "partial"
+            brief = {"goal": "comparison", "channels": [{"channel": "product_page", "availability": "available"}]}
+            campaign_args = dict(args, profile_type="campaign_plan", campaign_brief=brief)
+            validate(campaign_args, tool.inputSchema)
+            campaign = await session.call_tool(tool.name, campaign_args)
+            assert not campaign.isError
+            validate(campaign.structuredContent, tool.outputSchema)
+            plan = build_campaign(expected, CampaignBrief.model_validate(brief))
+            assert campaign.structuredContent["campaign"] == plan.model_dump(mode="json")
+            assert "商品详情页" in campaign.content[0].text and "观察指标" in campaign.content[0].text
+            incomplete = await session.call_tool(tool.name, dict(campaign_args, sku="X", focus_need=None))
+            assert incomplete.structuredContent["status"] == "partial"
+            assert incomplete.structuredContent["campaign"]["message"] is None
             for bad in [dict(args, version="stale"), dict(args, category_code="TV"), dict(args, sku="no grant"),
-                        dict(args, focus_need="Q99"), dict(args, profile_type="consumer_demand")]:
+                        dict(args, focus_need="Q99"), dict(args, profile_type="consumer_demand"),
+                        dict(args, campaign_brief=brief), dict(campaign_args, version="stale")]:
                 denied = await session.call_tool(tool.name, bad)
                 assert denied.isError and not denied.structuredContent
             snap.catalog.grant = snap.catalog.grant.model_copy(update={"evidence": False})
