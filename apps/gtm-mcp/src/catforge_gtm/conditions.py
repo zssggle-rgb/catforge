@@ -110,7 +110,8 @@ def _claims(product: Knowledge, condition: Dimension | Drawer):
                 yield Observation(value=size["n"], unit=unit, evidence_ids=path.evidence_ids, excerpt=path.quote)
 
 
-def _check(product: Knowledge, offers: tuple[Offer, ...], condition: Constraint, left: bool) -> Check:
+def check_condition(product: Knowledge, condition: Constraint, *, offers: tuple[Offer, ...] = (),
+                    left: bool = True) -> Check:
     if isinstance(condition, Budget):
         listing = condition.left_listing if left else condition.right_listing
         rows = tuple(Observation(value=o.low_hand_price_cny, unit="CNY", offer=o, evidence_ids=(o.evidence_id,))
@@ -134,7 +135,7 @@ def _check(product: Knowledge, offers: tuple[Offer, ...], condition: Constraint,
 
 
 def _screen(product: Knowledge, offers: tuple[Offer, ...], scenario: Scenario, left: bool) -> Screen:
-    checks = tuple(_check(product, offers, c, left) for c in scenario.conditions)
+    checks = tuple(check_condition(product, c, offers=offers, left=left) for c in scenario.conditions)
     states = {c.status for c in checks}
     status = "fail" if "fail" in states else "unknown" if "unknown" in states else "pass"
     return Screen(status=status, checks=checks)

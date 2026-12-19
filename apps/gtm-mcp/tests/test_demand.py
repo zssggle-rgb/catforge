@@ -105,9 +105,19 @@ def test_mcp_exposes_message_strategy_with_the_same_evidence(snap):
             incomplete = await session.call_tool(tool.name, dict(campaign_args, sku="X", focus_need=None))
             assert incomplete.structuredContent["status"] == "partial"
             assert incomplete.structuredContent["campaign"]["message"] is None
+            script_args = dict(campaign_args, profile_type="content_script", script_brief={"channel": "product_page"})
+            validate(script_args, tool.inputSchema)
+            script = await session.call_tool(tool.name, script_args)
+            assert not script.isError and script.structuredContent["status"] == "draft"
+            validate(script.structuredContent, tool.outputSchema)
+            assert [beat["label"] for beat in script.structuredContent["content_script"]["sections"]] == [
+                "首屏文案", "卖点图文", "证据与条件", "选购提示",
+            ]
+            assert "制作说明" in script.content[0].text
             for bad in [dict(args, version="stale"), dict(args, category_code="TV"), dict(args, sku="no grant"),
                         dict(args, focus_need="Q99"), dict(args, profile_type="consumer_demand"),
-                        dict(args, campaign_brief=brief), dict(campaign_args, version="stale")]:
+                        dict(args, campaign_brief=brief), dict(campaign_args, version="stale"),
+                        dict(campaign_args, script_brief={}), dict(script_args, script_brief={"scene": "U99"})]:
                 denied = await session.call_tool(tool.name, bad)
                 assert denied.isError and not denied.structuredContent
             snap.catalog.grant = snap.catalog.grant.model_copy(update={"evidence": False})

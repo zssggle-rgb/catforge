@@ -10,6 +10,7 @@ from .business_performance import business_report
 from .catalog import Material, Product, ProductScope, Record, Selector, Text, require
 from .choices import Alternative
 from .comparison import ComparisonData, Placement, compare_products, product_side
+from .competitive_comparison import competitive_report, read_competitive_comparison
 from .knowledge import read_t7
 from .observations import CopyRevision, Feedback, PriceChoice, Window
 from .release import Snapshot
@@ -35,8 +36,12 @@ class PerformanceRequest(ProductRequest):
         default="overview", description="business_performance 查询单款近期和长期成交、渠道价格与店铺报价")
 
 
-class PairRequest(ProductRequest):
+class PairInput(ProductRequest):
     competitor: Text = Field(max_length=256, description="授权竞品编码或完整型号")
+
+
+class PairRequest(PairInput):
+    view: Literal["overview", "competitive_comparison"] = "overview"
 
 
 class Profile(Record):
@@ -422,7 +427,10 @@ def performance(snapshot: Snapshot, query: PerformanceRequest):
 def compare(snapshot: Snapshot, query: PairRequest):
     pair = compare_products(snapshot, query.selector(query.own), query.selector(query.competitor, "competitor"),
                             version=query.version)
+    if query.view == "competitive_comparison":
+        return competitive_report(read_competitive_comparison(snapshot, pair, channel=query.channel), query)
     own, other = pair.left.identity.sku, pair.right.identity.sku
     selections = snapshot.observations.choices(own, other) if snapshot.observations else ()
-    return _result(Writer(), snapshot, query, _profile(snapshot, own, query.channel),
+    baseline = PairInput.model_validate(query.model_dump(exclude={"view"}))
+    return _result(Writer(), snapshot, baseline, _profile(snapshot, own, query.channel),
                    _profile(snapshot, other, query.channel), pair, selections)

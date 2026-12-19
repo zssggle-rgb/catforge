@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
+from .brand_performance import read_brand_performance
+from .brand_performance_report import BrandPerformanceReport, brand_performance_report
 from .brand_position import BrandPosition, read_brand_position
 from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
@@ -12,6 +14,8 @@ from .market_competition_report import CompetitionReport, competition_report
 from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, MarketSlice,
                           SizingFilter, Windows, channel_sizes, composition, coverage_counts,
                           market_members, read_market_study)
+from .portfolio import read_portfolio
+from .portfolio_report import PortfolioReport, portfolio_report
 from .release import Snapshot
 from .retail import WeeklyEdition
 from .semantic import Edition
@@ -31,15 +35,17 @@ class CompetitionInput(SizingInput):
 
 
 class SizingRequest(CompetitionInput):
+    view: Literal["size", "competition", "portfolio", "brand_performance"] = "size"
     brand: Text | None = Field(None, description="主品牌原名。返回同品类的市场地位图，可加 market 和 channel")
 
     @model_validator(mode="after")
     def pagination(self):
         require(not self.offset or (self.version and (self.channel or self.brand)),
                 "翻页需固定原版本，市场构成翻页还需指定渠道")
-        require(not self.brand or (self.view == "size" and not self.fields and self.coverage == "all"
+        require(not self.brand or (self.view in ("size", "brand_performance") and not self.fields and self.coverage == "all"
                                    and self.dimension == "market"),
                 "品牌地位图只接受品类、市场、渠道及期间条件")
+        require(self.view != "brand_performance" or self.brand, "经营表现需要指定主品牌")
         return self
 
 
@@ -48,6 +54,8 @@ class SizingRequest(CompetitionInput):
         if self.view == "competition":
             require(len(self.fields) <= 1 and self.coverage == "all" and self.dimension == "market",
                     "战场竞争格局支持全品类、基础市场或单个战场")
+        if self.view == "portfolio":
+            require(self.dimension == "market", "组合视图返回全部贡献分组，无需选择构成维度")
         return self
 
 
@@ -132,7 +140,8 @@ def _brand_report(study, query: SizingRequest) -> BrandReport:
     return BrandReport(**page.model_dump(), **meta)
 
 
-def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> SizingReport | CompetitionReport | BrandReport:
+def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest
+                    ) -> SizingReport | CompetitionReport | BrandReport | PortfolioReport | BrandPerformanceReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
@@ -142,10 +151,15 @@ def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> Siz
         raise RoutingError("周表未发布指定渠道。")
     if query.view == "competition":
         return competition_report(study, CompetitionInput.model_validate(query.model_dump(exclude={"brand"})))
+    if query.view == "brand_performance":
+        result = read_brand_performance(snapshot, study, query.brand, market=query.market, channel=query.channel)
+        return brand_performance_report(result, query)
     if query.brand:
         return _brand_report(study, query)
     selection = MarketSlice(market=query.market, fields=query.fields, operation=query.operation,
                             coverage=query.coverage)
+    if query.view == "portfolio":
+        return portfolio_report(read_portfolio(snapshot, study, selection, channel=query.channel), query)
     members = market_members(study, selection)
     channels = []
     for result in channel_sizes(study, members):
