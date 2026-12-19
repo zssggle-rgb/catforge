@@ -15,6 +15,7 @@ from .competitive_comparison import competitive_report, read_competitive_compari
 from .iteration_plan import build_iteration_plan, iteration_report
 from .knowledge import read_t7
 from .observations import CopyRevision, Feedback, PriceChoice, Window
+from .product_diagnosis import diagnosis_report, read_diagnosis
 from .release import Snapshot
 from .recommendations import Suggestions
 from .retail import Difference, Series, WeeklyEdition, compare_series, monday, series
@@ -34,8 +35,8 @@ class ProductRequest(Options):
 
 class PerformanceRequest(ProductRequest):
     sibling: Text | None = Field(default=None, max_length=256, description="可选的同门我品，使用相同查找方式")
-    view: Literal["overview", "business_performance"] = Field(
-        default="overview", description="business_performance 查询单款近期和长期成交、渠道价格与店铺报价")
+    view: Literal["overview", "business_performance", "diagnosis"] = Field(
+        default="overview", description="business_performance 查长期量价与报价，diagnosis 对照大盘、同门和竞品")
 
 
 class PairInput(ProductRequest):
@@ -434,6 +435,10 @@ def performance(snapshot: Snapshot, query: PerformanceRequest):
     if query.view == "business_performance":
         require(query.sibling is None, "单品量价视图只接受一款型号")
         return business_report(snapshot, query.selector(query.own), query, channel=query.channel, version=query.version)
+    if query.view == "diagnosis":
+        sibling = query.selector(query.sibling) if query.sibling else None
+        data = read_diagnosis(snapshot, query.selector(query.own), sibling, channel=query.channel, version=query.version)
+        return diagnosis_report(data, query)
     sibling = (query.selector(query.sibling),) if query.sibling else ()
     result = read_t7(snapshot, query.selector(query.own), portfolio=sibling, version=query.version)
     require(len(result.products) == 1 + len(sibling), "请指定不同的同门型号")
