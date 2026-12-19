@@ -107,14 +107,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("competitor", nargs="?", help="竞品完整型号或编码。只传 --own 时做单款分析")
     parser.add_argument("--own", help="我品完整型号或编码。与竞品同时传入时做双款对比")
-    parser.add_argument("--profile", help="读取我品或竞品的产品定义画像，默认按完整型号查")
-    parser.add_argument("--profile-type", choices=["product_definition", "consumer_demand"],
-                        help="配合 --profile 使用，查目标客群与需求时传 consumer_demand")
+    parser.add_argument("--profile", help="读取我品或竞品的单款画像，默认按完整型号查")
+    parser.add_argument("--profile-type", choices=["product_definition", "consumer_demand", "product_benchmark"],
+                        help="配合 --profile 使用，查冰箱同档对照时传 product_benchmark 和 --channel")
+    parser.add_argument("--conditions", type=json.loads, help="冰箱同档对照的安装条件 JSON 数组")
     parser.add_argument("--category", help="品类代码，例如 RANGE_HOOD、WASHER")
     parser.add_argument("--market-map", metavar="JSON", type=json.loads,
                         help='配合 --category 查询品类市场地图，目录传 {}，筛选传工具参数')
     parser.add_argument("--monitor", action="store_true", help="列出品类或按品类、机型查询监控池周成交")
-    parser.add_argument("--channel", help="仅筛选单款或双款的周成交渠道")
+    parser.add_argument("--channel", help="筛选周成交渠道或指定同档对照的已发布渠道")
     parser.add_argument("--report", action="store_true", help="打印中文简报和三组问答，省略技术回执")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--lookup", default="model", choices=["model", "sku"])
@@ -128,19 +129,24 @@ def main():
         parser.error("市场地图请单独指定 --category 和 --market-map 参数对象")
     if options.profile_type and not options.profile:
         parser.error("--profile-type 需要同时指定 --profile")
+    benchmark = options.profile_type == "product_benchmark"
+    if benchmark and not options.channel:
+        parser.error("同档对照需要 --channel")
+    if options.conditions is not None and (not benchmark or not isinstance(options.conditions, list)):
+        parser.error("--conditions 仅用于同档对照，须为 JSON 数组")
     options.verify |= options.verify_weekly
     if options.verify and (options.lookup != "model" or options.view != "auto"):
         parser.error("验证模式要求完整型号及默认视图")
     if options.monitor and (options.verify or options.own or options.view != "auto"):
         parser.error("监控查询不接受本品分析或反查选项")
     if options.profile and (options.own or options.competitor or options.monitor or options.verify
-                            or options.channel or options.view != "auto"):
+                            or (options.channel and not benchmark) or options.view != "auto"):
         parser.error("画像只接受一个型号或编码，可指定品类和查找方式")
     if options.market_map is None and not options.profile and not options.monitor and not options.own and not options.competitor:
         parser.error("请指定竞品或通过 --own 指定我品")
     if options.own and (options.verify or options.view != "auto"):
         parser.error("选购视图和验证模式只适用于竞品反查")
-    if options.channel and not (options.own or options.monitor):
+    if options.channel and not (options.own or options.monitor or benchmark):
         parser.error("筛选周成交需要指定我品")
     name = (COMPARE if options.competitor else PERFORMANCE) if options.own else TOOL
     args = {key: getattr(options, key) for key in ("own", "competitor", "lookup", "channel")
@@ -154,6 +160,8 @@ def main():
         args["sku"] = options.profile
         if options.profile_type:
             args["profile_type"] = options.profile_type
+        if options.conditions is not None:
+            args["conditions"] = options.conditions
     if options.market_map is not None:
         name = MARKET
         args = dict(category_code=options.category, **options.market_map)

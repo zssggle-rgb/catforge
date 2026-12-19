@@ -2,10 +2,12 @@
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
+from .benchmark import InstallationCondition, read_product_benchmarks
+from .benchmark_report import BenchmarkData, describe_benchmark
 from .brief import Options, Presentation, Writer
-from .catalog import ProductScope, Record, Selector, Text, known
+from .catalog import ProductScope, Record, Selector, Text, known, require
 from .categories import CategoryInput, RoutingError
 from .definition import ProductDefinition, read_product_definitions
 from .demand import read_consumer_demands
@@ -19,9 +21,22 @@ SECTIONS = {"core": "核心价值", "support": "配套价值", "endorsement": "�
 class ProfileRequest(CategoryInput, Options):
     sku: Text = Field(max_length=256, description="已授权的我品或竞品编码。按完整型号查询时设置 lookup=model")
     lookup: Literal["sku", "model"] = "sku"
-    profile_type: Literal["product_definition", "consumer_demand"] = Field(
-        default="product_definition", description="产品提供什么选 product_definition，为谁解决什么问题选 consumer_demand")
+    profile_type: Literal["product_definition", "consumer_demand", "product_benchmark"] = Field(
+        default="product_definition",
+        description="产品定义选 product_definition，服务人群选 consumer_demand，冰箱同档能力对照选 product_benchmark")
     version: Text | None = Field(default=None, description="指定上次返回的版本，避免混用不同批次")
+    channel: Text | None = Field(default=None, max_length=128, description="同档对照使用的 MR-03 已发布渠道")
+    conditions: tuple[InstallationCondition, ...] = Field(
+        default=(), max_length=3, description="同档对照选填的机身宽深及 90° 抽屉条件")
+
+    @model_validator(mode="after")
+    def benchmark_selection(self):
+        if self.profile_type == "product_benchmark":
+            require(self.channel is not None, "同档对照需指定 MR-03 已发布渠道")
+            require(len({c.metric for c in self.conditions}) == len(self.conditions), "同一安装条件重复")
+        else:
+            require(self.channel is None and not self.conditions, "渠道和安装条件仅用于同档对照")
+        return self
 
 
 class ProfileData(Record):
@@ -51,6 +66,10 @@ class ProfileReport(ProfileData, _CompleteReport):
 
 
 class DemandReport(DemandData, _CompleteReport):
+    pass
+
+
+class BenchmarkReport(BenchmarkData, _CompleteReport):
     pass
 
 
@@ -131,11 +150,15 @@ def _section(w, pool, d, group, i):
         pool.offer("extra", 5, f"配套价值「{group.benefit}」具体怎么实现？", text, ref)
 
 
-def get_sku_profile(snapshots: dict[str, Snapshot], query: ProfileRequest) -> ProfileReport | DemandReport:
+def get_sku_profile(snapshots: dict[str, Snapshot], query: ProfileRequest) -> ProfileReport | DemandReport | BenchmarkReport:
     snap, sel = _lookup(snapshots, query)
     if query.profile_type == "consumer_demand":
         demand, = read_consumer_demands(snap, [sel], version=query.version).values()
         return DemandReport(**describe_demand(demand, query))
+    if query.profile_type == "product_benchmark":
+        benchmark, = read_product_benchmarks(
+            snap, [sel], channel=query.channel, version=query.version, conditions=query.conditions).values()
+        return BenchmarkReport(**describe_benchmark(benchmark, query))
     d, = read_product_definitions(snap, [sel], version=query.version).values()
     w = Writer()
     summary = _summary(d)
