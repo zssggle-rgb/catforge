@@ -5,6 +5,8 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from .brand_opportunity import BrandOpportunity, OpportunityRules, read_brand_opportunity
+from .brand_performance import read_brand_performance
+from .brand_performance_report import BrandPerformanceReport, brand_performance_report
 from .brand_position import BrandPosition, read_brand_position
 from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
@@ -37,23 +39,25 @@ class BrandInput(CompetitionInput):
     brand: Text | None = Field(None, description="主品牌原名。返回同品类的市场地位图，可加 market 和 channel")
 
 
-class PortfolioInput(BrandInput):
-    view: Literal["size", "competition", "portfolio"] = "size"
+class OperatingInput(BrandInput):
+    view: Literal["size", "competition", "portfolio", "brand_performance"] = "size"
 
 
-class SizingRequest(PortfolioInput):
-    view: Literal["size", "competition", "portfolio", "opportunity"] = "size"
+class SizingRequest(OperatingInput):
+    view: Literal["size", "competition", "portfolio", "brand_performance", "opportunity"] = "size"
     rules: OpportunityRules | None = Field(None, description="品牌增长机会比较阈值，用于 opportunity")
 
     @model_validator(mode="after")
     def pagination(self):
         require(not self.offset or (self.version and (self.channel or self.brand)),
                 "翻页需固定原版本，市场构成翻页还需指定渠道")
-        require(not self.brand or (self.view in ("size", "opportunity") and not self.fields and self.coverage == "all"
+        require(not self.brand or (self.view in ("size", "opportunity", "brand_performance")
+                                   and not self.fields and self.coverage == "all"
                                    and self.dimension == "market"),
                 "品牌地位图只接受品类、市场、渠道及期间条件")
         require(self.view != "opportunity" or self.brand, "增长机会筛选须指定主品牌")
         require(self.rules is None or self.view == "opportunity", "机会筛选阈值仅适用于 opportunity")
+        require(self.view != "brand_performance" or self.brand, "经营表现需要指定主品牌")
         return self
 
 
@@ -210,7 +214,7 @@ def _opportunity_report(study, query: SizingRequest) -> OpportunityReport:
 
 
 def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest
-                    ) -> SizingReport | CompetitionReport | BrandReport | PortfolioReport | OpportunityReport:
+                    ) -> SizingReport | CompetitionReport | BrandReport | PortfolioReport | BrandPerformanceReport | OpportunityReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
@@ -222,12 +226,15 @@ def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest
         return competition_report(study, CompetitionInput.model_validate(query.model_dump(exclude={"brand", "rules"})))
     if query.view == "opportunity":
         return _opportunity_report(study, query)
+    if query.view == "brand_performance":
+        result = read_brand_performance(snapshot, study, query.brand, market=query.market, channel=query.channel)
+        return brand_performance_report(result, OperatingInput.model_validate(query.model_dump(exclude={"rules"})))
     if query.brand:
         return _brand_report(study, query)
     selection = MarketSlice(market=query.market, fields=query.fields, operation=query.operation,
                             coverage=query.coverage)
     if query.view == "portfolio":
-        portfolio_query = PortfolioInput.model_validate(query.model_dump(exclude={"rules"}))
+        portfolio_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
         return portfolio_report(read_portfolio(snapshot, study, selection, channel=query.channel), portfolio_query)
     members = market_members(study, selection)
     channels = []

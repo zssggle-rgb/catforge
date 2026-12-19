@@ -28,3 +28,7 @@ description: 用 CatForge MCP 查询单款产品定义、卖点调整和冰箱�
 ## 宣传方案
 
 对 CS-02 调用同一工具，传 `profile_type=campaign_plan`。若已掌握传播目标和渠道条件，按工具 schema 传入 `campaign_brief`，保留调用方提供的资源状态。先读 `structuredContent.campaign` 中的目标、客群、场景和核心信息，再讲渠道分工、物料、相对投放阶段及观察指标。目标或渠道未定时提供待选项，缺首位证据时优先说明需要补的事实。计划日历、预算和效果阈值由品牌经理核定。
+
+## 内容脚本
+
+对 CS-03 调用 `get_sku_profile` 并传 `profile_type=content_script`。沿用同款、同版的 `campaign_brief` 和选购关注点，按需传 `script_brief` 的渠道、客群和场景。先说明当前选择和目标，再按顺序给出开场、演示、证据与收尾，保留文案和制作说明。若有多个候选，从 `structuredContent.content_script` 选取返回编号后再查。素材示意、厂家原文和实测效果分别核证。
