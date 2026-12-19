@@ -67,3 +67,15 @@ same = MarketMap.model_validate_json(saved)
 `question_id=MR-05`，`product` 保留基础市场、入场依据及直接关联战场，`retail` 为各渠道本款期间成交。每个 `places` 同时包含观察容量、完整量额样本的两期同成员增速、本款两种份额和名次。份额分母是同一行内的当期观察容量。各指标排名仅使用选定窗口每周均可见该指标的机型。并列共享位次，后续位次跳过被占用的名次。仅补充资料的机型可查看基础市场。归属未知时保留可见成交，市场位置留空。战场占比随各自分母变化。
 
 `read_product_position(snapshot, sku, SizingFilter(weeks=4))` 返回可保存和重读的 `ProductPosition` 1.0。调用方按项目、品类、版本、机型、渠道及业务周保存。对应 BA-05 近四周可直接核对本款量额。MR-06、BA-06 和 PS-01 可复用同范围分母、名次和证据。
+
+## MR-06 单款可争取空间
+
+传 `view=space`、品类及单款标识。默认使用本款基础市场，可用 `reference_fields` 选一到两个已直接关联的战场，两场取成员并集。可指定期末周、周数和观察渠道。示例中的目标是可修改的假设。
+
+```json
+{"name":"get_market_map","arguments":{"category_code":"REFRIGERATOR","sku":"完整型号","lookup":"model","view":"space","week":"26W50","target_share_pct":15}}
+```
+
+- 同一观察渠道内，本款和参考机型须有期内逐周的有效量额，且每周落入同一已发布价带。至少两款有效参考机型。若无目标份额，使用参考机型在可比范围内的销量份额中位数。选了目标也要核对参考机型条件。缺有效基准时保留本款市场位置、已观察容量和缺口。
+- `observed_market_units` 是选择范围的观察销量，`comparable_units` 为匹配机型及本款的观察销量合计。新增销量取「目标销量份额 × 可比销量合计 − 本款销量」和零的较大值。新增销额用本款本期观察成交均价估计。数量及价格假设均随成果保存。
+- `ProductSpace` 1.0 中，`position` 是本次 MR-05 市场位置，`scenarios` 带可比机型、证据、当前与参考份额、量额和缺口。程序调用 `read_product_space`，保存后用 `ProductSpace.model_validate_json` 重读。假设保持容量和价格固定。渠道条件、竞品反应和业务可达性需后续验证。
