@@ -1,5 +1,36 @@
 # 按清单生成单款画像
 
+## 五组独立候选批处理（#151）
+
+入口为 `sku_openclaw.py`。操作人登记部署单，OpenClaw 提交绑定版本和范围的订单，专用 Python 执行器通过 `category_pipeline/start.py --await-sku-order` 调用单款队列。批次结束后，同一会话接收结果摘要并签收。智能体不能在订单里添加型号、指定命令或修改分析结果。这个动作不会创建图实例、写图、替换旧五维文件或启动下游。
+
+部署单为 JSON，字段如下。
+
+| 字段 | 填写规则 |
+| --- | --- |
+| `action`、`run_id` | `build_sku_profiles` 和批次唯一标识。每次独立验证换新标识 |
+| `program_sha256` | 从本次封存代码的 `sku_checkpoint.program_hash()` 读取 |
+| `input` | `run` 指向封存事实目录。其余为 `brain`、`source`、`manifest`、`dictionary`、`category`。分别核对目标实例、来源、事实清单、字典文件摘要、品类 |
+| `scope` | 非空数组，逐项填 `sku`、`brand`、`model`、`evidence_sha256`。首次生成时单款证据摘要可为 null，复跑封存样本时填写旧证据文件摘要 |
+| `catalogue_sha256` | 可填同品类 `claims-terms.json` 的文件摘要，仅用于第二组独立查漏。首建填 null，只使用本款原文 |
+| `engine`、`scheduling` | 模型标识和 `scheduler.Schedule` 的并发、单款重试、限流参数 |
+| `reuse_from` | 独立试验填 null。增量任务可指定同一部署目录中已结束的批次名，原批次只读 |
+
+在隔离目录中，使用测试环境的 Python，部署单、程序和测试材料分别校验。模型凭据由运行环境提供。输出目录由测试账号独占，其中包括模型原始回执，不导出给客户。
+
+```sh
+python -B tools/sku_profiles/sku_openclaw.py "$PLAN" "$PLAN_SHA256" \
+  --agent "$OPENCLAW" --workspace "$AGENT_WORKSPACE"
+python -B tools/sku_profiles/sku_acceptance.py "$PLAN" "$PLAN_SHA256" "$ACKNOWLEDGED_REPORT_SHA256"
+```
+
+- 首次任务在部署单同级的 `orders/<run_id>` 和 `candidates/<run_id>` 留下订单、回执和结果。阶段文件记录生成、反查、纠错和复验。各款 `bundle.json` 为候选，`receipt.json` 记录候选与检查步骤摘要。
+- 同一任务因进程中断而重启时沿用原部署单和订单。已完成的单款按回执读取，未完成的单款逐步重放，已封存的模型回复会再次经过当前版本校验，缺失的调用才重新执行。批次签收后不再原地重跑。新批次复用时，原件、模型、程序依赖或实际输入变化都会使对应检查点失效。
+- `complete` 表示五组完成，`partial` 表示保留部分有据内容且存在待核，`review` 表示阻断本款后续组，`failed` 表示执行故障。遇限流按队列退避，严重服务故障暂停。调度结束、独立复验和业务认可分开记录。
+- 验收从签收的报告摘要开始，校验范围和逐款封存件，禁用模型重放，重算原文位置、需求交集、关联与整机视图。业务复核另看主要购买理由是否保留了选择场景和比较依据，哪些方向因证据冲突被隔离。厂家承诺与真实购买行为分开。任何待核项都不能充当新品类结论。
+
+## 原五维分析入口
+
 空调配置锁定 `skills/catforge-sku-profile/SKILL.md` 的 SHA-256。沿用首轮的整款通读、五维拆解与证据规则，同一次模型分析提炼客户需求、本款价值主张和候选价值驱动因素。`profile_views: true` 将它们与五维条目保存在同一份 `五维分析.json` 中。每项候选因素引用本款承诺、具体购买需求及其目标、适用客群与场景、选择标准和产品回应，保留比较指标、假设、证据范围。程序核对编号、维度和关系，沿证据回查厂家材料及本款参数。格式校验失败的重试另计。已审阅样例只供运行完成后独立对照。
 
 ## 单款购买理由和候选价值驱动因素
