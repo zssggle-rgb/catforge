@@ -12,7 +12,7 @@ from .retail import WeeklyEdition
 from .semantic import Edition
 
 if TYPE_CHECKING:
-    from .market_size_report import SizingRequest
+    from .market_size_report import CompetitionInput
 
 
 class FieldIntersection(Record):
@@ -45,7 +45,7 @@ CHANGE = {"closer": "头部份额更接近", "less_close": "头部份额分化",
           "stable": "头部接近程度持平", "unavailable": "可比变化未知"}
 
 
-def competition_report(study: MarketStudy, query: "SizingRequest") -> CompetitionReport:
+def competition_report(study: MarketStudy, query: "CompetitionInput") -> CompetitionReport:
     members = market_members(study, query)
     coverage = coverage_counts(members)
     field_ids = [(market.name, field.code)
