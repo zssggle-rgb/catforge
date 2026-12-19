@@ -35,7 +35,7 @@ class ValueTests(TestCase):
         if stage == "value_align":
             return dict(groups={VALUE: [1, 1, 999]})
         if stage == "value_outcomes":
-            return dict(groups={row[0]: [int(i)] for i, row in data["rows"].items()})
+            return dict(goals=data["rows"])
         self.assertEqual(stage, "value_check")
         return dict(choices={i: [OTHER] if "超大字体" in row[1] else [1] for i, row in data["rows"].items()})
 
@@ -121,7 +121,7 @@ class ValueTests(TestCase):
             if stage == "value_check":
                 return dict(choices={"1": ["静音提醒"], "2": ["灯光提醒"]})
             if stage == "value_outcomes":
-                return dict(groups={VALUE: [1, 2]})
+                return dict(goals={"1": VALUE, "2": VALUE})
             return self.ask(stage, prompt, data)
         graph, counts = self.run_graph(ask=responses)
         self.assertEqual((counts["drivers"], counts["cross_brand"]), (1, 1))
@@ -134,7 +134,7 @@ class ValueTests(TestCase):
             if stage == "value_check":
                 return dict(choices={"1": [1], "2": [OTHER]})
             if stage == "value_outcomes":
-                return dict(groups={VALUE: [1], OTHER: [1, 2]})
+                return dict(goals={"1": [VALUE, OTHER], "2": OTHER})
             return self.ask(stage, prompt, data)
         graph, counts = self.run_graph(ask=responses)
         self.assertEqual((counts["unmapped"], counts["pending_goals"]), (1, 1))
