@@ -20,6 +20,7 @@
 | [`get_market_map`](market-map.md) | MR-03，规格与价格带、战场成员、交集及单款回查。需要授权战场图，样例包不含此图 | `{"category_code":"REFRIGERATOR"}` |
 | [`get_market_size`](market-competition.md) | CR-03，战场领先品牌、接近对手、集中度和可比变化 | `{"category_code":"REFRIGERATOR","view":"competition"}` |
 | [`get_market_size`](market-size.md) | MR-04，按授权成员计算周成交、同成员增速与构成份额。需要授权市场图和正式周表 | `{"category_code":"REFRIGERATOR","dimension":"brand"}` |
+| [`get_consumer_map`](consumer-map.md) | CI-03，消费者需求分组、同题依据、关联机型、交集及观察成交 | `{"category_code":"REFRIGERATOR"}` |
 
 T7 和 T8 在进程内复用[产品知识读取](product-knowledge.md)和[双款产品比较](product-comparison.md)。顾客取舍及带价选择见 [T6 用户原声设计](t6-voc.md)。
 

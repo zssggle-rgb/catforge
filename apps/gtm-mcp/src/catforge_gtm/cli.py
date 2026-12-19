@@ -11,14 +11,17 @@ from pydantic import TypeAdapter
 from .brand_report import BrandReport, BrandRequest, brand_profiles_available, get_brand_profile
 from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
+from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, get_consumer_map
 from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
 from .market import available as market_available
+from .market_competition_report import CompetitionReport
 from .market_report import MarketReport, MarketRequest, get_market_map
 from .market_size import sizing_available
-from .market_competition_report import CompetitionReport
-from .market_size_report import SizingReport, SizingRequest, get_market_size
+from .market_size_report import BrandReport, SizingReport, SizingRequest, get_market_size
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
-from .profile import DemandReport, MessageReport, ProfileReport, ProfileRequest, PurchaseDecisionReport, get_sku_profile
+from .profile import (
+    CampaignReport, DemandReport, MessageReport, ProfileReport, ProfileRequest, PurchaseDecisionReport, get_sku_profile,
+)
 from .release import Snapshot, load_collection
 from .sample import sample
 from .transport import create_app
@@ -53,10 +56,11 @@ PROFILE = types.Tool(
     description="按我品或竞品准确编码或完整型号读取单款画像。默认 product_definition 查厂家定位、价值、卖点与配置。"
                 "为谁解决什么问题、客群、使用场景、任务、关注点、标准及本款回应请指定 profile_type=consumer_demand。"
                 "用 purchase_decision 查入选与比较假设、可核验的消费者自述及具名取舍记录。"
-                "卖点调整方案请指定 profile_type=message_strategy。",
+                "卖点调整方案用 message_strategy，宣传方案用 campaign_plan。",
     inputSchema=ProfileRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        ProfileReport | DemandReport | PurchaseDecisionReport | MessageReport).json_schema(mode="serialization")},
+        ProfileReport | DemandReport | PurchaseDecisionReport | MessageReport | CampaignReport
+    ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 
@@ -71,10 +75,16 @@ MARKET_SIZE = types.Tool(
     name="get_market_size",
     description="按品类、基础市场、价值战场和观察渠道计算授权范围周成交、可比增速及品牌、机型或价带份额。"
                 "跨战场用集合运算去重，量额按本期同渠道观察值计算。"
-                "view=competition 查看各战场领先品牌、集中度、接近对手和可比期变化。",
+                "view=competition 查看战场竞争格局。提供 brand 主品牌名返回品牌市场地位与排位。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        SizingReport | CompetitionReport).json_schema(mode="serialization")}, annotations=TOOL.annotations)
+        SizingReport | CompetitionReport | BrandReport).json_schema(mode="serialization")}, annotations=TOOL.annotations)
+
+CONSUMER_MAP = types.Tool(
+    name="get_consumer_map",
+    description="按已授权品类查询消费者洞察地图、相关机型、分组交集和同渠道周成交。可按需求分组和版本查明细。",
+    inputSchema=ConsumerMapRequest.model_json_schema(),
+    outputSchema=ConsumerMapReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
 
 BRAND = types.Tool(
     name="get_brand_profile",
@@ -99,6 +109,8 @@ def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None 
             {snapshot.scope.category_code: snapshot}, q)
     if sizing_available(snapshot):
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(
+            {snapshot.scope.category_code: snapshot}, q)
+        handlers[CONSUMER_MAP.name] = CONSUMER_MAP, ConsumerMapRequest, lambda q: get_consumer_map(
             {snapshot.scope.category_code: snapshot}, q)
     if brand_profiles_available(snapshot):
         handlers[BRAND.name] = BRAND, BrandRequest, lambda q: get_brand_profile(
@@ -153,6 +165,7 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
         handlers[MARKET.name] = MARKET, MarketRequest, lambda q: get_market_map(snapshots, q)
     if any(map(sizing_available, snapshots.values())):
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(snapshots, q)
+        handlers[CONSUMER_MAP.name] = CONSUMER_MAP, ConsumerMapRequest, lambda q: get_consumer_map(snapshots, q)
     if any(map(brand_profiles_available, snapshots.values())):
         handlers[BRAND.name] = BRAND, BrandRequest, lambda q: get_brand_profile(snapshots, q)
     handlers[MONITOR] = overview, MonitorRequest, lambda q: monitor(snapshots, q)
