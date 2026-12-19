@@ -47,7 +47,8 @@ class BrandReport(BrandData, Presentation):
 
 
 def brand_profiles_available(snapshot: Snapshot) -> bool:
-    return bool(snapshot.catalog.grant.evidence and snapshot.catalog.grant.own)
+    return bool(snapshot.catalog.grant.evidence and snapshot.catalog.grant.own
+                and "battlefield" in snapshot.knowledge.versions)
 
 
 def get_brand_profile(snapshots: dict[str, Snapshot], query: BrandRequest) -> BrandReport:
