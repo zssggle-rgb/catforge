@@ -9,22 +9,24 @@ from mcp import types
 from pydantic import TypeAdapter
 
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
-from .impact_report import ChoiceReport, ImpactRequest, RankingReport, explain_impact
+from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
 from .market import available as market_available
 from .market_report import MarketReport, MarketRequest, get_market_map
 from .market_size import sizing_available
 from .market_size_report import BrandReport, SizingReport, SizingRequest, get_market_size
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
-from .profile import DemandReport, ProfileReport, ProfileRequest, PurchaseDecisionReport, get_sku_profile
+from .profile import DemandReport, MessageReport, ProfileReport, ProfileRequest, PurchaseDecisionReport, get_sku_profile
 from .release import Snapshot, load_collection
 from .sample import sample
 from .transport import create_app
 
 TOOL = types.Tool(
     name="analyze_new_competitor_impact",
-    description="反查竞品与授权我品的双向选购关系、类型、购买条件和覆盖。可另查品牌原榜。适用新品及在售款。",
+    description="传 own 查询一款我品的竞品，或传 competitor 反查一款竞品涉及哪些我品。"
+                "可按双向选购关系、类型及购买条件查询，也可查品牌原榜。适用新品及在售款。",
     inputSchema=ImpactRequest.model_json_schema(),
-    outputSchema={"type": "object", **TypeAdapter(ChoiceReport | RankingReport).json_schema(mode="serialization")},
+    outputSchema={"type": "object", **TypeAdapter(
+        ChoiceReport | RankingReport | OwnCompetitorReport).json_schema(mode="serialization")},
     annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
 )
 
@@ -41,10 +43,11 @@ PROFILE = types.Tool(
     name="get_sku_profile",
     description="按我品或竞品准确编码或完整型号读取单款画像。默认 product_definition 查厂家定位、价值、卖点与配置。"
                 "为谁解决什么问题、客群、使用场景、任务、关注点、标准及本款回应请指定 profile_type=consumer_demand。"
-                "用 purchase_decision 查入选与比较假设、可核验的消费者自述及具名取舍记录。",
+                "用 purchase_decision 查入选与比较假设、可核验的消费者自述及具名取舍记录。"
+                "卖点调整方案请指定 profile_type=message_strategy。",
     inputSchema=ProfileRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        ProfileReport | DemandReport | PurchaseDecisionReport).json_schema(mode="serialization")},
+        ProfileReport | DemandReport | PurchaseDecisionReport | MessageReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 
