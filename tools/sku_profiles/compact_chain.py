@@ -187,6 +187,9 @@ def generate(src, book, policy):
     resolved = reconcile(profiles, forward, decision)
     detect_gaps(src, profiles, resolved)
     _, _, pending, issues = resolved
+    for r in decision["omitted_checks"]:
+        # The writer cannot supply the reviewer's missing vote.
+        issues.pop(r, None)
     audit["issues"] = deepcopy(issues)
     proposals, votes = {}, {}
     try:

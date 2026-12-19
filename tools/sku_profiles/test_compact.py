@@ -139,6 +139,20 @@ class CompactTests(TestCase):
         self.run_case(0)
         self.assertEqual(self.case.inspect()["S"]["metrics"]["issued"], 4)
 
+    def test_missing_direction_vote_cannot_be_inferred_from_reverse_links(self):
+        del self.answers["D"]["checks"]["R2"]
+        _, data = self.run_case(4)
+        self.assertEqual(data["state"], "partial")
+        self.assertEqual(data["audit"]["review"]["omitted_checks"], ["R2"])
+        self.assertEqual(self.case.inspect()["S"]["direct"], 1)
+        self.assertNotIn("R2", data["groups"]["reasons"]["value"]["drivers"])
+
+    def test_cannot_drop_an_entire_review_dimension(self):
+        for r in ("R1", "R2"):
+            del self.answers["D"]["checks"][r]
+        _, data = self.run_case(5)
+        self.assertEqual(data["state"], "review")
+
     def test_invalid_and_incomplete(self):
         for n in (3, 11, False):
             with self.assertRaises(ValueError):

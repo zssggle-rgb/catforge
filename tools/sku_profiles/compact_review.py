@@ -13,6 +13,7 @@ class Motive(TypedDict):
 
 class Review(TypedDict):
     checks: dict[str, str]
+    omitted_checks: list[str]
     reverse: dict[str, list[str]]
     support: dict[str, list[str]]
     main: list[str]
@@ -93,7 +94,11 @@ def review(book, data, profiles, forward):
 
     def parse(raw):
         checks = raw["checks"]
-        require(isinstance(checks, dict) and set(checks) == keys, "请保留 position 与全部 S、R、H 编号")
+        require(isinstance(checks, dict) and checks.keys() <= keys and keys - checks.keys() <= directions.keys()
+                and checks.keys() & directions.keys(), "请保留 position 与全部 S、R、H 编号")
+        # A reverse nomination is not an explicit decision on the direction itself.
+        omitted = sorted(keys - checks.keys())
+        checks = {**checks, **{r: "HOLD 缺少独立审核意见" for r in omitted}}
         for status in checks.values():
             require(text(status) == "OK" or status.startswith("HOLD"), "只接受 OK 或 HOLD 加原因")
         reverse = roles(raw["reverse"], points, directions)
@@ -103,7 +108,7 @@ def review(book, data, profiles, forward):
         main = ids(raw["main"], set(motives) | set(points))
         chosen = [h for h in motives if h in main or (support[h] and set(support[h]) <= set(main)
                   and all(sum(s in group for group in support.values()) == 1 for s in support[h]))]
-        return Review(checks=checks, reverse=reverse, support=support, main=chosen,
+        return Review(checks=checks, omitted_checks=omitted, reverse=reverse, support=support, main=chosen,
                       missing=[dict(text=text(line), refs=ids(sources, refs, True)) for line, sources in raw["missing"]])
 
     # No forward links, ranking, rationale or preselected supports in this request.

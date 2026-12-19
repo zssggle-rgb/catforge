@@ -24,6 +24,9 @@ def inspect(raw, bundle):
     final = g["reasons"]["value"]
     primary = g["reasons"]["view"]["primary"]
     review = audit["review"]
+    for r in review["omitted_checks"]:
+        require(r in bundle["pending"] and r not in dirs and r not in final["drivers"]
+                and r not in audit["patches"], "未表态的需求被当作已审核")
     view = g["reasons"]["view"]
     expected = {h: line for h, line in final["whole"].items() if line["role"] == "核心"}
     extras = {h: line["role"] for h, line in final["whole"].items() if h in review["main"] and h not in expected}
