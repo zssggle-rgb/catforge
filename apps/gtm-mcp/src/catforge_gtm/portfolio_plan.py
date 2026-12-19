@@ -7,7 +7,7 @@ from typing import Literal
 from .battlefield_strength import StrengthMap, read_battlefield_strength
 from .catalog import ProductScope, Record, Text, require
 from .consumer_map import read_consumer_map
-from .market_size import MarketSlice, MarketStudy, SizingFilter, read_market_study
+from .market_size import MarketSlice, MarketStudy, SizingFilter, coverage_counts, market_members, read_market_study
 from .portfolio import Portfolio, PortfolioMember, SKUContribution, read_portfolio
 from .product_layout import CoverageCell, LayoutMember, PositionOverlap, ProductLayout, project_product_layout
 from .product_value import read_product_value_map
@@ -126,11 +126,29 @@ def _gaps(layout, strength, field_questions, market, channel):
                            weak_fields=sorted(fields), evidence_unknown=row.status == "data_unknown")
 
 
+def _require_strength_coverage(study: MarketStudy, strength: StrengthMap, selection: MarketSlice, channel: str) -> None:
+    expected = {(segment.name, field.code): segment.labels or () for segment in study.market_map.markets
+                if not selection.market or segment.name == selection.market for field in segment.fields}
+    actual = {(field.market, field.code): field for field in strength.battlefields}
+    require(strength.coverage == coverage_counts(market_members(study, selection))
+            and len(actual) == len(strength.battlefields) and actual.keys() == expected.keys(),
+            "战场强弱结果与所选基础市场或品类的授权战场范围不一致")
+    for (market, code), bands in expected.items():
+        field = actual[market, code]
+        members = market_members(study, MarketSlice(market=market, fields=(code,)))
+        require(set(field.member_skus) == {member.sku for member in members},
+                "战场强弱结果的授权成员不一致")
+        selected = [row for row in field.channels if row.channel == channel]
+        require(len(selected) == 1 and tuple(cell.band for cell in selected[0].price_cells) == bands,
+                "战场强弱结果未完整覆盖所选渠道及发布价带")
+
+
 def build_portfolio_plan(study: MarketStudy, layout: ProductLayout, portfolio: Portfolio, strength: StrengthMap, *,
                          channel: str, market: str | None = None) -> PortfolioPlan:
     source = study.market_map
     fields = set(ProductScope.model_fields)
     scope = source.scope.model_dump(include=fields)
+    selection = MarketSlice(market=market)
     require(all(row.version == source.version and row.scope.model_dump(include=fields) == scope
                 for row in (layout, portfolio, strength))
             and layout.channel == channel and layout.week == portfolio.windows.current[-1]
@@ -139,8 +157,9 @@ def build_portfolio_plan(study: MarketStudy, layout: ProductLayout, portfolio: P
             and layout.weekly_version == portfolio.weekly_edition.version == strength.weekly_edition.version
             and layout.price_period == portfolio.price_period == strength.price_period == source.price_period
             and layout.band_basis == source.band_basis == portfolio.band_basis
-            and portfolio.selection == MarketSlice(market=market),
+            and portfolio.selection == selection,
             "布局、贡献与战场强弱的范围、价带、周窗或发布版本不一致")
+    _require_strength_coverage(study, strength, selection, channel)
     require(layout.members.keys() == {m.sku for m in source.members}, "布局成员和授权名录不一致")
     ledger = next((row for row in portfolio.channels if row.channel == channel), None)
     require(ledger is not None, "组合贡献中缺少所选渠道")

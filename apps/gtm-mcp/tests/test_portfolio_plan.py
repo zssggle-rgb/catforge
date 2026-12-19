@@ -30,6 +30,30 @@ def test_market_scope_and_distinct_portfolio_and_layout_windows(valued):
                              market="厨房", channel="电商")
 
 
+def test_strength_must_cover_selected_market_battlefields_channel_and_price_bands(valued):
+    latest, value, demand = _maps(valued)
+    layout = project_product_layout(valued, latest, value, demand, "电商")
+    rolling = read_market_study(valued, SizingFilter(weeks=2))
+    portfolio = read_portfolio(valued, rolling, MarketSlice(market="厨房"), channel="电商")
+    own = valued.catalog.grant.own
+    strength = read_battlefield_strength(latest, value, own, market="厨房")
+    assert build_portfolio_plan(rolling, layout, portfolio, strength, market="厨房", channel="电商").roles
+    other_channel = read_battlefield_strength(latest, value, own, market="厨房", channel="另渠道")
+    wider_market = read_battlefield_strength(latest, value, own, channel="电商")
+    first, *remaining = strength.battlefields
+    channels = tuple(row.model_copy(update={"price_cells": row.price_cells[1:]}) if row.channel == "电商" else row
+                     for row in first.channels)
+    for supplied, message in (
+        (other_channel, "渠道"),
+        (wider_market, "战场范围"),
+        (strength.model_copy(update={"battlefields": tuple(remaining)}), "战场范围"),
+        (strength.model_copy(update={"battlefields": (first.model_copy(update={"member_skus": ()}), *remaining)}), "授权成员"),
+        (strength.model_copy(update={"battlefields": (first.model_copy(update={"channels": channels}), *remaining)}), "价带"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            build_portfolio_plan(rolling, layout, portfolio, supplied, market="厨房", channel="电商")
+
+
 def test_portfolio_plan_mcp_reuses_market_size(valued):
     args = dict(category_code="REFRIGERATOR", view="portfolio_plan", channel="电商", weeks=2)
 

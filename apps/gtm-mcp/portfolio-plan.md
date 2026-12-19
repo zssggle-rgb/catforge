@@ -10,6 +10,8 @@ python ops/client.py --category REFRIGERATOR --market-size '{"view":"portfolio_p
 
 读取并保存 `structuredContent.portfolio_plan`（PortfolioPlan 1.0）。`read_portfolio_plan` 复用同版 PR-04、BA-04 和 CR-04。按组合窗口的期末周取价格带和同题覆盖，在同一渠道的完整对照期看本品贡献。
 
+直接调用 `build_portfolio_plan` 时，传入的 CR-04 结果须覆盖同一品类或指定基础市场的全量战场及授权成员，每个战场都须包含所选渠道的全量发布价带。范围不齐时程序会在生成候选前返回错误。
+
 | 结构 | 解释 |
 | --- | --- |
 | `roles` | 本品名单内逐款分工。主销候选来自有同题覆盖且两期可比的机型，按本窗观察销量选取。更高价带且有共同需求可列升级验证，其余有证据的型号列为覆盖或补位。缺有效价带、关系或可比贡献时待核 |
