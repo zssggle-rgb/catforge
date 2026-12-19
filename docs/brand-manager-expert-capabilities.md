@@ -41,7 +41,7 @@
 | [CR-05](https://github.com/zssggle-rgb/catforge/issues/175) | 竞争对手研究 · SKU | 双向竞品关系表 | 第1批 | [冰箱隔离验证，待独立评审](#cr-05) | [analyze_new_competitor_impact](../apps/gtm-mcp/competitor-relations.md) · own / competitor | [catforge-competitor-relations](../tools/openclaw/skills/catforge-competitor-relations/SKILL.md) |
 | [CR-06](https://github.com/zssggle-rgb/catforge/issues/176) | 竞争对手研究 · SKU | 双品比较报告 | 第2批 | [冰箱隔离验证，待独立评审](#cr-06) | [compare_products](../apps/gtm-mcp/competitive-comparison.md) · competitive_comparison | [catforge-competitive-comparison](../tools/openclaw/skills/catforge-competitive-comparison/SKILL.md) |
 | [CR-07](https://github.com/zssggle-rgb/catforge/issues/177) | 竞争对手研究 · SKU | 竞品动态与影响清单 | 第3批 | [冰箱隔离验证，待独立评审](#cr-07) | [analyze_new_competitor_impact](../apps/gtm-mcp/competitor-dynamics.md) · dynamics | [catforge-competitor-dynamics](../tools/openclaw/skills/catforge-competitor-dynamics/SKILL.md) |
-| [BA-01](https://github.com/zssggle-rgb/catforge/issues/178) | 经营分析 · 品牌 | 品牌经营表现与增长分解表 | 第5批 | 待核对 | — | — |
+| [BA-01](https://github.com/zssggle-rgb/catforge/issues/178) | 经营分析 · 品牌 | 品牌经营表现与增长分解表 | 第5批 | [冰箱隔离回放](#ba-01) | [get_market_size](../apps/gtm-mcp/brand-performance.md) · brand_performance | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [BA-02](https://github.com/zssggle-rgb/catforge/issues/179) | 经营分析 · 品牌 | 品牌经营风险与机会清单 | 第6批 | 待核对 | — | — |
 | [BA-03](https://github.com/zssggle-rgb/catforge/issues/180) | 经营分析 · 品类 | 品类经营环境变化报告 | 第4批 | 待核对 | — | — |
 | [BA-04](https://github.com/zssggle-rgb/catforge/issues/181) | 经营分析 · 品类 | 产品组合增减贡献表 | 第3批 | [冰箱隔离回放](#ba-04) | [get_market_size](../apps/gtm-mcp/portfolio-performance.md) · portfolio | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
@@ -189,6 +189,14 @@
 - **程序与时机**　有同版 MR-04 的 `MarketStudy` 后运行 [read_brand_position](../apps/gtm-mcp/src/catforge_gtm/brand_position.py)。依据事实主品牌，计算冰箱品类、市场、战场、有效价带在同渠道的观察量额、份额和竞争排名。
 - **调用与复用**　`get_market_size` 传 `category_code`、`brand`。机构工作台按原条件和版本翻页，读取 `question_id=MR-01` 的 `rows`。调用方保存可复用 `BrandPosition` 1.0。供 MR-02、BA-01 核查同范围分母和可比位置。
 - **验收边界**　冻结授权冰箱快照已做隔离回放。本品名单是角色，强弱是相对同渠道品类观察基线的份额差。待独立评审及业务验收。
+
+## BA-01
+
+**品牌经营表现与增长分解表**　[问题与 PR](https://github.com/zssggle-rgb/catforge/issues/178) · [调用说明](../apps/gtm-mcp/brand-performance.md) · [研究程序](../apps/gtm-mcp/src/catforge_gtm/brand_performance.py) · [冰箱回放](expert-qa/BA-01.md)
+
+- **程序与时机**　MR-01 位置及 BA-04 可比组合贡献可用后，分别读各期观察份额和同成员增长。按已核实事实主品牌查授权集合，单列其中本品数量和可比市场分母。
+- **调用与复用**　`get_market_size` 指定品类、`brand` 及 `view=brand_performance`。内部保存 BrandPerformance 1.0，逐渠道保留量额、均价、份额及基础市场、系列、单品贡献，供 BA-02 和 EV-03。
+- **交付边界**　隔离验收限定冰箱品类。基期为零或缺报时增速未知。渠道合计、品类间增长和实际归因需另有证据。
 
 ## MR-04
 
