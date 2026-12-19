@@ -14,6 +14,7 @@ TOOL = "analyze_new_competitor_impact"
 PERFORMANCE = "analyze_key_product_performance"
 COMPARE = "compare_products"
 MONITOR = "query_monitored_products"
+PROFILE = "get_sku_profile"
 
 
 def require(ok, message):
@@ -105,6 +106,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("competitor", nargs="?", help="竞品完整型号或编码。只传 --own 时做单款分析")
     parser.add_argument("--own", help="我品完整型号或编码。与竞品同时传入时做双款对比")
+    parser.add_argument("--profile", help="读取我品或竞品的产品定义画像，默认按完整型号查")
     parser.add_argument("--category", help="品类代码，例如 RANGE_HOOD、WASHER")
     parser.add_argument("--monitor", action="store_true", help="列出品类或按品类、机型查询监控池周成交")
     parser.add_argument("--channel", help="仅筛选单款或双款的周成交渠道")
@@ -120,7 +122,10 @@ def main():
         parser.error("验证模式要求完整型号及默认视图")
     if options.monitor and (options.verify or options.own or options.view != "auto"):
         parser.error("监控查询不接受本品分析或反查选项")
-    if not options.monitor and not options.own and not options.competitor:
+    if options.profile and (options.own or options.competitor or options.monitor or options.verify
+                            or options.channel or options.view != "auto"):
+        parser.error("画像只接受一个型号或编码，可指定品类和查找方式")
+    if not options.profile and not options.monitor and not options.own and not options.competitor:
         parser.error("请指定竞品或通过 --own 指定我品")
     if options.own and (options.verify or options.view != "auto"):
         parser.error("选购视图和验证模式只适用于竞品反查")
@@ -133,6 +138,9 @@ def main():
         args["view"] = options.view
     if options.category:
         args["category_code"] = options.category
+    if options.profile:
+        name = PROFILE
+        args["sku"] = options.profile
     if options.monitor:
         name = MONITOR
         if options.competitor:

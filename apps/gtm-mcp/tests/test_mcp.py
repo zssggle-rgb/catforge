@@ -15,7 +15,8 @@ from test_transport import client
 def test_real_mcp_replay():
     async def run():
         async with client(cli.application(sample(), "fixture")) as session:
-            tool, performance, pair = (await session.list_tools()).tools
+            tool, performance, pair, profile = (await session.list_tools()).tools
+            assert profile.name == "get_sku_profile"
             assert [performance.name, pair.name] == [cli.PERFORMANCE.name, cli.PAIR.name]
             assert tool.name == "analyze_new_competitor_impact" and tool.annotations.readOnlyHint
             request = {"name": tool.name, "arguments": {"competitor": "X"}}

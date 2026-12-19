@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from jsonschema import validate
 
-from catforge_gtm.cli import PAIR, PERFORMANCE, TOOL, application
+from catforge_gtm.cli import PAIR, PERFORMANCE, PROFILE, TOOL, application
 from catforge_gtm.observations import CopyRevision
 from catforge_gtm.products import PairRequest, PerformanceRequest, compare, performance
 from catforge_gtm.sample import sample
@@ -30,7 +30,7 @@ def test_sdk_three_workflows_and_continuation():
     async def run():
         async with client(application(sample(), "fixture")) as session:
             tools = (await session.list_tools()).tools
-            assert [t.name for t in tools] == [TOOL.name, PERFORMANCE.name, PAIR.name]
+            assert [t.name for t in tools] == [TOOL.name, PERFORMANCE.name, PAIR.name, PROFILE.name]
             results = []
             for t, args in zip(tools, [{"competitor": "X"}, {"own": "A"}, {"own": "A", "competitor": "X"}]):
                 reply = await session.call_tool(t.name, args)
@@ -78,7 +78,7 @@ def test_dependent_capabilities(tmp_path, bundle):
     async def run():
         async with client(application(snap, "fixture")) as session:
             tools = (await session.list_tools()).tools
-            assert [t.name for t in tools] == [PERFORMANCE.name]
+            assert [t.name for t in tools] == [PERFORMANCE.name, PROFILE.name]
             assert (await session.call_tool(PAIR.name, {"own": "A", "competitor": "X"})).isError
     asyncio.run(run())
 

@@ -1,5 +1,7 @@
 # CatForge / 品铸
 
+品牌经理专家系统　[专家能力登记表及调用入口](docs/brand-manager-expert-capabilities.md) · [45 项业务问题](docs/brand-manager-expert-questions.md) · [GTM MCP](apps/gtm-mcp/README.md)
+
 ## 当前发布范围
 
 奥维 A 维护的是 GBrain 品类图谱。新批次使用[共用建图程序](tools/category_pipeline/README.md)，程序版本由[毕昇图谱发布流程](docs/graph-release.md)管理。正式发布只切换新批次使用的程序和配套规则，已有图谱数据、验收结果和历史批次保持原位。后续新页面按实例、品类及图版本接入已验收的图谱。

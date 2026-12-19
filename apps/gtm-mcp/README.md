@@ -4,15 +4,16 @@
 
 新批次机型范围为有有效卖点的本品及价格监控成员，按机型去重后应用访问授权。`own` 表示本品，`in_pool` 表示价格监控成员，旧数据未声明时保留未知。目录的本品数只统计可查的本品。仅有厂家资料的补充本品可查原文与实报量价，不补造购买问题或竞品关系。
 
-以下三个分析入口在多品类模式下均接受 `category_code`，可省略并用唯一匹配的授权编码或完整型号选品类。重名时指定品类，追问沿用该品类和版本。跨品类对照会被拒绝。旧版单品类包和样例维持原有工具协议。
+以下分析入口在多品类模式下均接受 `category_code`，可省略并用唯一匹配的授权编码或完整型号选品类。重名时指定品类，追问沿用该品类和版本。跨品类对照会被拒绝。旧版单品类包和样例维持原有工具协议。
 
-[#63](https://github.com/zssggle-rgb/catforge/issues/63) 提供三个独立入口。先调用 `tools/list` 确认当前授权和图包实际提供哪些工具。
+按[专家能力登记表](../../docs/brand-manager-expert-capabilities.md)查找分析程序与 Skill。先调用 `tools/list` 确认当前授权和图包实际提供哪些工具。
 
 | 工具 | 用途 | 样例包的 arguments |
 | --- | --- | --- |
 | `analyze_new_competitor_impact` | 反查与指定竞品争取同一次购买的我品 | `{"competitor":"X"}` |
 | `analyze_key_product_performance` | 复盘一个我品，可指定同门 | `{"own":"A","sibling":"B"}` |
 | `compare_products` | 对比一款我品和一款竞品的配置、卖点、同周同渠道量价 | `{"own":"A","competitor":"X"}` |
+| [`get_sku_profile`](product-definition.md) | PR-05，按同一规则查看授权我品或竞品的单款产品定义、价值、卖点、登记配置和原文 | `{"sku":"A","profile_type":"product_definition"}` |
 
 T7 和 T8 在进程内复用[产品知识读取](product-knowledge.md)和[双款产品比较](product-comparison.md)。顾客取舍及带价选择见 [T6 用户原声设计](t6-voc.md)。
 
@@ -20,7 +21,7 @@ T7 和 T8 在进程内复用[产品知识读取](product-knowledge.md)和[双款
 
 服务的文本结果直接给人阅读。GTM 工作台读取 `structuredContent.summary`、`report.findings`、`report.focus` 与 `gaps`。问答按钮用 `follow_ups[].question`，点击直接用返回的 `answer`。沿 `evidence_refs` 找到 `provenance.evidence` 中对应的 `field_path`，在同一业务对象读取底层依据。1.2 保留反查原有结构化明细。解析旧版文本 JSON 的客户端应改用结构化字段。
 
-三个工具及追问统一使用 `/mcp/gtm`。建议在同一连接里先取报告，再按需追问。
+分析工具及追问统一使用 `/mcp/gtm`。建议在同一连接里先取报告，再按需追问。
 
 1. 首次调用省略 `ai`。有可展示发现时，`result.structuredContent.follow_ups` 包含三组 `question`、`answer`、`evidence_refs`，`generation` 为 `rules`。总结下方的「你可能还想问」按返回顺序显示原题，点击直接展开答案和依据，无需再请求。无可用发现时返回空数组，隐藏栏目。
 2. 自由追问再次调用原工具，沿用原参数并加上 `version`、`ai: true` 和 `follow_up: {"analysis_id":"原标识","question":"还需核实什么？"}`。取 `reply`。服务器按当前授权重算原分析并校验标识。数据版本或分析内容已变化时重新获取报告。MCP 会话维护协议状态，服务端不保存多轮对话历史。
