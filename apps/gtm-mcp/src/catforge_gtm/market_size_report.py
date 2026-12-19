@@ -12,6 +12,7 @@ from .brief import Options, Presentation, Writer, answer
 from .catalog import ProductScope, Record, Text, require
 from .categories import LABELS, RoutingError
 from .competitor_profile import CompetitorProfileReport, competitor_profile_report, read_competitor_profile
+from .competitor_strategy import StrategyReport, competitor_strategy_report, read_competitor_strategy
 from .consumer_map import read_consumer_map
 from .market_competition_report import CompetitionReport, competition_report
 from .market_environment import read_environment
@@ -44,12 +45,15 @@ class BrandInput(CompetitionInput):
 
 
 class OperatingInput(BrandInput):
-    view: Literal["size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile"] = "size"
+    view: Literal[
+        "size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile", "competitor_strategy"
+    ] = "size"
 
 
 class SizingRequest(OperatingInput):
     view: Literal[
-        "size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile", "opportunity"
+        "size", "competition", "environment", "portfolio", "brand_performance", "competitor_profile",
+        "competitor_strategy", "opportunity",
     ] = "size"
     rules: OpportunityRules | None = Field(None, description="品牌增长机会比较阈值，用于 opportunity")
 
@@ -57,7 +61,8 @@ class SizingRequest(OperatingInput):
     def pagination(self):
         require(not self.offset or (self.version and (self.channel or self.brand)),
                 "翻页需固定原版本，市场构成翻页还需指定渠道")
-        require(not self.brand or (self.view in ("size", "opportunity", "brand_performance", "competitor_profile")
+        require(not self.brand or (self.view in ("size", "opportunity", "brand_performance", "competitor_profile",
+                                                "competitor_strategy")
                                    and not self.fields and self.coverage == "all"
                                    and self.dimension == "market"),
                 "品牌地位图只接受品类、市场、渠道及期间条件")
@@ -69,8 +74,8 @@ class SizingRequest(OperatingInput):
 
     @model_validator(mode="after")
     def competition_selection(self):
-        if self.view == "competitor_profile":
-            require(self.brand and not self.offset, "竞争品牌画像需要主品牌名称，返回全品牌布局")
+        if self.view in ("competitor_profile", "competitor_strategy"):
+            require(self.brand and not self.offset, "竞争品牌研究需要主品牌名称，返回全品牌布局")
         if self.view == "competition":
             require(len(self.fields) <= 1 and self.coverage == "all" and self.dimension == "market",
                     "战场竞争格局支持全品类、基础市场或单个战场")
@@ -226,7 +231,7 @@ def _opportunity_report(study, query: SizingRequest) -> OpportunityReport:
 def get_market_size(
     snapshots: dict[str, Snapshot], query: SizingRequest
 ) -> (SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport
-      | BrandPerformanceReport | CompetitorProfileReport | OpportunityReport):
+      | BrandPerformanceReport | CompetitorProfileReport | StrategyReport | OpportunityReport):
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
@@ -238,10 +243,13 @@ def get_market_size(
         return competition_report(study, CompetitionInput.model_validate(query.model_dump(exclude={"brand", "rules"})))
     if query.view == "opportunity":
         return _opportunity_report(study, query)
-    if query.view == "competitor_profile":
+    if query.view in ("competitor_profile", "competitor_strategy"):
         data = read_competitor_profile(snapshot, study, window, brand=query.brand,
                                        market=query.market, channel=query.channel)
-        return competitor_profile_report(data, OperatingInput.model_validate(query.model_dump(exclude={"rules"})))
+        prior_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
+        if query.view == "competitor_strategy":
+            return competitor_strategy_report(read_competitor_strategy(snapshot, study, data), prior_query)
+        return competitor_profile_report(data, prior_query)
     if query.view == "brand_performance":
         result = read_brand_performance(snapshot, study, query.brand, market=query.market, channel=query.channel)
         return brand_performance_report(result, OperatingInput.model_validate(query.model_dump(exclude={"rules"})))

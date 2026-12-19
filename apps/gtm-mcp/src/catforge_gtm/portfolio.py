@@ -2,6 +2,7 @@
 
 import re
 from collections import defaultdict
+from datetime import date
 from decimal import Decimal
 from typing import Literal
 
@@ -93,30 +94,35 @@ def registered_series(materials: tuple[Material, ...]) -> tuple[str | None, tupl
     return (next(iter(values)) if len(values) == 1 else None), evidence
 
 
-def _member(snapshot, m: MarketMember, windows: Windows):
-    launch_fields = {"online_week", "online_month"}
-    proofs = tuple(row for row in snapshot.catalog.materials.get(m.sku, ())
-                   if row.kind == "parameter" and row.label in SERIES_FIELDS | launch_fields)
-    series, _ = registered_series(proofs)
-    weeks = {str(row.value).strip() for row in proofs if row.label == "online_week" and known(row.value) is not None}
-    registered = None
-    cohort = "unknown"
+def registered_online(materials: tuple[Material, ...]) -> tuple[str | None, date | None, tuple[Material, ...]]:
+    evidence = tuple(row for row in materials
+                     if row.kind == "parameter" and row.label == "online_week" and known(row.value) is not None)
+    weeks = {str(row.value).strip() for row in evidence}
     if len(weeks) == 1:
         label = next(iter(weeks))
         match = re.fullmatch(r"(20[0-9]{2})年([0-9]{1,2})周", label)
         if match:
             try:
-                day = monday(f"{match[1]}W{int(match[2]):02d}")
+                return label, monday(f"{match[1]}W{int(match[2]):02d}"), evidence
             except ValueError:
                 pass
-            else:
-                registered = label
-                if day < monday(windows.current[0]):
-                    cohort = "registered_before"
-                elif day > monday(windows.current[-1]):
-                    cohort = "registered_after"
-                else:
-                    cohort = "registered_in_window"
+    return None, None, evidence
+
+
+def _member(snapshot, m: MarketMember, windows: Windows):
+    launch_fields = {"online_week", "online_month"}
+    proofs = tuple(row for row in snapshot.catalog.materials.get(m.sku, ())
+                   if row.kind == "parameter" and row.label in SERIES_FIELDS | launch_fields)
+    series, _ = registered_series(proofs)
+    registered, day, _ = registered_online(proofs)
+    cohort = "unknown"
+    if day is not None:
+        if day < monday(windows.current[0]):
+            cohort = "registered_before"
+        elif day > monday(windows.current[-1]):
+            cohort = "registered_after"
+        else:
+            cohort = "registered_in_window"
     return PortfolioMember(sku=m.sku, model=m.model, brand=m.brand, in_pool=snapshot.catalog.in_pool.get(m.sku),
                            market=m.market, series=series,
                            registered_online_week=registered, online_cohort=cohort, metadata=proofs)

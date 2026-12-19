@@ -8,14 +8,17 @@ import uvicorn
 from mcp import types
 from pydantic import TypeAdapter
 
+from .battlefield_strength_report import StrengthReport
 from .brand_performance_report import BrandPerformanceReport
 from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .competitive_comparison import CompetitiveReport
 from .competitor_dynamics import DynamicsReport
 from .competitor_profile import CompetitorProfileReport
+from .competitor_strategy import StrategyReport
 from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, get_consumer_map
 from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
+from .iteration_plan import IterationReport
 from .market import available as market_available
 from .market_competition_report import CompetitionReport
 from .market_environment_report import EnvironmentReport
@@ -62,9 +65,11 @@ PERFORMANCE = types.Tool(
 PAIR = types.Tool(
     name="compare_products",
     description="指定我品和竞品，对照产品配置、卖点和同周同渠道的成交量价。"
-                "view=competitive_comparison 可读选购问题、价值回应、近四周及十三周的可比成交和观察份额。",
+                "view=competitive_comparison 可读选购问题、价值回应、近四周及十三周的可比成交和观察份额。"
+                "view=iteration_plan 指定渠道，查看冰箱迭代候选及样机验收条件。",
     inputSchema=PairRequest.model_json_schema(),
-    outputSchema={"type": "object", **TypeAdapter(ProductReport | CompetitiveReport).json_schema(mode="serialization")},
+    outputSchema={"type": "object", **TypeAdapter(
+        ProductReport | CompetitiveReport | IterationReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations,
 )
 PROFILE = types.Tool(
@@ -101,20 +106,24 @@ MARKET_SIZE = types.Tool(
                 "view=environment 查看市场、需求关联货品、竞争格局和本品的同期变化。"
                 "view=competitor_profile 查看该竞争品牌在本品类的人群、价值与布局。"
                 "view=portfolio 查看授权本品组合的增减贡献、覆盖、登记上线与价带。"
-                "view=brand_performance 指定 brand 查看分渠道品牌量价、份额和贡献。",
+                "view=brand_performance 指定 brand 查看分渠道品牌量价、份额和贡献。"
+                "view=competitor_strategy 查看竞争品牌同成员成交变化与可核动作。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
         SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport
-        | BrandPerformanceReport | CompetitorProfileReport | OpportunityReport
+        | BrandPerformanceReport | CompetitorProfileReport | StrategyReport | OpportunityReport
     ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 VALUE_MAP = types.Tool(
     name="get_product_value_map",
     description="按授权品类查询产品价值地图，按 value_code 查询同一价值的产品方案或机型原文，"
-                "并读取 MR-04 同周同渠道的可观察成交规模。传 brand 查询品牌产品价值画像。",
+                "并读取 MR-04 同周同渠道的可观察成交规模。重叠方案及价值不能相加。"
+                "传 brand 查询品牌产品价值画像。"
+                "view=battlefield_strength 对照同战场、同渠道价带的我品和竞品布局。",
     inputSchema=ValueMapRequest.model_json_schema(),
-    outputSchema={"type": "object", **TypeAdapter(ValueMapReport | BrandValueReport).json_schema(mode="serialization")},
+    outputSchema={"type": "object", **TypeAdapter(ValueMapReport | BrandValueReport |
+                                                  StrengthReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 CONSUMER_MAP = types.Tool(
