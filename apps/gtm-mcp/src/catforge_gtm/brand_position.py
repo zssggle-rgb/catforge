@@ -3,8 +3,9 @@
 from decimal import Decimal
 from typing import Literal
 
-from .catalog import ProductScope, Record, Text, known
+from .catalog import ProductScope, Record, Scope, Text, known
 from .categories import RoutingError
+from .choices import ChoiceScope
 from .market import MarketMember, Segment
 from .market_size import (ChannelSize, Component, Growth, MarketSlice, MarketStudy, Totals, Windows,
                           band_study, channel_sizes, composition, market_members)
@@ -36,7 +37,7 @@ class BrandRow(Record):
 class BrandPosition(Record):
     question_id: Literal["MR-01"] = "MR-01"
     method_version: Literal["1.0"] = "1.0"
-    scope: ProductScope
+    scope: Scope | ChoiceScope | ProductScope
     version: Text
     edition: Edition
     weekly_edition: WeeklyEdition
