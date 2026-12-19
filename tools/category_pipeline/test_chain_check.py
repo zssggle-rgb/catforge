@@ -37,6 +37,8 @@ def fixture():
     axis = fingerprint(["可关闭提示声"])
     signature = fingerprint([axis, "可关闭提示声", ["不干扰休息"]])
     data["values"] = dict(plan=dict(scope=scope, checked=[signature], changes={},
+                                    decisions={signature: ["使用时不打扰休息"]},
+                                    goals={"使用时不打扰休息": "使用时不打扰休息"},
                                     mapping={axis: ["使用时不打扰休息"]}))
     data.update(replay(data, ("values", "markets", "fields", "peers", "roles")))
     return data

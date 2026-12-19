@@ -18,6 +18,12 @@ def _plan(plan, data):
                     and all(isinstance(v, str) and v.strip() and not v.isnumeric() for v in labels), "价值映射异常")
             names.update(labels)
     require(plan["values"] == sorted(names), "价值目录与映射不符")
+    require(plan["goals"].keys() <= names and all(isinstance(n, str) and n.strip()
+            for n in plan["goals"].values()), "共同目标未绑定局部依据")
+    seed = data.get("value_seed") or {}
+    for table in ("decisions", "goals"):
+        for key, previous in seed.get(table, {}).items():
+            require(plan[table].get(key) == previous, "小样已核语义被覆盖")
     return checked
 
 
@@ -66,6 +72,8 @@ def _product(data, result, sku, ledger, counts, checked, withdrawn):
                 require(plan["decisions"][proof] == names and
                         (names != plan["mapping"][default]) == (proof in plan["changes"]), "局部复核记录错位")
                 counts["corrected"] += int(proof in plan["changes"])
+                counts["pending_goals"] += len(set(names) - plan["goals"].keys())
+                names = sorted({plan["goals"][n] for n in names if n in plan["goals"]})
             else:
                 counts["unchecked"] += 1
             if names:

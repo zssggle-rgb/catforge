@@ -34,6 +34,8 @@ class ValueTests(TestCase):
             return dict(values=[VALUE])
         if stage == "value_align":
             return dict(groups={VALUE: [1, 1, 999]})
+        if stage == "value_outcomes":
+            return dict(groups={row[0]: [int(i)] for i, row in data["rows"].items()})
         self.assertEqual(stage, "value_check")
         return dict(choices={i: [OTHER] if "超大字体" in row[1] else [1] for i, row in data["rows"].items()})
 
@@ -113,6 +115,30 @@ class ValueTests(TestCase):
 
         _, counts = self.run_graph(ask=multi)
         self.assertEqual((counts["multi"], counts["unmapped"], counts["members"]), (1, 1, 2))
+
+    def test_local_methods_share_one_outcome_without_importing_its_mechanism(self):
+        def responses(stage, prompt, data):
+            if stage == "value_check":
+                return dict(choices={"1": ["静音提醒"], "2": ["灯光提醒"]})
+            if stage == "value_outcomes":
+                return dict(groups={VALUE: [1, 2]})
+            return self.ask(stage, prompt, data)
+        graph, counts = self.run_graph(ask=responses)
+        self.assertEqual((counts["drivers"], counts["cross_brand"]), (1, 1))
+        self.assertEqual(graph["plan"]["goals"], {"静音提醒": VALUE, "灯光提醒": VALUE})
+        self.assertEqual(graph, self.run_graph(dict(self.data, value_plan=graph["plan"]),
+                                              Mock(side_effect=AssertionError))[0])
+
+    def test_ambiguous_parent_does_not_erase_the_local_record(self):
+        def responses(stage, prompt, data):
+            if stage == "value_check":
+                return dict(choices={"1": [1], "2": [OTHER]})
+            if stage == "value_outcomes":
+                return dict(groups={VALUE: [1], OTHER: [1, 2]})
+            return self.ask(stage, prompt, data)
+        graph, counts = self.run_graph(ask=responses)
+        self.assertEqual((counts["unmapped"], counts["pending_goals"]), (1, 1))
+        self.assertEqual(len(graph["plan"]["decisions"]), 2)
 
     def test_independent_check_for_forged_link_scope_or_membership(self):
         result, _ = self.run_graph()
