@@ -132,6 +132,8 @@ def main():
     performance_views.add_argument("--business-performance", action="store_true",
                                    help="配合 --own 查看单款长期量价、渠道和店铺报价")
     performance_views.add_argument("--diagnosis", action="store_true", help="配合 --own 查看单款经营诊断")
+    performance_views.add_argument("--iteration-plan", action="store_true",
+                                   help="配合 --own、竞品和 --channel 查看冰箱迭代方案")
     performance_views.add_argument("--price-adjustment", action="store_true", help="按 --own 和 --channel 试算调价情景")
     parser.add_argument("--sibling", help="在单款总览、诊断或调价中指定授权同门")
     parser.add_argument("--price-step-pct", help="调价案上下调试算幅度，缺省为 5%")
@@ -154,8 +156,8 @@ def main():
     benchmark = options.profile_type == "product_benchmark"
     if benchmark and not options.channel:
         parser.error("同档对照需要 --channel")
-    if options.conditions is not None and (not benchmark or not isinstance(options.conditions, list)):
-        parser.error("--conditions 仅用于同档对照，须为 JSON 数组")
+    if options.conditions is not None and (not (benchmark or options.iteration_plan) or not isinstance(options.conditions, list)):
+        parser.error("--conditions 仅用于同档对照或产品迭代，须为 JSON 数组")
     if options.focus_need and options.profile_type not in ("message_strategy", "campaign_plan", "content_script"):
         parser.error("--focus-need 仅适用于传播方案")
     if options.campaign_brief is not None and (options.profile_type not in ("campaign_plan", "content_script")
@@ -178,6 +180,8 @@ def main():
         parser.error("选购视图和验证模式只适用于竞品反查")
     if options.business_performance and (not options.own or options.competitor):
         parser.error("单品量价视图需要单独指定 --own")
+    if options.iteration_plan and not (options.own and options.competitor and options.channel):
+        parser.error("产品迭代须指定 --own、竞品和 --channel")
     if options.price_adjustment and (not options.own or not options.channel):
         parser.error("调价案需要 --own 和 --channel")
     if options.price_step_pct and not options.price_adjustment:
@@ -196,6 +200,10 @@ def main():
         args["view"] = options.view
     if options.business_performance:
         args["view"] = "business_performance"
+    if options.iteration_plan:
+        args["view"] = "iteration_plan"
+        if options.conditions is not None:
+            args["conditions"] = options.conditions
     if options.diagnosis:
         args["view"] = "diagnosis"
     if options.price_adjustment:
