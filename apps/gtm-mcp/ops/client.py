@@ -15,6 +15,7 @@ PERFORMANCE = "analyze_key_product_performance"
 COMPARE = "compare_products"
 MONITOR = "query_monitored_products"
 PROFILE = "get_sku_profile"
+BRAND = "get_brand_profile"
 MARKET = "get_market_map"
 MARKET_SIZE = "get_market_size"
 CONSUMER_MAP = "get_consumer_map"
@@ -119,12 +120,14 @@ def main():
     parser.add_argument("--campaign-brief", type=json.loads, metavar="JSON", help="宣传方案的目标与渠道资源")
     parser.add_argument("--script-brief", type=json.loads, metavar="JSON", help="脚本的渠道、客群及场景编号")
     parser.add_argument("--category", help="品类代码，例如 RANGE_HOOD、WASHER")
-    markets = parser.add_mutually_exclusive_group()
-    markets.add_argument("--market-map", metavar="JSON", type=json.loads,
+    category_tools = parser.add_mutually_exclusive_group()
+    category_tools.add_argument("--market-map", metavar="JSON", type=json.loads,
                          help='配合 --category 查询品类市场地图，目录传 {}，筛选传工具参数')
-    markets.add_argument("--market-size", metavar="JSON", type=json.loads,
+    category_tools.add_argument("--market-size", metavar="JSON", type=json.loads,
                          help='配合 --category 查询市场容量和份额，传 {} 或指定条件')
-    markets.add_argument("--consumer-map", metavar="JSON", type=json.loads,
+    category_tools.add_argument("--brand-profile", metavar="JSON", type=json.loads,
+                                help='配合 --category 查询品牌画像，传品牌登记名称等参数')
+    category_tools.add_argument("--consumer-map", metavar="JSON", type=json.loads,
                          help='配合 --category 查询消费者洞察地图，传 {} 或指定需求分组')
     parser.add_argument("--monitor", action="store_true", help="列出品类或按品类、机型查询监控池周成交")
     parser.add_argument("--channel", help="筛选周成交渠道或指定同档对照的已发布渠道")
@@ -140,13 +143,14 @@ def main():
     parser.add_argument("--verify", action="store_true")
     parser.add_argument("--verify-weekly", action="store_true", help="核验三工具及正式周成交")
     options = parser.parse_args()
-    market_tool, market = next(((name, args) for name, args in (
-        (MARKET, options.market_map), (MARKET_SIZE, options.market_size), (CONSUMER_MAP, options.consumer_map)
+    category_tool, category_query = next(((name, args) for name, args in (
+        (MARKET, options.market_map), (MARKET_SIZE, options.market_size),
+        (CONSUMER_MAP, options.consumer_map), (BRAND, options.brand_profile)
     ) if args is not None), (None, None))
-    if market is not None and (not isinstance(market, dict) or not options.category
-            or "category_code" in market or options.monitor or options.profile or options.competitor
+    if category_query is not None and (not isinstance(category_query, dict) or not options.category
+            or "category_code" in category_query or options.monitor or options.profile or options.competitor
             or options.own or options.verify or options.verify_weekly or options.channel or options.view != "auto"):
-        parser.error("市场查询请指定 --category 和市场工具参数对象")
+        parser.error("请单独指定 --category 和品类工具参数对象")
     if options.profile_type and not options.profile:
         parser.error("--profile-type 需要同时指定 --profile")
     benchmark = options.profile_type == "product_benchmark"
@@ -170,7 +174,7 @@ def main():
     if options.profile and (options.own or options.competitor or options.monitor or options.verify
                             or (options.channel and not benchmark) or options.view != "auto"):
         parser.error("画像只接受一个型号或编码，可指定品类和查找方式")
-    if market is None and not options.profile and not options.monitor and not options.own and not options.competitor:
+    if category_query is None and not options.profile and not options.monitor and not options.own and not options.competitor:
         parser.error("请指定竞品或通过 --own 指定我品")
     if options.own and (options.verify or options.view != "auto"):
         parser.error("选购视图和验证模式只适用于竞品反查")
@@ -206,9 +210,9 @@ def main():
             args["campaign_brief"] = options.campaign_brief
         if options.script_brief is not None:
             args["script_brief"] = options.script_brief
-    if market is not None:
-        name = market_tool
-        args = dict(category_code=options.category, **market)
+    if category_query is not None:
+        name = category_tool
+        args = dict(category_code=options.category, **category_query)
     if options.monitor:
         name = MONITOR
         if options.competitor:

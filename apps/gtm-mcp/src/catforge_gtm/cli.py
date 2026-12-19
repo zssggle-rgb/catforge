@@ -9,6 +9,8 @@ from mcp import types
 from pydantic import TypeAdapter
 
 from .brand_performance_report import BrandPerformanceReport
+from .brand_report import BrandReport as BrandAudienceReport
+from .brand_report import BrandRequest, brand_profiles_available, get_brand_profile
 from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .competitive_comparison import CompetitiveReport
@@ -118,6 +120,12 @@ CONSUMER_MAP = types.Tool(
     inputSchema=ConsumerMapRequest.model_json_schema(),
     outputSchema=ConsumerMapReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
 
+BRAND = types.Tool(
+    name="get_brand_profile",
+    description="按已授权品类和准确品牌读取品牌画像。consumer_audience 返回人群、共同任务、关注点和机型明细。",
+    inputSchema=BrandRequest.model_json_schema(),
+    outputSchema=BrandAudienceReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
+
 
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):
     handlers = {}
@@ -137,6 +145,9 @@ def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None 
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(
             {snapshot.scope.category_code: snapshot}, q)
         handlers[CONSUMER_MAP.name] = CONSUMER_MAP, ConsumerMapRequest, lambda q: get_consumer_map(
+            {snapshot.scope.category_code: snapshot}, q)
+    if brand_profiles_available(snapshot):
+        handlers[BRAND.name] = BRAND, BrandRequest, lambda q: get_brand_profile(
             {snapshot.scope.category_code: snapshot}, q)
     if value_map_available(snapshot):
         handlers[VALUE_MAP.name] = VALUE_MAP, ValueMapRequest, lambda q: get_product_value_map(
@@ -192,6 +203,8 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
     if any(map(sizing_available, snapshots.values())):
         handlers[MARKET_SIZE.name] = MARKET_SIZE, SizingRequest, lambda q: get_market_size(snapshots, q)
         handlers[CONSUMER_MAP.name] = CONSUMER_MAP, ConsumerMapRequest, lambda q: get_consumer_map(snapshots, q)
+    if any(map(brand_profiles_available, snapshots.values())):
+        handlers[BRAND.name] = BRAND, BrandRequest, lambda q: get_brand_profile(snapshots, q)
     if any(map(value_map_available, snapshots.values())):
         handlers[VALUE_MAP.name] = VALUE_MAP, ValueMapRequest, lambda q: get_product_value_map(snapshots, q)
     handlers[MONITOR] = overview, MonitorRequest, lambda q: monitor(snapshots, q)

@@ -1,10 +1,16 @@
+import asyncio
+
 import pytest
+from jsonschema import validate
 
 from catforge_gtm import brand_audience
+from catforge_gtm.cli import BRAND, application, collection_application
 from catforge_gtm.demand import read_consumer_demands
 from catforge_gtm.semantic import Definition, Relation
+from test_categories import samples
 from test_demand import snap  # noqa: F401
 from test_knowledge import bundle  # noqa: F401
+from test_transport import client
 
 
 def _brand(snap, sku, name):
@@ -82,3 +88,46 @@ def test_reader_batches_and_cli_pins_category(snap, monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", [*args, "REFRIGERATOR"])
     with pytest.raises(SystemExit):
         brand_audience.main()
+
+
+def test_brand_mcp_reassembles_report_and_checks_scope(snap):
+    _brand(snap, "A", "样例")
+    _brand(snap, "B", "样例")
+    expected = brand_audience.read_brand_audience(snap, "样例").model_dump(mode="json")
+    args = {"brand": "样例", "category_code": "REFRIGERATOR", "limit": 1}
+
+    async def run():
+        async with client(application(snap, "fixture")) as session:
+            tool = next(t for t in (await session.list_tools()).tools if t.name == BRAND.name)
+            assert "brand_audience" in tool.outputSchema["required"]
+            first = await session.call_tool(tool.name, args)
+            p1 = first.structuredContent["brand_audience"]
+            assert not first.isError and p1["offset"] == 0 and p1["next_offset"] == 1 and p1["total_skus"] == 2
+            validate(first.structuredContent, tool.outputSchema)
+            second = await session.call_tool(tool.name, dict(args, version=p1["version"], offset=1))
+            p2 = second.structuredContent["brand_audience"]
+            assert p2["offset"] == 1 and p2["next_offset"] is None and p2["total_skus"] == 2
+            assert p2["no_question_skus"] == ["B"] and p1["audiences"][0]["skus"] == p2["audiences"][0]["skus"]
+            assert not p2["audiences"][0]["cases"] and "实际购买者构成待独立调查" in second.content[0].text
+            members = {**p1["members"], **p2["members"]}
+            assert members == expected["members"]
+            for grp1, grp2, final in zip(p1["audiences"], p2["audiences"], expected["audiences"], strict=True):
+                assert grp1["cases"] + grp2["cases"] == final["cases"]
+            f = first.structuredContent["follow_ups"][0]
+            follow = dict(analysis_id=first.structuredContent["analysis_id"], question=f["question"])
+            reply = await session.call_tool(tool.name, dict(args, version=p1["version"], follow_up=follow))
+            assert reply.structuredContent["reply"] == f
+            for changes in ({"version": "old"}, {"brand": "未授权"}, {"offset": 1},
+                            {"offset": 2, "version": p1["version"]}, {"category_code": "TV"}):
+                rejected = await session.call_tool(tool.name, {**args, **changes})
+                assert rejected.isError and not rejected.structuredContent
+
+        snaps = samples()
+        snaps["REFRIGERATOR"] = snap
+        async with client(collection_application(snaps, "fixture")) as session:
+            result = await session.call_tool(BRAND.name, args)
+            assert result.structuredContent["brand_audience"] == p1
+            rejected = await session.call_tool(BRAND.name, dict(args, category_code="RANGE_HOOD"))
+            assert rejected.isError and not rejected.structuredContent
+
+    asyncio.run(run())
