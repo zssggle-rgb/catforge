@@ -93,7 +93,7 @@ def _roles(layout, portfolio, contributions, bands):
     return tuple(results)
 
 
-def _gaps(layout, strength, market, channel):
+def _gaps(layout, strength, field_questions, market, channel):
     competitive = defaultdict(list)
     for field in strength.battlefields:
         for row in field.channels:
@@ -110,8 +110,14 @@ def _gaps(layout, strength, market, channel):
         key = row.market, row.band, row.need
         if key in seen:
             continue
-        fields = {field.code for field, cell in competitive[row.market, row.band]
-                  if set(cell.competitor_skus).intersection(row.market_reference)}
+        fields = set()
+        for field, cell in competitive[row.market, row.band]:
+            for sku in set(cell.competitor_skus).intersection(row.market_reference):
+                nodes = {n for pair in layout.members[sku].pairs if (pair.value, pair.need) == (row.value, row.need)
+                         for n in pair.question_nodes}
+                if nodes & field_questions.get((sku, field.code), set()):
+                    fields.add(field.code)
+                    break
         if not fields:
             continue
         seen.add(key)
@@ -136,12 +142,15 @@ def build_portfolio_plan(study: MarketStudy, layout: ProductLayout, portfolio: P
             and portfolio.selection == MarketSlice(market=market),
             "布局、贡献与战场强弱的范围、价带、周窗或发布版本不一致")
     require(layout.members.keys() == {m.sku for m in source.members}, "布局成员和授权名录不一致")
-    ledger, = (row for row in portfolio.channels if row.channel == channel)
+    ledger = next((row for row in portfolio.channels if row.channel == channel), None)
+    require(ledger is not None, "组合贡献中缺少所选渠道")
     current = {row.sku: row for row in ledger.products}
     require(current.keys() == {m.sku for m in portfolio.members} ==
             {m.sku for m in layout.members.values() if m.role == "own" and (not market or m.market == market)},
             "组合与布局的本品授权范围不一致")
     roles = _roles(layout, portfolio, current, {s.name: s.labels or () for s in source.markets})
+    field_questions = {(m.sku, field.code): {q.node for q in field.questions}
+                       for m in source.members for field in m.fields}
     reviews = []
     for overlap in layout.overlaps:
         if not set(overlap.own_skus) <= current.keys():
@@ -154,11 +163,14 @@ def build_portfolio_plan(study: MarketStudy, layout: ProductLayout, portfolio: P
                 tests=("核对两款的真实系列、价格权益、库存、销售周期及新增覆盖。",
                        "试小范围替换，用同渠道同窗跟踪该品类总量额、可比款变化及门店缺货。"
                        "确认无有害替代后再评估是否合并或退出。")))
+    reviews.sort(key=lambda row: (min(current[s].matched_change.revenue_delta for s in row.weak_skus),
+                                  -len(row.overlap.combinations), row.overlap.own_skus))
     return PortfolioPlan(scope=ProductScope(**scope), version=source.version,
                          source_methods={layout.question_id: layout.method_version, portfolio.question_id: portfolio.method_version,
                                          strength.question_id: strength.method_version},
                          channel=channel, layout_week=layout.week, price_period=layout.price_period,
-                         business=portfolio, roles=roles, gaps_to_investigate=tuple(_gaps(layout, strength, market, channel))[:3],
+                         business=portfolio, roles=roles,
+                         gaps_to_investigate=tuple(_gaps(layout, strength, field_questions, market, channel))[:3],
                          replacement_reviews=reviews, unknown_series=sorted(r.identity.sku for r in roles if not r.market_position.series),
                          gates=("先复核重点需求、价位覆盖与主销候选的供货稳定性。",
                                 "核对新增款的用量、渠道可购性、制造资源及库存，决定小批试销。",

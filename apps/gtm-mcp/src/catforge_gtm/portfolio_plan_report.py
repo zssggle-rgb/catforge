@@ -44,6 +44,11 @@ def describe_portfolio_plan(plan: PortfolioPlan, query: Options) -> PortfolioPla
     reviews = len(plan.replacement_reviews)
     w.add("合并与退出复核", f"当前有 {reviews} 对需要复核的重叠与下滑记录。先核库存、上市阶段和替换影响。",
           "/portfolio_plan/replacement_reviews", "原同档组合与可比销额变化", "conditional")
+    models = {role.identity.sku: role.identity.model for role in plan.roles}
+    for i, review in enumerate(plan.replacement_reviews[:2]):
+        pair = "、".join(models[sku] for sku in review.overlap.own_skus)
+        w.add("优先复核组合", f"{pair}。同档共有 {len(review.overlap.combinations)} 种已证组合。"
+              + review.tests[0], f"/portfolio_plan/replacement_reviews/{i}", "同档交集和可比销额变化", "conditional")
     if plan.unknown_series:
         w.gaps.append(f"{len(plan.unknown_series)} 款仍缺可确认的系列，按机型和价带展示。")
     w.gaps.append("成本、库存、完整生命周期和实际款间替代需另核。")
