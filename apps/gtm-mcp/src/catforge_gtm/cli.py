@@ -16,6 +16,7 @@ from .market_report import MarketReport, MarketRequest, get_market_map
 from .market_size import sizing_available
 from .market_competition_report import CompetitionReport
 from .market_size_report import SizingReport, SizingRequest, get_market_size
+from .portfolio_report import PortfolioReport
 from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
 from .profile import DemandReport, MessageReport, ProfileReport, ProfileRequest, PurchaseDecisionReport, get_sku_profile
 from .release import Snapshot, load_collection
@@ -70,10 +71,11 @@ MARKET_SIZE = types.Tool(
     name="get_market_size",
     description="按品类、基础市场、价值战场和观察渠道计算授权范围周成交、可比增速及品牌、机型或价带份额。"
                 "跨战场用集合运算去重，量额按本期同渠道观察值计算。"
-                "view=competition 查看各战场领先品牌、集中度、接近对手和可比期变化。",
+                "view=competition 查看各战场领先品牌、集中度、接近对手和可比期变化。"
+                "view=portfolio 查看授权本品组合的增减贡献、覆盖、登记上线与价带。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        SizingReport | CompetitionReport).json_schema(mode="serialization")}, annotations=TOOL.annotations)
+        SizingReport | CompetitionReport | PortfolioReport).json_schema(mode="serialization")}, annotations=TOOL.annotations)
 
 
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):

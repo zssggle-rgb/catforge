@@ -11,6 +11,8 @@ from .market_competition_report import CompetitionReport, competition_report
 from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, MarketSlice,
                           SizingFilter, Windows, channel_sizes, composition, coverage_counts,
                           market_members, read_market_study)
+from .portfolio import read_portfolio
+from .portfolio_report import PortfolioReport, portfolio_report
 from .release import Snapshot
 from .retail import WeeklyEdition
 from .semantic import Edition
@@ -31,13 +33,15 @@ class SizingInput(Options, SizingFilter, MarketSlice):
 
 
 class SizingRequest(SizingInput):
-    view: Literal["size", "competition"] = "size"
+    view: Literal["size", "competition", "portfolio"] = "size"
 
     @model_validator(mode="after")
     def competition_selection(self):
         if self.view == "competition":
             require(len(self.fields) <= 1 and self.coverage == "all" and self.dimension == "market",
                     "战场竞争格局支持全品类、基础市场或单个战场")
+        if self.view == "portfolio":
+            require(self.dimension == "market", "组合视图返回全部贡献分组，无需选择构成维度")
         return self
 
 
@@ -71,7 +75,7 @@ def _format(value):
     return f"{value:,.2f}" if value is not None else "未知"
 
 
-def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> SizingReport | CompetitionReport:
+def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> SizingReport | CompetitionReport | PortfolioReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
@@ -83,6 +87,8 @@ def get_market_size(snapshots: dict[str, Snapshot], query: SizingRequest) -> Siz
         return competition_report(study, query)
     selection = MarketSlice(market=query.market, fields=query.fields, operation=query.operation,
                             coverage=query.coverage)
+    if query.view == "portfolio":
+        return portfolio_report(read_portfolio(snapshot, study, selection, channel=query.channel), query)
     members = market_members(study, selection)
     channels = []
     for result in channel_sizes(study, members):

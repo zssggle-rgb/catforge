@@ -200,7 +200,7 @@ def _change(current: Decimal | None, previous: Decimal | None) -> Decimal | None
     return share(current - previous, previous) if current is not None and previous is not None else None
 
 
-def _totals(rows: list[Weekly], expected: int) -> Totals:
+def observed_totals(rows: list[Weekly], expected: int) -> Totals:
     return Totals(expected_cells=expected, observed_cells=len(rows),
                   units_cells=sum(r.quantity is not None for r in rows),
                   revenue_cells=sum(r.amount is not None for r in rows), observed_skus=len({r.sku for r in rows}),
@@ -220,8 +220,8 @@ def comparable_skus(current: list[Weekly], previous: list[Weekly], windows: Wind
 
 def _growth(current: list[Weekly], previous: list[Weekly], windows: Windows) -> Growth:
     matched = comparable_skus(current, previous, windows)
-    now = _totals([r for r in current if r.sku in matched], len(matched) * len(windows.current))
-    prior = _totals([r for r in previous if r.sku in matched], now.expected_cells)
+    now = observed_totals([r for r in current if r.sku in matched], len(matched) * len(windows.current))
+    prior = observed_totals([r for r in previous if r.sku in matched], now.expected_cells)
     return Growth(matched_skus=len(matched), previous_units=prior.units, current_units=now.units,
                   units_pct=_change(now.units, prior.units), previous_revenue=prior.revenue,
                   current_revenue=now.revenue, revenue_pct=_change(now.revenue, prior.revenue))
@@ -241,8 +241,8 @@ def channel_sizes(study: MarketStudy, members: tuple[MarketMember, ...]) -> tupl
             (current if row.week in current_weeks else previous).append(row)
         ids = [row.evidence_id for row in rows[channel]]
         results.append(ChannelSize(channel=channel,
-                                   current=_totals(current, len(skus) * len(current_weeks)),
-                                   previous=_totals(previous, len(skus) * len(study.windows.previous)),
+                                   current=observed_totals(current, len(skus) * len(current_weeks)),
+                                   previous=observed_totals(previous, len(skus) * len(study.windows.previous)),
                                    growth=_growth(current, previous, study.windows),
                                    evidence_sha256=canonical_hash(ids), evidence_examples=tuple(ids[:3])))
     return tuple(results)
