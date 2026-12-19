@@ -1,5 +1,6 @@
 """CI-04. Keep each T2 buying question and its own links as one unit of research."""
 
+import json
 from collections import defaultdict
 from typing import Literal
 
@@ -43,6 +44,7 @@ class Response(Record):
 class Criterion(Target):
     position: int
     standard: Text
+    local_audiences: dict[Text, Text]
     groups: tuple[Target, ...]
     responses: tuple[Response, ...]
 
@@ -76,6 +78,19 @@ class ConsumerDemand(Record):
 
 def _target(d, name=None):
     return Target(code=d.code, node=d.node, name=name or d.attributes.get("name") or d.title)
+
+
+def _local_audiences(native):
+    # The local mapping belongs to one standard. It does not create a common audience edge.
+    values = native.get("本款客群")
+    if isinstance(values, str):
+        try:
+            values = json.loads(values)
+        except ValueError:
+            return {}
+    if not isinstance(values, dict):
+        return {}
+    return {k: v for k, v in values.items() if known(k) and isinstance(v, str) and known(v)}
 
 
 class _Links:
@@ -175,6 +190,7 @@ class _Links:
                 groups[g.node] = _target(g, g.attributes["顾客利益"])
             yield Criterion(code=code, node=d.node, position=position,
                             name=native.get("本款关注点") or q.factor, standard=rows[0].standard,
+                            local_audiences=_local_audiences(native),
                             groups=tuple(groups.values()),
                             responses=[self.response(q, key, p, tags) for p in rows])
 
@@ -182,8 +198,14 @@ class _Links:
         audiences = self.audiences(q)
         scenes, tasks = self.context(q, False), self.context(q, True)
         criteria = tuple(self.criteria(q))
-        gaps = [name for name, items in (("目标客群", audiences), ("使用场景", scenes),
-                                         ("用户任务", tasks), ("选择标准", criteria)) if not items]
+        gaps = [name for name, items in (("使用场景", scenes), ("用户任务", tasks),
+                                         ("选择标准", criteria)) if not items]
+        mapped = {a.local for a in audiences}
+        local = {code for c in criteria for code in c.local_audiences}
+        if local - mapped:
+            gaps.append("通用客群标签")
+        elif not audiences:
+            gaps.append("目标客群")
         if any(not r.point for c in criteria for r in c.responses):
             gaps.append("直接回应")
         return Need(node=q.node, number=q.number, role=q.role, factor=q.factor, question=q.text,
@@ -206,7 +228,10 @@ def _project(data: ReadResult, k: Knowledge):
             missing[gap].append(need.factor)
     for gap, factors in missing.items():
         scope = "全部选购问题" if len(factors) == len(needs) else "、".join(factors)
-        gaps.append(f"{scope}未关联{gap}。")
+        if gap == "通用客群标签":
+            gaps.append(f"{scope}的选择标准列有未归入通用标签的本款客群。")
+        else:
+            gaps.append(f"{scope}未关联{gap}。")
     status = "unavailable" if not (originals or needs) else "partial" if gaps else "ok"
     domains = {"audience", "scene", "task", "criterion", "parsed", "battlefield"}
     return ConsumerDemand(version=data.version, scope=data.scope, product=k.identity,

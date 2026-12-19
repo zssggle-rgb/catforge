@@ -82,6 +82,22 @@ def test_common_labels_are_not_people_and_context_is_local(snap):
     assert "重视节能" not in batch["X"].model_dump_json()
 
 
+@pytest.mark.parametrize("source", ['{"A3":"注重健康制冰的家庭"}', {"A3": "注重健康制冰的家庭"}])
+def test_local_audience_stays_on_its_own_criterion(snap, source):
+    p = snap.knowledge.profiles["A"]
+    p.relations[:] = [r for r in p.relations if r.name != "同题目标客群"]
+    standard = next(r.target for r in p.relations if r.name == "采用本款选择标准")
+    native = p.definitions[standard].attributes["native"]
+    native["本款客群"] = source
+    item = report(snap)
+    n = item.demand.needs[0]
+    assert not n.audiences and n.criteria[0].local_audiences == {"A3": "注重健康制冰的家庭"}
+    assert "该标准涉及的人群　注重健康制冰的家庭" in item.text() and "未归入通用标签" in item.text()
+    assert "关注费用" not in item.text() and item.status == "partial"
+    native["本款客群"] = "缺少可关联的客群编号"
+    assert not report(snap).demand.needs[0].criteria[0].local_audiences
+
+
 def test_no_backfill_from_unrelated_group_or_premise(snap):
     p = snap.knowledge.profiles["A"]
     q = p.questions[0]

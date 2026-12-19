@@ -68,7 +68,7 @@
 
 - **来源与方法**　按需读取 T2 厂家定位、本款价值分组、卖点、原文及直接相连的配置。[read_product_definitions](../apps/gtm-mcp/src/catforge_gtm/definition.py) 支持单款及同版批量。程序保留分组和资料差异，Skill 指导选工具和表达。标称效果不能代替实测或顾客评价。
 - **调用与复用**　`get_sku_profile` 传 `{"sku":"A","profile_type":"product_definition"}`。按项目、实例、来源、品类、SKU、数据版本和方法版本保存 `structuredContent.definition`（ProductDefinition 1.0）。供 PR-06、CI-05、CR-06、PR-03、CS-01 使用。
-- **交付**　2026-12-19 已在隔离环境验证三款授权冰箱的 MCP、追问与程序重读。尚未发布或在 OpenClaw 实机验证。详见单题验收。
+- **交付**　2026-12-19 已在隔离环境验证三款授权冰箱的 MCP、追问与程序重读。[PR #198](https://github.com/zssggle-rgb/catforge/pull/198) 已合入主干，尚未发布或在 OpenClaw 实机验证。详见单题验收。
 
 ## CI-04
 
@@ -76,4 +76,4 @@
 
 - **来源与方法**　按需读取 T2 的厂家目标人群、本款选购问题及直接关联的场景、任务、选择标准、产品回应和原文。[read_consumer_demands](../apps/gtm-mcp/src/catforge_gtm/demand.py) 支持同版批量查询。程序保留缺失关系，Skill 指导选用和解读。购买动因、真实买家构成和用户评价需另查。
 - **调用与复用**　`get_sku_profile` 传 `{"sku":"A","profile_type":"consumer_demand"}`。保存 `structuredContent.demand`（ConsumerDemand 1.0）。与 PR-05 同版按 SKU 和节点对照，供 CI-05、CR-06、CI-03、CS-01、CI-01、PI-02、CI-06 使用。
-- **交付**　2026-12-19 隔离环境回放三款授权冰箱。三款分别有 8、9、10 个选购问题。保留场景和任务缺口，未上线，待 OpenClaw 实机验证。
+- **交付**　2026-12-19 [PR #200](https://github.com/zssggle-rgb/catforge/pull/200) 隔离环境回放四款授权冰箱，分别有 8、9、10、8 个选购问题。保留场景和任务缺口，单独展示选择标准明列但未归入通用标签的客群。未上线，待 OpenClaw 实机验证。

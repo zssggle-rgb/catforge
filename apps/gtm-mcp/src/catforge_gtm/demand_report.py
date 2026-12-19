@@ -39,6 +39,9 @@ def _details(n, show_audience):
     if n.tasks:
         parts.append("想完成的事　" + _join(x.name for x in n.tasks))
     for c in n.criteria:
+        local = _join(v for k, v in c.local_audiences.items() if not any(a.local == k for a in n.audiences))
+        if local:
+            parts.append("该标准涉及的人群　" + local)
         parts.append("选择标准　" + c.standard)
         points = _join(r.point.name for r in c.responses if r.point)
         parts.append("本款回应　" + (points or "未找到直接关联的卖点"))
