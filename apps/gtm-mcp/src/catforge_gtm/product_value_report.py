@@ -4,6 +4,9 @@ from typing import Literal
 
 from pydantic import Field, model_serializer, model_validator
 
+from .benchmark import InstallationCondition
+from .brand_capability import read_brand_capability
+from .brand_capability_report import BrandCapabilityReport, describe_brand_capability
 from .brand_value import project_brand_product_value
 from .brand_value_report import BrandValueReport, describe_brand_value
 from .brief import Options, Presentation, Writer, answer
@@ -19,7 +22,10 @@ class ValueMapRequest(Options, SizingFilter):
     category_code: Text = Field(max_length=64)
     brand: Text | None = Field(None, max_length=100, description="查品牌产品价值时传授权主品牌登记名称")
     value_code: Text | None = Field(None, max_length=100)
-    view: Literal["solutions", "members"] = "solutions"
+    view: Literal["solutions", "members", "capabilities"] = "solutions"
+    channel: Text | None = Field(None, max_length=128, description="同档能力视图的已发布渠道")
+    conditions: tuple[InstallationCondition, ...] = Field((), max_length=3)
+    metric: Literal["body_width", "body_depth", "drawer_removal_90"] | None = None
     version: Text | None = None
     offset: int = Field(0, ge=0, strict=True)
     limit: int = Field(5, ge=1, le=15, strict=True)
@@ -27,6 +33,13 @@ class ValueMapRequest(Options, SizingFilter):
     @model_validator(mode="after")
     def paging(self):
         require(not self.offset or self.version, "翻页须带回原版本")
+        if self.view == "capabilities":
+            require(self.brand and self.channel and self.value_code is None, "同档能力须指定主品牌及渠道")
+            require(self.week is None and self.weeks == 1 and self.compare_week is None,
+                    "同档能力使用已发布价格带的业务期")
+        else:
+            require(self.channel is None and not self.conditions and self.metric is None,
+                    "渠道、安装条件及指标仅适用于同档能力视图")
         return self
 
     @model_serializer(mode="wrap")
@@ -34,6 +47,9 @@ class ValueMapRequest(Options, SizingFilter):
         data = handler(self)
         if self.brand is None:
             data.pop("brand", None)
+        if self.view != "capabilities":
+            for field in ("channel", "conditions", "metric"):
+                data.pop(field, None)
         return data
 
 
@@ -117,10 +133,14 @@ def _page(data, query):
         members=members, matches=len(rows), next_offset=stop if stop < len(rows) else None)
 
 
-def get_product_value_map(snapshots, query: ValueMapRequest) -> ValueMapReport | BrandValueReport:
+def get_product_value_map(snapshots, query: ValueMapRequest) -> ValueMapReport | BrandValueReport | BrandCapabilityReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot:
         raise RoutingError("请指定已授权的品类。")
+    if query.view == "capabilities":
+        result = read_brand_capability(snapshot, query.brand, channel=query.channel, version=query.version,
+                                       conditions=query.conditions)
+        return describe_brand_capability(result, query)
     selection = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
     data = read_product_value_map(snapshot, selection, version=query.version)
     if query.brand:
