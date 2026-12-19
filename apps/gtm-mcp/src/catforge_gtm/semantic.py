@@ -140,6 +140,7 @@ SHARED = {"common_selling_point", "common_audience", "common_scene", "common_tas
 LOCAL = {"sku_parsed_selling_point", "sku_parsed_scene", "sku_parsed_task", "sku_purchase_standard",
          "sku_battlefield_question", "sku_product_group", "sku_candidate_value_driver"}
 COLUMNS = {
+    "base_market": "name spec_fields specs",
     "sku_parsed_selling_point": "name statement interpretation prominence dimension review_status evidence",
     "sku_parsed_task": "本款任务 任务含义 厂家任务引文 原场景 原直接卖点 本任务比较前提 来源性质 unassigned_reason direct_gap",
     "sku_parsed_scene": "本款场景 含义 厂家场景引文 来源性质 unassigned_reason",
