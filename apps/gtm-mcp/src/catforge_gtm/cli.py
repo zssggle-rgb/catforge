@@ -11,6 +11,7 @@ from pydantic import TypeAdapter
 from .business_performance import BusinessReport
 from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
 from .competitor_dynamics import DynamicsReport
+from .competitor_profile import CompetitorProfileReport
 from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, get_consumer_map
 from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
 from .market import available as market_available
@@ -78,10 +79,12 @@ MARKET_SIZE = types.Tool(
     name="get_market_size",
     description="按品类、基础市场、价值战场和观察渠道计算授权范围周成交、可比增速及品牌、机型或价带份额。"
                 "跨战场用集合运算去重，量额按本期同渠道观察值计算。"
-                "view=competition 查看战场竞争格局。提供 brand 主品牌名返回品牌市场地位与排位。",
+                "view=competition 查看战场竞争格局。提供 brand 主品牌名返回品牌市场地位与排位。"
+                "view=competitor_profile 查看该竞争品牌在本品类的人群、价值与布局。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        SizingReport | CompetitionReport | BrandReport).json_schema(mode="serialization")}, annotations=TOOL.annotations)
+        SizingReport | CompetitionReport | BrandReport | CompetitorProfileReport).json_schema(mode="serialization")},
+    annotations=TOOL.annotations)
 
 VALUE_MAP = types.Tool(
     name="get_product_value_map",
