@@ -37,7 +37,7 @@
 | [CR-01](https://github.com/zssggle-rgb/catforge/issues/171) | 竞争对手研究 · 品牌 | 竞争品牌画像 | 第4批 | 待核对 | — | — |
 | [CR-02](https://github.com/zssggle-rgb/catforge/issues/172) | 竞争对手研究 · 品牌 | 竞争品牌动作与策略研判表 | 第5批 | 待核对 | — | — |
 | [CR-03](https://github.com/zssggle-rgb/catforge/issues/173) | 竞争对手研究 · 品类 | 品类竞争格局图 | 第3批 | [冰箱隔离验证，待独立评审](#cr-03) | [get_market_size](../apps/gtm-mcp/market-competition.md) · competition | [catforge-market-competition](../tools/openclaw/skills/catforge-market-competition/SKILL.md) |
-| [CR-04](https://github.com/zssggle-rgb/catforge/issues/174) | 竞争对手研究 · 品类 | 战场强弱与产品布局对照表 | 第4批 | 待核对 | — | — |
+| [CR-04](https://github.com/zssggle-rgb/catforge/issues/174) | 竞争对手研究 · 品类 | 战场强弱与产品布局对照表 | 第4批 | [冰箱隔离验证，待独立评审](#cr-04) | [get_product_value_map](../apps/gtm-mcp/battlefield-strength.md) · battlefield_strength | [catforge-battlefield-strength](../tools/openclaw/skills/catforge-battlefield-strength/SKILL.md) |
 | [CR-05](https://github.com/zssggle-rgb/catforge/issues/175) | 竞争对手研究 · SKU | 双向竞品关系表 | 第1批 | [冰箱隔离验证，待独立评审](#cr-05) | [analyze_new_competitor_impact](../apps/gtm-mcp/competitor-relations.md) · own / competitor | [catforge-competitor-relations](../tools/openclaw/skills/catforge-competitor-relations/SKILL.md) |
 | [CR-06](https://github.com/zssggle-rgb/catforge/issues/176) | 竞争对手研究 · SKU | 双品比较报告 | 第2批 | 已有工具，待逐题验收 | [compare_products](../apps/gtm-mcp/README.md) | — |
 | [CR-07](https://github.com/zssggle-rgb/catforge/issues/177) | 竞争对手研究 · SKU | 竞品动态与影响清单 | 第3批 | [冰箱隔离验证，待独立评审](#cr-07) | [analyze_new_competitor_impact](../apps/gtm-mcp/competitor-dynamics.md) · dynamics | [catforge-competitor-dynamics](../tools/openclaw/skills/catforge-competitor-dynamics/SKILL.md) |
@@ -117,6 +117,14 @@
 - **来源与时机**　CR-05 反查定位相关我品，使用 BA-05/T8 的同渠道同周实际成交比较。连续三周价差和量差同向时标观察，另核三周同成员销量份额变化和同条件采价。动作记录及销量变化各自取证。
 - **调用与复用**　`analyze_new_competitor_impact` 传 `{"competitor":"X","view":"dynamics"}`。调用方保存 `DynamicsData 1.0` 与关系来源、周窗、原价和原数量依据，给 BA-06、CR-02 同版复查。
 - **交付**　冰箱回放三款竞品及两款我品。观察到连续压力信号及同条件报价差，厂家资料变更仍需成对同源记录。待独立评审及业务验收。
+
+## CR-04
+
+**战场强弱与产品布局对照表**　[单题 Issue](https://github.com/zssggle-rgb/catforge/issues/174) · [调用说明](../apps/gtm-mcp/battlefield-strength.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/battlefield_strength.py) · [隔离验收](expert-qa/CR-04.md)
+
+- **来源与时机**　CR-03 提供战场成员与同渠道竞争基线，PR-03 给同版价值及原文方案，沿 MR-04 划分观察期成交价带。按发布的机型角色区分我品和竞品，方案需与同款战场题有直接联系。
+- **调用与复用**　`get_product_value_map` 传 `{"category_code":"REFRIGERATOR","view":"battlefield_strength"}`，按版本翻页或选战场及渠道。保存 `StrengthMap 1.0`，PI-01、PI-03 复用同场、同价带成员、价值覆盖及候选方案。
+- **交付**　冰箱全品类回放中保留小样本、无价带观察、价值审阅未知和重叠覆盖。待独立评审和业务验收。
 
 ## CR-03
 
