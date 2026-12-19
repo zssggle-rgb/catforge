@@ -140,7 +140,7 @@ def _share_rows(own, peer, channel, comparisons, market_by_sku, counts, rows):
 
 def _share_change(own, peer, channel, weeks, shares, rows):
     latest = tuple(s for s in shares if s.week in weeks[-3:])
-    if len(latest) != 3:
+    if len(latest) != 3 or any(monday(b.week) - monday(a.week) != timedelta(days=7) for a, b in pairwise(latest)):
         return None, 0, "unavailable"
     cohorts = [{r.sku: r.quantity for r in rows[s.market, channel, s.week]} for s in latest]
     matched = set.intersection(*(set(c) for c in cohorts))
@@ -201,8 +201,9 @@ def read_competitor_dynamics(snapshot: Snapshot, query: ImpactQuery) -> Dynamics
             products.append(RelatedProduct(own=own.identity, matches_choices=sku in linked,
                                            matches_rankings=sku in ranked, channels=channels))
     watch = sum(any(c.pressure == "watch" for c in p.channels.values()) for p in products)
-    summary = (f"本版关系与原榜合计命中 {len(products)} 款我品。{watch} 款在至少一个渠道出现连续压力观察信号。"
-               f"另见同条件报价变动 {len(quotes)} 条、可核厂家资料变更 {len(changes)} 条。")
+    summary = relations.summary if peer is None else (
+        f"本版关系与原榜去重命中 {len(products)} 款我品。{watch} 款在至少一个渠道出现连续压力观察信号。"
+        f"另见同条件报价变动 {len(quotes)} 条、可核厂家资料变更 {len(changes)} 条。")
     snapshot.check_current()
     return DynamicsData(scope=ProductScope(**snapshot.scope.model_dump(include=set(ProductScope.model_fields))),
                         version=snapshot.version, weekly_edition=edition, weeks=weeks, summary=summary,
