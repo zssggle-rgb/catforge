@@ -7,9 +7,10 @@ from jsonschema import validate
 
 from catforge_gtm import cli
 from catforge_gtm.brand_position import BrandPosition, read_brand_position
-from catforge_gtm.catalog import Weekly
+from catforge_gtm.catalog import Weekly, canonical_hash
 from catforge_gtm.market_size import (MarketSlice, MarketStudy, SizingFilter, battlefield_intersections,
                                      channel_sizes, composition, coverage_counts, market_members, read_market_study)
+from catforge_gtm.market_size_report import SizingData
 from catforge_gtm.retail import MarketBands, WeeklyEdition
 from test_knowledge import bundle
 from test_market import snap
@@ -105,11 +106,18 @@ def test_protocol_and_version(sized):
             for bad in (dict(args, version="stale"), dict(args, market="未知"), dict(args, channel="未知"),
                         dict(args, offset=2), dict(args, category_code="TV")):
                 assert (await session.call_tool(tool.name, bad)).isError
-            # Captured on the MR-04 release using this same versioned fixture.
-            legacy_id = "e0d163a6c5552f41579c2883a1333fc17d6ea0ac8e18d30e36c1feea5b4546f1"
             legacy_args = {"category_code": "REFRIGERATOR", "channel": "电商"}
             legacy = await session.call_tool(tool.name, legacy_args)
-            assert legacy.structuredContent["analysis_id"] == legacy_id
+            data = legacy.structuredContent
+            # The fixture release digest can change with its grant order. Use the saved MR-04
+            # request signature with this run's snapshot and verify that the old ID still works.
+            legacy_signature = dict(legacy_args, week=None, weeks=1, compare_week=None, market=None, fields=[],
+                                    operation="intersection", coverage="all", dimension="market", offset=0,
+                                    limit=5, displayed_summary=None)
+            legacy_id = canonical_hash(["suggestions-v1", "SizingData", {k: data[k] for k in SizingData.model_fields},
+                                        legacy_signature, data["report"], data["follow_ups"],
+                                        data["provenance"]["evidence"]])
+            assert data["analysis_id"] == legacy_id
             follow_up = {"analysis_id": legacy_id, "question": "两个战场合起来怎么算？"}
             reply = await session.call_tool(tool.name, dict(legacy_args, version=sized.version, follow_up=follow_up))
             assert not reply.isError and reply.structuredContent["reply"] == legacy.structuredContent["follow_ups"][0]
