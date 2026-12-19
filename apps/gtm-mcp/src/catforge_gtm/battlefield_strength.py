@@ -147,8 +147,9 @@ def _price_cell(rows, *, band, code, own, baseline, value_members, names):
 def read_battlefield_strength(study: MarketStudy, value_map: ProductValueMap, own: frozenset[str], *,
                               market: str | None = None, channel: str | None = None) -> StrengthMap:
     source = study.market_map
-    scope = ProductScope(**source.scope.model_dump(include=set(ProductScope.model_fields)))
-    require(scope == value_map.scope and source.version == value_map.version
+    scope_fields = set(ProductScope.model_fields)
+    require(source.scope.model_dump(include=scope_fields) == value_map.scope.model_dump(include=scope_fields)
+            and source.version == value_map.version
             and study.weekly_edition == value_map.weekly_edition and study.windows == value_map.windows
             and source.price_period == value_map.price_period and source.band_basis == value_map.band_basis,
             "产品价值地图与成交研究的品类、发布版本、周窗或价带不一致")
