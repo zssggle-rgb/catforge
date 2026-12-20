@@ -202,14 +202,16 @@ const observed = new RegExp([
 
 function historyScope(matches, ctx, constraints) {
   const match = matches.find(m => m.id === "CR-02");
-  if (!match || matches.length < 2 || !ctx.category || ctx.models.length ||
+  if (!match || !ctx.category || ctx.models.length ||
       matches.some(m => m.priority !== 2 || !["CR-02", "CS-01", "PS-01"].includes(m.id))) return;
   const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
   if (/怎么|如何|要不要|该不该|建议|打算|计划|试价|试算|假如|如果|应该|需要|将来|明天|下周|[%％]/u.test(text)) return;
   const prompt = text.replace(observed, " ");
   // Price wording can suppress the copy matcher and vice versa. Check
   // for another action even when its adapter was not among the leaders.
-  if (prompt === text || action.test(prompt)) return;
+  if (prompt === text) return;
+  requireInput(!action.test(prompt), "请确认是查竞争品牌已发生的动作，还是另做产品调价或卖点调整。");
+  if (matches.length === 1) return;
   const rest = Object.freeze({ ...ctx, prompt });
   if (matches.some(m => m !== match && m.adapter.match(rest) !== 0)) return;
   const task = prepare(match, ctx, constraints);
