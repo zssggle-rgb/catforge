@@ -218,6 +218,88 @@ test("selecting a candidate changes only the subject and locks the same version 
   }
 });
 
+test("brand and category value collisions require exactly one complete interpretation", async () => {
+  const prompt = "甲牌冰箱主打哪些产品价值";
+  const brand = one("PR-01", { args: ctx => {
+    assert.equal(ctx.prompt, prompt);
+    return { category_code: ctx.category, brand: "甲牌" };
+  } });
+  const map = one("PR-03");
+  const reject = { args: () => { throw new Clarify("范围不符"); } };
+  const onlyBrand = [...brand, ...one("PR-03", reject)];
+  for (const entries of [onlyBrand, onlyBrand.toReversed()]) {
+    const task = await route(prompt, new Map(entries));
+    assert.deepEqual(task.study.sequence, ["PR-01"]);
+    assert.equal(task.args.brand, "甲牌");
+  }
+  const category = await route("冰箱主打哪些产品价值", new Map([...map, ...one("PR-01", reject)]));
+  assert.deepEqual(category.study.sequence, ["PR-03"]);
+  assert.equal(category.args.brand, undefined);
+  for (const entries of [[...brand, ...map], [...one("PR-01", reject), ...one("PR-03", reject)],
+    [...onlyBrand, ...market]]) {
+    await assert.rejects(route(prompt, new Map(entries)), /先了解/);
+  }
+  const broken = one("PR-03", { args() { throw Error("broken parser"); } });
+  await assert.rejects(route(prompt, new Map([...brand, ...broken])), /broken parser/);
+});
+
+if (existsSync(new URL("./studies/PR-01.mjs", import.meta.url)) &&
+    existsSync(new URL("./studies/PR-03.mjs", import.meta.url))) {
+  test("the installed product value studies preserve the original brand, code or category", async () => {
+    const direct = text => plan(text, () => assert.fail("unexpected classifier"));
+    for (const [prompt, brand] of [["容声冰箱一直在讲什么价值", "容声"], ["容声冰箱主打哪些产品价值", "容声"],
+      ["海尔冰箱有哪些价值是多款重复的", "海尔"], ["甲牌空调的产品价值编码 Value_01 有哪些支撑机型", "甲牌"]]) {
+      const task = await direct(prompt);
+      assert.equal(task.question, "PR-01", prompt);
+      assert.equal(task.args.brand, brand);
+      assert.equal(task.args.value_code, prompt.includes("Value_01") ? "Value_01" : undefined);
+    }
+    for (const prompt of ["冰箱主打哪些产品价值", "冰箱价值「多款共同价值」有哪些方案"]) {
+      const task = await direct(prompt);
+      assert.equal(task.question, "PR-03");
+      assert.equal(task.args.brand, undefined);
+    }
+    for (const prompt of ["容声冰箱主打哪些产品价值，只看专业电商", "容声和海尔冰箱主打哪些产品价值",
+      "容声冰箱最近四周主打哪些产品价值", "容声冰箱主打哪些产品价值，只看甲系列"]) {
+      await assert.rejects(direct(prompt), Clarify, prompt);
+    }
+  });
+}
+
+test("only reviewed brand/category pairs can resolve overlapping strong matches", async () => {
+  const prompt = "甲牌冰箱市场份额多少";
+  const reject = { args: () => { throw new Clarify("范围不符"); } };
+  const brand = one("MR-01", { args: () => ({ brand: "甲牌", brand_landscape: true, view: "size" }) });
+  const task = await route(prompt, new Map([...one("MR-04", reject), ...brand]));
+  assert.deepEqual(task.study.sequence, ["MR-01"]);
+  for (const text of ["冰箱市场里不看三门冰箱的份额", "冰箱未归属的销量份额"]) {
+    await assert.rejects(route(text, new Map([...one("MR-04", reject), ...brand])), /先了解/);
+  }
+  await assert.rejects(route(prompt, new Map([...brand, ...one("PR-03", reject)])), /先了解/);
+  await assert.rejects(route(prompt, new Map([...brand, ...one("MR-04")])), /先了解/);
+});
+
+if (existsSync(new URL("./studies/MR-01.mjs", import.meta.url)) &&
+    existsSync(new URL("./studies/MR-04.mjs", import.meta.url))) {
+  test("share questions retain the named brand and channel or the category breakdown", async () => {
+    const direct = text => plan(text, () => assert.fail("unexpected classifier"));
+    for (const channel of [undefined, "专业电商", "平台电商"]) {
+      const task = await direct(channel ? "容声冰箱在" + channel + "的销量份额多少？" : "容声冰箱市场份额多少？");
+      assert.equal(task.question, "MR-01");
+      assert.equal(task.args.brand, "容声");
+      assert.equal(task.args.channel, channel);
+    }
+    for (const [prompt, dimension] of [["冰箱各品牌份额如何？", "brand"], ["多门冰箱占比多少？", "market"]]) {
+      const task = await direct(prompt);
+      assert.equal(task.question, "MR-04");
+      assert.equal(task.args.dimension, dimension);
+    }
+    for (const text of ["容声冰箱在专业电商旗舰店的销量份额多少？", "容声和海尔冰箱市场份额多少？"]) {
+      await assert.rejects(direct(text), Clarify, text);
+    }
+  });
+}
+
 test("only a clarification raised by the selected study is attributed to it", async () => {
   const module = one("MR-05", { args: () => { throw new Clarify("请提供品类和完整型号。"); } });
   await assert.rejects(route("甲牌505的市场位置", module), e =>
