@@ -62,10 +62,26 @@ export function* capacityMentions(prompt) {
   }
 }
 
+// The market total in “市场规模10000元以上” is not a unit price. Only a
+// confirmed MR-02 lower bound can account for it. Keep decimal precision,
+// and leave every other amount, outlet and region for the ordinary checks.
+function channelText(text, study) {
+  const args = study?.args;
+  if (study?.question !== "MR-02" || study.tool !== "get_market_size" || study.models?.length !== 0 ||
+      args?.view !== "opportunity" || args.opportunity_review !== true ||
+      typeof args.brand !== "string" || !args.brand.trim() ||
+      !args.channel || args.channel !== text.match(/只看((?:专业|平台)电商)/u)?.[1]) return text;
+  return text.replace(/市场(?:规模|容量|销额|销售额)(\d+(?:\.\d+)?)元以上/u, (phrase, value) => {
+    const [whole, fraction = ""] = value.split(".");
+    const amount = [whole.replace(/^0+(?=\d)/u, ""), fraction.replace(/0+$/u, "")].filter(Boolean).join(".");
+    return amount !== "0" && amount === args.rules?.min_market_revenue ? " " : phrase;
+  });
+}
+
 // A published channel does not authorize a claim about an individual shop
 // or a user-defined price segment. Preserve 同价位 and 同档 reference groups.
-export function checkChannelScope(prompt) {
-  const text = modelText(prompt).replace(/\s+/gu, "").replace(/(?:专业|平台)电商/gu, " ");
+export function checkChannelScope(prompt, study) {
+  const text = channelText(modelText(prompt).replace(/\s+/gu, ""), study).replace(/(?:专业|平台)电商/gu, " ");
   const outlet = /店|分站|站点|分部|商场|商城|专柜|卖场|专区|门市|分区|片区|大区|[东南西北]站|[东南西北]区|华[东南西北中]|地区|省份/u;
   const tier = /[高中低]端|[高中低]价(?:位|带|档|段|区|产品|机型)|(?:价格|价)(?:区间|段)|[这那]档|(?<!同)一档|[一二两三四五六七八九十][百千万](?:元|到|至|档)|\d+元?(?:以上|以下|以内|档|价位)|\d{3,}元?(?:到|至|~|[-–—])\d{3,}/u;
   requireInput(!outlet.test(text) && !tier.test(text),
