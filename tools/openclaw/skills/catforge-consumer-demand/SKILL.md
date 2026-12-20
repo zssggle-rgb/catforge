@@ -19,6 +19,8 @@ description: 什么人会考虑这款产品、家庭有什么选购要求、特�
 
 ## 品牌服务人群
 
+若同问品牌面向谁、哪些价值有产品和成交支撑、先看哪些市场，沿用 `get_brand_profile`，传 `joint=true`。仅用户明确点名时传 `compare_brand`，保留原焦点、期间和渠道。按 [CI-01 联合规则](studies/CI-01.md)选择原句。
+
 1. 用户问品牌服务了谁时，确认授权品类和登记品牌，调用 `get_brand_profile` 传 `category_code`、`brand`，读取 `structuredContent.brand_audience`。需要明细时用同版 `next_offset` 翻页，追问沿用原条件和 analysis_id。
 2. 先说明该品牌的机型分母和资料覆盖，再说明有同题关系的人群、共同任务、共同关注点和仅在个别人群关联中观察到的差异。用目录角色辨别本品及竞品，人数与购买者画像需要独立数据。
 3. 回查具体证据时，用同一版 `get_sku_profile` 的 `consumer_demand`。无法取得完整批量结果时，只说明已回查机型及其资料范围。保留未归类的人群与未覆盖的机型。
