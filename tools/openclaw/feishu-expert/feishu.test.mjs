@@ -179,6 +179,18 @@ test("a choice only replaces the requested model, including the original channel
   }
 });
 
+test("a channel change inherits the business question. A new topic keeps only the original subject", async () => {
+  const t = setup(() => ({ ...fixture(), question: "BA-05", binding: { models: ["AB-605X"] } }));
+  await t.call("AB-605X 平台电商少卖多少台？");
+  await t.call("只看专业电商");
+  await t.call("它面向哪些家庭？");
+  assert.equal(t.requests.length, 3);
+  assert.match(t.requests[1], /专业电商.*AB-605X.*少卖多少台/u);
+  assert.doesNotMatch(t.requests[1], /平台电商/);
+  assert.equal(t.requests[2], "AB-605X，它面向哪些家庭？");
+});
+
+
 test("both ambiguous sides can be selected separately, with final question and subjects checked", async () => {
   const q = "本牌515 和 他牌502 怎么选？";
   const own = { ...fixture(["本牌 BCD-515A", "本牌 BCD-515B"]), requested: "本牌515", field: "own" };
