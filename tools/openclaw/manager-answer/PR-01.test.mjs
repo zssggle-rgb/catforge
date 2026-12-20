@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import test from "node:test";
 import study from "./studies/PR-01.mjs";
 import { Clarify, plan } from "./task.mjs";
@@ -8,6 +9,36 @@ const original = "容声冰箱反复提供的核心产品价值是什么？";
 const route = prompt => plan(prompt, () => assert.fail("unexpected classifier"));
 const base = { category_code: "REFRIGERATOR", brand: "容声", view: "solutions", limit: 15 };
 const ctx = prompt => ({ prompt, category: "REFRIGERATOR", models: [], channels: [], dates: [] });
+
+test("channel and category scopes are not brands, including after a layout clarification", async () => {
+  const installed = existsSync(new URL("./studies/PR-04.mjs", import.meta.url));
+  const gap = "有哪些价值需求我们没有合适的产品覆盖？";
+  for (const [name, category] of [["冰箱", "REFRIGERATOR"], ["空调", "AC"], ["洗衣机", "WASHER"]]) {
+    const question = name + gap;
+    assert.equal(study.match(ctx(question)), 0);
+    if (installed) await assert.rejects(route(question), err =>
+      err.question === "PR-04" && /渠道/u.test(err.message), question);
+    for (const channel of ["专业电商", "平台电商"]) {
+      for (const prefix of [channel + name, channel + "，" + name, name + channel, name + "，" + channel + "，"]) {
+        for (const topic of [gap, "我方有哪些价值需求没有产品接得住？", "哪些价值需求是我们还没覆盖到的？",
+          "我方哪些价值还没有产品覆盖？", "有哪些产品价值？"]) {
+          assert.equal(study.match(ctx(prefix + topic)), 0, prefix + topic);
+        }
+        if (installed) {
+          const task = await route(prefix + gap);
+          assert.equal(task.question, "PR-04");
+          assert.deepEqual(task.args, { category_code: category, view: "layout", layout_insights: true,
+            channel, section: "coverage" });
+        }
+      }
+    }
+    for (const scope of ["全部授权范围", "整个品类", "只看专业电商"]) {
+      assert.equal(study.match(ctx(scope + name + "有哪些产品价值")), 0);
+    }
+    assert.deepEqual((await route(name + "，美的反复提供哪些核心产品价值")).args,
+      { ...base, brand: "美的", category_code: category });
+  }
+});
 
 test("PR-01 binds one registered brand and category, preserving repetition and series questions", async () => {
   for (const prompt of [original, "冰箱，容声的品牌产品价值画像", "容声冰箱有哪些核心价值？", "容声品牌的冰箱反复提供哪些价值",

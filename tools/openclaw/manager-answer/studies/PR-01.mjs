@@ -8,6 +8,10 @@ const repeated = /反复|持续|一直|一贯|多款|多台|共同提供|重复|
 const request = /^(?:(?:专家分析|麻烦|请问|请你|给我|帮我|我想知道|想了解|看看|看一下|看下|查一下|查询|分析|列出|说说|讲讲|了解|介绍|请|看|查|品牌[为是：:]?)[，,：:\s]*)+/u;
 const code = /价值(?:编码|代码|编号)\s*[为是：:]?\s*([a-z0-9][a-z0-9._-]{0,99})/giu;
 const valueTitle = /价值(?:名称)?\s*[是为：:]?\s*(?:「[^」]+」|“[^”]+”|"[^"]+")/gu;
+const layout = /价值需求|价值组合|需求缺口|产品缺口|缺位|定位重复/u;
+const own = /我方|我们|本品|我品|自家|咱们|自己的产品/u;
+const supply = /覆盖|承接|回应|满足|接[得不]?住|缺|没(?:有)?(?:产品|合适|做)/u;
+const scopeWord = /专业电商|平台电商|各渠道|渠道|品类|授权|市场|范围|全体|全部|整个|所有|目前|现在|最新|本期|最近|近[零一二两三四五六七八九十\d]+周|只看|仅看|仅限|只查|在|全|[，,：:\s]/gu;
 
 function pieces(prompt) {
   const plain = prompt.replace(request, "").trim();
@@ -25,8 +29,11 @@ function pieces(prompt) {
 function match({ prompt, models }) {
   const text = prompt.replace(marketName, " ").replace(valueTitle, " ");
   if (models.length || adjacent.test(text) || !/价值/.test(text) || /价值地图|价值图谱|价值目录/.test(text)) return 0;
-  if (repeated.test(text)) return 2;
+  if (layout.test(text) || (own.test(text) && supply.test(text))) return 0;
   const { brand } = pieces(text);
+  // A channel may precede or follow the category, including after a clarification.
+  if (brand && !brand.replace(scopeWord, "")) return 0;
+  if (repeated.test(text)) return 2;
   return brand && !/^(?:哪些|什么|整个|各个|各类|全|最近|不同|这个|一个|同一|每个|所有)/.test(brand)
     && /(?:产品|主打|提供|什么|哪些)价值/.test(text) ? 2 : 0;
 }
