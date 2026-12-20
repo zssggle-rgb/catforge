@@ -14,7 +14,9 @@ test("original asks for a channel and installed studies honor same-question supp
   await assert.rejects(route(original), /渠道/u);
   for (const text of ["有哪些价值需求我们没有合适的产品覆盖？", "我们还有哪些需求没接住？",
     "竞品有产品而我们没有覆盖的需求有哪些？", "我方还缺哪些产品？", "产品布局怎么查？",
-    "产品布局，哪些市场已有方案而我方缺位？", "已有本品覆盖的价值组合有哪些？"]) {
+    "哪些需求只有竞品覆盖？", "竞品有而我们没有的需求有哪些？", "哪些需求我们没做？",
+    "我方有哪些价值需求没有产品接得住？", "哪些价值需求是我们还没覆盖到的？", "哪些需求缺合适的产品？",
+    "我方有哪些需求未覆盖？哪款资料需要补？", "产品布局，哪些市场已有方案而我方缺位？", "已有本品覆盖的价值组合有哪些？"]) {
     const task = await route(prefix + text);
     assert.equal(task.question, "PR-04");
     assert.equal(task.tool, "get_consumer_map");
@@ -22,8 +24,11 @@ test("original asks for a channel and installed studies honor same-question supp
   }
   assert.deepEqual((await route("冰箱平台电商 2026W50 哪些产品定位重复？")).args,
     {...defaults, channel: "平台电商", week: "2026W50", section: "overlaps"});
+  for (const text of ["我们哪些产品存在重叠？", "有哪些本品在同档互相重叠？", "哪些产品定位重复？各自还覆盖什么？"]) {
+    assert.deepEqual((await route(prefix + text)).args, {...defaults, section: "overlaps"});
+  }
   const catalog = "各系列、价位提供哪些价值组合？哪些产品定位重复？哪些市场已有方案而我方缺位？";
-  for (const text of ["产品布局成员明细", "产品布局，" + catalog]) {
+  for (const text of ["产品布局成员明细", "各价位本品提供哪些价值组合", "产品布局，" + catalog]) {
     assert.deepEqual((await route(prefix + text)).args, {...defaults, section: "members"});
   }
   const isolated = new Map([["PR-04", adapter]]);

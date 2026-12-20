@@ -173,6 +173,13 @@ def _case(layout, a, g, case):
 
 def _brief(layout, page, a, query):
     w = Writer()
+
+    def support(*paths):
+        row = w.findings[-1]
+        refs = (*row.evidence_refs, *(w.cite(row.detail, path, source) for path, source in paths))
+        w.findings[-1] = row.model_copy(update={"evidence_refs": refs})
+        return refs
+
     rows = a.observations
     by_key = {g.key: (i, g) for i, g in enumerate(a.groups)}
     has_band = bool(page.authorized - len(page.unknown_band))
@@ -192,6 +199,8 @@ def _brief(layout, page, a, query):
     counts = "，".join(f"{name} {page.status_counts.get(status, 0)} 个" for status, name in STATUS.items())
     note = (f"{counts}。其中仅一款本品承接的有 {a.single_own} 个。" if has_band else conclusion)
     w.add("同档判断", note, "/product_layout/status_counts", "全表同档状态及可判边界", "coverage")
+    support(("/analysis/comparable_bands", "同版分界可用性"), ("/product_layout/unknown_band", "未分档成员"),
+            ("/analysis/single_own", "仅一款承接的已证组合"))
     supply = (f"同周同渠道授权品类{_sales(rows[a.authorized_market])}。"
               f"同一选购问题及其直接回应可核的本品{_sales(rows[a.own_supply])}。"
               f"参考款{_sales(rows[a.reference_supply])}。合并去重后{_sales(rows[a.supply_union])}。")
@@ -200,10 +209,12 @@ def _brief(layout, page, a, query):
         tied = sum(row.rank == first.rank for row in a.priority.order)
         supply += (f"优先核查组合的参考机型并集{_sales(rows[a.priority_union])}。"
                    + (f"首位并列 {tied} 组。" if tied > 1 else ""))
-    total_ref = w.add("逐款去重的成交", supply, "/analysis/observations", "同渠道、同周 MR-04 机型集合")
+    w.add("逐款去重的成交", supply, "/analysis/observations", "同渠道、同周 MR-04 机型集合")
+    total_refs = support(("/analysis/roster", "授权成员及角色"), ("/analysis/priority", "优先项与并列去重"))
     demand = (f"另有 {len(a.unanswered)} 个需求组存在尚未对上价值原文的问题，涉及机型{_sales(rows[a.unlinked_demand])}。"
               "同款其他问题可能已有回应，两处不能相加。")
     w.add("待查的选购问题", demand, "/analysis/unanswered", "CI-03 同题链接与 PR-03 对齐结果", "coverage")
+    support((f"/analysis/observations/{a.unlinked_demand}", "未对上原文的机型成交"))
     for i, case in enumerate(a.cases):
         j, group = by_key[case.key]
         label = {"investigate": "优先核查", "covered": "已有回应", "check_data": "可能改判",
@@ -212,11 +223,9 @@ def _brief(layout, page, a, query):
             label = "未分档本品"
         detail = _case(layout, a, group, case)
         w.add(label, detail, f"/analysis/cases/{i}", "同题标准、直接卖点与厂家原文", "conditional")
-        refs = [w.cite(detail, path, source) for path, source in (
-            (f"/analysis/groups/{j}", "同题供给与待核本品"),
-            (f"/analysis/observations/{group.own}", "本品观察"),
-            (f"/analysis/observations/{group.reference}", "参考款观察"))]
-        w.findings[-1] = w.findings[-1].model_copy(update={"evidence_refs": (*w.findings[-1].evidence_refs, *refs)})
+        support((f"/analysis/groups/{j}", "同题供给与待核本品"),
+                (f"/analysis/observations/{group.own}", "本品观察"),
+                (f"/analysis/observations/{group.reference}", "参考款观察"))
     unresolved = f"市场待核 {len(page.unknown_market)} 款，档位待核 {len(page.unknown_band)} 款，"
     unresolved += (f"价值待核 {len(page.unknown_value)} 款，需求待核 {len(page.unknown_need)} 款，"
                    f"两侧有资料但未建立同题回应 {len(page.unlinked)} 款。以上机型可能重合。")
@@ -228,12 +237,15 @@ def _brief(layout, page, a, query):
                            "仍须补证重算，不能直接转成已覆盖。")
     series = sum(bool(m.series) for m in a.roster.values())
     unresolved += f"有确认系列的共 {series} 款，未登记的不按型号前缀推定。"
-    check_ref = w.add("先补哪些资料", unresolved, "/analysis/checks", "可改变判断的本品与未知项", "coverage")
+    w.add("先补哪些资料", unresolved, "/analysis/checks", "可改变判断的本品与未知项", "coverage")
+    check_refs = support(("/analysis/roster", "系列、市场和档位登记"), ("/product_layout/unknown_value", "价值待核"),
+                         ("/product_layout/unknown_need", "需求待核"), ("/product_layout/unlinked", "同题待核"))
     extra = (_overlap(layout, a.overlap) if a.overlap else
              "同档范围未核到已证组合重合的本品对，不能据此判断互补。" if has_band else
              "缺可核的同档范围，不能对照定位重合或独有组合。")
-    overlap_ref = w.add("本品定位对照", extra, "/analysis/overlap" if a.overlap else "/product_layout/unknown_band",
-                        "同档组合交并、差集及第三款承接", "conditional")
+    w.add("本品定位对照", extra, "/analysis/overlap" if a.overlap else "/product_layout/totals/overlaps",
+          "同档组合交并、差集及第三款承接", "conditional")
+    overlap_refs = support(("/product_layout/unknown_band", "定位比较范围"), ("/analysis/groups", "同档其他承接款"))
     for sku, m in list(page.members.items())[:3]:
         key = sku.replace("~", "~0").replace("/", "~1")
         w.add("成员明细", describe_member(layout, m), "/product_layout/members/" + key, "系列登记、角色和直接回应")
@@ -250,9 +262,9 @@ def _brief(layout, page, a, query):
     if query.offset or page.next_offset is not None:
         w.gaps.append(f"优先项按全表计算。本页明细从第 {query.offset + 1} 项开始，共 {page.totals[page.section]} 项。")
     questions = (
-        answer("哪款资料会改变这个判断？", unresolved, check_ref),
-        answer("参考成交去重了吗？", supply + "同一机型同周同渠道只计一次，多组按并集取原始成交。", total_ref),
-        answer("两个型号各自还覆盖什么？", extra, overlap_ref),
+        answer("哪款资料会改变这个判断？", unresolved, *check_refs),
+        answer("参考成交去重了吗？", supply + "同一机型同周同渠道只计一次，多组按并集取原始成交。", *total_refs),
+        answer("两个型号各自还覆盖什么？", extra, *overlap_refs),
     )
     data = LayoutData(version=layout.version, summary=summary, product_layout=page, analysis=a)
     meta = w.finish(data, "产品布局、价值覆盖与空缺", "按完整授权品类核对，按单周单渠道看本品与参考机型。",

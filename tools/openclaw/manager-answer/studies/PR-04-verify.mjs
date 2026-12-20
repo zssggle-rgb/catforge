@@ -223,16 +223,18 @@ function references(data, p, a) {
     check(same(r.evidence_refs, ids));
     return ids;
   }
-  read("/product_layout/status_counts");
-  const sales = read("/analysis/observations");
-  read("/analysis/unanswered");
+  read("/product_layout/status_counts", "/analysis/comparable_bands", "/product_layout/unknown_band", "/analysis/single_own");
+  const sales = read("/analysis/observations", "/analysis/roster", "/analysis/priority");
+  read("/analysis/unanswered", "/analysis/observations/" + a.unlinked_demand);
   for (const [n, c] of a.cases.entries()) {
     const index = a.groups.findIndex(g => g.key === c.key), g = a.groups[index];
     read("/analysis/cases/" + n, "/analysis/groups/" + index, "/analysis/observations/" + g.own,
       "/analysis/observations/" + g.reference);
   }
-  const gaps = read("/analysis/checks");
-  const overlap = read(a.overlap ? "/analysis/overlap" : "/product_layout/unknown_band");
+  const gaps = read("/analysis/checks", "/analysis/roster", "/product_layout/unknown_value",
+    "/product_layout/unknown_need", "/product_layout/unlinked");
+  const overlap = read(a.overlap ? "/analysis/overlap" : "/product_layout/totals/overlaps",
+    "/product_layout/unknown_band", "/analysis/groups");
   const members = new Map(Object.keys(p.members).map(s => [digest(s), s]));
   if (p.section === "members") {
     for (const k of a.section_keys.members.slice(p.offset, p.offset + Math.min(3, members.size))) {

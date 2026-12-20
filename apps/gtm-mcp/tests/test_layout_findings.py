@@ -15,10 +15,12 @@ from catforge_gtm import cli
 from catforge_gtm.catalog import Material
 from catforge_gtm.consumer_map import project_consumer_map
 from catforge_gtm.consumer_map_report import ConsumerMapRequest, consumer_map_handler
+from catforge_gtm.definition import CORE
 from catforge_gtm.layout_findings import describe_overlap, rank_cells, read_layout_study
 from catforge_gtm.product_layout import LayoutCombination, _overlaps, _series, project_product_layout
 from catforge_gtm.product_layout_report import collect_layout_pages
 from catforge_gtm.product_value import read_indexed_values
+from catforge_gtm.semantic import Relation
 from test_consumer_insights import _link
 from test_product_value import bundle, sized, snap, valued  # noqa: F401
 from test_transport import client
@@ -35,6 +37,18 @@ def change(s, sku, **update):
 def linked(valued):
     _link(valued, "A", [("b", "节能")])
     _link(valued, "X", [("b", "节能"), ("c", "控制开销"), ("d", "使用成本")], scene=False)
+    # CI-03 needs only a question-to-group edge. PR-05 also requires the
+    # product's role and the matching group-to-selling-point edge.
+    for sku in ("A", "X"):
+        profile = valued.knowledge.profiles[sku]
+        point = next(d for d in profile.definitions.values() if d.kind == "sku_parsed_selling_point")
+        profile.definitions["V1"].attributes.update({"角色": CORE, "卖点明细": [point.code]})
+        profile.relations.extend((
+            Relation(domain="battlefield", source=valued.catalog.products[sku].node, target="V1",
+                     name=CORE, evidence={"group": "V1"}),
+            Relation(domain="battlefield", source="V1", target=point.node, name="产品分组卖点",
+                     evidence={"group": "V1", "point": point.code}),
+        ))
     change(valued, "X", amount=Decimal(500))
     return valued
 
