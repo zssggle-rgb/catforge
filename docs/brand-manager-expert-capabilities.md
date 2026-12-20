@@ -54,7 +54,7 @@
 | [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 第5批 | [冰箱单品复验](#ps-01) | [analyze_key_product_performance](../apps/gtm-mcp/price-adjustment.md) · price_adjustment | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第6批 | [冰箱隔离验收](#ps-02) | [get_market_size](../apps/gtm-mcp/promotion-plan.md) · promotion_plan | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第6批 | [冰箱隔离验收](#ps-03) | [get_market_size](../apps/gtm-mcp/pricing-ladder.md) · pricing_ladder | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
-| [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | [独立复核通过，已隔离合入](#cs-01) | [get_sku_profile](../apps/gtm-mcp/message-strategy.md) · message_strategy | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
+| [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | [原研究已隔离合入，小奥第6批待复核](#cs-01) | [get_sku_profile](../apps/gtm-mcp/message-strategy.md) · message_strategy | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) · [分题](../tools/openclaw/skills/catforge-product-definition/studies/CS-01.md) |
 | [CS-02](https://github.com/zssggle-rgb/catforge/issues/192) | 传播策略 | 宣传方案 | 第4批 | [冰箱隔离验收](#cs-02) | [get_sku_profile](../apps/gtm-mcp/campaign.md) · campaign_plan | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
 | [CS-03](https://github.com/zssggle-rgb/catforge/issues/193) | 传播策略 | 分客群、分场景的内容脚本与文案 | 第5批 | [冰箱隔离验收](#cs-03) | [get_sku_profile](../apps/gtm-mcp/content-script.md) · content_script | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
 | [EV-01](https://github.com/zssggle-rgb/catforge/issues/194) | 经营效果验证 | 原定目标与实际结果对照 | 待数据 | 待数据 | — | — |
@@ -379,6 +379,7 @@
 - **调用与复用**　`get_sku_profile` 传 `profile_type=message_strategy` 直接返回 `structuredContent.strategy`（`MessageStrategy` 1.0）及中文审核稿。`build_message_strategy` 供研究程序处理同版 PR-05、CI-04 结果。调用方可保存 JSON 和审核稿，供 CS-02、CS-03 重读。
 - **交付**　五款冰箱 MCP 隔离回放通过，含弱证据、场景缺失与仅厂家原文。主干、生产、OpenClaw 实机和业务验收待完成。
 - **独立复核**　[PR #205 · 8/10](https://github.com/zssggle-rgb/catforge/pull/205#issuecomment-7868694794)，隔离合入 `83685d220f33`。
+- **小奥第六批**　[分题模块](../tools/openclaw/manager-answer/studies/CS-01.mjs) 在单款卖点取舍时提取 `message_focus` 并锁定指定的 `focus_need`。原工具复用 PR-05、CI-04，由 `build_message_strategy` 逐条核对客群、场景和标准后排序。`MessageStrategy` 1.1 随原条件及数据版本保存，`selected_claim` 校验重读后的路径和引文。未传新字段沿用 1.0。[分题 Skill](../tools/openclaw/skills/catforge-product-definition/studies/CS-01.md) 选择补充与追问。[开发验证](expert-qa/delivery/CS-01.md) 已核构造样本，同版授权冰箱实测、独立评审、集成、部署与业务验收待确认。
 
 ## PI-01
 

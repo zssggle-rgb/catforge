@@ -91,6 +91,25 @@ def test_mcp_exposes_message_strategy_with_the_same_evidence(snap):
             assert "适用" in result.content[0].text and len(data["follow_ups"]) == 3
             alias = await session.call_tool(tool.name, dict(args, sku="A型-1", lookup="model", version=snap.version))
             assert alias.structuredContent == data
+            target = {"audience": "重视节能"}
+            focused = await session.call_tool(tool.name, dict(args, message_focus=target))
+            assert not focused.isError
+            review = focused.structuredContent
+            validate(review, tool.outputSchema)
+            assert review["analysis_id"] != data["analysis_id"]
+            assert review["strategy"]["message_focus"]["audience"] == target["audience"]
+            # The fixture explicitly says the unit is unresolved. An audience match alone
+            # must not upgrade this to a publishable claim.
+            assert "建议改为" not in review["report"]["findings"][0]["detail"]
+            assert "单位" in review["report"]["findings"][0]["detail"]
+            assert review["strategy"]["selection"] == "missing"
+            assert review["strategy"]["reviews"][0]["suggestion"] is None
+            assert review["strategy"]["messages"][0]["action"] == "hold"
+            assert review["strategy"]["messages"][0]["routes"][0]["need_number"] == "Q1"
+            for wrong in (dict(args, message_focus={"topics": ["未知"]}),
+                          dict(sku="A", profile_type="product_definition", message_focus=target)):
+                denied = await session.call_tool(tool.name, wrong)
+                assert denied.isError and not denied.structuredContent
             no_focus = await session.call_tool(tool.name, dict(sku="X", profile_type="message_strategy"))
             assert not no_focus.isError and no_focus.structuredContent["status"] == "partial"
             brief = {"goal": "comparison", "channels": [{"channel": "product_page", "availability": "available"}]}
