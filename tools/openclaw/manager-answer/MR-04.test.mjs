@@ -168,7 +168,7 @@ test("a battlefield share used to identify the leader is distinct from the sales
     assert.equal(share.question, "MR-04", name);
     assert.equal(share.args.market, undefined);
     assert.equal(share.args.limit, 30);
-    const marked = await plan("冰箱市场为「" + name + "」的份额", undefined, undefined, new Map([["MR-04", study]]));
+    const marked = await route("冰箱市场为「" + name + "」的份额");
     assert.deepEqual(marked.args, share.args);
   }
 });
