@@ -35,6 +35,31 @@ test("PS-03 original, brand, direction, scope, and implied latest single week", 
   }
 });
 
+test("PS-03 channel-first verbs stay outside the brand, exclusions never trigger a read", async () => {
+  const allowed = ["检查", "核查", "我想知道", "查下", "看下", "麻烦", "请帮我核查", "请查询", "查询",
+    "请", "帮我", "分析", "核对", "查", "看", "请问", "看看", "查一下", "看一下", "查看", "麻烦请帮我"];
+  const blocked = ["除", "不是", "不查", "别查", "可能是", "忽略", "不确定是不是", "排除"];
+  for (const ch of [channel, compare_channel]) {
+    for (const brand of ["容声", "美菱", "海尔"]) {
+      const prompt = lead => ch + lead + brand + "冰箱的价格体系有没有重叠和倒挂？";
+      for (const verb of allowed) {
+        const task = await route(prompt(verb));
+        assert.deepEqual(task.args, {...query, channel:ch, brand}, prompt(verb));
+      }
+      for (const negation of blocked) {
+        const q = prompt(negation);
+        await assert.rejects(dispatch(q, new AbortController().signal, {read(){assert.fail(q);}}), Clarify, q);
+      }
+    }
+    for (const [prefix, scope] of [["请帮我核查", {}], ["查询全体本品", {}],
+      ["检查美的", {brand:"美的"}], ["先查先锋", {brand:"先锋"}], ["核查品牌「查询样牌」", {brand:"查询样牌"}],
+      ["查下品牌「非凡」", {brand:"非凡"}]]) {
+      const q = ch + prefix + "冰箱价格体系";
+      assert.deepEqual((await route(q)).args, {...query, channel:ch, ...scope}, q);
+    }
+  }
+});
+
 test("PS-03 refuses unconfirmed terms or narrower requests before a business read", async () => {
   for (const q of ["冰箱专业电商和平台电商的价格体系", "冰箱以专业电商为基准，对照专业电商和平台电商的价格体系",
     "冰箱最近四周专业电商价格体系", "冰箱上周专业电商价格体系", "冰箱专业电商 26W54 价格体系",
