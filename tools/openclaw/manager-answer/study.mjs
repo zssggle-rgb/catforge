@@ -257,6 +257,30 @@ function historyScope(matches, ctx, constraints) {
       Number.isInteger(weeks) && weeks >= 1 && weeks <= 13) return { match, task };
 }
 
+// "客群销量排名" is a demand axis, even though 客群 also looks like a
+// two-character brand to MR-01. Only the tie-breaker sees the shorter text.
+const rankMeasure = /销量|销额|销售额|成交量|成交额|量额/u.source;
+const demandRank = new RegExp(
+  "(?:不同|各)?(?:客群|(?:消费)?人群|消费群体|场景|关注点|用户任务|需求)(?:的|看|按|[，,])?" +
+  "(?:" + rankMeasure + ")(?:[、和与及](?:" + rankMeasure + "))?的?排名", "u");
+function demandRankScope(matches, ctx, constraints) {
+  const match = matches.find(row => row.id === "CI-03");
+  if (!match || !ctx.category || ctx.models.length ||
+      matches.some(row => row.priority !== 2 || !["CI-03", "MR-01"].includes(row.id))) return;
+  const text = ctx.prompt.replace(/[「“"][^」”"]+[」”"]/gu, "#").replace(/\s+/gu, "");
+  const rest = text.replace(demandRank, " ");
+  if (rest === text) return;
+  // A second ranking can suppress the brand matcher entirely.
+  requireInput(!/排名|排行|名次|位次|排第|份额|占比/u.test(rest),
+    "请分开查询消费者需求排名和品牌或机型的市场表现。");
+  if (matches.length !== 2) return;
+  const other = rest.replace(/(?:20)?\d{2}W\d{2}|(?:最近|近|过去|前)?[一二两三四五六七八九十\d]+周/giu, " ")
+    .replace(/截至|最新|对比|对照|相比|品类|分渠道|各渠道|专业电商|平台电商|只看/gu, "")
+    .replace(/专家分析|帮我|给我|查一下|请问|请|看看|看|查询|列出|如何|怎样|的|按|[，,。！？?!：:\s]/gu, "");
+  if (!Object.keys(labels).some(label => labels[label] === ctx.category && other === label)) return;
+  return { match, task: prepare(match, ctx, constraints) };
+}
+
 // A market growth screen can itself mention size and brand share. Check
 // whether a separate request survives before committing to the screen.
 function opportunityScope(matches, ctx) {
@@ -363,6 +387,8 @@ function uniqueScopeTask(matches, ctx, constraints) {
   if (risk) return risk;
   const driver = driverScope(matches, ctx, constraints);
   if (driver) return driver;
+  const ranking = demandRankScope(matches, ctx, constraints);
+  if (ranking) return ranking;
   const screen = opportunityScope(matches, ctx);
   if (screen) return screen;
   const history = historyScope(matches, ctx, constraints);

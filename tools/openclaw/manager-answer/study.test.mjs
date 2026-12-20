@@ -466,6 +466,57 @@ test("only a verified battlefield scope can resolve an environment and catalog c
   }
 });
 
+test("category demand rankings keep the requested axis and metric, never a made-up brand", async () => {
+  const entries = await Promise.all(["CI-03", "MR-01"].map(async id =>
+    [id, (await import("./studies/" + id + ".mjs")).default]));
+  for (const modules of [new Map(entries), new Map(entries.toReversed()), undefined]) {
+    const ask = text => plan(text, assert.fail, undefined, modules);
+    for (const [word, axis] of [["客群", "audience"], ["人群", "audience"], ["消费群体", "audience"],
+      ["场景", "scene"], ["关注点", "concern"], ["用户任务", undefined]]) {
+      for (const [label, metric] of [["销量", "units"], ["销售额", "revenue"]]) {
+        const prompt = "冰箱" + word + label + "排名如何？";
+        const task = await ask(prompt);
+        assert.equal(task.question, "CI-03");
+        assert.equal(task.prompt, prompt);
+        assert.equal(task.tool, "get_consumer_map");
+        assert.deepEqual(task.args, {category_code: "REFRIGERATOR", view: "demand", weeks: 1,
+          limit: 5, metric, ...(axis && {rank_dimension: axis})});
+        for (const channel of ["平台电商", "专业电商"])
+          await assert.rejects(ask(channel + prompt), e => e instanceof Clarify && e.question === "CI-03");
+      }
+    }
+    const scoped = await ask("截至26W49，近四周洗衣机场景销售额排名如何？");
+    assert.equal(scoped.args.week, "26W49");
+    assert.equal(scoped.args.weeks, 4);
+    assert.equal(scoped.args.category_code, "WASHER");
+    assert.equal(scoped.args.rank_dimension, "scene");
+    for (const phrase of ["给我列出冰箱不同客群的销量排名", "冰箱客群按销售额排名如何？",
+      "冰箱按客群看销量排名", "冰箱客群的销量和销售额排名如何？", "冰箱客群销量排名如何？哪些品牌在覆盖？"]) {
+      const ranked = await ask(phrase);
+      assert.equal(ranked.question, "CI-03", phrase);
+      assert.equal(ranked.args.rank_dimension, "audience", phrase);
+    }
+    const comparison = await ask("冰箱按客群销量排名26W50对比26W49");
+    assert.equal(comparison.args.compare_week, "26W49");
+    const brand = await ask("冰箱美菱销量排名如何？");
+    assert.equal(brand.question, "MR-01");
+    assert.equal(brand.args.brand, "美菱");
+    const labeled = await ask("冰箱市场「用户任务销量排名」美菱的排名如何？");
+    assert.equal(labeled.question, "MR-01");
+    assert.equal(labeled.args.market, "用户任务销量排名");
+  }
+});
+
+test("a consumer ranking cannot absorb a second ranking, brand, market or filter", async () => {
+  const prompt = "冰箱客群销量排名如何？";
+  for (const extra of ["机型排名如何？", "品牌排名如何？", "美菱冰箱销量排名如何？", "品牌份额是多少？",
+    "市场「客群」", "冰箱哪些场景有成交规模？", "冰箱用户任务销量排名如何？", "近十四周", "只看线下", "排除海尔"]) {
+    for (const text of [prompt + extra, extra + "，" + prompt])
+      await assert.rejects(dispatch(text, signal, {classify: assert.fail, pick: assert.fail, read: assert.fail}),
+        Clarify, text);
+  }
+});
+
 test("an environment request must bind the only external channel and the full period", async () => {
   const prompt = "最近四周冰箱市场、需求和竞争发生了什么变化？只看专业电商";
   const modules = change => one("BA-03", {args: () => ({category_code: "REFRIGERATOR",
