@@ -1,4 +1,5 @@
 import { plan, explicitModels, Clarify } from "./task.mjs";
+import { answerJoint } from "./joint-study.mjs";
 import { verifyBrief, renderAnswer } from "./contract.mjs";
 import { acceptStudy } from "./study-receipt.mjs";
 
@@ -89,8 +90,14 @@ export function continueWith(prior, selected) {
 
 // One immutable primary read per decision. A timeout, an invalid answer or a data
 // gap must not cause a second question to take its place.
-export async function dispatch(prompt, signal, { classify, read, pick, modules }, resume) {
-  const task = await plan(prompt, classify, resume, modules);
+export async function dispatch(prompt, signal, ops, resume) {
+  const task = await plan(prompt, ops.classify, resume, ops.modules);
+  if (task.additional) return answerJoint(task, signal, ops, runOne);
+  return runOne(task, signal, ops);
+}
+
+async function runOne(task, signal, { read, pick }) {
+  const { prompt } = task;
   signal.throwIfAborted();
   let data, retried = false;
   try {

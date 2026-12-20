@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { capacityMentions, Clarify, explicitModels, modelText, requireInput } from "./study-kit.mjs";
+import { jointOrder } from "./joint-study.mjs";
 
 // Only locally reviewed modules may supply intent, query and presentation code.
 // No part of the question, history or model output participates in file lookup.
@@ -98,9 +99,27 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
   if (!matches.length) return;
   if (!resume && matches[0].priority === 1 && originalIntent(prompt, ctx.models.length)) return;
   requireInput(scope.length <= 1, "一次只能研究一个品类，请明确需要分析的品类。");
-  const selected = resume ? matches.find(x => x.id === resume.question) : matches.length === 1 && matches[0];
+  const order = jointOrder(matches, ctx);
+  const selected = resume ? matches.find(x => x.id === resume.question) : order?.[0] ?? (matches.length === 1 && matches[0]);
   requireInput(selected, "请明确要先了解哪一项研究，可选" +
     matches.map(x => catalog[x.id].title).join("、") + "。");
+  const primary = prepare(selected, ctx, constraints, resume);
+  if (!order) return primary;
+  requireInput(order[0].id === selected.id, "选款前后的主问题发生变化，请重新查询。");
+  primary.additional = order.slice(1).map(row => {
+    const title = catalog[row.id].title;
+    try {
+      return { title, task: prepare(row, ctx, constraints) };
+    } catch (error) {
+      if (!(error instanceof Clarify)) throw error;
+      return { title, missing: error.message };
+    }
+  });
+  return primary;
+}
+
+function prepare(selected, ctx, constraints, resume) {
+  const { prompt } = ctx;
   const { id: question, adapter } = selected;
   const { skill, title, tool } = catalog[question];
   if (resume) requireInput(ctx.models.length === resume.models.length &&

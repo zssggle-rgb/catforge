@@ -1,0 +1,164 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { dispatch, continueWith } from "./dispatch.mjs";
+import { Clarify, plan } from "./task.mjs";
+import { managerCard } from "../feishu-expert/card.mjs";
+
+const signal = new AbortController().signal;
+const model = "XY-618A";
+const prompt = "样牌 XY-618A 专业电商销量下降，应该先查市场还是自己？降5%要多卖多少台才能保住销额？";
+const labels = { "BA-06": "先核市场收缩。", "PS-01": "仅为保额门槛。", "MR-05": "本期位置。", "CI-05": "只看选购理由。", "MR-06": "仅为参考空间。" };
+const adapter = id => ({
+  match: () => 2,
+  args: ({ models: [code], channel }) => (id === "CI-05" || id === "MR-05" || id === "MR-06" ?
+    { lookup: "model", sku: code } :
+    { lookup: "model", own: code, channel, view: id === "BA-06" ? "diagnosis" : "price_adjustment" }),
+  present: d => ({ subjects: [model], primary: d.report.findings }),
+});
+const modules = (...ids) => new Map(ids.map(id => [id, adapter(id)]));
+const pair = modules("PS-01", "BA-06");
+const scope = { instance: "private", source_id: "s", project_id: "p", category_code: "REFRIGERATOR",
+  snapshot: "release", fact_manifest_hash: "h" };
+function receipt(id) {
+  const product = { model, sku: "A", brand: "样牌" };
+  const study = { question_id: id, scope: { ...scope }, version: "v1" };
+  const detail = labels[id];
+  const row = { ...study, product };
+  const period = { first_week: "26W47", last_week: "26W50" };
+  const target = {
+    "BA-06": { ...study, identity: product, channels: [{ channel: "专业电商", own: { current: period } }] },
+    "PS-01": { price_adjustment: { ...row, channel: "专业电商", baseline: period } },
+    "MR-05": row,
+    "MR-06": { ...study, position: { ...row, question_id: "MR-05" } },
+    "CI-05": { purchase_decision: row },
+  }[id];
+  return { ...target, version: "v1", schema_version: "1.2", generation: "rules",
+    analysis_id: "source-" + id, summary: "摘要", gaps: ["不得推断因果。"],
+    report: { title: "模拟", focus: "建议核查。", context: "本期",
+      findings: [{ label: "主判断", detail, confidence: "observed", evidence_refs: ["E1"] }] },
+    follow_ups: ["一", "二", "三"].map(question => ({question, answer: detail, evidence_refs: ["E1"]})),
+    provenance: { snapshot_id: "release", weekly_version: id === "CI-05" ? null : "w1",
+      evidence: [{ evidence_id: "E1", source: "unit", field_path: "/report/findings/0/detail", excerpt: detail }] } };
+}
+
+test("a single question only reads its own view; a diagnosis and price trial share one edition and keep each source", async () => {
+  const trace = [];
+  const ops = { modules: pair,
+    read: async (_, args) => {
+      trace.push([args.view, args.version, args.own]);
+      return receipt(args.view === "diagnosis" ? "BA-06" : "PS-01");
+    }, pick: (_, payload) => {
+      trace.push(payload.study);
+      assert.equal(payload.prompt, prompt);
+      return "PICK 0 1 2";
+    } };
+  const result = await dispatch(prompt, signal, ops);
+  assert.deepEqual(trace, [["diagnosis", undefined, model], "BA-06", ["price_adjustment", "v1", model], "PS-01"]);
+  assert.deepEqual(result.binding.studies.map(r => r.source), ["source-BA-06", "source-PS-01"]);
+  assert.equal(result.question, "BA-06");
+  assert.equal(result.followUps[0].answer, labels["BA-06"]);
+  assert.match(result.report, /先核市场收缩。[\s\S]*仅为保额门槛。/);
+  assert.equal(result.report.match(/不得推断因果。/gu).length, 2);
+  assert.doesNotThrow(() => managerCard(result));
+  trace.length = 0;
+  await dispatch("样牌 XY-618A 专业电商若降5%要多卖多少？", signal,
+    { ...ops, modules: modules("PS-01"), pick: () => "PICK 0 1 1" });
+  assert.deepEqual(trace, [["price_adjustment", undefined, model]]);
+});
+
+test("three separate goals preserve the static evidence boundary and each independent result", async () => {
+  const order = [];
+  const ids = ["MR-05", "CI-05", "MR-06"];
+  const reply = await dispatch("样牌 XY-618A 市场位置变了吗？顾客因为什么列入备选？达到参考份额还有多少可争取空间？",
+    signal, { modules: modules(...[...ids].reverse()), pick: () => "PICK 0 1 1",
+      read: (_, args) => {
+        assert.equal(args.version, order.length ? "v1" : undefined);
+        const id = ids[order.length];
+        order.push(id);
+        return receipt(id);
+      } });
+  assert.deepEqual(reply.binding.studies.map(s => s.question), ids);
+  assert.doesNotThrow(() => managerCard(reply));
+});
+
+test("never join a second SKU, scope, channel, snapshot or week; preserve the independent answer on failure", async () => {
+  for (const change of [
+    d => d.price_adjustment.product.sku = "different",
+    d => d.price_adjustment.scope.project_id = "other",
+    d => d.price_adjustment.channel = "平台电商",
+    d => d.price_adjustment.baseline.first_week = "26W48",
+    d => d.price_adjustment.baseline = null,
+    d => d.provenance.weekly_version = "w2",
+    d => d.version = "v2",
+    d => d.price_adjustment.product.brand = "错牌",
+    d => d.status = "choose_model",
+    () => { throw Error("connection failed"); },
+  ]) {
+    let calls = 0;
+    const answer = await dispatch(prompt, signal, {modules: pair, read: (_, args) => {
+      if (args.view === "diagnosis") return receipt("BA-06");
+      const second = receipt("PS-01");
+      change(second);
+      return second;
+    }, pick: () => { calls++; return "PICK 0 1 2"; }});
+    assert.equal(calls, 1);
+    assert.deepEqual(answer.binding.studies.map(r => r.question), ["BA-06"]);
+    assert.ok(answer.report.includes(labels["BA-06"]));
+    assert.ok(!answer.report.includes(labels["PS-01"]));
+    assert.match(answer.report, /单独复查/);
+  }
+});
+
+test("the secondary study is withdrawn as a whole if its limitations cannot fit", async () => {
+  const reply = await dispatch(prompt, signal, { modules: pair, read: (_, args) => {
+    if (args.view === "diagnosis") return receipt("BA-06");
+    const extra = receipt("PS-01");
+    extra.gaps = ["不可省略的限制。".repeat(700)];
+    return extra;
+  }, pick: () => "PICK 0 1 1" });
+  assert.match(reply.report, /请单独查看/);
+  assert.ok(!reply.report.includes(labels["PS-01"]));
+  assert.equal(reply.binding.studies.length, 1);
+  assert.doesNotThrow(() => managerCard(reply));
+});
+
+test("only intentional combinations are scheduled and a missing constraint never triggers a guessed read", async () => {
+  for (const bad of [prompt.replace("降5%", "不问降5%"), prompt.replace("降5%", "已经降了5%"),
+    prompt.replace("样牌 XY-618A", "XY-618A 和 ET-517X"), prompt.replace("专业电商", "专业电商和平台电商"),
+    "样牌 XY-618A 降价前为什么下滑？"]) {
+    await assert.rejects(plan(bad, undefined, undefined, pair), Clarify);
+  }
+  const withMissing = modules("BA-06", "PS-01");
+  withMissing.get("PS-01").args = () => { throw new Clarify("请说明试价依据。"); };
+  let reads = 0;
+  const result = await dispatch(prompt, signal, { modules: withMissing, read: () => {
+    reads++; return receipt("BA-06");
+  }, pick: () => "PICK 0 1 2" });
+  assert.equal(reads, 1);
+  assert.match(result.report, /请说明试价依据/);
+});
+
+test("first selection defers the next tool until the original request is resolved; cancellation stops the sequence", async () => {
+  const choices = [model, "XY-618B"].map((name, i) => ({
+    sku: String(i), version: "v1", brand: "样牌", category_code: "REFRIGERATOR", model: name,
+  }));
+  let reads = 0;
+  const first = await dispatch(prompt.replace("样牌 XY-618A", "样牌618"), signal, {
+    modules: pair, read: () => { reads++; return { status: "choose_model", field: "own", options: choices }; },
+  });
+  assert.equal(reads, 1);
+  const resume = continueWith(first, first.models[0]);
+  const result = await dispatch(prompt, signal, { modules: pair, read: (_, args) => {
+    assert.equal(args.version, "v1");
+    return receipt(args.view === "diagnosis" ? "BA-06" : "PS-01");
+  }, pick: () => "PICK 0 1 1" }, resume);
+  assert.equal(result.binding.id, first.binding.id);
+  assert.equal(result.binding.studies.length, 2);
+  const controller = new AbortController();
+  await assert.rejects(dispatch(prompt, controller.signal, { modules: pair, read: (_, args) => {
+    if (args.view === "diagnosis") return receipt("BA-06");
+    controller.abort();
+    return receipt("PS-01");
+  }, pick: () => "PICK 0 1 1" }), { name: "AbortError" });
+});
