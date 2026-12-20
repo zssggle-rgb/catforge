@@ -7,7 +7,7 @@ from typing import Literal
 
 from .catalog import MAX_OWN, ProductScope, Record, Selector, Text, require
 from .demand import ConsumerDemand, Need, Target, read_consumer_demands
-from .market_size import ChannelSize, SizingFilter, Windows, channel_sizes, read_market_study, share
+from .market_size import ChannelSize, MarketStudy, SizingFilter, Windows, channel_sizes, read_market_study, share
 from .release import Snapshot
 from .retail import WeeklyEdition
 from .semantic import Edition
@@ -89,6 +89,14 @@ def _market_size(study, market_members, category, skus):
 def read_consumer_map(snapshot: Snapshot, selection: SizingFilter = SizingFilter(), *,
                       version: str | None = None) -> ConsumerMap:
     study = read_market_study(snapshot, selection, version=version)
+    return project_consumer_map(snapshot, study)
+
+
+def project_consumer_map(snapshot: Snapshot, study: MarketStudy) -> ConsumerMap:
+    """Share exactly one authorized MR-04 window between the map and later set comparisons."""
+    scope = ProductScope(**snapshot.scope.model_dump(include=set(ProductScope.model_fields)))
+    require(study.market_map.version == snapshot.version and study.market_map.scope == snapshot.scope
+            and study.weekly_edition == snapshot.weekly_edition, "消费者地图与市场周版不一致")
     catalog = {m.sku: m for m in study.market_map.members}
     require(catalog.keys() == snapshot.catalog.grant.own | snapshot.catalog.grant.competitors,
             "市场与消费者画像的授权范围不一致")
@@ -98,10 +106,15 @@ def read_consumer_map(snapshot: Snapshot, selection: SizingFilter = SizingFilter
     for start in range(0, len(selectors), MAX_OWN):
         profiles.update(read_consumer_demands(snapshot, selectors[start:start + MAX_OWN], version=study.market_map.version))
 
+    require(profiles.keys() == catalog.keys(), "消费者画像缺少授权成员")
     classes, names, counts = defaultdict(list), {}, Counter()
     gaps = Counter(dict.fromkeys(("audience", "scene", "task", "concern", "value"), 0))
     for sku, profile in profiles.items():
-        require(profile.product.node == catalog[sku].node, "消费者画像与市场成员的机型不一致")
+        require(profile.product.node == catalog[sku].node and profile.product.sku == sku
+                and profile.version == study.market_map.version
+                and profile.scope.model_dump(include=set(ProductScope.model_fields)) == scope.model_dump(),
+                "消费者画像与市场成员的机型或版本不一致")
+        require(len({n.node for n in profile.needs}) == len(profile.needs), "同款选购问题重复")
         for need in profile.needs:
             basis, tags = _basis(need)
             for code, tag in tags.items():
@@ -138,7 +151,6 @@ def read_consumer_map(snapshot: Snapshot, selection: SizingFilter = SizingFilter
             overlaps[left, right].append(sku)
     unknown = tuple(sorted(set(catalog) - counts.keys()))
     first = next(iter(profiles.values()), None)
-    scope = ProductScope(**snapshot.scope.model_dump(include=set(ProductScope.model_fields)))
     snapshot.check_current()
     return ConsumerMap(
         scope=scope, version=study.market_map.version, editions=first.editions if first else {},
