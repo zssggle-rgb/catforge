@@ -62,6 +62,28 @@ test("scope qualifiers cannot become a competitor lookup or be dropped", async (
   }
 });
 
+test("a festival or demonstrative next to a brand cannot default to the last week", async () => {
+  const ctx = { category: "REFRIGERATOR", models: [] };
+  for (const label of ["双十一", "双11期间", "双十二", "双１２", "618", "春节前", "国庆", "活动期间", "大促", "节后", "本台", "本机"]) {
+    for (const subject of [label + "美菱", "美菱" + label, "美的" + label]) {
+      for (const topic of ["产品布局如何", "主要铺在哪个价位，哪些战场"]) {
+        const prompt = subject + "冰箱" + topic;
+        assert.throws(() => adapter.args({ ...ctx, prompt }), /品牌.*业务周/u, prompt);
+        await assert.rejects(dispatch(prompt, new AbortController().signal, {
+          classify: () => assert.fail(prompt), read: () => assert.fail(prompt), pick: () => assert.fail(prompt),
+        }), Clarify, prompt);
+      }
+    }
+  }
+  for (const prompt of ["美菱最近四周冰箱产品布局如何", "冰箱，美菱最近四周的产品布局如何"]) {
+    assert.deepEqual(adapter.args({ ...ctx, prompt }), { ...args, weeks: 4 });
+  }
+  assert.deepEqual(adapter.args({ ...ctx, prompt: "美菱冰箱在市场为「活动期间」的价带布局如何" }),
+    { ...args, market: "活动期间" });
+  assert.deepEqual(adapter.args({ ...ctx, prompt: "美菱冰箱的价带布局，哪些同款证据支撑？" }), args);
+  assert.throws(() => adapter.args({ ...ctx, prompt: "同款美菱冰箱的价带布局" }), Clarify);
+});
+
 test("CR-01 leaves layout qualifiers and channel clarification with PR-04", async () => {
   for (const prefix of ["想知道", "展示", "列出", "梳理", "对照", "告诉我", "本期", "同档", "参考款", "同价位",
     "档位", "不同", "成交记录", "我方", "分析下", "能不能"]) {
@@ -104,6 +126,8 @@ test("leave adjacent and quoted questions with their studies", () => {
     "美菱冰箱价格体系有没有倒挂", "美的空调调价后的价带布局", "我品最近哪些价位布局重叠"]) {
     assert.equal(adapter.match({ prompt, models: [] }), 0, prompt);
   }
-  assert.equal(adapter.match({ prompt: original, models: ["X1"] }), 0);
+  for (const model of ["X1", "BCD-618", "美菱618L"]) {
+    assert.equal(adapter.match({ prompt: model + original, models: [model] }), 0);
+  }
   assert.throws(() => adapter.verify({ question_id: "CR-02" }, { args }));
 });

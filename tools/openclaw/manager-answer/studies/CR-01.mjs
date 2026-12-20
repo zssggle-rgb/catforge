@@ -11,13 +11,20 @@ const layout = /布局|铺[货在哪了款]|主攻|重点放|侧重|重心|主�
 const doors = /(?:单门与两门|多门|三门|对开门)冰箱/gu;
 const week = /(?:20)?\d{2}W\d{2}/giu;
 const duration = /(?:最近|近|过去)([零一二两三四五六七八九十\d]+)周/gu;
+const campaign = /活动|大促|预售|返场|促销|假期|节假日|节[前中后]|双(?:十[一二]|1[12])|六一八|(?<!\d)618(?!\d)|年货节|春节|国庆|元旦|五一|端午|中秋|清明|寒暑假/u;
+const reference = /[本该这那此][台款机]|上述|前述|刚才/u;
 const weekNames = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二", "十三"];
 
 function match({ prompt, models }) {
   const text = prompt.replace(marketName, " ");
+  // The shared capacity parser may read “品牌双11” as a model. Keep that
+  // ambiguity for clarification only. Actual SKU codes and units stay out.
+  const ambiguousDate = models.length === 1 && campaign.test(text.normalize("NFKC")) &&
+    /^\p{Script=Han}+(?:双1[12]|618)$/u.test(models[0].normalize("NFKC"));
+  if (models.length && !ambiguousDate) return 0;
   // In “空调价带” the middle two characters are not a pricing action.
-  if (models.length || adjacent.test(text.replace(categoryWord, " "))) return 0;
-  if (/产品布局/u.test(text)) return namedBrand(subject(text).brand) ? 2 : 0;
+  if (adjacent.test(text.replace(categoryWord, " "))) return 0;
+  if (/产品布局/u.test(text)) return ambiguousDate || namedBrand(subject(text).brand) ? 2 : 0;
   if (rival.test(text) && /定位|画像|人群|客群|布局|铺|价值|主打|主攻/.test(text)) return 2;
   return focus.test(text) && (layout.test(text) || /品牌定位|移去|去掉|拿掉|靠哪|哪款支撑/.test(text)) ? 2 : 0;
 }
@@ -43,7 +50,7 @@ const restricted = new RegExp([
 ].map(r => r.source).join("|"), "u");
 
 function namedBrand(brand) {
-  return brand && /^[\p{L}][\p{N}\p{L}·-]{1,31}$/u.test(brand) && !restricted.test(brand);
+  return brand && /^[\p{L}][\p{N}\p{L}·-]{1,31}$/u.test(brand) && !restricted.test(brand) && !brand.includes("同款");
 }
 
 function subject(text) {
@@ -62,10 +69,12 @@ function subject(text) {
 }
 
 function args({ prompt, category, models, channel, channels = [], dimension }) {
-  requireInput(category && !models.length && !dimension && channels.length <= 1,
-    "请指定一个品类和竞争品牌，可指定一个已发布渠道，或不限定渠道分列查看。");
   const names = [...prompt.matchAll(marketName)].map(m => m[1].trim());
   const text = prompt.replace(marketName, " ");
+  requireInput(!campaign.test(text.normalize("NFKC")) && !reference.test(text),
+    "请明确登记品牌全名和一至十三个业务周。活动、节假日或单款指代不能代替品牌和观察期。");
+  requireInput(category && !models.length && !dimension && channels.length <= 1,
+    "请指定一个品类和竞争品牌，可指定一个已发布渠道，或不限定渠道分列查看。");
   const markets = [...names, ...(text.match(doors) ?? [])];
   const ends = text.match(week) ?? [], ranges = [...text.matchAll(duration)];
   const count = ranges[0]?.[1].replace("两", "二");
