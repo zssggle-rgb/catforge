@@ -47,6 +47,24 @@ test("a restriction beside a brand is not part of its name and may not widen to 
   }
 });
 
+test("item references qualify the subject, while repetition after the brand is an analysis goal", async () => {
+  const subjects = ["这台", "我的这台", "这两款", "我的", "自有", "自己的", "同门", "本公司的", "我买的",
+    "我用的", "我的那款", "一台", "单台", "一款", "那几款", "上述两款", "这3台", "那一款", "第2款",
+    "这两个型号", "那种", "我司的", "他们的", "自用", "咱们家", "本公司", "同品牌款", "其中一款"];
+  for (const name of ["美的", "上菱", "容声"]) {
+    const tail = "冰箱有哪些价值是多款重复的";
+    assert.equal(study.args(ctx(name + tail)).brand, name);
+    for (const subject of subjects) {
+      for (const prompt of [subject + name + tail, "冰箱" + subject + name + "主打哪些产品价值"]) {
+        assert.throws(() => study.args(ctx(prompt)), Clarify, prompt);
+        await assert.rejects(dispatch(prompt, new AbortController().signal, {
+          classify: () => assert.fail(prompt), read: () => assert.fail(prompt), pick: () => assert.fail(prompt),
+        }), Clarify, prompt);
+      }
+    }
+  }
+});
+
 test("channel and category scopes are not brands, including after a layout clarification", async () => {
   const installed = existsSync(new URL("./studies/PR-04.mjs", import.meta.url));
   const gap = "有哪些价值需求我们没有合适的产品覆盖？";
