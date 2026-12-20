@@ -46,7 +46,9 @@ test("card preserves data as plain text and separates all model variants", () =>
   const card = managerCard(data);
   assert.equal(card.schema, "2.0");
   const panels = card.body.elements.filter(x => x.tag === "collapsible_panel");
-  assert.deepEqual(panels.map(x => x.header.title.content), data.models);
+  assert.deepEqual(panels.slice(1).map(x => x.header.title.content), ["1. 品牌 502A", "2. 品牌 502B"]);
+  assert.ok(panels.every(x => x.header.icon?.token));
+  assert.ok(!card.body.elements.some(x => x.text?.content.includes("品牌 502A")));
   assert.ok(panels.every(x => !x.expanded));
   assert.ok(JSON.stringify(card).includes("40→36"));
   assert.ok(JSON.stringify(card).includes("共4组"));
@@ -58,6 +60,26 @@ test("card preserves data as plain text and separates all model variants", () =>
   assert.throws(() => managerCard({ ...data, report: "测".repeat(12000) }), /too large/);
   assert.throws(() => managerCard({ ...data, question: "unknown" }));
 });
+test("front of the card keeps the right period, model index, sales, share and unknowns", () => {
+  const data = preview();
+  const scope = "优先核查 甲渠道 我方 X 份额下降。共2款候选。去重关联2款我品。" +
+    "末三周（01–03）共4组。成交对比为甲期 → 乙期，份额依次为前四周、近四周、末周。";
+  const first = "品牌 502A｜报价。\n\n丙渠道 我方 Y对品牌 502A，品牌 502A缺完整四周对照。";
+  const second = "品牌 502B｜报价。\n\n甲渠道（选购关联）｜我品我方 X 销量1,000台→900台（-10.00%），" +
+    "均价待核。固定15款销量变化待核，我品量份额1%→0.9%→1%，额份额待核。三周未触发连续信号。";
+  const lead = "不能确认抢走销量。";
+  const front = (...parts) => managerCard({ ...data, report: [lead, scope, ...parts].join("\n\n") })
+    .body.elements.filter(x => x.tag === "div").map(x => x.text.content).join("\n");
+  const summary = front(first, second);
+  assert.match(summary, /甲期 → 乙期/);
+  assert.match(summary, /我方 X · 甲渠道 · 对照第2款\n销量1,000台→900台（-10.00%），量份额1%→0.9%→1%/);
+  assert.match(summary, /缺完整四周对照\n丙渠道 我方 Y · 对照第1款/);
+  assert.doesNotMatch(summary, /品牌 502|销量0台/);
+  assert.doesNotMatch(front(second, first), /对照第/);
+  assert.match(front(second, first), /1. 品牌 502A\n2. 品牌 502B/);
+  assert.doesNotMatch(front(first, second.replace("选购关联", "仅榜单")), /1,000台/);
+});
+
 test("native scope and deduplication", async () => {
   const t = setup();
   for (const c of [{ Provider: "other" }, { Surface: "webchat" }, { SessionKey: "agent:other:x" }])
@@ -92,6 +114,7 @@ test("candidate selection re-queries a full model, rejects changed versions or w
     await t.call(question);
     await t.call("第1款");
     assert.match(t.requests[1], /品牌 502A/);
+    if (t.cards.length === 2) assert.match(t.cards[1].header.subtitle.content, /品牌 502A/);
     assert.equal(t.cards.length, answer.version === "current" && !answer.models.length ? 2 : 1);
   }
   const t = setup(x => x === question ? preview() : fixture());
