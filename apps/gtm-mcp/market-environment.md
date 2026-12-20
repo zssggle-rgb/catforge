@@ -16,3 +16,14 @@ CLI 可用 `python -m ops.client --category REFRIGERATOR --market-size '{"view":
 - CI-03 的需求组用于定位相关货品变化。历次有效关系、偏好变化、实际购买动因及竞争动作需各自取证。已发布结果不用于判断用户偏好变化或份额增长原因。
 
 程序内从同一版本取得 `MarketStudy` 与 `ConsumerMap`，再调用 `read_environment(snapshot, study, consumer)`。完整结构化成果为 Environment 1.0，含品类、窗口、版本、逐渠道证据和可复用的所有组。BA-02 可结合 BA-01 选择重点经营风险和机会。
+
+## 经营环境变化明细 1.0
+
+经理原问默认看四周，明确单个末周且未指定长度时看一周。限定战场需同时提供已发布的市场原名与战场编号。首次查询不指定渠道时各渠道独立呈现。原始工具未传 `weeks` 时仍按一周。
+
+- `changes` 按完整分组、渠道顺序展开，`reviews` 的下标从零开始，指向同一回执的 `changes`。即使 `shifts` 翻页，全部渠道内的摘要、增减排序与并列、证据指针不变。单渠道重新取第一页后才按原版翻页。切换渠道或页码需绑定新 `analysis_id`。
+- `reporting.groups` 依次为两期齐报、仅本期有行、仅前期有行、两期有行但不齐、均无行。按款周分别看销量和销额的已报格数。两窗都报齐量额才进入同款集合。可核时 `reporting_delta` 等于观察差减同款差，等于其余各类记录可见值两期之差。缺前窗或缺同款保留空值。
+- `direction` 使用未舍入的同款销额差及占范围比重变化。与范围同集的组不判转移。授权本品 `own`、全部具名非本品 `rivals` 和未知品牌 `unbranded` 的分母改用同组可比销额。原 `gaining_rivals` 仍只列增额品牌。只在同名单、完整战场时附 `competition` 和可核的 `head_changes`。
+- `contrast` 对照末周和紧邻前周，`common_long` 与 `common_short` 取两套齐报名单的交集，分别重算组和范围。只有末周出现的双升留待下一完整窗口复核。成员、关系与周证据摘要用于回查，完整同款周证据在对应的 `shifts`。
+
+原问、反例与待验边界见[本轮交付说明](../../docs/expert-qa/delivery/BA-03.md)。
