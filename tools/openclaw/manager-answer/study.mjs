@@ -154,7 +154,25 @@ function checkSelection(primary, resume) {
 }
 
 // Validate the untouched request with both reviewed scope parsers before any data access.
-const scopePairs = [["PR-01", "PR-03"], ["MR-01", "MR-04"], ["CR-01", "MR-03"], ["CR-01", "PR-04"]];
+const scopePairs = [["PR-01", "PR-03"], ["MR-01", "MR-04"], ["CR-01", "MR-03"], ["CR-01", "PR-04"],
+  ["BA-03", "MR-03"]];
+
+function battlefieldScope(choice, catalogMatch, ctx) {
+  const { view, market, fields } = choice.task.args;
+  if (choice.match.id !== "BA-03" || view !== "environment" || typeof market !== "string" ||
+      !market.trim() || !Array.isArray(fields) || fields.length !== 1) return false;
+  const names = [...ctx.prompt.matchAll(marketName)].map(m => m[1].trim());
+  if (names.length ? names.some(name => name !== market) : !ctx.prompt.includes(market)) return false;
+  // A code within the registered name is part of that name. Preserve offsets
+  // so only the standalone field disappears from the second intent check.
+  const outside = ctx.prompt.replace(marketName, name => " ".repeat(name.length));
+  const codes = [...outside.matchAll(/\bM\d+(?:-\d+)?\b/giu)];
+  if (codes.length !== 1 || codes[0][0].toUpperCase() !== fields[0]) return false;
+  const [code] = codes;
+  const prompt = ctx.prompt.slice(0, code.index) + " " + ctx.prompt.slice(code.index + code[0].length);
+  return catalogMatch.adapter.match(Object.freeze({ ...ctx, prompt })) === 0;
+}
+
 function uniqueScopeTask(matches, ctx, constraints) {
   if (!ctx.category || ctx.models.length || matches.length !== 2 ||
       !scopePairs.some(pair => matches.every(m => m.priority === 2 && pair.includes(m.id)))) return;
@@ -170,6 +188,8 @@ function uniqueScopeTask(matches, ctx, constraints) {
   }
   if (tasks.length !== 1) return;
   const [choice] = tasks;
+  if (matches.some(m => m.id === "BA-03") &&
+      !battlefieldScope(choice, matches.find(m => m.id === "MR-03"), ctx)) return;
   if (matches.some(m => m.id === "CR-01")) {
     // A rejected competitor filter must never widen the scope to our layout
     // or the category map. A name inside a market label is not a brand request.
@@ -234,7 +254,7 @@ function prepare(selected, ctx, constraints, resume) {
   // Only studies binding a literal market may treat a channel as part of
   // its label. Never edit the original prompt or another study's scope.
   let quotedMarkets;
-  if (["BA-04", "MR-04", "MR-03", "MR-01", "CR-01", "CR-03"].includes(question) && ctx.channels.length) {
+  if (["BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "CR-01", "CR-03"].includes(question) && ctx.channels.length) {
     const outside = prompt.replace(marketName, " ");
     const channels = Object.freeze(ctx.channels.filter(name => outside.includes(name)));
     if (channels.length !== ctx.channels.length)
