@@ -21,6 +21,10 @@ test("PI-03 original asks for the missing channel, then retains brand, market an
     ["冰箱专业电商，哪些型号负责主销、升级或补位，哪些应当合并或退出？",request],
     ["冰箱平台电商最近两周对比前两周，哪些型号需要合并？",{...request,channel:"平台电商",weeks:2}],
     ["冰箱专业电商截至26W50最近4周产品线如何安排？",{...request,week:"26W50"}],
+    ["最近4周容声冰箱专业电商产品线怎么安排？",{...request,brand:"容声"}],
+    ["最近四周容声冰箱专业电商，产品线怎么排，哪些款是主销，升级款有哪些？",{...request,brand:"容声"}],
+    ["冰箱专业电商26W50对比26W49，哪些同档型号可以合并，哪些绝对不能撤？",
+      {...request,week:"26W50",compare_week:"26W49",weeks:1}],
     ["冰箱专业电商26W50对比26W46，各四周，产品线怎么安排？",
       {...request,week:"26W50",compare_week:"26W46"}],
   ]){
@@ -63,10 +67,26 @@ function named(joint){
 }
 
 test("PI-03 normal chat has no authority to simulate withdrawal or pick a product",async()=>{
-  for(const prompt of [named(false).prompt,named(true).prompt,"甲牌冰箱专业电商，撤下甲牌305，会丢掉哪些覆盖？"]){
+  for(const prompt of [named(false).prompt,named(true).prompt,"甲牌冰箱专业电商，撤下甲牌305，会丢掉哪些覆盖？",
+    "甲牌冰箱专业电商，单撤 XA-305Z(E)，会缺哪些覆盖？"]){
     let calls=0;
     await assert.rejects(dispatch(prompt,signal,{read:()=>calls++,pick:assert.fail,classify:assert.fail}),Clarify);
     assert.equal(calls,0);
+  }
+});
+
+test("PI-03 distinguishes a withdrawn product from a withdrawn campaign resource",()=>{
+  for(const verb of ["撤掉","撤下","移除","下架","停卖"]){
+    for(const asset of ["展机","这台展机","样机","素材许可","页面位","安装图","直播间","档期"]){
+      for(const prompt of ["容声505宣传方案怎么做，有同款展机和素材许可，但已"+verb+asset,
+        "甲牌 XA-305Z(E) 的"+asset+"已"+verb,"有同款展机的容声505宣传方案怎么做，但已"+verb]){
+        assert.equal(adapter.match({prompt,models:[prompt.includes("505")?"容声505":"XA-305Z(E)"]}),0,prompt);
+      }
+    }
+    for(const action of [verb+"甲牌 XA-305Z(E)","XA-305Z(E)"+verb+"后"]){
+      const prompt="甲牌冰箱专业电商，"+action+"，会丢掉哪些覆盖？";
+      assert.equal(adapter.match({prompt,models:["XA-305Z(E)"]}),2,prompt);
+    }
   }
 });
 
