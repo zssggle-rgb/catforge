@@ -84,6 +84,33 @@ test("leave transaction, market, brand, diagnosis, competitor and scenario queri
   assert.equal(position.match({ prompt: "冰箱容声品牌市场位置", models: [] }), 0);
 });
 
+test("share wording leaves competitor pressure, price response and two-model trade with their original plans", async () => {
+  const a = "BCD-502WFP9CZXG1", b = "BCD-505Q50CZLBD";
+  for (const [prompt, owner] of [
+    ["美菱502价格这么低，对我们哪些产品有影响？这些产品的销量份额有没有受到冲击？", "CR-07"],
+    ["冰箱容声505份额下降，要不要跟价？", "CR-07"],
+    [a + "在专业电商会抢走我们哪些产品的销量份额？", "CR-07"],
+    [a + "低价会影响我们的市场份额吗？", "CR-07"],
+    ["美菱 " + a + " 跟容声 " + b + " 比，销量和份额谁更高？", "CR-06"],
+    [a + "和" + b + "在平台电商的销额份额有何差异？", "CR-06"],
+  ]) {
+    const expected = await route(prompt, undefined, new Map());
+    const actual = await route(prompt);
+    assert.equal(expected.question, owner);
+    assert.equal(actual.question, owner, prompt);
+    assert.deepEqual(actual.args, expected.args, prompt);
+    assert.deepEqual(actual.required, expected.required, prompt);
+  }
+  for (const ask of ["份额下降了吗？", "专业电商销量份额提高了吗？", "销额排名如何？", "排第几？"]) {
+    const task = await route("冰箱容声505" + ask);
+    assert.equal(task.question, "MR-05");
+    assert.equal(task.args.sku, "容声505");
+  }
+  const joint = await route("冰箱容声505市场位置变了吗？顾客为什么会下单？");
+  assert.deepEqual(joint.study.sequence, ["MR-05", "CI-05"]);
+  assert.equal(joint.additional[0].task.question, "CI-05");
+});
+
 test("choice preserves week, channel, SKU and version on the same task", async () => {
   const prompt = "冰箱样牌505在平台电商截至26W50最近两周市场位置如何？";
   const options = ["A", "B"].map(k => ({ category_code: "REFRIGERATOR", brand: "样牌", sku: "key" + k,
