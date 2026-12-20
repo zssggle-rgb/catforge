@@ -1,18 +1,20 @@
 """PS-03 portfolio pricing ladder using one verified MR-04 week and channel."""
 
 from collections import defaultdict
-from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal
+from fractions import Fraction
 from itertools import pairwise
+from math import ceil, floor
 from typing import Literal
 
 from .catalog import ProductScope, Record, Text, Weekly, require
 from .consumer_map import read_consumer_map
-from .market_size import MarketStudy, SizingFilter, Totals, observed_totals
+from .market_size import MarketStudy, SizingFilter, Totals, observed_totals, price_basis_available
 from .portfolio import Portfolio, read_portfolio
 from .product_layout import LayoutCombination, ProductLayout, project_product_layout
 from .product_value import read_product_value_map
 from .release import Snapshot
-from .retail import WeeklyEdition
+from .retail import WeeklyEdition, price_band
 
 CENT = Decimal("0.01")
 
@@ -105,20 +107,24 @@ class PricingLadder(Record):
     normal_and_promotion_checks: tuple[Text, ...]
 
 
-def _price(row):
+def price_ratio(row):
     if row and row.quantity is not None and row.quantity > 0 and row.amount is not None and row.amount > 0:
-        return row.amount / row.quantity
+        return Fraction(row.amount) / Fraction(row.quantity)
     return None
+
+
+def _price(row):
+    return row.amount / row.quantity if price_ratio(row) is not None else None
 
 
 def _price_groups(members):
     series, brand_market = defaultdict(list), defaultdict(list)
     for row in members.values():
-        if row.in_brand_scope and row.market and row.brand and row.price_cny is not None:
+        if row.in_brand_scope and row.market and row.brand and row.band and row.price_cny is not None:
             brand_market[row.market, row.brand, None].append(row)
             if row.series:
                 series[row.market, row.brand, row.series].append(row)
-    return tuple({key: sorted(items, key=lambda row: (row.price_cny, row.sku)) for key, items in groups.items()}
+    return tuple({key: sorted(items, key=lambda row: (price_ratio(row.transaction), row.sku)) for key, items in groups.items()}
                  for groups in (series, brand_market))
 
 
@@ -129,13 +135,13 @@ def _ordered_pairs(groups, basis):
                 continue
             left, right = ({(pair.value, pair.need) for pair in row.pairs} for row in (low, high))
             known = bool(left and right)
-            alt_low, alt_high = low.compare_price_cny, high.compare_price_cny
+            alt_low, alt_high = price_ratio(low.compare_transaction), price_ratio(high.compare_transaction)
             ordering = ("unknown" if alt_low is None or alt_high is None else
                         "ties_or_reverses" if alt_high <= alt_low else "same")
             # Reference interval uses cent increments strictly inside the observed price gap.
-            floor = low.price_cny.quantize(CENT, rounding=ROUND_FLOOR) + CENT
-            ceiling = high.price_cny.quantize(CENT, rounding=ROUND_CEILING) - CENT
-            preview = PromotionReference(minimum_cny=floor, maximum_cny=ceiling) if known and floor <= ceiling else None
+            first = (floor(price_ratio(low.transaction) * 100) + 1) * CENT
+            last = (ceil(price_ratio(high.transaction) * 100) - 1) * CENT
+            preview = PromotionReference(minimum_cny=first, maximum_cny=last) if known and first <= last else None
             yield AdjacentModels(market=market, brand=brand, series=series, basis=basis,
                                  lower_sku=low.sku, upper_sku=high.sku,
                                  gap_cny=(high.price_cny - low.price_cny).quantize(CENT, rounding=ROUND_HALF_UP),
@@ -167,16 +173,27 @@ def build_pricing_ladder(study: MarketStudy, portfolio: Portfolio, layout: Produ
     source = next((entry for entry in portfolio.channels if entry.channel == channel), None)
     require(source is not None, "缺少指定渠道的组合结果")
     market = {row.sku: row for row in market_map.members}
-    require(market.keys() == layout.members.keys(), "布局和市场成员不一致")
+    require(len(market) == market_map.authorized == len(market_map.members)
+            and market.keys() == layout.members.keys(), "布局和市场成员不一致")
     scope_models = {member.sku: member for member in portfolio.members}
-    require(scope_models.keys() <= market.keys(), "组合超出品类成员范围")
-    ledger = {(row.sku, row.channel): row for row in study.observations if row.week == layout.week}
+    require(len(scope_models) == len(portfolio.members) and scope_models.keys() <= market.keys(), "组合超出品类成员范围")
+    rows = [row for row in study.observations if row.week == layout.week]
+    ledger = {(row.sku, row.channel): row for row in rows}
+    require(len(ledger) == len(rows) and all(row.sku in market for row in rows), "成交重复或超出授权市场")
+    bands = price_basis_available(study, market_map.members, channel)
+    segments = {s.name: s for s in market_map.markets if bands and s.cuts_cny and s.labels}
     members = {}
     by_tier = defaultdict(list)
     for sku, node in layout.members.items():
         selected = sku in scope_models
-        require(not selected or node.role == "own", "授权本品角色不一致")
+        require(node.sku == sku and node.model == market[sku].model and node.market == market[sku].market
+                and selected == (node.role == "own" and (portfolio.brand is None or market[sku].brand == portfolio.brand)),
+                "授权本品角色不一致")
         txn, compare = ledger.get((sku, channel)), ledger.get((sku, compare_channel))
+        segment = segments.get(node.market)
+        expected_band = price_band(txn, segment.cuts_cny, segment.labels) if segment and txn else None
+        require(node.band == expected_band and node.price_evidence == (txn.evidence_id if txn else None),
+                "布局与同版渠道成交或价带不一致")
         current, other = _price(txn), _price(compare)
         delta = (current - other).quantize(CENT, rounding=ROUND_HALF_UP) if current is not None and other is not None else None
         members[sku] = PricingMember(sku=sku, model=node.model, brand=market[sku].brand, role=node.role,
@@ -188,7 +205,7 @@ def build_pricing_ladder(study: MarketStudy, portfolio: Portfolio, layout: Produ
             by_tier[node.market, node.band].append(sku)
 
     tiers = []
-    for segment in market_map.markets:
+    for segment in segments.values():
         for i, band in enumerate(segment.labels or ()):
             cohort = tuple(by_tier[segment.name, band])
             cuts = segment.cuts_cny or ()
