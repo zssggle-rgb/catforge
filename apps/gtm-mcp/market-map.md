@@ -73,6 +73,20 @@ same = MarketMap.model_validate_json(saved)
 
 `read_product_position(snapshot, sku, SizingFilter(weeks=4))` 返回可保存和重读的 `ProductPosition` 1.0。调用方按项目、品类、版本、机型、渠道及业务周保存。对应 BA-05 近四周可直接核对本款量额。MR-06、BA-06 和 PS-01 可复用同范围分母、名次和证据。
 
+### 比较两期位置
+
+在 `view=position` 下显式传 `position_comparison=true`。型号只在明确授权品类内查找。冰箱品牌加容量匹配多款时，`status=choose_model` 返回授权候选，按用户选择的完整型号与原版、原渠道、原周窗重查。没有可确认的唯一款或无法列出完整候选时需补充型号。普通位置请求继续使用精确匹配。工具原生单期窗口默认 1 周，分题入口默认传 4 周。可指定 1 到 13 周、末周和不重叠的对比末周。无对照窗时不判升降。
+
+```json
+{"name":"get_market_map","arguments":{"category_code":"REFRIGERATOR","sku":"完整型号","lookup":"model","view":"position","channel":"专业电商","weeks":4,"position_comparison":true,"position_metric":"revenue"}}
+```
+
+- `position_metric` 默认 `revenue`，也可选 `units`。`position_field` 可指定本款直接战场编码。两者影响主次，保留基础市场和全部直接战场。不传渠道时各渠道独立成行。
+- `retail[i].channel` 与 `places[j].size.channel` 对齐。`retail[i].retail` 是本期 BA-05 Period，`retail[i].previous` 是前期或空。两者含起止周、应报周数、量额各自实报周数、量额、成交均价和证据键。不得只凭相同周数拼接不同渠道、窗口或周表。
+- `places[j].field=null` 代表基础市场。`size.current/previous` 是可观察分母，含部分周。`comparison.units/revenue.current/previous` 各保留观察份额、报齐该指标的排名与样本数、同款份额和名次，以及可排名单、同款名单、周成交证据摘要。`entered/exited` 为前后可排名单的集合差数。分母为零时份额未知。
+- `comparison` 1.0 复用 MR-04 两期每周量额报齐组，固定分母读 `size.growth`。`observed_pp`、`fixed_pp` 是本期减前期的百分点差。`rank_gain` 为同款前期名次减本期名次。按未舍入量额严格大于本款的款数加一排名。同款组只有本款、本款缺周或缺对照时无相对进退，分母为零时该指标不判升降。`conflicts` 记录成交、名次或观察份额与固定份额反向，`opposite_metrics` 记录量额方向相反。
+- 程序调用 `read_product_position(..., position_comparison=True)`，已持有同版完整 `MarketStudy` 时可直接用 `position_from_study`。旧请求不序列化新增比较块，原分析编号与追问仍按原参数复读。基础市场比较不要求绑定价带，不代表同档情景。
+
 ## MR-06 单款可争取空间
 
 传 `view=space`、品类及单款标识。默认使用本款基础市场，可用 `reference_fields` 选一到两个已直接关联的战场，两场取成员并集。可指定期末周、周数和观察渠道。示例中的目标是可修改的假设。
