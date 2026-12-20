@@ -20,7 +20,9 @@ const width = { metric: "body_width", maximum: "600", unit: "mm" };
 test("ask for a channel before the original question, preserve variants and adjacent questions", async () => {
   await assert.rejects(route("容声505对同价位冰箱最能拿得出手的地方在哪里？"),
     e => e instanceof Clarify && e.question === "PR-06" && /渠道/.test(e.message));
-  for (const intent of ["哪点最能打", "有多强", "优势和短板在哪", "有什么使用限制", "配置差距大吗"]) {
+  for (const intent of ["哪点最能打", "有多强", "优势和短板在哪", "有什么使用限制", "配置差距大吗",
+    "里最能拿得出手的地方在哪里", "比起来有啥优劣势", "有哪些长处和不足", "中能打吗",
+    "产品的共同选择标准，哪些能力领先、相当或落后？哪些条件限制了使用？"]) {
     const task = await route(prefix + intent);
     assert.equal(task.question, "PR-06");
     assert.deepEqual(task.args, { sku: "小美505", lookup: "model", profile_type: "product_benchmark", channel });
@@ -31,6 +33,8 @@ test("ask for a channel before the original question, preserve variants and adja
   assert.equal(task.args.channel, "平台电商");
   const dated = await route("小美 XX-2024A 在专业电商同档表现咋样");
   assert.equal(dated.args.sku, "XX-2024A");
+  const named = await route("美的 BCD-505A 专业电商同档能打吗");
+  assert.equal(named.args.sku, "BCD-505A");
   for (const s of ["小美505产品定义", "小美505主打什么卖点", "小美505同档参考份额还有多少增长空间",
     "小美505为何少卖了", "小美505在同价位的销量排名", "小美505用户购买理由", "小美505同档有哪些竞品"]) {
     assert.equal(study.match({ prompt: s, models: ["小美505"] }), 0);
@@ -60,16 +64,26 @@ test("allow specific metrics but never silently broaden a requested subset to al
   const base = "容声505专业电商同价位有优势吗？";
   for (const subset of ["只看海尔", "只跟美的比", "只和同品牌的比", "仅限美菱和海尔", "只看三千元以内的",
     "仅考虑一级能效", "只看3000元以内的", "就看云舟", "单看东岳家的", "只比自家", "只看制冷方式是风冷的",
-    "只看能效等级和飞舟", "只看机身宽度不超过750毫米的机型", "跟云舟比", "不含竞品", "限于十字门冰箱"]) {
+    "只看能效等级和飞舟", "只看机身宽度不超过750毫米的机型", "跟云舟比", "不含竞品", "限于十字门冰箱",
+    "限飞舟", "跟飞舟家的冰箱", "对标云舟", "对照海尔", "就比东岳", "三千以内的", "拿飞舟当对手",
+    "除开美菱", "以美的为对手", "对手选海尔", "竞品用美的", "算美的、海尔", "限风冷",
+    "不包括美的", "以美的为参照", "比较对象为海尔", "参考组是海尔", "除美的之外", "对比海尔", "对照组换成海尔",
+    "美的作为对照", "和海尔比", "风冷的怎么样", "限定一级能效", "不带海尔的"]) {
     let calls = 0;
     await assert.rejects(dispatch(base + subset, signal, { modules, read: () => { calls++; } }),
       e => e instanceof Clarify && /完整参考组/.test(e.message), subset);
     assert.equal(calls, 0);
   }
+  for (const date of ["上个月", "这个月", "上个季度", "最近三周", "上个星期"]) {
+    await assert.rejects(dispatch(base + date, signal, { modules, read: () => assert.fail("date read") }), Clarify);
+  }
   const original = (await route(base)).args;
-  for (const metric of ["只看能效等级", "仅关注制冷方式和嵌入类型", "单看制冰方式、温控方式", "只比冷藏容量与耗电量"]) {
+  for (const metric of ["只看能效等级", "仅关注制冷方式和嵌入类型", "单看制冰方式、温控方式", "只比冷藏容量与耗电量",
+    "只看制冷方式和温控方式比较", "跟同价位的其他机型比起来呢", "和同档对手相比怎么样", "与同档相比"]) {
     assert.deepEqual((await route(base + metric)).args, original);
   }
+  assert.deepEqual((await route(base + "跟同价位的其他冰箱比起来呢")).args,
+    { ...original, category_code: "REFRIGERATOR" });
   assert.deepEqual((await route(base + "只看机身宽度不超过750毫米")).args.conditions, [{ ...width, maximum: "750" }]);
   assert.deepEqual((await route(base + "只看开门90°完整取出抽屉")).args.conditions, [{ metric: "drawer_removal_90" }]);
 });

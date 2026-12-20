@@ -172,7 +172,8 @@ def test_rejects_wrong_week_or_repeated_price_evidence(cohort, monkeypatch):
 
 
 def test_no_numeric_comparison_without_units_and_test_standard(cohort):
-    for field in ("power_consumption", "refrigerating_capacity", "energy_level"):
+    cohort.knowledge.parameters["energy_level"] = dict(status="已确认")
+    for field in ("power_consumption", "refrigerating_capacity"):
         cohort.knowledge.parameters[field] = dict(status="已确认", unit="-")
         for sku in ("A", "B"):
             material = Material(kind="parameter", source="sample", evidence_id=f"{field}-{sku}",
@@ -185,6 +186,19 @@ def test_no_numeric_comparison_without_units_and_test_standard(cohort):
     report = _report(cohort, WIDTH)
     assert report.benchmark.configurations[-1].peer_counts == {"0.0": 1}
     assert "登记单位为L" in report.text()
+
+
+def test_conflicting_registration_does_not_count_as_a_valid_category(cohort):
+    # The original fixture already has an energy_level of "1".
+    cohort.knowledge.parameters["energy_level"] = dict(status="已确认")
+    extra = Material(kind="parameter", source="sample", evidence_id="second-energy",
+                     label="energy_level", value=0.0)
+    cohort.catalog.materials["A"] += (extra,)
+    report = _report(cohort, WIDTH)
+    energy = next(c for c in report.benchmark.configurations if c.field == "energy_level")
+    assert {m.value for m in energy.target} == {"1", 0.0}
+    assert energy.status == "insufficient" and not energy.peer_counts
+    assert "冲突记录" in report.text()
 
 
 def test_tighter_condition_changes_all_checks_even_if_everyone_fails(cohort):
