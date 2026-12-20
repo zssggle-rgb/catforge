@@ -137,7 +137,8 @@ export async function answerJoint(primary, signal, ops, runOne) {
   if (first.models.length) return first;
   const sections = [...first.sections];
   const note = (part, body) => sections.push({ label: part.title, body, importance: "核查" });
-  const remember = item => receipts.push({ question: item.question, source: item.source, version: item.version });
+  const remember = item => receipts.push({ question: item.question, source: item.source, version: item.version,
+    selection: item.actionSource, retried: item.retried, presentationFailure: item.presentationFailure });
   remember(first);
   for (const item of primary.additional) {
     signal.throwIfAborted();
@@ -168,5 +169,10 @@ export async function answerJoint(primary, signal, ops, runOne) {
   // Keep the original binding object. The worker associates authenticated
   // follow-up choices with this object, not a serialized lookalike.
   first.binding.studies = receipts;
+  // An unanswered study is not necessarily a legitimate request for input.
+  // Preserve the pre-read decision separately from the delivered receipts.
+  first.binding.additional = primary.additional.map((item, i) => ({
+    question: primary.study.sequence[i + 1], clarification: item.missing,
+  }));
   return { ...first, report, text: report + "\n\n" + first.action, sections };
 }
