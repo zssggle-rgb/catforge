@@ -3,7 +3,7 @@ import pytest
 from catforge_gtm.catalog import Material, Product, ProductScope
 from catforge_gtm.definition import CORE, Benefit, ProductDefinition, Quote, SellingPoint
 from catforge_gtm.demand import Audience, ConsumerDemand, ContextItem, Criterion, Need, Response, Target
-from catforge_gtm.message_strategy import MessageStrategy, build_message_strategy, render_message_strategy
+from catforge_gtm.message_strategy import MessageFocus, MessageStrategy, build_message_strategy, render_message_strategy
 
 
 @pytest.fixture
@@ -103,3 +103,41 @@ def test_rejects_mismatches_and_missing_sources(profiles):
     points["S1"] = points["S1"].model_copy(update={"node": "different-SKU"})
     with pytest.raises(ValueError, match="直接卖点或原文不一致"):
         build_message_strategy(definition.model_copy(update={"points": points}), demand)
+
+
+def test_focus_changes_priority_only_within_the_same_direct_response(profiles):
+    definition, demand = profiles
+    first, = demand.needs
+    criterion, = first.criteria
+    kitchen = criterion.model_copy(update={"name": "嵌入尺寸", "standard": "橱柜齐平",
+                                           "responses": (criterion.responses[-1],)})
+    other = first.model_copy(update={"number": "Q2", "node": "need-2", "criteria": (kitchen,),
+                                    "scenes": (first.scenes[0].model_copy(update={"name": "小户型厨房"}),)})
+    demand = demand.model_copy(update={"needs": (first, other)})
+    default = build_message_strategy(definition, demand)
+    assert default.messages[0].point.code == "S1" and "message_focus" not in default.model_dump()
+    focus = MessageFocus(topics=("小厨房", "嵌入"), audience="备餐")
+    result = build_message_strategy(definition, demand, message_focus=focus)
+    assert result.method_version == "1.1" and result.status == "draft"
+    assert result == MessageStrategy.model_validate_json(result.model_dump_json())
+    lead = result.messages[0]
+    assert lead.point.code == "S4" and [r.need_number for r in lead.routes] == ["Q2"]
+    assert "先量预留位" in render_message_strategy(result)
+    assert next(m for m in result.messages if m.point.code == "S1").action == "deemphasize"
+    for restriction in (MessageFocus(topics=("小厨房", "分区")), MessageFocus(audience="同题另一客群")):
+        missing = build_message_strategy(definition, demand, message_focus=restriction)
+        assert missing.status == "partial" and "未找到同时符合" in missing.gaps[0]
+        assert all(not m.routes for m in missing.messages)
+    assert build_message_strategy(definition, demand, focus_need="Q1", message_focus=focus).status == "partial"
+
+
+def test_restricted_review_does_not_convert_missing_context_to_a_promise(profiles):
+    definition, demand = profiles
+    need, = demand.needs
+    missing = demand.model_copy(update={"needs": (need.model_copy(update={"scenes": ()}),)})
+    plan = build_message_strategy(definition, missing, message_focus=MessageFocus(topics=("分区",)))
+    text = render_message_strategy(plan)
+    assert "建议改为" not in text and "待核" in text and "暂缓" in text
+    assert plan.messages[0].action == "support"
+    with pytest.raises(ValueError):
+        MessageFocus(topics=("未知",))

@@ -3,6 +3,8 @@
 from collections import defaultdict
 from typing import Literal
 
+from pydantic import Field, model_serializer
+
 from .catalog import Material, Product, ProductScope, Record, Text, known, require
 from .definition import Benefit, ProductDefinition, SellingPoint
 from .demand import Audience, ConsumerDemand, ContextItem
@@ -11,6 +13,13 @@ from .semantic import Edition
 Action = Literal["lead", "support", "deemphasize", "hold"]
 NEED_ORDER = {"核心选购因素": 0, "重点比较因素": 1, "辅助考虑因素": 2}
 ACTION_LABELS = {"lead": "首位候选", "support": "辅助", "deemphasize": "弱化", "hold": "暂缓"}
+
+
+class MessageFocus(Record):
+    """Conjunctive constraints on a single CI-04 response, never a union across needs."""
+    topics: tuple[Literal["小厨房", "嵌入", "囤货", "串味", "冷冻", "容量", "保鲜", "净味", "能耗",
+                          "分区", "噪声", "外观", "制冰", "耐用"], ...] = Field(default=(), max_length=5)
+    audience: Text | None = Field(default=None, max_length=32)
 
 
 class MessageRoute(Record):
@@ -46,7 +55,8 @@ class Message(Record):
 
 class MessageStrategy(Record):
     question_id: Literal["CS-01"] = "CS-01"
-    method_version: Literal["1.0"] = "1.0"
+    method_version: Literal["1.0", "1.1"] = "1.0"
+    message_focus: MessageFocus | None = None
     version: Text
     scope: ProductScope
     product: Product
@@ -60,8 +70,38 @@ class MessageStrategy(Record):
     unmapped_originals: tuple[Text, ...]
     gaps: tuple[Text, ...]
 
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.message_focus is None:
+            data.pop("message_focus", None)  # Keep legacy receipts and analysis IDs stable.
+        return data
 
-def _routes(definition, needs, points):
+
+def _matches(route: MessageRoute, focus: MessageFocus) -> bool:
+    audience = tuple(route.local_audiences.values()) or tuple(a.name for a in route.audiences)
+    if focus.audience and not any(focus.audience in name for name in audience):
+        return False
+    scene = "、".join(s.name for s in route.scenes)
+    criterion = route.concern + "、" + route.standard
+    # A broad audience can care about many things. A benefit must address this criterion.
+    synonyms = {"嵌入": ("嵌入", "平嵌", "零嵌"), "能耗": ("能耗", "耗电", "能效"),
+                "噪声": ("噪声", "静音", "噪音", "运行声音"), "外观": ("外观", "颜值", "面板"),
+                "保鲜": ("保鲜", "锁鲜"), "冷冻": ("冷冻", "速冻", "深冷")}
+    for topic in focus.topics:
+        if topic == "小厨房":
+            if not any(term in scene or term in route.question for term in
+                       ("小厨房", "窄厨房", "小户型", "厨房空间有限", "厨房狭小", "厨房空间小")):
+                return False
+        elif topic == "囤货":
+            if not any(term in scene or term in route.question for term in ("囤货", "囤菜", "集中采购")):
+                return False
+        elif not any(term in criterion for term in synonyms.get(topic, (topic,))):
+            return False
+    return True
+
+
+def _routes(definition, needs, points, focus):
     groups = {group.node: group for group in definition.groups}
     routes = defaultdict(list)
     for need in needs:
@@ -83,7 +123,7 @@ def _routes(definition, needs, points):
                                      local_audiences=criterion.local_audiences, scenes=need.scenes, tasks=need.tasks,
                                      benefits=benefits, prerequisites=response.prerequisites,
                                      upstream_support=response.support)
-                if route not in routes[point.node]:
+                if (focus is None or _matches(route, focus)) and route not in routes[point.node]:
                     routes[point.node].append(route)
     return routes
 
@@ -137,7 +177,7 @@ def _message(point, paths, tier, order):
 
 
 def build_message_strategy(definition: ProductDefinition, demand: ConsumerDemand, *,
-                           focus_need: str | None = None) -> MessageStrategy:
+                           focus_need: str | None = None, message_focus: MessageFocus | None = None) -> MessageStrategy:
     """Use current authorized receipts. Focus uses a CI-04 need number for this SKU."""
     require(definition.scope == demand.scope and definition.version == demand.version
             and definition.product == demand.product and
@@ -147,7 +187,7 @@ def build_message_strategy(definition: ProductDefinition, demand: ConsumerDemand
     require(focus_need is None or len(needs) == 1, "未找到所选本款选购问题")
     points = {point.node: point for point in definition.points.values()}
     require(len(points) == len(definition.points), "本款卖点节点重复")
-    routes = _routes(definition, needs, points)
+    routes = _routes(definition, needs, points, message_focus)
     messages = tuple(_message(point, paths, priority[0], order)
                      for order, (priority, point, paths) in enumerate(_rank(definition, routes), 1))
     source_items = (*definition.positioning, *definition.originals, *demand.originals)
@@ -165,11 +205,49 @@ def build_message_strategy(definition: ProductDefinition, demand: ConsumerDemand
         gaps.append("当前无法确定有同题客群、场景和产品利益依据的首位卖点。")
     if unmapped:
         gaps.append("部分厂家原文未映射到解析卖点，保留原文待复核。")
+    if message_focus is not None and not routes:
+        gaps.insert(0, "本款未找到同时符合所选条件的直接回应，先核对目标客群、使用场景和选购标准。")
     return MessageStrategy(version=definition.version, scope=definition.scope, product=definition.product,
+                           method_version="1.1" if message_focus is not None else "1.0", message_focus=message_focus,
                            editions=demand.editions, upstream_methods={"PR-05": definition.method_version,
                                                                        "CI-04": demand.method_version},
                            focus_need=focus_need, status=status, messages=messages, sources=sources,
                            unmapped_originals=unmapped, gaps=tuple(dict.fromkeys(gaps)))
+
+
+def message_copy(message: Message) -> str:
+    """A reviewable alternative to the original claim, under this route's conditions."""
+    route = message.routes[0]
+    if "嵌入" in route.concern and "橱柜" in route.question + route.standard + route.benefits[0].benefit:
+        return "想让冰箱和橱柜齐平？先量预留位，再对照机身尺寸、散热间隙和开门空间。"
+    if "串味" in route.concern and "制冷" in route.standard + route.benefits[0].benefit:
+        return "担心不同食材串味？选购时先看冷藏和冷冻怎样隔开。"
+    if "冷冻区容量" in route.concern:
+        return "一次备足食材，先看冷冻区能放多少，再核对分区和常用包装尺寸。"
+    return f"关心{route.concern}？先对照厂家的说明，看看是否符合你的使用条件。"
+
+
+def review_message(message: Message) -> str:
+    point = message.point
+    lines = [f"原卖点为「{point.statement or point.name}」。"]
+    if message.action in ("hold", "deemphasize"):
+        lines.append(message.reason)
+        lines.extend(s.caution for s in point.specifications if s.caution)
+    else:
+        route = message.routes[0]
+        audience = tuple(route.local_audiences.values()) or tuple(a.name for a in route.audiences)
+        scene = "、".join(s.name for s in route.scenes)
+        lines.append(f"面向{'、'.join(audience) or '待核客群'}，使用场景为{scene or '待核'}。")
+        if route.has_context:
+            lines.append(f"建议改为「{message_copy(message)}」")
+            lines.append(f"希望说明的利益是「{message.proposed_angle}」，需核对{route.standard.rstrip('。')}。")
+        else:
+            lines.append(message.reason)
+        lines.extend(route.prerequisites)
+        lines.append("仅作选购参考，适用条件和实际效果须另核，不能作无条件承诺。")
+    if point.quotes:
+        lines.append(f"厂家原文「{point.quotes[0].excerpt}」。")
+    return "\n".join(lines)
 
 
 def describe_message(message: Message) -> str:
@@ -199,7 +277,7 @@ def render_message_strategy(result: MessageStrategy) -> str:
     lines = [f"# {result.product.model} · 卖点调整方案", "供品牌经理审核。原卖点取自厂家资料。"]
     for message in result.messages:
         lines.extend((f"## {message.order}. {ACTION_LABELS[message.action]} · {message.point.name}",
-                      describe_message(message)))
+                      review_message(message) if result.message_focus is not None else describe_message(message)))
     for ref in result.unmapped_originals:
         material = result.sources[ref]
         lines.append(f"待核厂家原文：{material.value or material.label}（{ref}）")
