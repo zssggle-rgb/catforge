@@ -62,6 +62,13 @@
 | [EV-03](https://github.com/zssggle-rgb/catforge/issues/196) | 经营效果验证 | 其他产品、产品组合及品牌整体影响分析 | 待数据 | 待数据 | — | — |
 | [EV-04](https://github.com/zssggle-rgb/catforge/issues/197) | 经营效果验证 | 继续、调整或停止的建议及依据 | 待数据 | 待数据 | — | — |
 
+### 产品价值查询范围
+
+| 共用入口 | 研究范围 | 验证方式 |
+| --- | --- | --- |
+| [PR-01 品牌产品价值](#pr-01) | 研究指定品牌的跨款支撑，保留品牌和价值编码 | [品牌与品类分流](expert-qa/delivery-contract.md#品牌与品类分流) |
+| [PR-03 产品价值地图](#pr-03) | 研究品类供给与覆盖生意，保留目录原名和查询周期 | [原问及冲突用例](../tools/openclaw/manager-answer/study.test.mjs) |
+
 ## PR-05
 
 - **任务与交付**　[#248](https://github.com/zssggle-rgb/catforge/issues/248) · [PR #249](https://github.com/zssggle-rgb/catforge/pull/249) 复用[任务与选款程序](../tools/openclaw/manager-answer/task.mjs)和[分流 Skill](../tools/openclaw/skills/catforge-expert-routing/SKILL.md)。单款配置、价值与宣传边界。不能代替竞品清单和需求研究。沿用简报 1.3，[隔离验收](expert-qa/task-routing.md)与上线分开。
@@ -222,6 +229,8 @@
 
 ## PR-03
 
+[品牌与品类分流](expert-qa/delivery-contract.md#品牌与品类分流)要求保留完整品类范围，不得删除原问中的品牌限制来查大盘。
+
 **产品价值地图**　[子 Issue](https://github.com/zssggle-rgb/catforge/issues/155) · [接口](../apps/gtm-mcp/product-value-map.md) · [冰箱隔离验收](expert-qa/PR-03.md)
 
 - **本轮交付**　[分题证据与验收边界](expert-qa/delivery/PR-03.md)。按需调用 [PR-03](../tools/openclaw/manager-answer/studies/PR-03.mjs) 及[分题 Skill](../tools/openclaw/skills/catforge-market-map/studies/PR-03.md)。传 `rank_by` 启用 [ValueAnalysis](../apps/gtm-mcp/src/catforge_gtm/value_findings.py)，按同版 MR-04 全名单、PR-05 同栏证据和去重周单元在分页前分渠道排序，保留量额覆盖、同款反向变化、未分档、例款、组间交并与新增范围。每次请求单独索引两期周记录，按原序核算和引用，同成员结果不跨请求复用。旧入参保留原回执格式。
@@ -230,6 +239,8 @@
 - **交付边界**　冰箱全品类隔离回放。方案沿用有据的单款表述，近义方案归并需要业务复核。渠道量额是同范围观察结果，用户偏好和价值的实际贡献待独立验证。
 
 ## PR-01
+
+[品牌与品类分流](expert-qa/delivery-contract.md#品牌与品类分流)只在品牌与品类两题均已安装时生效。具体品牌仍由本题校验。
 
 **品牌价值与产品依据对照表**　[问题范围](https://github.com/zssggle-rgb/catforge/issues/153) · [调用说明](../apps/gtm-mcp/brand-product-value.md) · [验收](expert-qa/PR-01.md)
 
