@@ -66,11 +66,12 @@ export function* capacityMentions(prompt) {
 export function subjectPrefix(prefix, tail) {
   // 以 and 拿 may be part of the brand. Only strip a leading preposition
   // when the other half of the comparison immediately follows this SKU.
-  if (/^\s*(?:作为|用作|当作|为|做|作)(?:对标|对照|参考|竞品)/u.test(tail)) {
+  if (/^\s*(?:作为|用作|当作|为|做|作|当)(?:对标|对照|参考|参照|竞品|对手|标杆)/u.test(tail)) {
     const pair = prefix.match(/(?:^|[\s,。?!、]|电商|冰箱|请)(?:以|拿)(\p{Script=Han}{2,8}|[A-Z]{2,14})$/u);
     if (pair) prefix = pair[1];
   }
-  return prefix.split(/放弃了?|(?:选择|选|买)了|(?:参考|对标|对照)款?|升级|改造/u).at(-1);
+  const role = /(?:(?:参考|对标|对照|参照|对手|竞品)(?:款|机型)?|现款|本品|我品|我方)(?:的(?=\p{Script=Han}{2}))?/u;
+  return prefix.split(role).at(-1).split(/放弃了?|(?:选择|选|买)了|升级|改造|改进/u).at(-1);
 }
 
 // The market tool looks up a bare model, so a successful lookup alone does

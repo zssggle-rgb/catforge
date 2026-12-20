@@ -334,7 +334,7 @@ test("bind each brand to its complete model even when the request looks up the b
 
 test("comparison clauses bind the brand before and after selecting a model", () => {
   const products = new Map([["AB-301X", "品牌甲 AB-301X"], ["CD-402Y", "品牌乙 CD-402Y"]]);
-  for (const phrase of ["参考品牌乙", "对标品牌乙", "参考款品牌乙", "对标款品牌乙",
+  for (const phrase of ["参考品牌乙", "对标品牌乙", "参考款品牌乙", "对标款品牌乙", "对手品牌乙", "参照品牌乙",
     "以品牌乙", "拿品牌乙"]) {
     const prompt = "专业电商，" + phrase + "，型号为 CD-402Y 做对照，升级品牌甲 AB-301X";
     checkNamedBrands(prompt, products);
@@ -344,6 +344,10 @@ test("comparison clauses bind the brand before and after selecting a model", () 
   for (const name of ["以品牌乙", "拿品牌乙", "甲以品牌乙"])
     assert.throws(() => checkNamedBrands(name + " CD-402Y 如何迭代？", products), /核对/);
   assert.throws(() => checkNamedBrands("以XY CD-402Y为对标，如何迭代？", products), /核对/);
+  for (const prefix of ["我方", "本品", "现款", "改进", "改造", "我方的", "对手的", "我品的", "竞品的"]) {
+    checkNamedBrands(prefix + "品牌甲 AB-301X", products);
+    assert.throws(() => checkNamedBrands(prefix + "品牌乙 AB-301X", products), /核对/);
+  }
 });
 
 test("full model comparisons bind both brands while preserving the connector", () => {

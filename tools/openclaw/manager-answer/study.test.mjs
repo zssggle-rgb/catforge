@@ -319,6 +319,11 @@ test("comparison verbs stay outside both literal model spans", async () => {
   for (const name of ["以甲牌", "拿乙牌", "甲以甲", "乙拿乙"]) {
     assert.deepEqual((await route(name + "412与甲牌613如何迭代？", pair)).models, [name + "412", "甲牌613"]);
   }
+  for (const [reference, target] of [["对手乙牌412", "现款甲牌613"], ["参照乙牌412", "我方甲牌613"],
+    ["乙牌412为对标", "本品甲牌613"], ["拿乙牌412当标杆", "改进甲牌613"], ["乙牌412作为参考", "改造甲牌613"]]) {
+    const prompt = reference + "，" + target + "，怎么迭代？";
+    assert.deepEqual((await route(prompt, pair)).models, ["乙牌412", "甲牌613"], prompt);
+  }
 });
 
 test("comparison, week, dimension and price qualifiers survive model routing", async () => {
