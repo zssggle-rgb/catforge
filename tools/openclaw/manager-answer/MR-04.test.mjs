@@ -129,10 +129,12 @@ test("consumer groups and quoted market names with the same words select differe
   for (const label of ["客群", "消费群体", "消费洞察地图", "人群", "场景", "关注点", "用户任务", "需求", "消费者"]) {
     const query = "冰箱哪些" + label + "已有成交规模？";
     assert.equal(study.match({ prompt: query, models: [], category: "REFRIGERATOR" }), 0, label);
-    const market = "冰箱市场「" + label + "」的成交规模";
-    const task = await plan(market, undefined, undefined, modules);
-    assert.equal(task.args.market, label);
-    assert.equal(task.tool, "get_market_size");
+    for (const marker of ["", "是", "为", "：", ": "]) {
+      const market = "冰箱市场" + marker + "「" + label + "」的成交规模";
+      const task = await plan(market, undefined, undefined, modules);
+      assert.equal(task.args.market, label);
+      assert.equal(task.tool, "get_market_size");
+    }
   }
   for (const prompt of ["冰箱关注点“耗电量”的成交规模", "冰箱场景「小厨房」有多大规模",
     "冰箱市场「多门冰箱」哪些客群有规模？", "冰箱需求图谱中 task:T01 的成交规模"]) {
