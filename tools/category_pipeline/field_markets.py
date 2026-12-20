@@ -27,7 +27,7 @@ def intersections(fields, products, members):
         distinct = []
         for sku in sorted(shared):
             x, y = [[set(h["refs"]) for h in products[sku]["links"][k]["evidence"]
-                     if h["role"] == "核心"] for k in (left, right)]
+                     if h["role"] == "核心" and not h["recovered"]] for k in (left, right)]
             if any(first.isdisjoint(second) for first in x for second in y):
                 distinct.append(sku)
         pairs.append(dict(purposes=[left, right], overlap=totals(shared, members), separate=distinct,
@@ -38,7 +38,8 @@ def intersections(fields, products, members):
 def project(data, topics, votes):
     docs, markets = data["docs"], data["markets"]
     members = markets["members"]
-    products = {s: trace(s, doc, data["comparison"]["products"][s], topics, votes)
+    fixes = data["audit"].get("recoveries", {})
+    products = {s: trace(s, doc, data["comparison"]["products"][s], topics, votes, fixes.get(s, {}))
                 for s, doc in sorted(docs.items())}
     full = docs.keys() == data["values"]["sources"].keys()
     by_market = defaultdict(set)
@@ -77,5 +78,16 @@ def generate(data, ask, workers):
             "跨品类或版本")
     topics = seed.get("topics") or catalogue(docs, comp["products"], data["values"], ask)
     votes = classify(docs, topics, seed.get("votes", {}), ask, workers)
-    data["audit"] = dict(topics=topics, votes=votes, fingerprint=fingerprint(votes))
+    data["audit"] = dict(topics=topics, votes=votes, fingerprint=fingerprint(votes),
+                         recoveries=dict(seed.get("recoveries", {})))
     return project(data, topics, votes)
+
+
+def recover(data, review):
+    """Only fill a missing primary attribution with a scoped, verbatim reviewer reference."""
+    audit = data["audit"]
+    for row in review:
+        if not row["assigned"] and row["suggested"] and row["ref"]:
+            audit["recoveries"].setdefault(row["sku"], {})[row["reason"]] = dict(
+                topic=row["suggested"], ref=row["ref"], quote=row["quote"])
+    return project(data, audit["topics"], audit["votes"])

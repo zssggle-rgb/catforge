@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import field_audit
 import field_links
+import field_markets
 import field_order
 import field_purposes
 import field_verify
@@ -114,3 +115,31 @@ class PurposeTests(TestCase):
         with self.assertRaises(ValueError):
             field_order.approved(dict(pilot=True),dict(stage="pilot"),None)
         self.assertEqual(field_order.approved({},dict(stage="pilot"),None),(None,0))
+
+    def test_scoped_recovery_and_recheck(self):
+        row = self.data["docs"]["a"]["groups"]["reasons"]["value"]["whole"]["H1"]
+        row["text"] = "享受宁静"
+        self.data["docs"]["a"]["passages"]["E1"][1] = "隔离外界噪声"
+        self.graph = field_links.generate(self.data, answer, 1)
+        self.assertEqual(self.check()["pending_core"], 1)
+
+        def judge(stage, prompt, data):
+            return dict(answers={str(i): ["安静聆听", "隔离外界噪声"] if text == "享受宁静"
+                                 else ["安静聆听", "伪造的证据"] for i, text, _ in data["rows"]})
+
+        review = field_audit.challenge(self.graph, self.data, judge)
+        self.graph = field_markets.recover(self.data, review)
+        self.assertEqual(self.check()["recovered_core"], 1)
+        self.assertEqual(self.graph["products"]["a"]["links"][self.k]["level"], "option")
+        self.assertNotIn("a", self.graph["segments"]["m"]["fields"][self.k]["lead"]["skus"])
+        self.assertIn("a", self.graph["segments"]["m"]["fields"][self.k]["extended"]["skus"])
+        self.assertEqual(set(self.data["audit"]["recoveries"]), {"a"})
+        self.graph["products"]["a"]["recoveries"]["H1"]["quote"] = "伪造的证据"
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_malformed_split_keeps_original(self):
+        row = dict(name="长途续航", question="多长时间", compare="工作时间")
+        actual = field_audit.review_boundaries(dict(purposes=[row]), dict(parameters={}),
+                                               Mock(return_value={"items": {"1": {"contrast":"x","jobs":[{}]}}}))
+        self.assertEqual(actual["purposes"], [row])

@@ -7,6 +7,7 @@ import claim_order
 import comparison_order
 import field_audit
 import field_links
+import field_markets
 import field_verify
 from intake import identifier, read, require
 from need_order import isolated
@@ -70,7 +71,7 @@ def approved(cfg, order, workspace):
     files = {k: read(path.parent / (k + ".json"), rp["files"][k]) for k in ("audit", "graph", "review")}
     require(files["review"] and files["graph"]["source"] == cfg["evidence_manifest_sha256"],
             "缺独立复核或来源不符")
-    return files, sum(rp["usage"]["calls"].values())
+    return files, sum(v for k, v in rp["usage"]["calls"].items() if not k.endswith("_reused"))
 
 
 def execute(plan, checksum, agent, workspace):
@@ -95,10 +96,13 @@ def execute(plan, checksum, agent, workspace):
         if seed:
             data["accepted"] = seed["audit"]
         graph = field_links.generate(data, ask, cfg["workers"])
-        counts = field_verify.verify(graph, data)
+        field_verify.verify(graph, data)
         omit = seed["graph"]["products"] if seed else {}
         require(all(graph["products"][s] == v for s, v in omit.items()), "已通过小样的归属改变")
         review = field_audit.challenge(graph, data, ask, omit)
+        graph = field_markets.recover(data, review)
+        counts = field_verify.verify(graph, data)
+        require(all(graph["products"][s] == v for s, v in omit.items()), "回查改写已验收结果")
         files = {}
         for name, item in (("audit", data["audit"]), ("graph", graph), ("review", review)):
             target = out / (name + ".json")
@@ -107,7 +111,8 @@ def execute(plan, checksum, agent, workspace):
             require(read(target) == item, "封存结果变化")
             files[name] = digest(target)
         usage = claim_order.usage(out / "calls")
-        require(program_hash() == cfg["program_sha256"] and used + sum(usage["calls"].values())
+        fresh = sum(v for k, v in usage["calls"].items() if not k.endswith("_reused"))
+        require(program_hash() == cfg["program_sha256"] and used + fresh
                 <= cfg["budget"], "程序变化或调用越界")
         rp = dict(order=order, scope=data["scope"], status="candidate", skus=sorted(data["docs"]),
                   brands=sorted({x["identity"]["brand"] for x in data["docs"].values()}),

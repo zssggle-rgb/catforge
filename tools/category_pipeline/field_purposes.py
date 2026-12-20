@@ -104,11 +104,11 @@ def classify(docs, topics, prior, ask, workers):
     return votes
 
 
-def trace(sku, doc, product, topics, votes):
+def trace(sku, doc, product, topics, votes, fixes):
     links = defaultdict(list)
     pending = {}
     for hid, h in reasons(doc).items():
-        selected = votes[h["text"]]
+        selected = [fixes[hid]["topic"]] if hid in fixes else votes[h["text"]]
         refs = sorted({r for r in h["sources"] if r in doc["passages"] and doc["passages"][r][1]})
         if not selected or not refs:
             pending[hid] = "missing_source" if not refs else "unmatched" if selected == [] else "invalid_vote"
@@ -116,14 +116,16 @@ def trace(sku, doc, product, topics, votes):
         drivers = sorted({code for rid in h["standards"]
                           for code in product["questions"].get(sku + "/" + rid, {}).get("codes", [])})
         for key in selected:
-            links[key].append(dict(reason=hid, role=h["role"], refs=refs, drivers=drivers))
+            links[key].append(dict(reason=hid, role=h["role"], refs=refs, drivers=drivers,
+                                   recovered=hid in fixes))
     result = {}
     for key, topic in topics.items():
         signals = [field for field, value in topic["signals"]
                    if product["parameters"].get(field, {}).get("raw") == value]
         evidence = links.get(key, [])
         if evidence or signals:
-            roles = {x["role"] for x in evidence}
+            # A quote proves provenance, not every condition of a proposed purpose.
+            roles = {"重要" if x["recovered"] else x["role"] for x in evidence}
             level = "lead" if "核心" in roles else "option" if "重要" in roles else "review"
             result[key] = dict(level=level, evidence=evidence, config=signals)
-    return dict(links=result, pending=pending, source_sha256=doc["source_sha256"])
+    return dict(links=result, pending=pending, recoveries=fixes, source_sha256=doc["source_sha256"])
