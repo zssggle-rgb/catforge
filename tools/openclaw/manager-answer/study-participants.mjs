@@ -62,12 +62,14 @@ function cents(value, positive = false) {
 }
 
 function discount(item) {
-  fields(item, ["mechanism", "amount_cny", "seller_cny", "condition"]);
+  fields(item, ["mechanism", "amount_cny", "seller_cny", "platform_cny", "brand_cny", "other_cny", "condition"]);
   const { mechanism, condition = null } = item;
   const amount = cents(item.amount_cny, true), seller = cents(item.seller_cny);
+  const platform = cents(item.platform_cny), brand = cents(item.brand_cny), other = cents(item.other_cny);
   check(["direct_rebate", "shop_coupon", "platform_coupon"].includes(mechanism) &&
-    (condition === null || text(condition)) && (seller === null || seller <= amount));
-  return { mechanism, amount, seller, condition };
+    (condition === null || text(condition)) &&
+    [seller, platform, brand, other].reduce((sum, value) => sum + (value ?? 0n), 0n) <= amount);
+  return { mechanism, amount, seller, platform, brand, other, condition };
 }
 
 function offer(row) {
@@ -398,7 +400,13 @@ export function verifyParticipants(task, data) {
   const report = data[wrapper], auth = ctx.participants;
   check([...Object.values(views), "promotion_selection"].every(key => key === wrapper || !(key in data)) &&
     (question === "PS-03" || !("pricing_review" in data)) && (question === "PI-03" || !("coverage_review" in data)) &&
-    !("promotion_review" in data));
+    (!("promotion_review" in data) || question === "PS-02" && !!args.promotion_brief &&
+      data.promotion_review?.method_version === "1.0" && data.promotion_review.version === report?.version &&
+      data.promotion_review.channel === args.channel &&
+      data.promotion_review.weekly_version === report?.weekly_edition?.version &&
+      Array.isArray(data.promotion_review.items) && data.promotion_review.items.every(row => row?.sku) &&
+      equal(data.promotion_review.items.map(row => [row.sku, row.sibling ?? null]),
+        args.promotion_brief.items.map(row => [row.sku, row.sibling ?? null]))));
   const weekly = (question === "PI-03" ? report?.business : report)?.weekly_edition?.version;
   check(report?.question_id === question && text(data.version) && report.version === data.version &&
     (!args.version || args.version === data.version) && report.channel === args.channel &&

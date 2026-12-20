@@ -68,7 +68,7 @@
 | [PI-02](https://github.com/zssggle-rgb/catforge/issues/186) | 产品创新 | 产品迭代方案 | 第5批 | [迭代与成交渠道范围](expert-qa/delivery/PI-02.md) | [compare_products](../apps/gtm-mcp/iteration-plan.md) · iteration_plan 1.1 | [双品迭代增补](../tools/openclaw/skills/catforge-competitive-comparison/studies/PI-02.md) |
 | [PI-03](https://github.com/zssggle-rgb/catforge/issues/187) | 产品创新 | 产品布局方案 | 第6批 | [隔离验证记录](expert-qa/PI-03.md) | [get_market_size](../apps/gtm-mcp/portfolio-plan.md) · portfolio_plan | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 本轮第2批 | [保额门槛与撤回条件，待独立复核](#ps-01) | [analyze_key_product_performance](../apps/gtm-mcp/price-adjustment.md) · price_adjustment | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/PS-01.md) |
-| [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第6批 | [冰箱隔离验收](#ps-02) | [get_market_size](../apps/gtm-mcp/promotion-plan.md) · promotion_plan | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
+| [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第5批 | [授权选款与试算](#ps-02) | [get_market_size](../apps/gtm-mcp/promotion-plan.md) · promotion_plan | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第5批 | [冰箱价序与活动试算](#ps-03) | [get_market_size](../apps/gtm-mcp/pricing-ladder.md) · pricing_ladder | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/PS-03.md) |
 | [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | [原研究已隔离合入，小奥第6批待复核](#cs-01) | [get_sku_profile](../apps/gtm-mcp/message-strategy.md) · message_strategy | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) · [分题](../tools/openclaw/skills/catforge-product-definition/studies/CS-01.md) |
 | [CS-02](https://github.com/zssggle-rgb/catforge/issues/192) | 传播策略 | 宣传方案 | 第4批 | [本轮分题交付](#cs-02) | [get_sku_profile](../apps/gtm-mcp/campaign.md) · campaign_plan 1.0 / 1.1 | [宣传方案 Skill](../tools/openclaw/skills/catforge-product-definition/studies/CS-02.md) |
@@ -424,6 +424,7 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 - **来源与方法**　选定本品、渠道和优惠后，用 BA-04 同版组合与 PS-01 单品成交基线，试算活动到手价、销额持平销量、预算用量及同门价序。分别保留标价、常规及活动到手价与观察成交。Skill 指导核对叠加规则、资源和停止条件。
 - **调用与复用**　`get_market_size` 传 `view=promotion_plan` 和 `promotion_brief`，回传 `structuredContent.promotion_plan`（`PromotionPlan` 1.0）与中文稿。保存同渠道、同版本及参与机型。实际费用、渠道权益和销量效果另行核实。
+- **本轮交付**　[分题入口](../tools/openclaw/manager-answer/studies/PS-02.mjs)先核目标、渠道和本次独立授权。未定款用互斥参数 `promotion_selection` 调 [select_candidates](../apps/gtm-mcp/src/catforge_gtm/promotion_selection.py)，得 PromotionSelection 1.0 的全量成员、冲量候选、排除理由和两期证据。已确认简报再读同版 BA-04 和 PS-01，另附 [PromotionReview 1.0](../apps/gtm-mcp/src/catforge_gtm/promotion_review.py) 的逐券承担、整台门槛、同场价序与整单预算。[分题 Skill](../tools/openclaw/skills/catforge-business-performance/studies/PS-02.md)只选已核原文。普通聊天无授权先澄清。[本轮记录](expert-qa/delivery/PS-02.md)区分模拟试算、实图与业务确认。
 
 ## MR-05
 
