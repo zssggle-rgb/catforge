@@ -142,3 +142,85 @@ def test_shared_question_and_series_evidence(mixed):
         read_competitor_profile(mixed, study, SizingFilter(weeks=2), brand="甲甲")
     with pytest.raises((RoutingError, ValueError)):
         report(mixed, brand="不存在")
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node validates the exact SDK receipts")
+def test_sdk_layout_identity_card_and_follow_ups(mixed):
+    async def capture():
+        saved = []
+        async with client(cli.application(mixed, "fixture")) as session:
+            tool = next(t for t in (await session.list_tools()).tools if t.name == cli.MARKET_SIZE.name)
+            for args in [query(weeks=1), query(weeks=2), query(channel="电商", market="厨房", week="26W02")]:
+                result = await session.call_tool(tool.name, args)
+                assert not result.isError, result.content
+                d = result.structuredContent
+                if not saved:
+                    validate(d, tool.outputSchema)
+                saved.append([args, d])
+            args, first = saved[0]
+            for f in first["follow_ups"]:
+                follow = dict(args, version=first["version"],
+                              follow_up={"question": f["question"], "analysis_id": first["analysis_id"]})
+                response = await session.call_tool(tool.name, follow)
+                assert response.structuredContent["reply"] == f
+                assert (await session.call_tool(tool.name, dict(follow, channel="电商"))).isError
+            for override in [dict(channel="未发布"), dict(brand="其他"), dict(week="26W99"),
+                             dict(market="未登记"), dict(offset=1, version=first["version"]),
+                             dict(market="厨房", fields=["M1"]), dict(version="old")]:
+                assert (await session.call_tool(tool.name, args | override)).isError
+        study = read_market_study(mixed)
+        profile = read_competitor_profile(mixed, study, SizingFilter(), brand="甲甲")
+        legacy = competitor_profile_report(profile, OperatingInput(**args))
+        saved.append([args, legacy.model_dump(mode="json")])
+        return saved
+
+    script = """
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import adapter from './studies/CR-01.mjs';
+import {dispatch} from './dispatch.mjs';
+import {captureReceipt, followEvidence, resolveFollow} from './follow-binding.mjs';
+import {managerCard} from '../feishu-expert/card.mjs';
+const saved=JSON.parse(readFileSync(0,'utf8'));
+for (const [args,d] of saved) assert.equal(adapter.verify(d,{args}),true);
+const [args,d]=saved[0];
+const prompt='甲甲冰箱在哪些价带和战场重点布局？';
+const signal=new AbortController().signal;
+const read=(tool,q)=>{
+  assert.equal(tool,'get_market_size');assert.deepEqual(q,args);
+  return captureReceipt(tool,q,structuredClone(d));
+};
+for (const pick of ['PICK 1 1 2','PICK 999 999 999']) {
+  const result=await dispatch(prompt,signal,{read,pick:()=>pick});
+  const card=managerCard(result);
+  assert.ok(Buffer.byteLength(JSON.stringify(card))<=28000);
+  const text=JSON.stringify(card.body.elements.filter(e=>e.tag!=='collapsible_panel'));
+  for (const s of ['甲甲','另渠道','电商','价带重点待核','跨战场','逐一移去','系列','厨房','同题']) assert.ok(text.includes(s),s);
+  const binding=followEvidence(result);
+  assert.equal(binding.order.length,3);
+  for (const [i,n] of binding.order.entries()) {
+    const {question,answer}=d.follow_ups[n-1];
+    assert.deepEqual(await resolveFollow(binding,{number:i+1,question},signal,()=>assert.fail()),{question,answer});
+  }
+}
+for (const change of [
+  r=>r.brand='另品牌',r=>r.market='厨房',r=>r.members[0].role='competitor',
+  r=>r.members[0].values.VALUE1[0].quote='错引',r=>r.windows.current=['26W02'],
+  r=>r.layout_comparison.channels[0].rows[0].amount='0',r=>r.layout_comparison.channels[1].rows.pop(),
+  r=>r.layout_comparison.channels[0].fields.pop(),r=>r.layout_comparison.channels[1].bands.reverse(),
+  r=>r.layout_comparison.channels[0].removals[0].remaining_revenue='0',
+  r=>r.layout_comparison.channels[1].band_ranking.first=[],r=>r.layout_comparison.channels[0].overlapping_skus=[],
+  r=>r.report.findings[0].evidence_refs=r.report.findings[1].evidence_refs,
+  r=>r.provenance.evidence[0].field_path='/members',r=>r.follow_ups[1].answer='其他',r=>r.gaps=[],
+  r=>r.series_unknown_skus=[],r=>r.layout_comparison.both_skus=['X'],r=>r.version='other'
+]) {
+  const changed=structuredClone(d);change(changed);
+  assert.throws(()=>adapter.verify(changed,{args}),String(change));
+}
+for(const override of [{channel:'电商'},{week:'26W02'},{weeks:2},{brand:'乙乙'},{fields:['M1']},
+  {market:'厨房'},{offset:1},{version:'other'},{category_code:'TV'},{view:'competitor_strategy'}]) {
+  assert.throws(()=>adapter.verify(d,{args:{...args,...override}}));
+}
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True,
+                   cwd=Path(__file__).resolve().parents[3] / "tools/openclaw/manager-answer",
+                   input=json.dumps(asyncio.run(capture())), text=True)

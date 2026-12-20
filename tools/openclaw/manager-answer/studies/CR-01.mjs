@@ -1,0 +1,71 @@
+import { requireInput } from "../study-kit.mjs";
+import { marketName } from "./market-scope.mjs";
+import { weekStart } from "./PR-03-verify.mjs";
+import { verify } from "./CR-01-verify.mjs";
+
+const categoryWord = /电热水器|油烟机|洗衣机|冰箱|冰柜|空调|彩电|电视机?/gu;
+const adjacent = /单品|这款|这台|我方|我们|我品|本品|自家|哪家|哪个品牌|各品牌|谁在|谁最|谁领|份额|排名|地位|变化|变动|上新|新品|趋势|调价|策略|战略|增长|空间有多大|机会|压力|竞争格局|强度|优势|薄弱|短板|真实|购买者|买家|原因|认知|印象|评价|传播|直接竞品|缺位|需求缺口|重叠|定价|价格体系/u;
+const focus = /价位|价带|价格带|价格段|价档|哪一?档|战场|主力款|主销款|主打款/u;
+const rival = /竞争品牌|竞争对手|对手|竞品/u;
+const layout = /布局|铺[货在哪了款]|主攻|重点放|侧重|重心|主销|主要卖在|主要做|主打/u;
+const doors = /(?:单门与两门|多门|三门|对开门)冰箱/gu;
+const week = /(?:20)?\d{2}W\d{2}/giu;
+const duration = /(?:最近|近|过去)([零一二两三四五六七八九十\d]+)周/gu;
+const weekNames = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二", "十三"];
+
+function match({ prompt, models }) {
+  const text = prompt.replace(marketName, " ");
+  if (models.length || adjacent.test(text)) return 0;
+  if (rival.test(text) && /定位|画像|人群|客群|布局|铺|价值|主打|主攻/.test(text)) return 2;
+  return focus.test(text) && (layout.test(text) || /品牌定位|移去|去掉|拿掉|靠哪|哪款支撑/.test(text)) ? 2 : 0;
+}
+
+const request = /^(?:专家分析|麻烦|请问|请|我想知道|我想了解|帮我|给我|看看|看一下|看下|分析一下|查一下|查询|分析|说说|看|查|竞争品牌|竞争对手|竞品品牌|竞品|对手|主品牌|品牌[是为：:]?|[，,：:\s])+/u;
+const terms = new RegExp([
+  /竞争品牌|竞品|竞争对手|对手|主要|主攻|主力款|主销款|主打款|主销|主打|重点|重心|侧重|布局|定位|画像|产品线|品牌|产品|铺货|铺款|铺|放在|放|争取|面向|瞄准|针对|服务|靠|移去|去掉|拿掉|删除|支撑|代表款|稳定|成立|第一|是否|哪些|哪个|哪款|哪几|哪种|哪一|哪|什么|怎么样|怎么|如何|多少|哪里|到底|分别/,
+  /基本市场|基础市场|市场|品类|战场|价带|价格带|价位|价档|价格段|价值|系列|技术|方案|档|人群|客群|群体|机型|型号|卖|做|看|款|证据|原文|渠道|最新|业务周|同款|剔除主力|之后|后|分渠道/,
+  /的|及|还有|还|在|有哪些|有|里|中|上|按|和|与|以及|各|都|更|几|最|了|是|否|能|吗|呢|一|[\s，,：:、。.!！?？；;]/,
+].map(r => r.source).join("|"), "gu");
+const restriction = /(?:只看|仅看|仅限|只要|指定|限定|部分|在售|品牌|除开|除去|不要|除了|不含|不算|排除|以外|市场|品类|地区|广东|东北|西南|华[东西南北中]|门店|店|平台|专业|电商|线上|线下|京东|天猫|渠道|销售|高端|低端|价格|价带|以上|以下|元|最近|此前|今年|去年|周|月|季度|系列|[一二单双两三四多十]门|和|与|跟|还是|对比|相比|其他|所有|我们|我品|本品|咱们|自家|这家|这个|哪个|什么|某个|主要|重点|各个|主攻|主打|代表款|主力|布局|对手|竞品|竞争)/u;
+
+function args({ prompt, category, models, channel, channels = [], dimension }) {
+  requireInput(category && !models.length && !dimension && channels.length <= 1,
+    "请指定一个品类和竞争品牌，可指定一个已发布渠道，或不限定渠道分列查看。");
+  const names = [...prompt.matchAll(marketName)].map(m => m[1].trim());
+  const text = prompt.replace(marketName, " ");
+  const markets = [...names, ...(text.match(doors) ?? [])];
+  const ends = text.match(week) ?? [], ranges = [...text.matchAll(duration)];
+  const count = ranges[0]?.[1].replace("两", "二");
+  const weeks = count ? Number(count) || weekNames.indexOf(count) : 1;
+  requireInput(markets.length <= 1 && !markets.includes("") && ends.length <= 1 && ranges.length <= 1 &&
+    weeks >= 1 && weeks <= 13 && (!ends.length || Number.isFinite(weekStart(ends[0]))) &&
+    !/除外|除了|排除|只看|只要|仅看|限定|仅限|不看|不含|不要|前一|上周|同比|环比|合计|所有渠道|跨渠道|全渠道|M\d+-\d+/iu.test(text),
+  "请核对一个完整市场原名和一至十三周的观察期。暂不支持点名单场、价格段、渠道合计或排除条件。");
+  const plain = text.replace(doors, "冰箱").replace(week, " ").replace(duration, " ")
+    .replace(/在?(?:专业|平台)电商/gu, " ").replace(/截至(?=\s)/gu, " ").trim().replace(request, "");
+  const parts = plain.split(categoryWord);
+  requireInput(parts.length === 2, "请写明一个品类。");
+  const before = parts[0].trim().replace(/[，,:：]$/u, "").trim().replace(/^(.{2,})的$/u, "$1");
+  const tail = parts[1].trim().replace(request, "");
+  const prefix = tail.match(/^([\p{L}][\p{N}\p{L}·-]{1,31}?)(?=的|在哪|在|主要|主攻|布局|重点|主打|定位|画像|铺|靠|[，,：:\s])/u);
+  const brand = before && before !== "在" ? before : prefix?.[1];
+  const rest = before && before !== "在" ? tail : tail.slice(brand?.length ?? 0);
+  requireInput(brand && /^[\p{L}][\p{N}\p{L}·-]{1,31}$/u.test(brand) && !restriction.test(brand) &&
+    !/^(?:在|的|哪|怎么|有|都|去掉|拿掉|移去)/u.test(brand) && !/^.{2,}的./u.test(brand) &&
+    rest && !rest.replace(terms, "") && !/^(?:和|跟|与|或|、|以及)/.test(rest),
+  "请明确一个授权竞争品牌的登记全名。可以问“美菱冰箱在哪些价带和战场重点布局”。");
+  return { category_code: category, view: "competitor_profile", brand, weeks, ...(channel && { channel }),
+    ...(markets.length && { market: markets[0] }), ...(ends.length && { week: ends[0].toUpperCase() }) };
+}
+
+function present(data, { prompt }) {
+  const rows = data.report.findings;
+  if (!data.layout_version) return { subjects: [], primary: rows, optional: [] };
+  const n = data.layouts.length;
+  const primary = rows.slice(0, n);
+  if (/人群|客群|画像|系列|定位/.test(prompt)) primary.unshift(rows[n]);
+  else primary.push(rows[n]);
+  return { subjects: [], primary, optional: rows.slice(n + 1) };
+}
+
+export default { match, args, present, verify };
