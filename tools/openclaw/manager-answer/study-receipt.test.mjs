@@ -5,6 +5,7 @@ import { managerCard } from "../feishu-expert/card.mjs";
 import { renderAnswer } from "./contract.mjs";
 import { studyCatalog } from "./study.mjs";
 import { acceptStudy } from "./study-receipt.mjs";
+import { checkNamedBrands } from "./study-kit.mjs";
 
 const category = "REFRIGERATOR";
 const version = "frozen";
@@ -226,16 +227,27 @@ test("bind each brand to its complete model even when the request looks up the b
     return acceptStudy(q, data);
   };
   for (const phrase of ["品牌甲 AB-301X", "查一下品牌甲ＡＢ－３０１Ｘ", "冰箱 AB-301X",
-    "请分析 AB-301X", "上周 AB-301X", "专业电商 AB-301X", "顾客为什么选择 AB-301X"]) {
+    "请分析 AB-301X", "上周 AB-301X", "专业电商 AB-301X", "顾客为什么选择 AB-301X",
+    "我想知道 AB-301X", "想了解品牌甲 AB-301X", "品牌甲 型号 AB-301X", "品牌甲（AB-301X）"]) {
     assert.equal(from(phrase).subjects[0], product.model);
   }
   for (const phrase of ["乙牌AB-301X", "请分析品牌乙 AB-301X", "品牌甲 AB-301X 与乙牌 AB-301X",
-    "品牌乙冰箱 AB-301X", "别牌的 AB-301X", "OTHER AB-301X"]) {
+    "品牌乙冰箱 AB-301X", "别牌的 AB-301X", "OTHER AB-301X", "品牌乙：AB-301X", "品牌乙（AB-301X）",
+    "品牌乙 型号 AB-301X", "品牌乙 型号：AB-301X", "品牌乙 冰箱 型号 AB-301X"]) {
     assert.throws(() => from(phrase), /品牌与完整型号/, phrase);
   }
   data.product = { model: product.model, brand: null };
   assert.throws(() => from("品牌甲 AB-301X"), /品牌与完整型号/);
   assert.equal(from("AB-301X").subjects[0], product.model);
+});
+
+test("full model comparisons bind both brands while preserving the connector", () => {
+  const products = new Map([["AB-301X", "品牌甲 AB-301X"], ["CD-402Y", "品牌乙 CD-402Y"]]);
+  for (const connector of ["vs.", "VS", "和", "对比"]) {
+    checkNamedBrands("AB-301X " + connector + " CD-402Y", products);
+    checkNamedBrands("品牌甲（AB-301X） " + connector + " 品牌乙：CD-402Y", products);
+    assert.throws(() => checkNamedBrands("品牌甲 AB-301X " + connector + " 品牌甲：CD-402Y", products), /核对/);
+  }
 });
 
 test("BA-06 compact evidence resolves against the brief. PI-02 keeps both roles and the comparison version", () => {

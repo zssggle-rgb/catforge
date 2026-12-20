@@ -17,12 +17,13 @@ export function* capacityMentions(prompt) {
   const spans = /(\p{Script=Han}{2,30})\s*([1-9]\d{1,3})(?!\d)(?:L|升(?!级))?/gu;
   for (const match of text.matchAll(spans)) {
     const end = match.index + match[0].length;
-    const tail = text.slice(end).trimStart();
+    const tail = text.slice(end).trimStart()
+      .replace(/^(?:(?:的|冰箱|空调|洗衣机|彩电|电视|冰柜|油烟机|电热水器)\s*){1,3}/u, "");
     const unit = /^(?:[%元台款个名只件套年周月日天万千百折倍点°]|毫米|厘米|(?:MM|CM|KG)(?![A-Z0-9版])|\.\d)/u;
     const range = /^[-~–—至]\s*\d+(?:\.\d+)?\s*(?:元|台|款|周|档|毫米|厘米|MM|CM)/u;
     if (unit.test(tail) || range.test(tail) ||
         (/^(?:\d{2}|20\d\d)$/u.test(match[2]) && /^W\d{1,2}(?!\d)/u.test(tail))) continue;
-    const qualifier = /^(?:VS\.?(?![A-Z0-9])|(?:\(|【|\[)?\s*(?:[+\-−]?\s*\d+(?:\.\d+)?\s*(?:%|°|元|台|折|周|毫米|厘米|CM|MM)|(?:20)?\d{2}W\d{2}))/u;
+    const qualifier = /^(?:VS\.?(?![A-Z0-9])|(?:\(|【|\[)?\s*(?:[+\-−]?\s*\d+(?:\.\d+)?\s*(?:%|°|度|元|台|折|周|毫米|厘米|CM|MM)|(?:20)?\d{2}W\d{2}))/u;
     const rest = tail.replace(/^(?:[-‐‑–—_·/]|[([【])\s*/u, "");
     const variant = !qualifier.test(tail) &&
       (/^(?:[A-Z0-9]|(?!的|是|有|哪)\p{Script=Han}{1,6}版|(?:升级|标准|旗舰|纪念|经典|改进|新)款)/u.test(rest) ||
@@ -40,9 +41,12 @@ export function checkNamedBrands(prompt, products) {
   for (const match of text.matchAll(codePattern)) {
     const code = match[0];
     if (!names.has(code)) continue;
-    const before = text.slice(0, match.index).trimEnd();
-    const part = before.split(/(?:请问|帮我|分析|看看|比较|对比|换成|关于|查下|一下|顾客|选择|购买|买|给|与|跟|把|查|看|和|对|比|用|或|选|让|为|问|是|从|将|到|竞品|我品|本品|平台电商|专业电商|[\s，,。？?、])/u).at(-1);
-    const token = part.replace(/(?:冰箱|空调|洗衣机|彩电|电视|型号|这款|这台|上周|本周|近期|最近)$/u, "");
+    // Peel off only the syntactic suffix attached to this particular model.
+    // Splitting on spaces first would discard the brand in “品牌乙 型号：AB-301X”.
+    const before = text.slice(0, match.index).trimEnd()
+      .replace(/(?:(?:[:(【\[]|冰箱|空调|洗衣机|彩电|电视|冰柜|油烟机|电热水器|型号|这款|这台|上周|本周|近期|最近)\s*){1,6}$/u, "")
+      .trimEnd();
+    const token = before.split(/(?:请问|知道|了解|帮我|分析|看看|比较|对比|换成|关于|查下|一下|顾客|选择|购买|买|给|与|跟|把|查|看|和|对|比|用|或|选|让|为|问|是|从|将|到|竞品|我品|本品|平台电商|专业电商|\bVS\.?\b|[\s，,。？?、])/u).at(-1);
     if (!/^(?:\p{Script=Han}{2,8}|[A-Z]{2,14})$/u.test(token) ||
         /^(?:消费者|用户|产品|冰柜|油烟机|电热水器|市场|单品|品牌|系列|重点产品|SKU|REFRIGERATOR|AC|TV|WASHER|FREEZER)$/u.test(token)) continue;
     const actual = names.get(code);
