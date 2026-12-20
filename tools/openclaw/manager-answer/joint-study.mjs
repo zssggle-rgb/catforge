@@ -1,4 +1,4 @@
-import { Clarify, modelText } from "./study-kit.mjs";
+import { asksIfCutHelps, Clarify, modelText } from "./study-kit.mjs";
 
 // Require both an explicit goal and a positive result from each installed
 // adapter. These cues distinguish concurrent requests from adjacent readings
@@ -78,6 +78,10 @@ export function jointOrder(matches, ctx) {
       /不看|不问|不做|先别|无需|不要|只(?:看|问)(?!\s*(?:专业|平台)电商)|不用/u.test(ctx.prompt)) return;
   const intent = intentText(ctx, ctx.prompt);
   if (matches.some(row => row.priority !== 2)) return;
+  if (matches.length === 2 && asksIfCutHelps(intent)) {
+    const pair = ["BA-06", "PS-01"].map(id => matches.find(row => row.id === id));
+    if (pair.every(Boolean)) return pair;
+  }
   const pair = matches.length === 2 && matches.every(row => ["MR-05", "CI-05"].includes(row.id));
   if (pair && /别查|别看|不查|不想|不考虑|不谈|不必|忽略|跳过/u.test(intent)) return;
   // “份额下降了吗” is not a past price cut. Keep any other action in the

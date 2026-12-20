@@ -284,6 +284,68 @@ test("an observation, ambiguous sentence or excluded objective is not an extra q
   await assert.rejects(plan("样牌 XY-618A 销量份额上升了吗？为什么选它？", undefined, undefined, unclear), Clarify);
 });
 
+test("weak sales and a proposed price cut use the installed diagnosis and trial in order", async () => {
+  for (const own of ["样牌618", "XY-618A"]) {
+    for (const channel of ["专业电商", "平台电商", ""]) {
+      for (const [question, rate] of [
+        ["卖得少，降价能解决吗？", undefined], ["卖得差，降价能解决问题吗？", undefined],
+        ["掉量了，降5%能解决吗？", "5"], ["销量为什么掉了？如果降价3.5%有用吗？", "3.5"],
+        ["销量下降了，降价２％能改善吗？", "2"], ["销量为何下滑？降3%有用吗？", "3"],
+      ]) {
+        const text = own + channel + question;
+        const task = await plan(text, () => assert.fail(text));
+        assert.deepEqual(task.study?.sequence, ["BA-06", "PS-01"], text);
+        assert.deepEqual(task.args, { own, view: "diagnosis", lookup: "model", ...(channel && { channel }) });
+        const [supplement] = task.additional;
+        if (!channel) {
+          assert.equal(supplement.task, undefined);
+          assert.match(supplement.missing, /试价渠道/);
+        } else {
+          assert.equal(supplement.task?.prompt, text);
+          assert.deepEqual(supplement.task.args, { view: "price_adjustment", own, lookup: "model", channel,
+            ...(rate && { price_step_pct: rate }) });
+        }
+      }
+    }
+  }
+});
+
+test("a numbered reply keeps the price condition while a new scope cannot authorize a trial", async () => {
+  const text = "样牌618专业电商卖得少，降价3%能解决吗？";
+  const options = ["XY-618B", model].map((name, i) => ({ model: name, sku: i ? "A" : "B",
+    version: "v1", brand: "样牌", category_code: "REFRIGERATOR" }));
+  const picker = await dispatch(text, signal, {
+    read: () => ({ status: "choose_model", field: "own", options }) });
+  const full = text.replace("样牌618", picker.models[1]);
+  const resume = continueWith(picker, picker.models[1]);
+  const task = await plan(full, undefined, resume);
+  assert.equal(task.args.version, "v1");
+  assert.deepEqual(task.study.sequence, ["BA-06", "PS-01"]);
+  assert.equal(task.additional[0].task.args.own, model);
+  assert.equal(task.additional[0].task.args.price_step_pct, "3");
+  const changed = await plan(full.replace("3%", "6%"), undefined, resume);
+  assert.equal(changed.additional[0].task, undefined);
+  assert.match(changed.additional[0].missing, /条件/);
+});
+
+test("no new trial for a prior change, a refusal, a rival or an unsupported subset", async () => {
+  for (const phrase of ["销量下降了，已经降价5%有效吗？", "掉量了，不要降价", "没有掉量，降价能解决吗？",
+    "竞品降价对我们有冲击吗？", "掉量了，发券能解决吗？", "卖得少，竞品降价能解决吗？",
+    "卖得少，降价后有用吗？", "卖得少，先别降价", "卖得少，降价能解决库存问题吗？"]) {
+    const text = "样牌618专业电商" + phrase;
+    const task = await plan(text, () => { throw new Clarify("未命中"); }).catch(e => {
+      assert.ok(e instanceof Clarify);
+    });
+    assert.ok(!task?.additional, text);
+  }
+  for (const filter of ["城南店", "华东", "高端档", "上周", "和平台电商", "仓库", "3000元以内"]) {
+    const text = "样牌618专业电商" + filter + "卖得少，降5%能解决吗？";
+    await assert.rejects(plan(text), Clarify, text);
+  }
+  assert.equal((await plan("样牌618专业电商近四周少卖多少台？")).question, "BA-05");
+  assert.equal((await plan("样牌618专业电商降5%要多卖多少台保额？")).question, "PS-01");
+});
+
 test("a numbered reply keeps both questions and never drops a purchase restriction", async () => {
   const text = "样牌618销量份额上升了吗？用户为什么选它？";
   const bundle = positionAndPurchase();

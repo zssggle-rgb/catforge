@@ -1,4 +1,4 @@
-import { explicitModels, hasUnresolvedVariant, modelText, requireInput } from "../study-kit.mjs";
+import { asksIfCutHelps, explicitModels, hasUnresolvedVariant, modelText, requireInput } from "../study-kit.mjs";
 import { verify } from "./PS-01-verify.mjs";
 
 const otherOwner = /跟价|冲击|抢量|威胁|竞争压力|同门倒挂|价格梯度|价格体系|产品组合|发券|优惠券|限时|大促|促销|满减|补贴/u;
@@ -32,9 +32,17 @@ function match({ prompt }) {
       !/(?:降|涨|试价|调价).{0,35}(?:竞品|对手)/u.test(text)) return 0;
   const intent = text.replace(/(?:销量|份额|排名|销额|销售额|成交量|成交额|均价|成交价|业绩)(?:下降|上涨|下滑|降|涨)\d+(?:\.\d+)?%/gu, "");
   if (cancelled(intent) && (trial.test(intent) || /调价|试价|降价|涨价|下调|上调/u.test(intent))) return 2;
-  if (already.test(text)) return 0;
+  if (pastPriceChange(text)) return 0;
+  if (asksIfCutHelps(text)) return 2;
   if (action.test(intent) || (trial.test(intent) && (target.test(intent) || /如果|假如|打算|考虑|若|试降|试涨|试着|计划/u.test(intent)))) return 2;
   return /(?:降价|涨价|提价|下调|上调|降几个点|涨几个点).{0,14}(?:保额|保住销额|保销额|还得多卖|多卖几台)/u.test(intent) ? 2 : 0;
+}
+
+function pastPriceChange(text) {
+  // In “销量下降了，降价能解决吗”, the past action belongs to units only.
+  return already.test(asksIfCutHelps(text)
+    ? text.replace(/销量(?:为什么|为何|为啥)?下降了(?=[,?;。])/u, "销量下滑")
+    : text);
 }
 
 function participants(prompt, models) {
@@ -113,6 +121,7 @@ function step(text) {
 // The price reader has no subset parameter. Account for the full request,
 // including joint questions, rather than maintaining a list of places or SKUs.
 const requestWords = new RegExp([
+  /卖得少|卖得差|卖不动|能解决问题吗|能解决吗|能改善吗|销量(?:为什么|为何|为啥)?(?:下降|下滑|掉|跌)/,
   /冰箱|空调|彩电|电视|电热水器|油烟机|冰柜|洗衣机|REFRIGERATOR|AC|TV|ELECTRIC_WATER_HEATER|RANGE_HOOD|FREEZER|WASHER/,
   /(?:只看|仅看|只算|仅限|限定|就看|单看|只要|限于)?(?:专业|平台)电商|成交渠道|整个渠道|渠道|完整业务周|完整周|最近|过去|当前|现在|目前|本期|近期|近/,
   /同品牌款|同门|兄弟款|竞品|对手|我品|我方|我们|本品|主款|本款(?:升|L)?|这款|该款|这台|它|产品|型号|机型|单品|SKU|对比|比较|对照|参照|参考|以及|还有|同时|另外|分别/,
@@ -144,7 +153,7 @@ function wholeChannel(text, prompt, models) {
 function args({ models, prompt, channel, channels = [], dates = [], dimension }) {
   const text = normalize(prompt);
   const { active } = direction(text);
-  requireInput(!already.test(text), "请先核实已发生调价的时间和对照条件，不能用试算判断效果。");
+  requireInput(!pastPriceChange(text), "请先核实已发生调价的时间和对照条件，不能用试算判断效果。");
   requireInput(!/利润|毛利|保(?:住|持)?(?:销量|量)|预测|销量会|会多卖|弹性/u.test(text),
     "本题只能试算销额持平门槛。保利润需成本与毛利口径，销量预测需试行或弹性证据。");
   requireInput(channel && channels.length === 1 && !/全渠道|线上|线下|直播|京东|天猫|自营|其他渠道/u.test(text),
