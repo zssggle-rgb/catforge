@@ -109,7 +109,9 @@ function receipt() {
 test("a capacity with an unresolved suffix never reads or renders the base product", async () => {
   const sku = one("CI-05", { args: ({ models, channel }) => ({sku: models[0], lookup: "model", channel}) });
   for (const variant of ["甲牌505（E）", "乙牌 619 (E)", "甲牌505-E", "丙牌600 E版",
-    "甲牌505L－Ｅ", "甲牌505 (E", "甲牌505E版", "甲牌505升级版", "甲牌505（旗舰版）"]) {
+    "甲牌505L－Ｅ", "甲牌505 (E", "甲牌505E版", "甲牌505升级版", "甲牌505（旗舰版）",
+    "甲牌505—旗舰版", "乙牌619尊享版", "乙牌619【E】", "甲牌505·E版", "丙牌600（升级款）",
+    "甲牌505与乙牌619【E】", "甲牌505·纪念版", "乙牌619 [V2]", "乙牌619 2026款"]) {
     for (const modules of [sku, new Map()]) {
       await assert.rejects(dispatch(variant + "的卖点是什么？", signal, {
         modules, classify: () => assert.fail("suffix dropped before classification"),
@@ -121,8 +123,24 @@ test("a capacity with an unresolved suffix never reads or renders the base produ
     ["甲牌505 冰箱", "甲牌505"], ["XY-505C（Ｅ）", "XY-505C(E)"]]) {
     assert.equal((await route("顾客为什么买" + phrase, sku)).args.sku, expected);
   }
-  for (const prompt of ["冰箱市场3000-5000元", "冰箱市场26W47", "冰箱市场2026W47"]) {
+  for (const prompt of ["冰箱市场3000-5000元", "冰箱市场3000-5000 元", "冰箱市场26W47", "冰箱市场2026W47"]) {
     assert.deepEqual((await route(prompt)).models, []);
+  }
+});
+
+test("comparison, week, dimension and price qualifiers survive model routing", async () => {
+  const pair = one("PI-02", {args: ctx => ({own: ctx.models[0], competitor: ctx.models[1],
+    lookup: "model", channel: ctx.channel})});
+  for (const connector of ["VS", "vs.", "与"]) {
+    const prompt = "甲牌505 " + connector + " 乙牌619，专业电商下次迭代最应补什么？";
+    assert.deepEqual((await route(prompt, pair)).models, ["甲牌505", "乙牌619"]);
+  }
+  const single = one("PS-01", {args: ctx => ({own: ctx.models[0], lookup: "model", channel: ctx.channel})});
+  for (const clause of ["（26W47）", "（90°开门）", " -5%", "（5%降幅）", " - 5.2 %", "（专业电商）", "的版本"]) {
+    const prompt = "甲牌505" + clause + "，专业电商要多卖多少台？";
+    const task = await route(prompt, single);
+    assert.deepEqual(task.models, ["甲牌505"]);
+    assert.equal(task.prompt, prompt);
   }
 });
 

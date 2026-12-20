@@ -10,6 +10,27 @@ export function explicitModels(text) {
   return modelText(text).match(codePattern) ?? [];
 }
 
+// Shared by the six original questions and the study adapters. Classify
+// numerical constraints before looking for a suffix, never the other way round.
+export function* capacityMentions(prompt) {
+  const text = modelText(prompt);
+  const spans = /(\p{Script=Han}{2,30})\s*([1-9]\d{1,3})(?!\d)(?:L|升(?!级))?/gu;
+  for (const match of text.matchAll(spans)) {
+    const end = match.index + match[0].length;
+    const tail = text.slice(end).trimStart();
+    const unit = /^(?:[%元台款个名只件套年周月日天万千百折倍点°]|毫米|厘米|(?:MM|CM|KG)(?![A-Z0-9版])|\.\d)/u;
+    const range = /^[-~–—至]\s*\d+(?:\.\d+)?\s*(?:元|台|款|周|档|毫米|厘米|MM|CM)/u;
+    if (unit.test(tail) || range.test(tail) ||
+        (/^(?:\d{2}|20\d\d)$/u.test(match[2]) && /^W\d{1,2}(?!\d)/u.test(tail))) continue;
+    const qualifier = /^(?:VS\.?(?![A-Z0-9])|(?:\(|【|\[)?\s*(?:[+\-−]?\s*\d+(?:\.\d+)?\s*(?:%|°|元|台|折|周|毫米|厘米|CM|MM)|(?:20)?\d{2}W\d{2}))/u;
+    const rest = tail.replace(/^(?:[-‐‑–—_·/]|[([【])\s*/u, "");
+    const variant = !qualifier.test(tail) &&
+      (/^(?:[A-Z0-9]|(?!的|是|有|哪)\p{Script=Han}{1,6}版|(?:升级|标准|旗舰|纪念|经典|改进|新)款)/u.test(rest) ||
+       /^(?:[-‐‑–—_·/]|[([【])\s*[\p{Script=Han}]{1,6}款/u.test(tail));
+    yield { prefix: match[1], index: match.index, end, variant };
+  }
+}
+
 // The market tool looks up a bare model, so a successful lookup alone does
 // not prove the brand in the original question. Check every occurrence,
 // including two conflicting mentions of the same model, against its own row.

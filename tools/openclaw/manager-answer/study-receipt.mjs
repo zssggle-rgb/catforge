@@ -190,7 +190,12 @@ export function acceptStudy(task, data) {
   // The common schema can prove reachability, not membership in a particular
   // market or period. Domain checks must finish before choosing any wording.
   if (adapter.verify !== undefined) {
-    check(typeof adapter.verify === "function" && adapter.verify(data, ctx) === true);
+    check(typeof adapter.verify === "function");
+    const verified = adapter.verify(data, ctx);
+    // A verifier is synchronous. Consume a rejected promise before rejecting
+    // the adapter contract so a plugin mistake cannot crash the host.
+    if (verified instanceof Promise) verified.catch(() => {});
+    check(verified === true);
   }
   const { subjects, primary, optional = [], headline = summary, actions } = adapter.present(data, ctx);
   check(Array.isArray(subjects) && subjects.length === expected.size && new Set(subjects).size === expected.size &&

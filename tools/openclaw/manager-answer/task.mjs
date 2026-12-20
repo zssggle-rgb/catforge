@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Clarify, explicitModels, modelText } from "./study-kit.mjs";
+import { capacityMentions, Clarify, explicitModels, modelText } from "./study-kit.mjs";
 import { planStudy, studyCatalog } from "./study.mjs";
 export { Clarify, explicitModels };
 
@@ -32,14 +32,8 @@ function requireThat(ok, message = "请补充品牌、完整型号及要比较�
 // The catalogue accepts a plain brand + capacity alias only. Never let the
 // classifier, the study adapter or a resumed choice strip a variant from it.
 function checkVariant(prompt) {
-  const text = modelText(prompt);
-  const capacity = /\p{Script=Han}{2,6}\s*[1-9]\d{1,3}(?!\d)(?:L|升(?!级))?/gu;
-  for (const match of text.matchAll(capacity)) {
-    const tail = text.slice(match.index + match[0].length).trimStart();
-    if (/^(?:(?:MM|CM|KG)(?![A-Z0-9版])|%|[-–—]\s*\d+(?:元|台|款|周|档))/u.test(tail) ||
-        (/\D(?:\d{2}|20\d\d)$/u.test(match[0]) && /^W\d{1,2}(?!\d)/u.test(tail))) continue;
-    const suffix = /^(?:[-‐‑–—_]\s*[A-Z0-9]|\(\s*(?:[A-Z0-9]|[^()，。]{1,10}版)|[A-Z](?![A-Z]*-[0-9])|(?:升级|旗舰|标准|青春|增强|高配|低配)版)/u;
-    requireThat(!suffix.test(tail),
+  for (const { variant } of capacityMentions(prompt)) {
+    requireThat(!variant,
       "简称后还有款型信息，请提供包含后缀的完整型号。");
   }
 }

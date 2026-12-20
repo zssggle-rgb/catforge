@@ -69,6 +69,8 @@ test("a valid pointer to the wrong market is rejected before presentation", () =
   assert.throws(() => acceptStudy(request, data), /inconsistent/);
   request.study.adapter.verify = async () => true;
   assert.throws(() => acceptStudy(request, data), /inconsistent/);
+  request.study.adapter.verify = async () => { throw Error("invalid asynchronous verifier"); };
+  assert.throws(() => acceptStudy(request, data), /inconsistent/);
   assert.equal(calls, 1);
 });
 
