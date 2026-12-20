@@ -59,7 +59,8 @@ def selection_hint(options, suggestions, follow):
     supplement = "0.不补充 " + labels([o.label for o in options]) if options else "只有0可选，第一位填0"
     return ("内部选项。请只回复 PICK 加三个空格分隔的序号，依次为补充、建议、首个追问。"
             "补充 " + supplement + " 建议 " + labels(suggestions)
-            + " 追问 " + (labels([a.question for a in follow]) or "0.无"))
+            + " 追问 " + ("末位必须选1至" + str(len(follow)) + "中的一个 " + labels(
+                [a.question for a in follow]) if follow else "0.无"))
 
 
 def unique(snapshot, field, value):

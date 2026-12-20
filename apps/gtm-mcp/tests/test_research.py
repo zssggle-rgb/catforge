@@ -64,6 +64,20 @@ def test_relation_sdk_and_evidence(release):
     asyncio.run(run())
 
 
+def test_planned_relations_keep_user_subjects_and_scope(release):
+    snap = choices(release, pairs=("AX",), ranked=True)
+    snapshots = {snap.scope.category_code: snap}
+    args = dict(lookup="model", compact=True, plan=True, prompt="X型-1 在 A型-1 的榜单中排第几？")
+    for pair in (dict(own="X型-1", competitor="A型-1"), dict(competitor="X型-1", own_skus=["A"])):
+        report = dispatch(snapshots, CategoryImpact(**args, **pair, view="rankings"))
+        assert report.subjects == ("X型-1", "A型-1") and report.focus == "rankings"
+    for role, target in (("competitor", "A型-1"), ("own", "X型-1")):
+        q = CategoryImpact(**{**args, role: target, "prompt": target + " 和谁竞争？"}, view="choices")
+        assert dispatch(snapshots, q).subjects == (target,)
+        with pytest.raises(RoutingError):
+            dispatch(snapshots, q.model_copy(update={"trade_channel": "平台电商"}))
+
+
 def test_pair_and_profile_sdk(sized):
     async def run():
         async with client(cli.application(sized, "fixture")) as session:

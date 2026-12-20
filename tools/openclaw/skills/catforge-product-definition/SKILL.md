@@ -1,6 +1,6 @@
 ---
 name: catforge-product-definition
-description: 用 CatForge MCP 查询产品卖点、具体技术做法和适用条件、单款产品定义、卖点调整和冰箱同档配置及安装条件。适用于“这款主打什么”“靠什么实现”“现在优先讲什么”“同档强弱如何”等问题。
+description: 查产品主打价值、配置、实现技术、宣传承诺、卖点调整和冰箱同档安装条件。问特定人群或场景下的需求与回应选 catforge-consumer-demand。
 ---
 
 # 单款产品定义画像

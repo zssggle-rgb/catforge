@@ -3,7 +3,7 @@ from pydantic import Field, model_validator
 
 from .categories import CategoryInput, RoutingError, select
 from .competition_brief import competition_delivery, preview
-from .identity import Selection, resolve, role_bound_models
+from .identity import Selection, candidates, resolve, role_bound_models
 from .impact_report import ImpactRequest, explain_impact
 from .manager_brief import delivery
 from .manager_decision import Focus, make_decision, unique
@@ -33,7 +33,8 @@ class CategoryImpact(ImpactRequest, CategoryInput, DecisionOptions, ResearchOpti
     @classmethod
     def one_explicit_pair(cls, value):
         # Some callers use the same two fields as compare_products. Narrow only.
-        if (isinstance(value, dict) and value.get("focus") and value.get("competitor")
+        if (isinstance(value, dict) and (value.get("focus") or (value.get("prompt") and value.get("plan")))
+                and value.get("competitor")
                 and value.get("own") and value.get("own_skus") is None):
             return {**value, "own": None, "own_skus": [value["own"]]}
         return value
@@ -72,7 +73,8 @@ def _research_question(q):
         raise RoutingError("研究简报需要 compact=true 和完整原问 prompt，不启用自由改写。")
     if isinstance(q, CategoryPair) and q.view in ("overview", "competitive_comparison"):
         return "CR-06"
-    if isinstance(q, CategoryImpact) and q.view in ("auto", "both") and not q.trade_channel:
+    if isinstance(q, CategoryImpact) and (not q.trade_channel or (
+            q.trade_channel in ("专业电商", "平台电商") and q.trade_channel in q.prompt)):
         return "CR-05"
     if isinstance(q, CategoryProfile) and q.profile_type in ("product_definition", "consumer_demand"):
         return "PR-05" if q.profile_type == "product_definition" else "CI-04"
@@ -96,13 +98,44 @@ def _study(snapshots, q, question):
             data = compare(snap, PairRequest.model_validate(args))
         else:
             from .relation_study import build
-            args["view"] = "both" if snap.choices else "rankings"
+            if q.view in ("both", "auto"):
+                args["view"] = "both" if snap.choices else "rankings"
+            if q.own_skus:
+                args["own_skus"] = [value if value in snap.catalog.grant.own else unique(snap, "own", value)
+                                    for value in q.own_skus]
             data = explain_impact(snap, ImpactRequest.model_validate(args))
     return present(data, q, question, build)
 
 
+def _relation_subject(snapshots, q):
+    # The graph grant, never the brand name, identifies the role. Only repair
+    # a unique exact model supplied by the user in a planned static study.
+    if not q.plan or q.lookup != "model":
+        return q
+    if q.own_skus:
+        group = role_bound_models(snapshots, q, [q.competitor, *q.own_skus])
+        if group:
+            peer, own = group
+            return q.model_copy(update={"competitor": peer, "own_skus": own})
+        return q
+    value = q.own or q.competitor
+    items = candidates(snapshots, "sku", value, q.lookup, q.category_code)
+    if len(items) == 1 and items[0].model.casefold() in q.prompt.casefold():
+        item = items[0]
+        grant = snapshots[item.category_code].catalog.grant
+        if (item.sku in grant.own) == (item.sku in grant.competitors):
+            return q
+        if item.sku in grant.own:
+            return q.model_copy(update={"own": value, "competitor": None})
+        if item.sku in grant.competitors:
+            return q.model_copy(update={"competitor": value, "own": None})
+    return q
+
+
 def dispatch(snapshots, request):
     question = _research_question(request)
+    if question == "CR-05":
+        request = _relation_subject(snapshots, request)
     if question == "CR-06":
         group = role_bound_models(snapshots, request, [request.competitor, request.own])
         if group:
