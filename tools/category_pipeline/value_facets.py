@@ -95,6 +95,33 @@ def candidates(item, field, axes) -> list[Proposal]:
     return result
 
 
+def scope_notes(item, field, topic, local):
+    """Recover shared wording for review without implying that the full purpose is met."""
+    texts, refs = set(), set()
+    for h in field["active"]:
+        reason = item["reasons"][h]
+        texts.add(reason["text"])
+        refs.update(reason["refs"])
+        for r in reason["standards"]:
+            question = item["questions"].get(r)
+            if question:
+                texts.add(question["compare"])
+                refs.update(question["refs"])
+                texts.update(local.get(r, {}).get("benefits", []))
+    notes = {}
+    title = topic["name"]
+    for start in range(len(title)):
+        for end in range(len(title), start + 1, -1):
+            part = title[start:end]
+            if any(part in old for old in notes) or not any(part in text for text in texts):
+                continue
+            matches = [r for r in sorted(refs) if part in item["passages"][r]["text"]]
+            if matches:
+                notes[part] = matches
+                break
+    return notes
+
+
 def requests(graph, axes):
     by_topic = {}
     for code, axis in axes.items():

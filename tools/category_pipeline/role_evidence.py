@@ -208,7 +208,7 @@ def project_benefits(graph, data, decisions):
     for s, topic, options in value_facets.requests(graph, axes):
         item, output = graph["products"][s], products[s]
         active = item["fields"][topic]["active"]
-        paths = {}
+        paths, leads = {}, {}
         for option in options:
             ref, axis = option["ref"], option["axis"]
             source = item["passages"][ref]
@@ -217,10 +217,28 @@ def project_benefits(graph, data, decisions):
                                 if ref in item["questions"].get(r, {}).get("refs", [])})
             shared = any(r in item["reasons"][h]["standards"] for h in reasons for r in standards)
             basis = "shared" if shared else "local" if reasons or standards else "elsewhere"
-            paths[axis] = dict(ref=ref, evidence_id=source["evidence_id"], reasons=reasons,
-                               standards=standards, basis=basis)
-            index[axis].append(s)
-        output["fields"][topic] = dict(paths=paths, state="supported" if paths else "no_match")
+            unit = axes[axis]
+            phrases = [t for t in unit["terms"] if t.casefold() in source["text"].casefold()]
+            context = [item["reasons"][h]["text"] for h in reasons]
+            for r in standards:
+                context.append(item["questions"][r]["compare"])
+                context.extend(output["local"].get(r, {}).get("benefits", []))
+            # A phrase identifies only itself. The broader heading is a search key, never a product claim.
+            agreed = [t for t in phrases if any(t.casefold() in text.casefold() for text in context)]
+            # A jointly cited comparison attribute need not recur in the paraphrased reason.
+            compare = data["topics"][topic]["compare"]
+            explicit = [t for t in phrases if shared and t in compare and t in unit["name"]]
+            anchor = max(agreed or explicit or phrases, key=len)
+            link = dict(ref=ref, evidence_id=source["evidence_id"], reasons=reasons,
+                        standards=standards, basis=basis, anchor=anchor)
+            if basis == "elsewhere" or (not agreed and not explicit and unit["name"] not in source["text"]):
+                leads[axis] = link
+            else:
+                paths[axis] = link
+                index[axis].append(s)
+        notes = value_facets.scope_notes(item, item["fields"][topic], data["topics"][topic], output["local"])
+        state = "supported" if paths else "review" if leads or notes else "no_match"
+        output["fields"][topic] = dict(paths=paths, leads=leads, notes=notes, state=state)
         output["reasons"] = sorted(set(output["reasons"]) | {h for z in paths.values() for h in z["reasons"]})
     pairs = {}
     for s, peers in graph["pairs"].items():
@@ -229,7 +247,8 @@ def project_benefits(graph, data, decisions):
             both = {}
             for q, left in products[s]["fields"].items():
                 right = products[other]["fields"].get(q, {}).get("paths", {})
-                common = left["paths"].keys() & right.keys()
+                common = {c for c in left["paths"].keys() & right.keys()
+                          if left["paths"][c]["anchor"] == right[c]["anchor"]}
                 if common:
                     both[q] = sorted(common)
             pairs[s][other] = both

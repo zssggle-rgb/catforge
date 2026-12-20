@@ -5,7 +5,7 @@ from intake_check import require
 from run import fingerprint
 
 
-def _review(item, field, axes, result):
+def _review(item, field, axes, result, topic, local):
     # Rebuild the shortlist from the original passages, independent of the proposal code.
     hrefs = {h: set(item["reasons"][h]["refs"]) for h in field["active"]}
     rrefs = {r: set(item["questions"].get(r, {}).get("refs", []))
@@ -23,15 +23,38 @@ def _review(item, field, axes, result):
                             -len(max(terms, key=len)), -len(terms), ref))
         if choices:
             expected[code] = min(choices)[-1]
-    state = "supported" if expected else "no_match"
-    require(result["state"] == state and result["paths"].keys() == expected.keys(), "遗漏、误增或未知升级")
+    require(result["paths"].keys().isdisjoint(result["leads"])
+            and result["paths"].keys() | result["leads"].keys() == expected.keys(), "遗漏、误增或重复")
+    inputs = {item["reasons"][h]["text"] for h in hrefs}
+    for r in rrefs:
+        if r in item["questions"]:
+            inputs.add(item["questions"][r]["compare"])
+            inputs.update(local.get(r, {}).get("benefits", []))
+    title = topic["name"]
+    segments = {title[i:k] for i in range(len(title)) for k in range(i + 2, len(title) + 1)}
+    refs = set().union(*hrefs.values(), *rrefs.values())
+    shared = {z: sorted(r for r in refs if z in item["passages"][r]["text"])
+              for z in segments if any(z in t for t in inputs)}
+    expected_notes = {z: hits for z, hits in shared.items() if hits
+                      and not any(z != w and z in w and shared[w] for w in shared)}
+    state = "supported" if result["paths"] else "review" if expected_notes or expected else "no_match"
+    require(result["notes"] == expected_notes and result["state"] == state, "待核线索不符")
     for code, ref in expected.items():
         hids = sorted(h for h, refs in hrefs.items() if ref in refs)
         rids = sorted(r for r, refs in rrefs.items() if ref in refs)
         joint = any(set(item["reasons"][h]["standards"]).intersection(rids) for h in hids)
         grade = "shared" if joint else "local" if hids or rids else "elsewhere"
-        require(result["paths"][code] == dict(ref=ref, evidence_id=item["passages"][ref]["evidence_id"],
-                reasons=hids, standards=rids, basis=grade), "利益错接其他对象、理由或证据")
+        quote = item["passages"][ref]
+        context = [item["reasons"][h]["text"] for h in hids] + [item["questions"][r]["compare"] for r in rids]
+        context.extend(t for r in rids for t in local.get(r, {}).get("benefits", []))
+        words = [t for t in axes[code]["terms"] if t.casefold() in quote["text"].casefold()]
+        overlap = [t for t in words if any(t.casefold() in x.casefold() for x in context)]
+        attributes = [w for w in words if joint and w in topic["compare"] and w in axes[code]["name"]]
+        supported = overlap or attributes or axes[code]["name"] in quote["text"]
+        group = "paths" if (hids or rids) and supported else "leads"
+        require(code in result[group] and result[group][code] == dict(ref=ref, evidence_id=quote["evidence_id"],
+                reasons=hids, standards=rids, basis=grade, anchor=max(overlap or attributes or words, key=len)),
+                "利益错接其他对象、理由或证据")
 
 
 def verify(graph, data, decisions, counts):
@@ -60,8 +83,8 @@ def verify(graph, data, decisions, counts):
         reasons = set()
         for topic, row in fields.items():
             original = item["fields"][topic]
-            require(set(row) == {"paths", "state"}, "分项越界")
-            _review(item, original, topics[topic], row)
+            require(set(row) == {"paths", "leads", "notes", "state"}, "分项越界")
+            _review(item, original, topics[topic], row, data["topics"][topic], data["local"][s])
             before = ("gap" if not original["paths"] else "direct" if any(
                 p["basis"] == "standard" for p in original["paths"].values()) else "weak")
             counts[before + "_" + row["state"]] += 1
@@ -75,7 +98,8 @@ def verify(graph, data, decisions, counts):
         pairs[s] = {}
         for other in graph["pairs"][s]:
             right = products[other]["fields"]
-            same = {q: sorted(c for c in fields[q]["paths"] if c in right[q]["paths"])
+            same = {q: sorted(c for c in fields[q]["paths"] if c in right[q]["paths"]
+                              and fields[q]["paths"][c]["anchor"] == right[q]["paths"][c]["anchor"])
                     for q in fields.keys() & right.keys()}
             pairs[s][other] = {q: v for q, v in same.items() if v}
             counts["benefit_pairs"] += bool(pairs[s][other])

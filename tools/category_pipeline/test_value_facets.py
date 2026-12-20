@@ -12,6 +12,8 @@ class Comparison(TestCase):
     def setUp(self):
         self.data = fixture()
         self.data.update(local={s: {} for s in self.data["skus"]})
+        for doc in self.data["docs"].values():
+            doc["groups"]["reasons"]["value"]["whole"]["h"]["text"] = "light and strong"
         self.votes = build.propose(self.data, ask)
         self.old = build.generate(self.data, self.votes)
 
@@ -65,11 +67,24 @@ class Comparison(TestCase):
         self.assertEqual(check.verify(graph, self.data, self.votes, plan)["pending_topics"], 2)
         self.assertFalse(graph["benefits"]["by_axis"])
 
+    def test_verbatim_cue_is_not_a_claim(self):
+        self.data["topics"]["life"]["name"] = "strong device"
+        plan = facets.review(self.data, self.old, self.model)
+        graph = build.generate(self.data, self.votes, plan)
+        row = graph["benefits"]["products"]["a"]["fields"]["life"]
+        self.assertEqual(row["notes"], {"strong": ["y"]})
+        check.verify(graph, self.data, self.votes, plan)
+        row["notes"].clear()
+        with self.assertRaises(ValueError):
+            check.verify(graph, self.data, self.votes, plan)
+
     def test_unrelated_passage_is_separate(self):
         original = self.old["products"]["a"]["reasons"]["h"]
         original["refs"] = ["x"]
         plan = facets.review(self.data, self.old, self.model)
         build.project_benefits(self.old, self.data, plan)
-        links = self.old["benefits"]["products"]["a"]["fields"]["life"]["paths"]
+        field = self.old["benefits"]["products"]["a"]["fields"]["life"]
+        self.assertFalse(field["paths"])
+        links = field["leads"]
         self.assertEqual(next(iter(links.values()))["basis"], "elsewhere")
         self.assertFalse(next(iter(links.values()))["reasons"])
