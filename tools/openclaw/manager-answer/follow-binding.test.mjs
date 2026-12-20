@@ -168,7 +168,8 @@ test("native research replays its own analysis, exact prompt and nested record, 
     headline: "双品", subjects: ["AB-459XYZ", "XY-620B"], focus: "selection",
     manager_report: "双品\n\n选购　继续核对。", sections: [section], options: [], selection_hint: "选择一项",
     next_checks: ["建议核查。"], follow_ups: [{ ...expected, evidence_refs: ["/comparison"] }],
-    record: { analysis_id: "underlying", version: "v1", comparison: { name: "private-study" } },
+    record: { analysis_id: "underlying", version: "v1", scope: { category_code: args.category_code },
+      comparison: { name: "private-study" } },
     evidence_paths: { "/comparison": "/record/comparison" } };
   const native = input => dispatch(question, signal, {
     read: transport((name, query) => {
@@ -197,9 +198,12 @@ test("native research replays its own analysis, exact prompt and nested record, 
     const failed = await resolveFollow(serialized(evidence), selection, signal, transport(() => bad));
     assert.match(failed.clarification, /原分析不可用/);
   }
-  const detached = serialized(data);
-  detached.record.analysis_id = "other";
-  await assert.rejects(native(detached), /inconsistent/);
+  for (const change of [d => d.record.analysis_id = "other", d => d.record.scope.category_code = "TV",
+    d => d.record = null]) {
+    const detached = serialized(data);
+    change(detached);
+    await assert.rejects(native(detached), /inconsistent/);
+  }
   const missing = serialized(data);
   missing.follow_ups[0].evidence_refs = ["/missing"];
   missing.evidence_paths["/missing"] = "/record/missing";

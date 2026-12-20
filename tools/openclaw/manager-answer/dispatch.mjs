@@ -69,7 +69,7 @@ function nativeFollowUps(task, data) {
 
 export function accept(task, input) {
   if (task.study && input?.status !== "choose_model") return acceptStudy(task, input);
-  const { data: result, verify } = inspectReceipt(task, input);
+  const { data: result, verify, authorized } = inspectReceipt(task, input);
   if (task.study) return selection(task, result);
   const preview = result.status === "choose_model";
   const brief = verifyBrief(task.tool, preview ? result : { ...result, follow_ups: [] });
@@ -83,9 +83,11 @@ export function accept(task, input) {
   check(brief.sections && (!task.args.focus || brief.focus === task.args.focus));
   if (result.record != null) {
     check(result.source_analysis_id && result.record.analysis_id === result.source_analysis_id &&
-      result.record.version === result.version);
+      result.record.version === result.version && result.record.scope &&
+      ["category_code", "instance", "source_id", "project_id", "snapshot", "fact_manifest_hash"]
+        .every(key => result.record.scope[key] === result.scope?.[key]));
   }
-  if (result.record != null || result.records != null || result.events != null) {
+  if ((authorized && task.args.with_evidence) || result.record != null || result.records != null || result.events != null) {
     for (const row of [...brief.sections, ...brief.options]) {
       for (const ref of row.evidence_refs) resolvePointer(result, result.evidence_paths[ref]);
     }
@@ -155,8 +157,8 @@ async function runOne(planned, signal, { read, pick }) {
         prompt, study: task.question, report: bound.report,
         options: bound.options.map(x => x.label + "　" + x.body),
         actions: [...bound.choices], questions: bound.followUps.map(x => x.question),
-      } : { prompt, report: bound.report, choices: !bound.followUps.length && data.follow_ups?.length
-        ? "" : data.selection_hint };
+      } : { prompt, report: bound.report, choices: typeof data.selection_hint === "string" &&
+        (bound.followUps.length || !data.follow_ups?.length) ? data.selection_hint : "" };
       draft = await pick(task.skill, payload, signal);
     } catch (error) {
       // The study has passed all checks. A failed optional choice may use

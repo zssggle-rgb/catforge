@@ -39,8 +39,12 @@ async function start(t, options = {}) {
   const counts = { reads: 0, picks: 0, resolves: 0 };
   const execute = async (text, abort) => {
     const result = await dispatch(text, abort, {
-      read: (tool, args) => { counts.reads++; return captureReceipt(tool, args, receipt()); },
-      pick: () => { counts.picks++; return "PICK 0 1 2"; },
+      modules: options.modules,
+      read: (tool, args) => {
+        counts.reads++;
+        return captureReceipt(tool, args, (options.receipt ?? receipt)(tool, args));
+      },
+      pick: (_, payload) => { counts.picks++; return options.pick?.(payload) ?? "PICK 0 1 2"; },
     });
     return options.transform ? options.transform(result) : result;
   };
@@ -195,6 +199,52 @@ test("private and group selections require the same account, conversation, membe
   await call("1", direct);
   assert.equal(sent.length, 5);
   assert.deepEqual(counts, { reads: 2, picks: 2, resolves: 3 });
+});
+
+test("a joint card keeps the first study's original answer after independent PICK and identical questions", async t => {
+  const product = { model: "XY-618A", brand: "样牌", sku: "A" };
+  const scope = { category_code: "REFRIGERATOR", instance: "i", source_id: "s", project_id: "p",
+    snapshot: "snap", fact_manifest_hash: "hash" };
+  const trace = [];
+  const modules = new Map(["CI-05", "MR-05"].map(id => [id, {
+    match: () => 2,
+    args: ({ models }) => ({ lookup: "model", sku: models[0] }),
+    present: data => ({ subjects: [product.model], primary: data.report.findings }),
+  }]));
+  const { socket, counts } = await start(t, {
+    modules,
+    receipt(tool, args) {
+      const market = tool === "get_market_map";
+      const id = market ? "MR-05" : "CI-05";
+      trace.push([id, args.version]);
+      const row = { question_id: id, scope, version: "v1", product };
+      const detail = market ? "市场位置结论。" : "购买理由结论。";
+      return { ...(market ? row : { purchase_decision: row }), version: "v1", schema_version: "1.2",
+        generation: "rules", analysis_id: id + "-study", summary: detail, gaps: [],
+        report: { title: "研究", focus: "建议核查。", context: "同款",
+          findings: [{ label: "判断", detail, confidence: "observed", evidence_refs: ["E1"] }] },
+        follow_ups: ["范围", "理由", "依据"].map(question => ({
+          question, answer: id + " 的" + question, evidence_refs: ["E1"],
+        })),
+        provenance: { snapshot_id: "snap", weekly_version: market ? "w1" : null,
+          evidence: [{ evidence_id: "E1", source: "unit", field_path: "/report/findings/0", excerpt: detail }] } };
+    },
+    pick: payload => payload.study === "MR-05" ? "PICK 0 1 3" : "PICK 0 1 2",
+  });
+  const { call, sent, notices } = gateway(socket);
+  await call("样牌 XY-618A 市场位置变了吗？另外想了解购买理由。");
+  await call("1", { ReplyToId: "om_1_card" });
+  assert.match(JSON.stringify(sent[0]), /市场位置结论/);
+  assert.match(JSON.stringify(sent[0]), /购买理由结论/);
+  assert.match(JSON.stringify(sent[1]), /MR-05 的依据/);
+  assert.doesNotMatch(JSON.stringify(sent[1]), /CI-05/);
+  await call("样牌 XY-618A 购买理由是什么？同时看看市场位置。");
+  await call("1", { ReplyToId: "om_3_card" });
+  assert.match(JSON.stringify(sent[3]), /CI-05 的理由/);
+  assert.doesNotMatch(JSON.stringify(sent[3]), /MR-05/);
+  assert.deepEqual(trace, [["MR-05", undefined], ["CI-05", "v1"], ["CI-05", undefined], ["MR-05", "v1"]]);
+  assert.deepEqual(counts, { reads: 4, picks: 4, resolves: 2 });
+  assert.deepEqual(notices, []);
 });
 
 test("a failed acknowledgement, worker error or mismatched reply never sends the old cached answer", async () => {
