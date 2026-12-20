@@ -84,6 +84,100 @@ test("serial replay checks the complete joint request without giving the runner 
   }
 });
 
+test("serial replay uses the numbered reply on the original candidate card and checks the whole joint answer", async () => {
+  const alias = prompt.replace("样牌 XY-618A", "样牌 618");
+  const choice = { number: 2, field: "own", label: "样牌 XY-618A", sku: "A" };
+  const row = { ...replay, prompt: alias, selections: [choice] };
+  const options = ["B", "A"].map(sku => ({
+    sku, version: "v1", brand: "样牌", category_code: "REFRIGERATOR", model: "XY-618" + sku,
+  }));
+  let calls, attempts;
+  const runner = retry => async (text, abort, resume) => {
+    calls++;
+    assert.equal(text, calls === 1 ? alias : prompt);
+    assert.equal(!!resume, calls === 2);
+    if (resume) {
+      assert.equal(resume.version, "v1");
+      assert.equal(resume.studyPicks[0].sku, "A");
+    }
+    return dispatch(text, abort, { modules: pair, read: (_, args) => {
+      if (!resume) {
+        if (retry && !attempts++) throw Object.assign(Error(), { code: "EPIPE" });
+        return { status: "choose_model", field: "own", options };
+      }
+      assert.equal(args.version, "v1");
+      return receipt(args.view === "diagnosis" ? "BA-06" : "PS-01");
+    }, pick: () => "PICK 0 1 1" }, resume);
+  };
+  for (const retry of [false, true]) {
+    calls = attempts = 0;
+    const score = await measure(runner(retry), row, signal);
+    assert.equal(score.status, "matched");
+    assert.equal(calls, 2);
+    assert.equal(score.retried, retry);
+    assert.equal(replayPassed(score), !retry);
+    assert.doesNotMatch(JSON.stringify(score), /source-|XY-618|样牌|专业电商/);
+  }
+  for (const change of [{ number: 1 }, { number: 0 }, { number: 3 }, { number: "2" },
+    { sku: "B" }, { field: "competitor" }, { label: "样牌 XY-618B" }]) {
+    calls = 0;
+    const score = await measure(runner(false), { ...row, selections: [{ ...choice, ...change }] }, signal);
+    assert.equal(score.status, "mismatch");
+    assert.ok(calls <= 1);
+  }
+  for (const change of [{ version: "v2" }, { question: "CI-05" }, { source: undefined },
+    { selections: [] }, { selections: [choice, choice, choice] }]) {
+    calls = 0;
+    assert.equal((await measure(runner(false), { ...row, ...change }, signal)).status, "mismatch");
+    assert.ok(calls <= 1);
+  }
+  for (const change of [{ selections: [choice, choice] }, { source: "wrong" }, { additional: undefined }]) {
+    calls = 0;
+    assert.equal((await measure(runner(false), { ...row, ...change }, signal)).status, "mismatch");
+    assert.equal(calls, 2);
+  }
+  calls = 0;
+  assert.equal((await measure(runner(false), { ...row, selections: undefined }, signal)).status, "clarify");
+  assert.equal(calls, 1);
+  const stopped = AbortSignal.abort();
+  await assert.rejects(measure(runner(false), row, stopped), { name: "AbortError" });
+  assert.equal(calls, 1);
+});
+
+test("a second selection must resolve the other side without dropping the first one", async () => {
+  const row = { id: "pair", question: "PI-02", version: "v1", source: "same-pair",
+    prompt: "甲牌512 对照 乙牌526 怎么迭代？先比较卖点。",
+    selections: [{ field: "own", number: 2, label: "甲牌 AB-512B", sku: "B" },
+      { field: "competitor", number: 1, label: "乙牌 XY-526X", sku: "X" }] };
+  for (const fault of ["none", "role", "omitted", "moved", "identity", "subject", "aborted"]) {
+    const controller = new AbortController(), received = [];
+    const run = async (text, abort, resume) => {
+      received.push(text);
+      const binding = { id: "trial", via: resume ? "selection" : "rule",
+        models: resume?.models ?? ["甲牌512", "乙牌526"], studyPicks: resume?.studyPicks ?? [] };
+      const base = { question: "PI-02", actionSource: "agent", report: "比较依据。", action: "核实。",
+        text: "比较依据。\n\n核实。", version: "v1", binding, followUps: [], models: [] };
+      if (!resume) return { ...base, field: "own", requested: "甲牌512", source: ["A", "B"],
+        models: ["甲牌 AB-512A", "甲牌 AB-512B"] };
+      if (received.length === 2) {
+        if (fault === "aborted") controller.abort();
+        if (fault === "identity") binding.id = "other";
+        return { ...base, field: fault === "role" ? "own" : "competitor", requested: "乙牌526",
+          models: ["乙牌 XY-526X", "乙牌 XY-526Y"], source: fault === "moved" ? ["Y", "X"] : ["X", "Y"] };
+      }
+      assert.deepEqual(resume.studyPicks.map(s => s.sku), ["B", "X"]);
+      return { ...base, subjects: [fault === "subject" ? "AB-512A" : "AB-512B", "XY-526X"], source: "same-pair" };
+    };
+    const input = fault === "omitted" ? { ...row, selections: row.selections.slice(0, 1) } : row;
+    const result = measure(run, input, controller.signal);
+    if (fault === "aborted") await assert.rejects(result, { name: "AbortError" });
+    else assert.equal(replayPassed(await result), fault === "none", fault);
+    const prompts = [row.prompt, "甲牌 AB-512B 对照 乙牌526 怎么迭代？先比较卖点。"];
+    if (fault === "none" || fault === "subject") prompts.push("甲牌 AB-512B 对照 乙牌 XY-526X 怎么迭代？先比较卖点。");
+    assert.deepEqual(received, prompts, fault);
+  }
+});
+
 test("a single question only reads its own view; a diagnosis and price trial share one edition and keep each source", async () => {
   const trace = [];
   const ops = { modules: pair,
