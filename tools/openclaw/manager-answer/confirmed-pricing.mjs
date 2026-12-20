@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual as same } from "node:util";
 import { inspectReceipt } from "./follow-binding.mjs";
-import { explicitModels, modelText, requireInput } from "./study-kit.mjs";
+import { checkNamedBrands, explicitModels, hasUnresolvedVariant, modelText, requireInput } from "./study-kit.mjs";
 import { verify as verifyPortfolio } from "./studies/BA-04-verify.mjs";
 
 // Only the internal scheduler supplies business confirmation. Never decode it
 // from chat, a card action, an adapter, a previous answer or a model choice.
 const pending = new WeakMap();
 const text = value => typeof value === "string" && value.trim() && value.trim() !== "-";
-const check = ok => requireInput(ok, "请重新确认价格或促销研究的原问、对象、渠道、版本及业务条件。");
+const check = ok => requireInput(ok, "请重新确认试算或选款的原问、对象、渠道、版本及业务条件。");
 const parameters = new Set(["view", "version", "category_code", "brand", "week", "weeks", "channel",
   "compare_channel", "pricing_trial"]);
 
@@ -27,7 +27,7 @@ async function portfolio(prompt, signal, read, input) {
     ["平台电商", "专业电商"].includes(channel) && prompt.includes(channel));
 
   // An unfiltered BA-04 portfolio is scoped to grant.own. Never use the
-  // pricing or promotion response to establish the identities it must prove.
+  // downstream response to establish the identities it must prove.
   const args = { view: "portfolio", portfolio_focus: "overview", category_code, channel, version,
     weeks, ...(week && { week }) };
   const task = { id: randomUUID(), tool: "get_market_size", question: "BA-04", args };
@@ -104,6 +104,47 @@ export async function promotionTicket(prompt, signal, read, confirmation) {
     return { sku, model: row.model, brand: row.brand, role: "own", requested };
   });
   return issue(input, { members, weeks: data.windows.current });
+}
+
+// A single removal selects one row from the complete review locally. A
+// simultaneous removal has its own request and must never be split up.
+export async function portfolioTicket(prompt, signal, read, confirmation) {
+  signal.throwIfAborted();
+  const input = structuredClone(confirmation);
+  check(input?.question === "PI-03" && input.request?.view === "portfolio_plan" &&
+    Object.getPrototypeOf(input) === Object.prototype && Object.getPrototypeOf(input.request) === Object.prototype &&
+    text(prompt) && prompt.length <= 1800 && !hasUnresolvedVariant(prompt));
+  const { request } = input;
+  const joint = Object.hasOwn(request, "portfolio_trial");
+  check(Object.hasOwn(input, "remove_skus") !== joint && Object.keys(input).every(key =>
+    ["question", "prompt", "scope", "weekly_version", "request", "remove_skus"].includes(key)));
+  check(request.weeks === 4 && Object.keys(request).every(key =>
+    ["category_code", "version", "view", "channel", "weeks", "brand", "market", "portfolio_trial"].includes(key)));
+  for (const key of ["brand", "market"]) {
+    if (Object.hasOwn(request, key)) check(text(request[key]) && prompt.includes(request[key]));
+  }
+  if (joint) check(request.portfolio_trial && Object.getPrototypeOf(request.portfolio_trial) === Object.prototype &&
+    Object.keys(request.portfolio_trial).length === 1);
+  const skus = joint ? request.portfolio_trial.remove_skus : input.remove_skus;
+  const models = explicitModels(prompt);
+  check(Array.isArray(skus) && (joint ? skus.length >= 2 : skus.length === 1) &&
+    models.length === skus.length && new Set(models).size === models.length &&
+    new Set(skus).size === skus.length && Object.keys(skus).length === skus.length && [...skus].every(text));
+
+  const data = await portfolio(prompt, signal, read, input);
+  const roster = data.roster.filter(row => (!request.brand || row.brand === request.brand) &&
+    (!request.market || row.market === request.market));
+  const members = models.map(requested => {
+    // Resolve before narrowing. A scope filter must not hide a duplicate.
+    const matches = data.roster.filter(row => text(row.model) && modelText(row.model) === requested);
+    check(matches.length === 1 && roster.includes(matches[0]));
+    const { sku, model, brand } = matches[0];
+    check(skus.includes(sku) && text(brand));
+    return { sku, model, brand, role: "own", requested };
+  });
+  checkNamedBrands(prompt, new Map(members.map(m => [m.model, m.brand + " " + m.model])));
+  return issue(input, { members, roster, windows: data.windows, weeks: data.windows.current,
+    ...(!joint && { remove_skus: skus }) });
 }
 
 export function consumePricingTicket(ticket, prompt) {

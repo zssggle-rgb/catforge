@@ -112,7 +112,7 @@ async function identify(prompt, classify) {
 
 /** @returns {Promise<Task>} */
 export async function plan(prompt, classify, resume, modules, pricing) {
-  requireThat(!pricing || !resume, "请单独确认价格或促销条件，不能沿用选款回复。");
+  requireThat(!pricing || !resume, "请单独确认试算或选款条件，不能沿用选款回复。");
   requireThat(typeof prompt === "string" && prompt.trim() && prompt.length <= 1800);
   requireThat(!hasUnresolvedVariant(prompt), "款型信息还未确认，请提供包含后缀的完整型号。");
   const restrictedChannel = /只看\s*(?:专业|平台)电商/u.test(prompt);

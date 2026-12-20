@@ -4,7 +4,7 @@ import { selectionScopes } from "./study.mjs";
 import { verifyBrief, renderAnswer } from "./contract.mjs";
 import { acceptStudy, resolvePointer } from "./study-receipt.mjs";
 import { bindFollowUps, inspectReceipt } from "./follow-binding.mjs";
-import { pricingTicket, promotionTicket } from "./confirmed-pricing.mjs";
+import { portfolioTicket, pricingTicket, promotionTicket } from "./confirmed-pricing.mjs";
 
 function check(ok) {
   if (!ok) throw Error("inconsistent expert receipt");
@@ -168,6 +168,10 @@ export function dispatchConfirmedPricing(prompt, signal, ops, confirmation) {
 
 export function dispatchConfirmedPromotion(prompt, signal, ops, confirmation) {
   return confirmed(prompt, signal, ops, confirmation, promotionTicket);
+}
+
+export function dispatchConfirmedPortfolio(prompt, signal, ops, confirmation) {
+  return confirmed(prompt, signal, ops, confirmation, portfolioTicket);
 }
 
 async function runOne(planned, signal, { read, pick }) {

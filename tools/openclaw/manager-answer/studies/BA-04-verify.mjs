@@ -177,6 +177,14 @@ function checkReferences(data) {
   check(i === findings.length && i === evidence.length && data.follow_ups.length === 3);
 }
 
+// PI-03 also verifies the entire filtered roster, including identities
+// outside the first BA-04 page, against the same member digests.
+export function matchesMemberKey(key, m) {
+  return !!key && !!m && key.sku === m.sku && key.model === m.model &&
+    key.brand === m.brand && key.market === m.market && key.series === m.series &&
+    key.registered_online_week === m.registered_online_week && hash(m) === key.member_sha256;
+}
+
 export function verify(data, { args: a }) {
   check(a.view === "portfolio" && !a.period_comparison && !a.compare_channel && !a.promotion_brief &&
     (!a.dimension || a.dimension === "market") && data.question_id === "BA-04" && data.method_version === "1.1" &&
@@ -195,11 +203,8 @@ export function verify(data, { args: a }) {
     (!a.channel || data.channels.length === 1 && data.channels[0].channel === a.channel));
   const visible = new Set();
   for (const page of data.channels) checkChannel(data, page, roster, visible);
-  check(sameSet(data.members.map(m => m.sku), visible) && data.members.every(m => {
-    const key = roster.get(m.sku);
-    return key.model === m.model && key.brand === m.brand && key.market === m.market &&
-      key.series === m.series && key.registered_online_week === m.registered_online_week && hash(m) === key.member_sha256;
-  }));
+  check(sameSet(data.members.map(m => m.sku), visible) &&
+    data.members.every(m => matchesMemberKey(roster.get(m.sku), m)));
   checkReferences(data);
   checkIdentity(data, a);
   return true;

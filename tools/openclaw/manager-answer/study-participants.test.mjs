@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 
 import { Clarify } from "./study-kit.mjs";
 import { checkParticipants, verifyParticipants } from "./study-participants.mjs";
@@ -286,17 +287,25 @@ function portfolio(named = [], remove = false) {
     evidence_ids: ["e" + i], first_positive: i ? { sku, channel, week } : null }));
   const roles = [a, b, c].map((identity, i) => ({ identity, role: "verify",
     market_position: { sku: identity.sku, model: identity.model, role: "own" }, contribution: products[i] }));
-  const business = { ...edition, question_id: "BA-04", selection: { market: null }, members: [a, b, c],
-    windows: { current }, channels: [{ channel, own: { channel }, market: { channel }, products }] };
+  const selection = { market: null, fields: [], operation: "intersection", coverage: "all" };
+  const business = { ...edition, question_id: "BA-04", selection, members: [a, b, c],
+    windows: { current, previous: [] }, channels: [{ channel, own: { channel }, market: { channel }, products }] };
   const data = { portfolio_plan: { question_id: "PI-03", version, scope, channel, business, layout_week: week, roles } };
   const local = {};
   if (remove) {
     const skus = named.map(p => p.sku);
     const action = rows => ({ removed: rows.map(p => ({ ...p, role: "verify" })) });
-    data.coverage_review = { ...header, actions: [action([c]), action(named)] };
-    if (named.length === 1) local.remove_skus = skus;
-    else {
+    local.roster = [a, b, c].map(row => ({ ...row, member_sha256: createHash("sha256")
+      .update(JSON.stringify(row, Object.keys(row).sort())).digest("hex") }));
+    local.weeks = current;
+    local.windows = business.windows;
+    data.coverage_review = { ...header, actions: [] };
+    if (named.length === 1) {
+      local.remove_skus = skus;
+      data.coverage_review.actions = [action([c]), action([a]), action([b])];
+    } else {
       args.portfolio_trial = { remove_skus: skus };
+      data.coverage_review.actions = [action(named)];
       data.coverage_review.remove_skus = skus;
     }
   }
@@ -346,8 +355,31 @@ test("proposed PI-03 joint removal requires a single simultaneous action with th
   rejects(portfolio([a, b]), d => d.coverage_review = { ...header, actions: f.data.coverage_review.actions });
   invalid(f, x => x.portfolio_trial.remove_skus.push(a.sku), x => x.portfolio_trial.remove_skus.pop(),
     x => x.portfolio_trial.remove_skus[1] = c.sku, (x, ctx) => ctx.participants.remove_skus = [a.sku]);
-  rejects(f, d => d.coverage_review.remove_skus.pop(), d => d.coverage_review.actions[1].removed[1].model = c.model,
+  rejects(f, d => d.coverage_review.remove_skus.pop(), d => d.coverage_review.actions[0].removed[1].model = c.model,
     d => d.coverage_review.version = "other", d => d.coverage_review.channel = compare_channel,
-    d => d.coverage_review.actions = d.coverage_review.actions[1].removed.map(row => ({ removed: [row] })),
-    d => d.coverage_review.actions[1].removed.push({ ...c, role: "verify" }));
+    d => d.coverage_review.actions = d.coverage_review.actions[0].removed.map(row => ({ removed: [row] })),
+    d => d.coverage_review.actions.push({ removed: [{ ...c, role: "verify" }] }),
+    d => d.coverage_review.actions[0].removed.push({ ...c, role: "verify" }));
+});
+
+test("PI-03 a consistent subset cannot hide the third alternative or move the baseline", () => {
+  for (const named of [[a], [a, b]]) {
+    const f = portfolio(named, true);
+    rejects(f, d => {
+      const { roles, business } = d.portfolio_plan;
+      roles.pop();
+      business.members.pop();
+      business.channels[0].products.pop();
+      if (named.length === 1) d.coverage_review.actions.shift();
+    }, d => {
+      const { roles, business } = d.portfolio_plan;
+      roles[2].identity.series = business.members[2].series = "另一系列";
+    }, d => d.portfolio_plan.business.selection.fields.push("M1"),
+    d => d.portfolio_plan.business.windows.previous.push("26W46"),
+    d => d.portfolio_plan.business.windows.current[0] = "26W46",
+    (_d, task) => delete task.study.ctx.participants.roster);
+  }
+  rejects(portfolio([a], true), d => d.coverage_review.actions[0].removed[0].brand = "乙牌",
+    d => d.coverage_review.actions[0].removed[0].role = "coverage_candidate",
+    d => d.coverage_review.actions[0] = d.coverage_review.actions[2]);
 });

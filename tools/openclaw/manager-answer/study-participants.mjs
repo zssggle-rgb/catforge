@@ -1,5 +1,6 @@
 import { isDeepStrictEqual as equal } from "node:util";
 import { modelText, requireInput } from "./study-kit.mjs";
+import { matchesMemberKey } from "./studies/BA-04-verify.mjs";
 
 // Local scheduling contract, never an MCP argument. Only the trusted selector
 // may supply this independent snapshot after authorized own lookup / same-version
@@ -8,7 +9,8 @@ import { modelText, requireInput } from "./study-kit.mjs";
  * @typedef {{sku:string, brand:string, model:string, role:"own", requested:string}} Pick
  * @typedef {{question:string, scope:object, version:string, weekly_version:string,
  *   request:object, members:Pick[], remove_skus?:[string],
- *   roster?:{sku:string, brand:string, model:string}[], weeks?:string[]}} Participants
+ *   roster?:{sku:string, brand:string|null, model:string, market?:string|null, member_sha256?:string}[],
+ *   weeks?:string[], windows?:{current:string[],previous:string[]}}} Participants
  * request retains confirmed filters and terms before category/version injection.
  * remove_skus is the local single-removal selection from a full PI-03 report.
  * Joint removal uses request.portfolio_trial: {remove_skus:string[]} exclusively.
@@ -234,6 +236,12 @@ function participants(question, args, ctx) {
     fields(args.portfolio_trial, ["remove_skus"]);
     check(skus.length >= 2 && sameSet(skus, args.portfolio_trial.remove_skus));
   } else if (auth.remove_skus) check(sameSet(skus, auth.remove_skus));
+  if (question === "PI-03" && (option || auth.remove_skus)) {
+    check(args.weeks === 4 && Array.isArray(auth.roster) && auth.roster.length &&
+      unique(auth.roster.map(m => m.sku)) && equal(auth.windows?.current, auth.weeks) &&
+      Array.isArray(auth.windows?.previous));
+    fourWeeks(auth.weeks);
+  }
   return picks;
 }
 
@@ -368,13 +376,25 @@ function portfolio(plan, review, args, picks, auth) {
     }
   }
   if (!removal) return;
-  check(Array.isArray(review?.actions) && (!args.portfolio_trial || sameSet(removal, review.remove_skus)));
-  const actions = review.actions.filter(row => Array.isArray(row.removed) &&
-    sameSet(removal, row.removed.map(m => m.sku)));
-  check(actions.length === 1);
-  for (const member of actions[0].removed) {
-    product(picks.get(member.sku), member);
-    check(member.role === roles.get(member.sku).role);
+  // Even a perfectly consistent plan can omit an alternative. Compare it
+  // against the independently read BA-04 roster, not just the named rows.
+  check(equal(base.selection, { market: args.market ?? null, fields: [], operation: "intersection", coverage: "all" }) &&
+    equal(base.windows, auth.windows) && roles.size === auth.roster.length &&
+    auth.roster.every(key => matchesMemberKey(key, roles.get(key.sku)?.identity)));
+  check(Array.isArray(review?.actions));
+  if (args.portfolio_trial) {
+    check(sameSet(removal, review.remove_skus) && review.actions.length === 1 &&
+      Array.isArray(review.actions[0].removed) && sameSet(removal, review.actions[0].removed.map(m => m.sku)));
+  } else {
+    check(review.actions.every(row => row.removed?.length === 1) &&
+      sameSet([...roles.keys()], review.actions.map(row => row.removed[0].sku)));
+  }
+  for (const action of review.actions) {
+    for (const member of action.removed) {
+      const role = roles.get(member.sku);
+      product(role?.identity, member);
+      check(member.role === role.role);
+    }
   }
 }
 

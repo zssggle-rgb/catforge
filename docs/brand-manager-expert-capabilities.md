@@ -488,6 +488,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 ## PI-03
 
+**独立确认入口**　[试算契约](expert-qa/delivery-contract.md)和[名单校验](../tools/openclaw/manager-answer/confirmed-pricing.mjs)要求同一连接先核完整 BA-04 名册，点名单撤与联撤互斥。普通观察不发起点名试算。[合成校验](../tools/openclaw/manager-answer/confirmed-pricing.test.mjs)覆盖身份和范围，真实授权、分题服务及覆盖结论单独验收。
+
 **产品布局方案**　[隔离回放](expert-qa/PI-03.md) · [调用说明](../apps/gtm-mcp/portfolio-plan.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/portfolio_plan.py)
 
 - **来源与方法**　PR-04 按期末周定位同档覆盖，BA-04 按相邻等长窗口计算同渠道可比贡献，CR-04 说明当前战场强弱。复用获准的本品名单，给出角色、缺档、重叠和替换复核顺序。

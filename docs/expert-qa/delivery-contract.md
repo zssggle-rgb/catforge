@@ -119,6 +119,12 @@ MR-02（#160）问哪些市场满足增长条件。与 MR-01、MR-04 同时强�
 
 两种参数互斥。没有分题、授权场景或兼容服务时，普通聊天不能自行启用新参数。[合成验证](../../tools/openclaw/manager-answer/confirmed-pricing.test.mjs)与真实业务验收分开记录。
 
+**PI-03 的点名撤款试算。** [内部调度](../../tools/openclaw/manager-answer/dispatch.mjs)用 `dispatchConfirmedPortfolio(prompt, signal, ops, confirmation)`。受信调用方独立确认 `question=PI-03`、逐字原问 `prompt`、授权范围 `scope`、周版 `weekly_version` 和 `request`。请求固定品类、图版、主渠道、`view=portfolio_plan` 与 `weeks=4`，可加事实主品牌和基础市场。普通聊天、卡片回复与 Skill 不能提供确认。该入口只读，不执行下架。
+
+- 单撤仅在确认对象顶层给 `remove_skus: [sku]`。分题查普通组合，核齐每款的独立单撤行再选指定行。联撤仅在请求内给 `portfolio_trial: {remove_skus: [...]}`，至少两款，只接受一次整组重算。
+- 同一连接先取 BA-04 同版同渠道最新四周的全部授权本品。全名册按完整型号核实唯一性，再按品牌和市场取交集。[凭证](../../tools/openclaw/manager-answer/confirmed-pricing.mjs)只供该原问使用一次。分题须独立核对原问、试算意图和范围，返回不含版本的参数。
+- [回执校验](../../tools/openclaw/manager-answer/study-participants.mjs)逐款比对 BA-04 成员摘要、窗口、角色、组合贡献与动作。即使点名对象无误，漏掉第三款也拒绝。缺同版价带仍须保留不可判原因。名单一致不能证明实际替代、退市损失或销量转移。
+
 **PS-03 的内部试价入口。** [dispatchConfirmedPricing](../../tools/openclaw/manager-answer/dispatch.mjs) 单独接收原问、取消信号、受信运行时和业务方已确认的条件。最后一项包括 `question=PS-03`、逐字原问 `prompt`、独立确认的 `scope` 和 `weekly_version`、完整 `request`。请求含图版 `version`、冰箱品类、价格体系视图、主渠道、单周和一至两款的 `pricing_trial.items`。只接明确完整型号、同品牌和同一基础市场的假设，不接来源未经重读的外部编号。调用方须先核实分题服务支持试价。普通聊天、选款续答和 Skill 没有该入口。
 
 [名单核验](../../tools/openclaw/manager-answer/confirmed-pricing.mjs)用同一只读连接查 BA-04 全部授权本品，同版同周同渠道，不加品牌或细分市场筛选。校验 SDK 原件、整份组合报告和完整名册，逐款对照品牌、型号和 SKU。仅本次单题能消费内存凭证。分题独立解释原问，返回不含版本的参数。共用层逐字段核对，再用已确认的冻结副本发起请求。任何变更或冲突都不得改读普通观察。[合成测试](../../tools/openclaw/manager-answer/confirmed-pricing.test.mjs)只证明传输边界和拒绝路径，分题接入、真实授权、试算回显和价格结论单独验收。
