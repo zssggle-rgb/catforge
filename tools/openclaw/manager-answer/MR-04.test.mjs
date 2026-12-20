@@ -124,6 +124,24 @@ test("a product value's sales are not a market's size, even without a value adap
     error => error instanceof Clarify && error.question === "MR-04" && /战场编码/.test(error.message));
 });
 
+test("consumer groups and quoted market names with the same words select different populations", async () => {
+  const modules = new Map([["MR-04", study]]);
+  for (const label of ["客群", "消费群体", "消费洞察地图", "人群", "场景", "关注点", "用户任务", "需求", "消费者"]) {
+    const query = "冰箱哪些" + label + "已有成交规模？";
+    assert.equal(study.match({ prompt: query, models: [], category: "REFRIGERATOR" }), 0, label);
+    for (const marker of ["", "是", "为", "：", ": "]) {
+      const market = "冰箱市场" + marker + "「" + label + "」的成交规模";
+      const task = await plan(market, undefined, undefined, modules);
+      assert.equal(task.args.market, label);
+      assert.equal(task.tool, "get_market_size");
+    }
+  }
+  for (const prompt of ["冰箱关注点“耗电量”的成交规模", "冰箱场景「小厨房」有多大规模",
+    "冰箱市场「多门冰箱」哪些客群有规模？", "冰箱需求图谱中 task:T01 的成交规模"]) {
+    assert.equal(study.match({ prompt, models: [], category: "REFRIGERATOR" }), 0, prompt);
+  }
+});
+
 test("adjacent single-product, market map, competition and business diagnosis stay distinct", () => {
   for (const prompt of ["冰箱分成哪些市场", "最近四周冰箱市场、需求和竞争发生了什么变化？",
     "冰箱市场有哪些品牌竞争最集中", "容声冰箱品牌排名和市场地位", "容声冰箱增长靠大盘、份额还是产品结构？",

@@ -147,6 +147,12 @@ test("installed studies do not divert adjacent single-product, comparison and op
       assert.equal(map.question, "MR-03");
       assert.equal(size.question, "MR-04");
       assert.deepEqual([size.args.dimension, size.args.channel, size.args.weeks], ["market", "平台电商", 4]);
+      if (existsSync(new URL("./studies/CI-03.mjs", import.meta.url))) {
+        const demand = await chatPlan("冰箱关注点“耗电量”的成交规模", chat);
+        assert.equal(demand.question, "CI-03");
+        assert.equal(demand.tool, "get_consumer_map");
+        assert.deepEqual(demand.args.path_filter, { concern: "耗电量" });
+      }
       if (existsSync(new URL("./studies/PR-03.mjs", import.meta.url))) {
         for (const prompt of ["冰箱同一种价值有哪些技术和产品方案？各方案覆盖哪些机型、价位和成交规模？",
           "冰箱哪些价值成交规模最大？"]) {

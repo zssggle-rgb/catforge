@@ -2,9 +2,10 @@ import { createHash } from "node:crypto";
 import { requireInput } from "../study-kit.mjs";
 
 const measure = /规模|市场容量|盘子|有多大|增长|增速|涨幅|降幅|销量|销额|销售额|量额|卖了多少|成交量|成交额/;
-const other = /需求|消费者|市场地位|市场位置|增长空间|机会|风险|竞争|集中度|分散|布局|优势|排名|第几|我品|我们|本品|降价|调价|策略|增长靠|产品结构|组合减量|如何选择|怎么选|先查自己|保住|多卖多少/;
+const other = /市场地位|市场位置|增长空间|机会|风险|竞争|集中度|分散|布局|优势|排名|第几|我品|我们|本品|降价|调价|策略|增长靠|产品结构|组合减量|如何选择|怎么选|先查自己|保住|多卖多少/;
+const demand = /需求|消费者|消费群体|消费洞察|客群|人群|场景|关注点|用户任务|任务编码|task:|concern:/iu;
 const fieldCode = /\bM\d+-\d+\b/gi;
-const quoted = /(?:基础市场|细分市场|市场)\s*[是为]?\s*[「“"]([^」”"]+)[」”"]/gu;
+const quoted = /(?:基础市场|细分市场|市场)\s*[是为：:]?\s*[「“"]([^」”"]+)[」”"]/gu;
 const doors = /(?:单门与两门|多门|三门|对开门)冰箱/g;
 const dimensions = { market: "基础市场", sku: "机型", brand: "品牌", price_band: "价格带" };
 const share = /份额|占比|各占|占(?:了)?多少/;
@@ -13,9 +14,10 @@ const maxPageSize = 30;
 function match({ prompt, models, category }) {
   if (models.length || other.test(prompt) || !(measure.test(prompt) || share.test(prompt)) ||
     /款数|多少款|机型数|成员数/.test(prompt)) return 0;
-  // Sales grouped by product value belong to PR-03. Battlefield queries
-  // and quoted market names still select a market population.
-  if (/价值(?!战场)|共同卖点|通用卖点/.test(prompt.replace(quoted, " "))) return 0;
+  // Mask only the catalog name. A demand or product qualifier outside it
+  // still changes the population, even when the question mentions a market.
+  const subject = prompt.replace(quoted, " ");
+  if (demand.test(subject) || /价值(?!战场)|共同卖点|通用卖点/.test(subject)) return 0;
   if (/市场|战场|哪块|品类|大盘|价带|价格带|品牌构成|各品牌|各机型|各款|平台电商|专业电商/.test(prompt)) return 2;
   return category && (share.test(prompt) || /规模|盘子/.test(prompt)) ? 2 : 0;
 }
