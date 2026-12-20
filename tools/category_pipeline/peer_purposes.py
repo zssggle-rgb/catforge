@@ -224,7 +224,12 @@ def generate(data, prices, limits):
                 peers[s].append(outcome)
                 reverse[k].append(s)
         _prioritize(peers[s], nodes)
-    return dict(schema="category-purpose-peers-v2", scope=data["scope"], source=data["pin"],
+    result = dict(schema="category-purpose-peers-v2", scope=data["scope"], source=data["pin"],
                 review_status="candidate", confidence="按厂家资料和成交窗口推演。单方主张待核，不推定缺失、调价或销售转移。",
                 nodes=nodes, peers=peers, pending=pending, reverse=reverse,
                 unplaced=[s for s in skus if not nodes[s]["segment"]])
+    if "tracking" in data:
+        from peer_tracking import generate as track
+        result["schema"] = "category-purpose-peers-v3"
+        result["tracking"] = track(data, nodes)
+    return result

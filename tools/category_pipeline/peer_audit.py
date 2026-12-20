@@ -182,7 +182,9 @@ def _shortlist(expected, nodes):
 def verify(result, data, ledger):
     keys = set(data["skus"])
     members = data["markets"]["members"]
-    require(result["schema"] == "category-purpose-peers-v2" and result["review_status"] == "candidate"
+    schema = "category-purpose-peers-v3" if "tracking" in data else "category-purpose-peers-v2"
+    require(result["schema"] == schema and ("tracking" in data) == ("tracking" in result)
+            and result["review_status"] == "candidate"
             and result["source"] == data["pin"] and result["confidence"]
             and result["scope"] == data["scope"] == data["purposes"]["scope"] == data["markets"]["scope"]
             and all(set(result[q]) == keys for q in ("nodes", "peers", "reverse", "pending"))
@@ -212,4 +214,7 @@ def verify(result, data, ledger):
         counts["edges"] += len(expected)
         counts["with_primary"] += any(x["priority"] in ("key", "repeated") for x in expected.values())
     require(all(result["reverse"][s] == inverse[s] for s in keys), "反查错位")
+    if "tracking" in data:
+        from peer_tracking_check import verify as verify_tracking
+        counts.update(verify_tracking(result["tracking"], data, result["nodes"]))
     return dict(counts)

@@ -20,7 +20,7 @@ CHECKS = ("identity", "recurrence", "substitution", "price", "negative", "replay
 
 
 def program_hash():
-    modules = ("peer_order", "peer_purposes", "peer_audit")
+    modules = ("peer_order", "peer_purposes", "peer_audit", "peer_tracking", "peer_tracking_check")
     return fingerprint([field_order.program_hash(), {
         k: digest(Path(__file__).with_name(k + ".py")) for k in modules}])
 
@@ -54,9 +54,14 @@ def inputs(cfg, workspace):
     facets = cfg["facets"]
     require(isinstance(facets, list) and all(isinstance(q, str) and q.startswith("P.") for q in facets),
             "规格维度须为参数标识")
-    return dict(skus=keys, scope=data["scope"], markets=data["markets"], purposes=graph,
+    result = dict(skus=keys, scope=data["scope"], markets=data["markets"], purposes=graph,
                 comparison=data["comparison"], docs=data["docs"], config=baseline["config"], pin=pin,
                 weekly=weekly, roster=roster, facets=facets)
+    if "tracking" in cfg:
+        from peer_tracking import validate
+        validate(cfg["tracking"])
+        result["tracking"] = cfg["tracking"]
+    return result
 
 
 def approved(cfg, order, workspace, data):
@@ -66,8 +71,9 @@ def approved(cfg, order, workspace, data):
         return None
     require(proof, "未通过跨品牌小样验收")
     review = read(Path(proof["path"]), proof["sha256"])
+    checks = CHECKS + (("ranking", "sparse", "reverse") if "tracking" in data else ())
     require(review["decision"] == "pass" and review["reviewer"]
-            and all(review["checks"].get(k) is True for k in CHECKS), "小样未通过全部检查")
+            and all(review["checks"].get(k) is True for k in checks), "小样未通过全部检查")
     path = Path(review["manifest"])
     report = read(path, review["sha256"])
     old = report["order"]
@@ -90,7 +96,7 @@ def execute(plan, checksum, agent, workspace):
     data = inputs(cfg, workspace)
     stage = "full" if set(data["skus"]) == data["docs"].keys() else "pilot"
     pipeline = fingerprint([cfg[k] for k in ("program_sha256", "field_plan_sha256",
-                                             "field_manifest_sha256", "facets")])
+                                             "field_manifest_sha256", "facets")] + [cfg.get("tracking")])
     order = dict(action=ACTION, run_id=run, pipeline=pipeline, plan_sha256=checksum,
                  stage=stage, count=len(data["skus"]))
     pilot = approved(cfg, order, workspace, data)
