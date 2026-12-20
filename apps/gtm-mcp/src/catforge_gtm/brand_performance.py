@@ -4,10 +4,12 @@ from collections import defaultdict
 from decimal import Decimal
 from typing import Literal
 
+from .brand_drivers import Driver, Mix, reconcile_contributions
 from .brand_position import BrandRow, read_brand_position
-from .catalog import ProductScope, Record, Text
-from .market_size import ChannelSize, MarketSlice, MarketStudy, Windows, share
+from .catalog import ProductScope, Record, Text, require
+from .market_size import ChannelSize, MarketSlice, MarketStudy, Windows, market_members, share
 from .portfolio import Change, GroupContribution, PortfolioMember, SKUContribution, read_portfolio
+from .portfolio_contributions import Direction, ReportingGroup
 from .release import Snapshot
 from .retail import WeeklyEdition, mean
 
@@ -48,10 +50,16 @@ class BrandPerformanceChannel(Record):
     series: tuple[GroupContribution, ...]
     base_markets: tuple[MarketContribution, ...]
     products: tuple[SKUContribution, ...]
+    drivers: tuple[Driver, ...]
+    contributions: tuple[Direction, ...]
+    reporting: tuple[ReportingGroup, ...]
+    mix: Mix
 
 
 class BrandPerformance(Record):
     method_version: Literal["1.0"] = "1.0"
+    driver_version: Literal["1.0"] = "1.0"
+    confidence: Literal["conditional"] = "conditional"
     question_id: Literal["BA-01"] = "BA-01"
     scope: ProductScope
     version: Text
@@ -110,9 +118,21 @@ def read_brand_performance(snapshot: Snapshot, study: MarketStudy, brand: str, *
                            market: str | None = None, channel: str | None = None) -> BrandPerformance:
     # MR-01 ranks fact main brands in the authorized market. BA-04 uses the
     # same decomposition for the named fact-brand cohort rather than changing ownership.
+    snapshot.check_current()
+    grant = snapshot.catalog.grant
+    allowed = grant.own | grant.competitors
+    require(grant.evidence and sorted(allowed) == sorted(m.sku for m in study.market_map.members)
+            and all((m.brand, m.model, m.node) == (p.brand, p.model, p.node)
+                    for m in study.market_map.members for p in [snapshot.catalog.view(m.sku)]),
+            "品牌市场与授权成员不一致")
+    weeks = set(study.windows.current + study.windows.previous)
+    facts = [r for sku in allowed for r in snapshot.catalog.retail.get(sku, ()) if r.week in weeks]
+    require(study.observations == tuple(sorted(facts, key=lambda r: (r.channel, r.sku, r.week))) and
+            len({(r.channel, r.sku, r.week) for r in facts}) == len(facts), "品牌周行与当版记录不一致")
+    selection = MarketSlice(market=market)
+    roster = {m.sku for m in market_members(study, selection)}
     baseline = read_brand_position(study, brand, market=market, channel=channel)
-    portfolio = read_portfolio(snapshot, study, MarketSlice(market=market), brand=brand, channel=channel,
-                               brand_universe=True)
+    portfolio = read_portfolio(snapshot, study, selection, brand=brand, channel=channel, brand_universe=True)
     positions = {r.channel: r for r in baseline.rows if r.market == market and r.field is None and r.band is None}
     prev_positions = {}
     if study.windows.previous:
@@ -123,12 +143,25 @@ def read_brand_performance(snapshot: Snapshot, study: MarketStudy, brand: str, *
         prev_positions = {r.channel: r for r in past.rows if r.market == market and r.field is None and r.band is None}
     market_by_sku = {m.sku: m.market for m in portfolio.members}
     own = len(snapshot.catalog.grant.own & market_by_sku.keys())
-    channels = tuple(BrandPerformanceChannel(
-        channel=c.channel, observed=c.own, market=c.market, matched=_matched(c),
-        current_position=positions[c.channel], previous_position=prev_positions.get(c.channel),
-        series=[g for g in c.groups if g.dimension == "series"],
-        base_markets=_market_changes(c.products, market_by_sku), products=c.products)
-        for c in portfolio.channels)
+    members = {m.sku: m for m in portfolio.members}
+    channels = []
+    for c in portfolio.channels:
+        position, previous = positions[c.channel], prev_positions.get(c.channel)
+        require(position.denominator == c.market.current and position.market_growth == c.market.growth
+                and (not previous or previous.denominator == c.market.previous), "品牌位置与同期市场分母不符")
+        for row, observed in ((position, c.own.current), (previous, c.own.previous)):
+            if row:
+                require((row.brand.units if row.brand else None) == observed.units and
+                        (row.brand.revenue if row.brand else None) == observed.revenue, "品牌观察与成员不符")
+        series = tuple(g for g in c.groups if g.dimension == "series")
+        base = _market_changes(c.products, market_by_sku)
+        channels.append(BrandPerformanceChannel(
+            channel=c.channel, observed=c.own, market=c.market, matched=_matched(c),
+            current_position=position, previous_position=previous, series=series,
+            base_markets=base, products=c.products,
+            **reconcile_contributions(study, c, members, roster, grant.own, series, base)))
+    require(channels and len(channels) == len(positions), "缺少可核验的市场渠道")
+    snapshot.check_current()
     return BrandPerformance(scope=portfolio.scope, version=portfolio.version, brand_name=brand, market_name=market,
                             market_edition=portfolio.market_edition, windows=portfolio.windows,
                             weekly_edition=portfolio.weekly_edition, market_members=portfolio.market_coverage.members,
