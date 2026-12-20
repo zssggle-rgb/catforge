@@ -14,6 +14,9 @@ test("single registered brand and category, before and after the category name",
     ["容声在冰箱行业的排名怎么样？", "容声"], ["换成美菱冰箱，主要在哪些市场有地位？", "美菱"], ["冰箱品类，海尔主要在哪些市场有地位？", "海尔"],
     ["容声品牌在冰箱市场排名第几？", "容声"], ["美的冰箱的市场位置怎么样？", "美的"],
     ["冰箱市场，美的品牌排名如何？", "美的"], ["Hisense冰箱的优势市场和薄弱市场有哪些？", "Hisense"],
+    ["我想看看容声冰箱主要在哪些市场有地位？", "容声"], ["冰箱里面容声有哪些市场有优势？", "容声"],
+    ["容声冰箱在各个市场的排名和地位怎样？", "容声"], ["容声冰箱在哪些市场地位较高？", "容声"],
+    ["容声冰箱品牌在哪些市场最有优势，哪些市场偏弱？", "容声"], ["容声冰箱的排名靠前吗？", "容声"],
   ]) {
     const task = await route(prompt);
     assert.equal(task.question, "MR-01", prompt);
@@ -32,6 +35,10 @@ test("exact market, field, channel and comparable periods must survive planning"
     ["在市场“厨房”的战场M3-02排名如何", { market: "厨房", brand_field: "M3-02" }],
     ["在战场「温控」的市场地位如何", { brand_field: "温控" }],
     ["在各渠道和价格带的市场地位怎样", { brand_breakdown: "price_band" }],
+    ["在各价格带和渠道的规模、份额、排名如何？哪些是优势市场和薄弱市场", { brand_breakdown: "price_band" }],
+    ["按战场及渠道看品牌地位", { brand_breakdown: "field" }],
+    ["近四周在平台电商位次变了没有", { weeks: 4, channel: "平台电商", brand_comparison: true }],
+    ["的市场地位较上期有变动吗", { brand_comparison: true }],
     ["最近四周各价带的份额和排名如何", { brand_breakdown: "price_band", weeks: 4 }],
     ["在各价值战场的排名如何", { brand_breakdown: "field" }],
     ["在市场“厨房”的价格带“高”排名第几", { market: "厨房", brand_band: "高" }],
@@ -40,15 +47,18 @@ test("exact market, field, channel and comparable periods must survive planning"
     const task = await route("容声冰箱" + part + "？");
     assert.deepEqual(task.args, { ...home, ...extra }, part);
   }
+  assert.deepEqual((await route("在专业电商看容声冰箱主要在哪些市场有地位？")).args, { ...home, channel: "专业电商" });
 });
 
 test("ambiguity, extra scopes and missing identity stop before reading", async () => {
   for (const start of ["容声", "冰箱", "我家冰箱", "我们冰箱", "哪个品牌冰箱", "容声和美菱冰箱", "冰箱市场容声和美菱",
     "容声冰箱和美菱冰箱", "冰箱容声及海尔", "容声冰箱上月", "容声冰箱近四周对比前两周", "容声冰箱近三周26W50对26W49",
     "容声冰箱在京东", "容声冰箱只看专业电商城南店", "容声冰箱只看平台电商高价带", "容声冰箱不含专业电商",
-    "容声冰箱全渠道", "容声冰箱在专业电商和平台电商", "容声冰箱在战场M1和M2",
-    "容声冰箱在各价带和各战场", "容声冰箱在各战场和战场M1", "容声冰箱在价带“高”", "容声冰箱在3000至4000元", "容声冰箱在市场“甲”和市场“乙”"]) {
-    const prompt = start + "市场地位如何？";
+    "容声冰箱在市场M3", "容声冰箱上期", "容声冰箱按价带和渠道中的旗舰店看", "容声冰箱在平台电商上周",
+    "容声冰箱全渠道", "容声冰箱在专业电商和平台电商", "容声冰箱在战场M1和M2", "容声冰箱没有专业电商的",
+    "容声冰箱在各价带和各战场", "容声冰箱在各战场和战场M1", "容声冰箱在价带“高”", "容声冰箱在3000至4000元", "容声冰箱在市场“甲”和市场“乙”",
+    "冰箱品牌市占率排名如何？", "容声冰箱里面专业电商的排名和份额是多少？", "容声冰箱中平台电商的销量占比和排名如何？"]) {
+    const prompt = start.endsWith("？") ? start : start + "市场地位如何？";
     await assert.rejects(dispatch(prompt, new AbortController().signal, {
       read: () => assert.fail("unexpected read " + prompt), classify: () => assert.fail("classifier " + prompt),
     }), Clarify, prompt);
