@@ -477,6 +477,85 @@ test("an environment request must bind the only external channel and the full pe
   await assert.rejects(route(prompt + "和平台电商", modules()), Clarify);
 });
 
+test("a design audience or proposed lead role is not a second request for a brand profile", async () => {
+  const market = "专业电商，基础市场「多门冰箱」，";
+  const portfolio = "一个品类的产品线怎么安排？哪些客群、价位和价值战场需要覆盖？" +
+    "哪些型号负责主销、升级或补位，哪些应当合并或退出？";
+  for (const [id, other, queries, params, separate] of [
+    ["PI-01", "CI-01", [market + "下款冰箱应该优先定义什么产品，服务谁？",
+      market + "请定义一款新冰箱，面向哪些人，解决什么问题？", market + "新产品如何设计，目标客群是谁？",
+      market + "下款冰箱怎么定义，重点面向什么样的消费者？", market + "请定义一款新冰箱，主要服务哪几类家庭？",
+      market + "下一款冰箱怎么定义，为哪些人解决什么问题？"],
+    { view: "new_product", market: "多门冰箱", weeks: 1 }, "容声冰箱主要服务哪些人？"],
+    ["PI-03", "CR-01", ["容声冰箱专业电商，" + portfolio],
+    { view: "portfolio_plan", brand: "容声", weeks: 4 }, "美菱冰箱主销哪些价位？"],
+  ]) {
+    const neighbor = (await import("./studies/" + other + ".mjs")).default;
+    for (const prompt of queries) {
+      const args = { ...params, channel: "专业电商", category_code: "REFRIGERATOR" };
+      const entry = one(id, { args: ctx => {
+        assert.equal(ctx.prompt, prompt);
+        return { ...args };
+      } });
+      const both = [...entry, [other, neighbor]];
+      for (const order of [both, both.toReversed()]) {
+        const modules = new Map(order);
+        const task = await route(prompt, modules);
+        assert.equal(task.question, id);
+        assert.deepEqual(task.args, args);
+        assert.equal(task.prompt, prompt);
+        for (const conflict of [separate + prompt, prompt + separate]) {
+          await assert.rejects(route(conflict, modules), Clarify, conflict);
+        }
+        await assert.rejects(route(prompt + " AB-301X", new Map([...entry, ...one(other)])), Clarify);
+        await assert.rejects(route(prompt, new Map([...order, ...one("BA-04")])), Clarify);
+      }
+    }
+  }
+});
+
+test("the local product action cannot silence an independent brand or competitor clause", async () => {
+  for (const [id, profile, prompt] of [
+    ["PI-01", "CI-01", "新冰箱怎么定义？容声冰箱服务谁？"],
+    ["PI-01", "CI-01", "请定义一款新冰箱，容声服务哪些人群？"],
+    ["PI-01", "CI-01", "新冰箱怎么定义，面向哪些人？美菱冰箱目标客群是谁？"],
+    ["PI-01", "CI-01", "新冰箱怎么定义？另外，目标客群是谁？"],
+    ["PI-01", "CI-01", "基础市场「下款产品定义」，服务谁？"],
+    ["PI-03", "CR-01", "竞争品牌在什么价位负责主销、升级或补位，哪些合并或退出？"],
+    ["PI-03", "CR-01", "哪些战场负责主销、升级或补位，哪些要合并？主销价档在哪里？"],
+    ["PI-03", "CR-01", "哪个价位负责主销、升级或补位？"],
+  ]) {
+    const neighbor = (await import("./studies/" + profile + ".mjs")).default;
+    const modules = new Map([...one(id, { args: assert.fail }), [profile, neighbor]]);
+    await assert.rejects(route("冰箱专业电商，" + prompt, modules), Clarify, prompt);
+  }
+});
+
+test("installed design studies preserve the scope and leave standalone brand questions intact", async () => {
+  const audience = "容声冰箱主要服务哪些人？";
+  const rival = "美菱冰箱在哪些价带和战场重点布局？";
+  assert.equal((await plan(audience)).question, "CI-01");
+  assert.equal((await plan(rival)).question, "CR-01");
+  const shared = { category_code: "REFRIGERATOR", channel: "专业电商" };
+  for (const [id, question, other, args] of [
+    ["PI-01", "专业电商，基础市场「多门冰箱」，请定义一款新冰箱，面向哪些人，解决什么问题？",
+      audience, { view: "new_product", market: "多门冰箱", weeks: 1 }],
+    ["PI-03", "容声冰箱专业电商，一个品类的产品线怎么安排？哪些客群、价位和价值战场需要覆盖？" +
+      "哪些型号负责主销、升级或补位，哪些应当合并或退出？",
+    rival, { view: "portfolio_plan", brand: "容声", weeks: 4 }],
+  ]) {
+    if (!existsSync(new URL("./studies/" + id + ".mjs", import.meta.url))) continue;
+    const task = await plan(question);
+    assert.equal(task.question, id);
+    assert.equal(task.prompt, question);
+    assert.deepEqual(task.args, { ...shared, ...args });
+    for (const extra of [other, "只看上海门店", "另外查平台电商"]) {
+      await assert.rejects(plan(question + extra), Clarify);
+      await assert.rejects(plan(extra + question), Clarify);
+    }
+  }
+});
+
 if (existsSync(new URL("./studies/BA-03.mjs", import.meta.url))) {
   test("installed environment study keeps exclusive channel wording without widening subsets", async () => {
     const direct = text => plan(text, () => assert.fail("unexpected classifier"));
