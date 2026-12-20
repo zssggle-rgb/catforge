@@ -459,6 +459,69 @@ test("ignoring a quoted channel requires a study that actually binds the complet
   await assert.rejects(route(prompt, one("PR-04")), /渠道/);
 });
 
+const opportunityFilter = "哪些市场容量大、增长快，而品牌份额仍低？哪些市场已占优势但整体趋缓？";
+const opportunityPotential = "哪些市场还有增长潜力？";
+test("a brand growth filter does not consume separate market or ranking requests", async () => {
+  const subject = "近四周甲牌冰箱只看专业电商，";
+  const modules = changes => new Map([
+    ...one("MR-01", { match: ({prompt}) => /份额|排名/u.test(prompt) ? 2 : 0 }),
+    ...one("MR-04", { match: ({prompt}) => /规模|增长/u.test(prompt) ? 2 : 0 }),
+    ...one("MR-02", { args: ctx => ({ brand: "甲牌", channel: ctx.channel, weeks: 4,
+      view: "opportunity", opportunity_review: true, ...changes }) }),
+  ]);
+  for (const part of [opportunityFilter, opportunityPotential]) {
+    const prompt = subject + part;
+    const task = await route(prompt, modules());
+    assert.equal(task.prompt, prompt);
+    assert.deepEqual(task.study.sequence, ["MR-02"]);
+    assert.equal(task.args.channel, "专业电商");
+    for (const extra of ["市场规模是多少？", "品牌排名呢？", "各市场份额如何？"])
+      await assert.rejects(route(prompt + extra, modules()), /先了解/);
+    for (const change of [{ brand: " " }, { view: "size" }, { opportunity_review: false }, { channel: undefined }])
+      await assert.rejects(route(prompt, modules(change)), Clarify);
+    await assert.rejects(route(prompt, new Map([...modules(), ...market])), /先了解/);
+  }
+});
+
+if (existsSync(new URL("./studies/MR-02.mjs", import.meta.url))) {
+  test("installed opportunity study retains the market label, channel and growth scope", async () => {
+    const direct = text => plan(text, () => assert.fail("unexpected classifier"));
+    for (const part of [opportunityFilter, opportunityPotential, "增长机会在哪些市场？"]) {
+      const prompt = "近四周容声冰箱只看专业电商，" + part;
+      const task = await direct(prompt);
+      assert.deepEqual(task.args, { category_code: "REFRIGERATOR", brand: "容声", weeks: 4,
+        channel: "专业电商", view: "opportunity", opportunity_review: true });
+      for (const extra of ["城南店", "高价带", "和平台电商", "华南地区"])
+        await assert.rejects(direct(prompt.replace("专业电商", "专业电商" + extra)), Clarify);
+    }
+    for (const prefix of ["", "只看平台电商，", "只看专业电商，"]) {
+      const task = await direct(prefix + "容声冰箱在市场「专业电商多门」的增长空间如何？");
+      assert.equal(task.args.market, "专业电商多门");
+      assert.equal(task.args.channel, prefix ? prefix.slice(2, 6) : undefined);
+    }
+    for (const part of [opportunityPotential, opportunityFilter, "增长机会在哪些市场？"]) {
+      for (const extra of ["市场容量有多大？", "市场规模是多少？", "市场销售额有多少？",
+        "市场有多大？", "市场份额多少？", "份额多少？", "市场规模？", "销额呢？"]) {
+        for (const prompt of ["近四周容声冰箱只看专业电商，" + part + extra, extra + "容声冰箱" + part])
+          await assert.rejects(direct(prompt), /先了解/, prompt);
+      }
+    }
+    for (const single of ["增长空间有多大？", "在哪些市场有多少增长空间？", "增长潜力有多少？"])
+      assert.equal((await direct("容声冰箱" + single)).question, "MR-02");
+    const screened = await direct("容声冰箱增长机会在哪些市场？市场规模10000元以上");
+    assert.deepEqual(screened.args.rules, {min_market_revenue: "10000"});
+    for (const [filter, rules] of [
+      ["市场规模10000元以上", {min_market_revenue: "10000"}],
+      ["市场规模至少888万元，增速超过10%", {min_market_revenue: "8880000", fast_growth_pct: "10"}],
+    ]) {
+      const prompt = "容声冰箱哪些市场还有增长潜力，" + filter + "？";
+      assert.deepEqual((await direct(prompt)).args.rules, rules);
+      await assert.rejects(direct(prompt + "市场规模是多少？"), /先了解/);
+    }
+    await assert.rejects(direct("容声冰箱" + opportunityFilter + "品牌排名呢？"), Clarify);
+  });
+}
+
 test("only reviewed brand/category pairs can resolve overlapping strong matches", async () => {
   const prompt = "甲牌冰箱市场份额多少";
   const reject = { args: () => { throw new Clarify("范围不符"); } };

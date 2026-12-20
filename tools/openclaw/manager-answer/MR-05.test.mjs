@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { existsSync } from "node:fs";
 import { Clarify, plan } from "./task.mjs";
-import { capacityMentions } from "./study-kit.mjs";
+import { capacityMentions, checkChannelScope } from "./study-kit.mjs";
 import { continueWith, dispatch } from "./dispatch.mjs";
 import position from "./studies/MR-05.mjs";
 import purchase from "./studies/CI-05.mjs";
@@ -42,6 +43,41 @@ test("a channel immediately following a capacity alias keeps the SKU, not a coun
   await assert.rejects(route("冰箱容声505只看专业电商某店的市场位置"), Clarify);
   await assert.rejects(route("冰箱容声505只看专业电商5000元以上的市场位置"), Clarify);
 });
+
+test("a channel restriction permits only the exact market revenue floor in a verified growth request", () => {
+  const prefix = "近四周容声冰箱只看平台电商哪些市场还有增长机会，";
+  const prompt = prefix + "市场规模10000元以上？";
+  const args = {view: "opportunity", brand: "容声", opportunity_review: true, channel: "平台电商",
+    rules: {min_market_revenue: "10000"}};
+  const task = {question: "MR-02", tool: "get_market_size", models: [], args};
+  assert.doesNotThrow(() => checkChannelScope(prompt, task));
+  for (const other of [undefined, {...task, tool: "other"}, {...task, question: "MR-01"},
+    {...task, models: ["容声505"]}, ...[{view: "size"}, {brand: ""}, {opportunity_review: false},
+      {channel: "专业电商"}, {rules: {}}, {rules: {min_market_revenue: "1000"}}].map(change =>
+      ({...task, args: {...args, ...change}}))])
+    assert.throws(() => checkChannelScope(prompt, other), Clarify);
+  for (const part of ["10000元以上", "单价10000元以上", "市场规模10000元以上，另看5000元以上",
+    "市场规模10000元以上，市场容量10000元以上", "市场规模10000元以上，城南店",
+    "市场规模10000元以上，高价带", "市场规模10000元以上，华南地区"])
+    assert.throws(() => checkChannelScope(prefix + part, task), Clarify, part);
+});
+
+if (existsSync(new URL("./studies/MR-02.mjs", import.meta.url))) {
+  test("brand growth retains the same channel and amount for either revenue floor wording", async () => {
+    for (const channel of ["专业电商", "平台电商"]) {
+      const prefix = "近四周容声冰箱只看" + channel + "哪些市场还有增长机会，";
+      for (const [part, amount] of [["市场规模10000元以上", "10000"], ["市场规模10000元及以上", "10000"],
+        ["市场规模至少10000元", "10000"], ["市场销额1万元以上", "10000"], ["市场容量010000.0050元以上", "10000.005"]]) {
+        const task = await route(prefix + part);
+        assert.equal(task.prompt, prefix + part);
+        assert.deepEqual(task.args, {category_code: "REFRIGERATOR", weeks: 4, view: "opportunity", channel,
+          brand: "容声", opportunity_review: true, rules: {min_market_revenue: amount}});
+      }
+      for (const part of ["10000元以上", "市场规模10000元以上，品牌份额多少？", "市场规模10000元以上，另看5000元以上"])
+        await assert.rejects(route(prefix + part), Clarify);
+    }
+  });
+}
 
 test("a hypothetical share or a peer median is not the current share", () => {
   const match = text => position.match({ prompt: "冰箱容声505" + text, models: ["容声505"] });

@@ -13,7 +13,9 @@ export function toolFailure(name, args, result) {
   if (args.brand && (
     (name === "get_brand_profile" && detail.includes("所选品类的授权目录中没有该品牌，请核对品牌登记名称")) ||
     (name === "get_product_value_map" && detail.includes("该品类的授权目录没有此主品牌，请核对登记名称。")) ||
-    (name === "get_market_size" && args.brand_landscape === true && detail.includes("未找到授权主品牌。"))
+    (name === "get_market_size" && detail.includes("未找到授权主品牌。") &&
+      (args.brand_landscape === true || (args.view === "opportunity" && args.opportunity_review === true &&
+        typeof args.brand === "string" && args.brand.trim())))
   )) return new Clarify("在这个品类的授权范围内未能确认品牌。请用登记品牌全名和品类重问，将查询条件与品牌名分开。");
   if (/完整型号|匹配授权|我品.*竞品角色|机型|型号对应/.test(detail))
     return new Clarify("未能确定机型或双方角色，请注明我品和竞品的完整型号。");

@@ -190,7 +190,39 @@ function battlefieldScope(choice, catalogMatch, ctx) {
   return catalogMatch.adapter.match(Object.freeze({ ...ctx, prompt })) === 0;
 }
 
+// A market growth screen can itself mention size and brand share. Check
+// whether a separate request survives before committing to the screen.
+function opportunityScope(matches, ctx) {
+  if (ctx.models.length ||
+      matches.some(m => m.priority !== 2 || !["MR-01", "MR-02", "MR-04"].includes(m.id))) return;
+  const match = matches.find(m => m.id === "MR-02");
+  if (!match) return;
+  const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
+  const screen = text.replace(/增长的?(?:空间|潜力|候选)|潜在增长/gu, " ")
+    .replace(/(?:容量|规模)大[、，,]?增长快[、，,]?而?品牌份额(?:仍|还)?低/gu, " ")
+    .replace(/已?占优势但整体趋缓/gu, " ");
+  // Thresholds can cause a second incidental match on 规模 or 增速.
+  // Only hide explicit numeric filters from the adjacent matcher. The
+  // opportunity adapter parses the unmodified amounts, units and bounds.
+  const prompt = screen
+    .replace(/(?:市场)?(?:规模|容量|销额|销售额)(?:门槛|下限|阈值)?(?:至少|不低于|达到|设为|为|>=|≥|=|:|：)\d+(?:\.\d+)?万?元/gu, " ")
+    .replace(/市场(?:规模|容量|销额|销售额)\d+(?:\.\d+)?万?元及?以上/gu, " ")
+    .replace(/(?:同款)?(?:市场)?(?:销额)?增速(?:高于|超过|不高于|不超过|≤|<=|>)-?\d+(?:\.\d+)?[%％]/gu, " ");
+  // MR-04 suppresses its match on 机会 or 优势, even across sentences.
+  // Once filters are removed, a remaining metric is a separate request
+  // regardless of word order. Inspect bare 市场有多大 before masking so
+  // 市场增长空间有多大 cannot turn into a fictitious size question.
+  requireInput(!/规模|容量|销额|销售额|成交额|销量|成交量|份额|市占率|占比|增速/u.test(prompt) &&
+    !/市场(?:到底|究竟)?(?:是|有)?多大/u.test(text),
+    "请明确要先了解品牌增长空间还是市场容量、份额等指标。");
+  if (matches.length === 1 || text === screen) return;
+  const rest = Object.freeze({ ...ctx, prompt });
+  if (matches.every(m => m === match || m.adapter.match(rest) === 0)) return { match };
+}
+
 function uniqueScopeTask(matches, ctx, constraints) {
+  const screen = opportunityScope(matches, ctx);
+  if (screen) return screen;
   if (!ctx.category || ctx.models.length || matches.length !== 2 ||
       !scopePairs.some(pair => matches.every(m => m.priority === 2 && pair.includes(m.id)))) return;
   // Neither study can turn an exclusion or unassigned subset into a brand.
@@ -248,7 +280,7 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
       const count = ctx.models.length;
       if (selected.id === "MR-05" && count === 1 && !ctx.category)
         error.missing = { models: ctx.models, values: Object.keys(labels) };
-      if (!ctx.channels.length && ((selected.id === "PR-04" && ctx.category && count === 0) ||
+      if (!ctx.channels.length && ((["PR-02", "PR-04"].includes(selected.id) && ctx.category && count === 0) ||
           (selected.id === "PR-06" && count === 1) ||
           (selected.id === "PI-02" && count === 2)))
         error.missing = { models: ctx.models, values: ["专业电商", "平台电商"] };
@@ -275,7 +307,7 @@ function prepare(selected, ctx, constraints, resume) {
   // Only studies binding a literal market may treat a channel as part of
   // its label. Never edit the original prompt or another study's scope.
   let quotedMarkets;
-  if (["BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "CR-01", "CR-03"].includes(question) && ctx.channels.length) {
+  if (["BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03"].includes(question) && ctx.channels.length) {
     const outside = prompt.replace(marketName, " ");
     const channels = Object.freeze(ctx.channels.filter(name => outside.includes(name)));
     if (channels.length !== ctx.channels.length)

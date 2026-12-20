@@ -25,6 +25,8 @@ from .market_period_report import ComparisonPage, comparison_page, comparison_re
 from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, MarketSlice,
                           SizingFilter, Windows, channel_sizes, composition, coverage_counts,
                           market_members, read_market_study)
+from .opportunity_brief import opportunity_findings
+from .opportunity_review import OpportunityReview, prioritize_opportunities
 from .portfolio import read_portfolio
 from .portfolio_contributions import PortfolioFocus
 from .portfolio_plan import read_portfolio_plan
@@ -109,6 +111,7 @@ class SizingRequest(PricingInput, LandscapeOptions):
         "brand_risk", "competitor_profile", "competitor_strategy", "pricing_ladder", "opportunity", "promotion_plan",
     ] = "size"
     rules: OpportunityRules | None = Field(None, description="品牌增长机会比较阈值，用于 opportunity")
+    opportunity_review: bool = Field(False, strict=True, description="按同款分解品牌变化，给出增长候选、覆盖敏感性及反例")
     promotion_brief: PromotionInput | None = None
     portfolio_focus: PortfolioFocus | None = Field(None, description="仅 portfolio 的组合增减贡献、系列、新老款或换档")
     period_comparison: bool = Field(False, strict=True, description="按完整成员对照两期观察与同款构成")
@@ -135,6 +138,7 @@ class SizingRequest(PricingInput, LandscapeOptions):
                                    and self.dimension == "market"),
                 "品牌地位图只接受品类、市场、渠道及期间条件")
         require(self.view != "opportunity" or self.brand, "增长机会筛选须指定主品牌")
+        require(not self.opportunity_review or self.view == "opportunity", "增长机会复核仅适用于 opportunity")
         require(self.rules is None or self.view == "opportunity", "机会筛选阈值仅适用于 opportunity")
         require(self.view != "brand_performance" or self.brand, "经营表现需要指定主品牌")
         require(self.view != "brand_risk" or self.brand, "品牌经营分析需要指定主品牌")
@@ -180,6 +184,8 @@ class SizingRequest(PricingInput, LandscapeOptions):
                 data.pop(key, None)
         if self.portfolio_focus is None:
             data.pop("portfolio_focus", None)
+        if not self.opportunity_review:
+            data.pop("opportunity_review", None)
         if not self.period_comparison:
             data.pop("period_comparison", None)
             data.pop("comparison_metric", None)
@@ -242,10 +248,18 @@ class BrandReport(BrandPage, Presentation):
 
 
 class OpportunityPage(BrandOpportunity):
+    review: OpportunityReview | None = None
     summary: Text
     version: Text
     row_count: int
     next_offset: int | None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.review is None:
+            data.pop("review", None)
+        return data
 
     @property
     def scope(self):
@@ -322,11 +336,23 @@ def _brand_report(study, query: SizingRequest) -> BrandReport:
 
 
 def _opportunity_report(study, query: SizingRequest) -> OpportunityReport:
-    result = read_brand_opportunity(study, query.brand, query.rules or OpportunityRules(),
-                                    market=query.market, channel=query.channel)
+    rules = query.rules or OpportunityRules()
+    review = None
+    if query.opportunity_review:
+        result, review = prioritize_opportunities(study, query.brand, rules, market=query.market, channel=query.channel)
+    else:
+        result = read_brand_opportunity(study, query.brand, rules, market=query.market, channel=query.channel)
     stop = query.offset + query.limit
     if query.offset and query.offset >= len(result.rows):
         raise RoutingError("该页超出查询范围。")
+    if review:
+        writer, summary, context, questions = opportunity_findings(result, review)
+        page = OpportunityPage(**result.model_dump(exclude={"rows"}), rows=result.rows[query.offset:stop],
+                               version=study.market_map.version, row_count=len(result.rows), summary=summary,
+                               next_offset=stop if stop < len(result.rows) else None, review=review)
+        meta = writer.finish(page, query.brand + "增长空间分布", context,
+                             "建议先核准入清单、在售与供货，再排查失份额和覆盖不足的市场。", questions, query)
+        return OpportunityReport(**page.model_dump(), **meta)
     counts = {key: sum(row.status == key for row in result.rows)
               for key in ("growth_candidate", "strong_low_growth", "unknown")}
     page = OpportunityPage(**result.model_dump(exclude={"rows"}), rows=result.rows[query.offset:stop],

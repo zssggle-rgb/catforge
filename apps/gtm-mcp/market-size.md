@@ -102,3 +102,18 @@ for channel in channel_sizes(study, members):
 - 默认至少 80% 授权成员两期每周都有量额，可用 `min_matched_pct` 指定。份额、规模或增长证据不足时保留缺口。不可知的品牌份额不填零。完整识别的候选可按渠道取成员并集，返回的容量是历史观察值。
 
 `read_brand_opportunity(study, brand_name, rules)` 返回可保存的 `BrandOpportunity` 1.0，关联 MR-01 品类基线与每行市场证据。工具分页沿用原筛选条件和版本。
+
+
+### 同款销额分解与筛选对照
+
+显式开启 `opportunity_review=true`，在原 `OpportunityPage` 增加 `review`（OpportunityReview 1.0）。未开启时保留原格式与分析编号算法。以下为改动一个覆盖门槛的示例，品牌须为该品类的授权主品牌。
+
+```json
+{"name":"get_market_size","arguments":{"category_code":"REFRIGERATOR","view":"opportunity","opportunity_review":true,"brand":"主品牌原名","channel":"专业电商","weeks":4,"rules":{"min_matched_pct":"60"}}}
+```
+
+- 按最后一个已发布业务周向前取等长、互不重叠的两窗。可指定 `week` 和 `compare_week`。只看一个 `market` 仍按同渠道全部基础市场求规模门槛、按同渠道全品类求额份额基线。同比、指定店铺或价带筛选不能用本视图代答。
+- `review.entries` 是完整筛选行及其成员摘要、原 80% 覆盖下的状态、低基数提示与同款分解。`rows` 是这张表中 `entry.row` 的连续页，逐页固定版本和条件，以 `next_offset` 前进，重建后核 `row_count` 和 `review.rows_sha256`。
+- `review.channels` 按渠道列出中位数依据和优先核查顺序。`candidates`、`strong_slow`、`losing_share`、`incomplete` 和 `selected` 引用全表从零开始的序号。只有覆盖门槛改变，其他条件固定时，用 `added` 和 `removed` 查看本次相对于 80% 的候选进出。`footprint` 指向同渠道的 `footprints`，无候选时为空。
+- `bridge` 的两期同款市场销额取自 `row.position.market_growth`。市场增量乘前期同款品牌份额得到 `market_effect`，本期市场额乘同款品牌份额变化得到 `share_effect`。两项合计等于同款品牌销额差。缺完整品牌分子或市场分母非正时不分解。所有金额为元，份额与增速为百分数，份额差为百分点。
+- 目前无独立准入、在售或供货证据，`access` 仅为 `unverified`。不得以成交替代可达性证明。原分析追问使用同一查询、`version`、`analysis_id` 和返回的原问题。改条件需重新分析。

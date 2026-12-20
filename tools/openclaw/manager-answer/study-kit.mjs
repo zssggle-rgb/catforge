@@ -1,3 +1,5 @@
+import { marketName } from "./studies/market-scope.mjs";
+
 export class Clarify extends Error {}
 
 // Keep the original question verbatim. Normalize only the identifier we compare.
@@ -65,6 +67,9 @@ export function* capacityMentions(prompt) {
   const spans = /(\p{Script=Han}{2,30})\s*([1-9]\d{1,3})(?!\d)(?:L|升(?!级))?/gu;
   for (const match of text.matchAll(spans)) {
     const end = match.index + match[0].length;
+    // Only an explicit door angle is equivalent to °. A capacity label
+    // (e.g. 对开门505升) and a separate brand + number remain candidates.
+    if (match[1].endsWith("开门") && match[0].endsWith(match[2]) && /^\s*度/u.test(text.slice(end))) continue;
     // Catalog bands may omit 元. Leave the exact label for the market
     // adapter and skip only its endpoints, never a separate SKU in the text.
     if (match[1].endsWith("低于") || (/(?:价带|价位|价格|档位|电商|市场)$/u.test(match[1]) &&
@@ -79,10 +84,26 @@ export function* capacityMentions(prompt) {
   }
 }
 
+// The market total in “市场规模10000元以上” is not a unit price. Only a
+// confirmed MR-02 lower bound can account for it. Keep decimal precision,
+// and leave every other amount, outlet and region for the ordinary checks.
+function channelText(text, study) {
+  const args = study?.args;
+  if (study?.question !== "MR-02" || study.tool !== "get_market_size" || study.models?.length !== 0 ||
+      args?.view !== "opportunity" || args.opportunity_review !== true ||
+      typeof args.brand !== "string" || !args.brand.trim() ||
+      !args.channel || args.channel !== text.match(/只看((?:专业|平台)电商)/u)?.[1]) return text;
+  return text.replace(/市场(?:规模|容量|销额|销售额)(\d+(?:\.\d+)?)元以上/u, (phrase, value) => {
+    const [whole, fraction = ""] = value.split(".");
+    const amount = [whole.replace(/^0+(?=\d)/u, ""), fraction.replace(/0+$/u, "")].filter(Boolean).join(".");
+    return amount !== "0" && amount === args.rules?.min_market_revenue ? " " : phrase;
+  });
+}
+
 // A published channel does not authorize a claim about an individual shop
 // or a user-defined price segment. Preserve 同价位 and 同档 reference groups.
-export function checkChannelScope(prompt) {
-  const text = modelText(prompt).replace(/\s+/gu, "").replace(/(?:专业|平台)电商/gu, " ");
+export function checkChannelScope(prompt, study) {
+  const text = channelText(modelText(prompt).replace(/\s+/gu, ""), study).replace(/(?:专业|平台)电商/gu, " ");
   const outlet = /店|分站|站点|分部|商场|商城|专柜|卖场|专区|门市|分区|片区|大区|[东南西北]站|[东南西北]区|华[东南西北中]|地区|省份/u;
   const tier = /[高中低]端|[高中低]价(?:位|带|档|段|区|产品|机型)|(?:价格|价)(?:区间|段)|[这那]档|(?<!同)一档|[一二两三四五六七八九十][百千万](?:元|到|至|档)|\d+元?(?:以上|以下|以内|档|价位)|\d{3,}元?(?:到|至|~|[-–—])\d{3,}/u;
   requireInput(!outlet.test(text) && !tier.test(text),
@@ -131,14 +152,16 @@ const channelWords = new RegExp([
   /\d+(?:\.\d+)?(?:%|台)|为什么|为何|为啥|怎么回事|怎么样|怎么|如何|多少|哪个|哪些|什么|是不是|是否|还有|还是|有没有|没有|能否|才|能|已|还|就|也|与|跟|比|和|及|在|的|是|有|吗|了|呢|嘛|么|它|台|[,.!?、。:;()]/,
 ].map(word => word.source).join("|"), "gu");
 
-export function confirmChannelRequest(prompt, { models, question, args }) {
-  const only = prompt.match(/只看\s*((?:平台|专业)电商)/u);
+export function confirmChannelRequest(prompt, { models, question, args, tool }) {
+  const outside = question === "MR-02" ? prompt.replace(marketName, " ") : prompt;
+  const only = outside.match(/只看\s*((?:平台|专业)电商)/u);
   if (!only) return;
-  // MR-01 validates the complete brand, market and period before returning
-  // its request. The SKU vocabulary cannot safely identify a brand.
-  if (question === "MR-01" && !models.length && args?.view === "size" &&
-      args.brand_landscape === true && typeof args.brand === "string" && args.brand.trim() &&
-      args.channel === only[1] && new Set(prompt.match(/(?:平台|专业)电商/gu)).size === 1) return;
+  // Both brand studies validate the entire scope with the MR-01 parser.
+  const landscape = question === "MR-01" && args?.view === "size" && args.brand_landscape === true;
+  const opportunity = question === "MR-02" && args?.view === "opportunity" && args.opportunity_review === true;
+  if ((landscape || opportunity) && tool === "get_market_size" && !models.length &&
+      typeof args.brand === "string" && args.brand.trim() && args.channel === only[1] &&
+      new Set(outside.match(/(?:平台|专业)电商/gu)).size === 1) return;
   // These studies consume the complete scope themselves, including
   // comparison roles, dimensions, explicit battlefields and price groups.
   if (["MR-05", "MR-06", "PR-06", "PI-02"].includes(question)) return;
