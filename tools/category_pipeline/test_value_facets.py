@@ -11,14 +11,14 @@ import value_facets as facets
 class Comparison(TestCase):
     def setUp(self):
         self.data = fixture()
-        self.data.update(review_limit=2, local={s: {} for s in self.data["skus"]})
+        self.data.update(local={s: {} for s in self.data["skus"]})
         self.votes = build.propose(self.data, ask)
         self.old = build.generate(self.data, self.votes)
 
     def model(self, stage, instruction, payload):
         if stage == "benefit_catalogue":
             return dict(topics={"1": [["portable", ["light"], []]], "2": [["durable", ["strong"], []]]})
-        return dict(rows={str(i): [1] for group in payload for i, *_ in group["rows"]})
+        raise AssertionError(stage)
 
     def test_joint_reverse_and_freeze(self):
         plan = facets.review(self.data, self.old, self.model)
@@ -56,6 +56,14 @@ class Comparison(TestCase):
             edit(broken["benefits"])
             with self.assertRaises(ValueError):
                 check.verify(broken, self.data, self.votes, plan)
+
+    def test_empty_topic_and_subject_do_not_widen(self):
+        def sparse(*args):
+            return dict(topics={"1": [], "2": [["durable", ["strong"], [""]]]})
+        plan = facets.review(self.data, self.old, sparse)
+        graph = build.generate(self.data, self.votes, plan)
+        self.assertEqual(check.verify(graph, self.data, self.votes, plan)["pending_topics"], 2)
+        self.assertFalse(graph["benefits"]["by_axis"])
 
     def test_unrelated_passage_is_separate(self):
         original = self.old["products"]["a"]["reasons"]["h"]

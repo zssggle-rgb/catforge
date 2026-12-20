@@ -47,7 +47,9 @@ def verify(graph, data, decisions, counts):
                 for t in axis["terms"] + axis["subjects"])
                 and set(axis) == {"topic", "name", "terms", "subjects"}, "比较方面跨范围或空白")
         topics[q][c] = axis
-    require(topics.keys() == data["topics"].keys(), "比较目录不完整")
+    require(topics.keys() <= data["topics"].keys()
+            and decisions["pending"] == sorted(data["topics"].keys() - topics.keys()), "遗漏未决用途")
+    counts["pending_topics"] = len(decisions["pending"])
     pairs = {}
     counts["axes"] = len(axes)
     for s, item in sorted(graph["products"].items()):
