@@ -9,6 +9,42 @@ const original = "容声冰箱组合减量主要出在哪几款？";
 const base = { category_code: "REFRIGERATOR", view: "portfolio", portfolio_focus: "units_down", weeks: 4 };
 const route = prompt => plan(prompt, () => assert.fail("unexpected classifier"));
 
+test("a channel does not turn portfolio changes into whole-market sales", async () => {
+  for (const [prompt, channel, brand, portfolio_focus] of [
+    ["容声冰箱在平台电商的组合销量下降主要出在哪几款？", "平台电商", "容声", "units_down"],
+    ["专业电商容声冰箱产品线销量增长来自哪几款？", "专业电商", "容声", "units_up"],
+    ["专业电商，容声冰箱组合销量下降", "专业电商", "容声", "units_down"],
+    ["冰箱平台电商同门销量增长", "平台电商", undefined, "units_up"],
+    ["冰箱专业电商新老款销量变化", "专业电商", undefined, "turn"],
+    ["近四周美的冰箱平台电商产品组合销售额下滑", "平台电商", "美的", "revenue_down"],
+    ["近四周美的冰箱专业电商产品组合销售额下滑", "专业电商", "美的", "revenue_down"],
+    ["容声冰箱平台电商产品组合销额增长", "平台电商", "容声", "revenue_up"],
+  ]) {
+    const task = await route(prompt);
+    assert.equal(task.question, "BA-04");
+    assert.deepEqual(task.args, { ...base, channel, ...(brand && { brand }), portfolio_focus }, prompt);
+  }
+  await assert.rejects(route("冰箱平台电商的市场规模和产品组合销量下降情况"), Clarify);
+  await assert.rejects(route("冰箱专业电商和平台电商产品组合销量合计"), Clarify);
+  assert.deepEqual((await route("容声冰箱组合近四周平台电商销量下降了多少台？")).args,
+    { ...base, brand: "容声", channel: "平台电商" });
+});
+
+test("portfolio words inside an exact market name do not specify the roster or focus", async () => {
+  for (const market of ["产品组合", "高价值组合区", "产品线", "同门", "新老款", "需求组合", "价带组合"]) {
+    for (const marker of ["", "是", "为", "：", ": "]) {
+      const name = "基础市场" + marker + "「" + market + "」";
+      const size = await route("冰箱" + name + "的销量");
+      assert.equal(size.question, "MR-04", name);
+      assert.equal(size.args.market, market);
+      assert.equal(size.args.dimension, "market");
+      const group = await route("容声冰箱" + name + "平台电商产品组合销量下降");
+      assert.equal(group.question, "BA-04", name);
+      assert.deepEqual(group.args, { ...base, channel: "平台电商", market, brand: "容声" }, name);
+    }
+  }
+});
+
 test("a combination of needs, audiences or scenes is not a product portfolio", async () => {
   const demand = { category_code: "REFRIGERATOR", view: "demand", weeks: 4, limit: 5 };
   const installed = existsSync(new URL("./studies/CI-03.mjs", import.meta.url));
