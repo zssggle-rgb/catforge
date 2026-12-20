@@ -1,5 +1,6 @@
 import { explicitModels, hasUnresolvedVariant, modelText, requireInput } from "../study-kit.mjs";
 import { verify } from "./PS-01-verify.mjs";
+import { spaceGoal } from "./space-intent.mjs";
 
 const otherOwner = /跟价|冲击|抢量|威胁|竞争压力|同门倒挂|价格梯度|价格体系|产品组合|发券|优惠券|限时|大促|促销|满减|补贴/u;
 const already = /(?:已经?|刚刚?|上周已?经?|之前|上次)(?:把.{1,15})?(?:下调|上调|调价|降价?|涨价?)|(?:下调|上调|调价|降价?|涨价?)(?:了|过|完)|调价后.{0,8}(?:表现|怎么样|效果|如何)|(?:降价?|涨价?).{0,10}后.{0,12}(?:为什么|为何|放弃|购买|下单|效果|有效)/u;
@@ -75,7 +76,7 @@ function direction(text) {
 function priceInput(text) {
   const clauses = text.split(/[。?!;]|同时|以及|另外/u).filter(Boolean);
   if (clauses.length !== 2) return text;
-  const i = clauses.findIndex(part => /可争取空间|还能多卖|参考份额/u.test(part));
+  const i = clauses.findIndex(part => spaceGoal.test(part));
   if (i < 0 || trial.test(clauses[i]) || action.test(clauses[i])) return text;
   const price = clauses[1 - i];
   if (!/(?:降价?|涨价?|上调|下调)\d+(?:\.\d+)?%/u.test(price) || !target.test(price)) return text;

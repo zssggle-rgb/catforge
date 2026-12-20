@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Clarify, plan } from "./task.mjs";
-import { dispatch } from "./dispatch.mjs";
+import { continueWith, dispatch } from "./dispatch.mjs";
 import space from "./studies/MR-06.mjs";
 
 const route = prompt => plan(prompt, () => assert.fail("unexpected classifier"));
@@ -92,6 +92,74 @@ test("market position plus conditional space share the channel and explicit or d
       assert.deepEqual(ask("MR-06"), { ...defaults, ...scope });
       for (const [k, v] of Object.entries(scope)) assert.equal(ask("MR-05")[k], v);
     }
+  }
+});
+
+test("installed share and price studies keep target share and price step on separate questions", async () => {
+  for (const [share, value, metric] of [
+    ["按目标销量份额15.25％，还有多少可争取空间？", "15.25", "revenue"],
+    ["目标销量份额为15%，还能多卖多少台？", "15", "units"],
+    ["按目标份额0%，能增加多少销额？", "0", "revenue"],
+    ["如果销量份额达到15%，能多卖多少台？", "15", "units"],
+    ["如果份额提高到15%，还能多卖多少台？", "15", "units"],
+  ]) {
+    const own = "冰箱容声505";
+    const single = await route(own + share);
+    assert.equal(single.question, "MR-06", share);
+    assert.equal(single.args.target_share_pct, value);
+    assert.equal(single.args.weeks, 1);
+    for (const channel of ["专业电商", "平台电商"]) {
+      const hold = channel + "近四周降5%，要多卖多少台才能保住销额？";
+      for (const pair of [share + hold, hold + share]) {
+        const text = own + pair;
+        const task = await route(text);
+        const calls = [task, task.additional[0].task];
+        if (pair.startsWith(hold)) calls.reverse();
+        assert.deepEqual(calls.map(t => t?.question), ["MR-06", "PS-01"], text);
+        assert.deepEqual(calls[0].args, { ...defaults, weeks: 4, channel, space_metric: metric,
+          target_share_pct: value }, text);
+        assert.equal(calls[1].args.price_step_pct, "5", text);
+        assert.equal(calls[1].args.channel, channel);
+        assert.equal(calls[1].args.own, calls[0].args.sku);
+        for (const call of calls) assert.equal(call.prompt, text);
+      }
+    }
+  }
+});
+
+test("the selected SKU binds both percentages and refuses a changed share or price", async () => {
+  const options = ["XY-618A", "XY-618B"].map((model, i) => ({ model, sku: String(i + 1),
+    version: "v1", brand: "样牌", category_code: "REFRIGERATOR" }));
+  const signal = new AbortController().signal;
+  const hold = "平台电商近四周降5%，要多卖多少台才能保住销额？";
+  const goal = "目标销量份额为15.25%，还能多卖多少台？";
+  for (const pair of [goal + hold, hold + goal]) {
+    const text = "冰箱样牌618" + pair;
+    const first = pair.startsWith(goal);
+    const picker = await dispatch(text, signal, { read: () => ({
+      status: "choose_model", field: first ? "sku" : "own", options }) });
+    const full = text.replace("样牌618", picker.models[1]);
+    const resume = continueWith(picker, picker.models[1]);
+    const task = await plan(full, undefined, resume);
+    const parts = [task, task.additional[0].task];
+    if (!first) parts.reverse();
+    assert.equal(task.args.version, "v1");
+    assert.equal(parts[0].args.sku, "XY-618B");
+    assert.equal(parts[0].args.target_share_pct, "15.25");
+    assert.equal(parts[1].args.own, "XY-618B");
+    assert.equal(parts[1].args.price_step_pct, "5");
+    const changes = [full.replace("15.25%", "10%"), full.replace("降5%", "降8%")];
+    if (!first) changes.reverse();
+    await assert.rejects(plan(changes[0], undefined, resume), Clarify);
+    const revised = await plan(changes[1], undefined, resume);
+    assert.equal(revised.additional[0].task, undefined);
+    assert.match(revised.additional[0].missing, /条件/);
+  }
+  for (const invalid of ["当前份额达到15%了吗？", "按销额目标份额15%，还有多少可争取空间？",
+    "按目标销量份额120%，能多卖多少台？", "按目标份额10%或15%，还有多少可争取空间？",
+    "按目标销量份额15%，在城南店能多卖多少台？", "按目标销量份额15%再提高5个百分点，能多卖多少台？"]) {
+    for (const text of [invalid + hold, hold + invalid])
+      await assert.rejects(route("冰箱样牌618" + text), Clarify, text);
   }
 });
 

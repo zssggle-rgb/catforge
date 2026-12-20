@@ -438,6 +438,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 ## MR-06
 
+与 PS-01 合问时分别核对销量份额目标和保额调幅，保留各自的基准和限制。见[合问口径](expert-qa/delivery-contract.md#销量份额目标与保额调幅)及[实际适配器选款测试](../tools/openclaw/manager-answer/MR-06.test.mjs)。
+
 **单款市场空间情景表**　[本轮交付](expert-qa/delivery/MR-06.md) · [历史冰箱验收](expert-qa/MR-06.md) · [调用说明](../apps/gtm-mcp/market-map.md#核对同档目标与差距)
 
 - **程序与时机**　同版 MR-05 市场位置与 BA-05 成交可用后，运行 [read_product_space](../apps/gtm-mcp/src/catforge_gtm/product_space.py)。在本款基础市场或一到两个直接战场的成员并集中，逐渠道核对本款、同档参考款的周成交和分界依据。

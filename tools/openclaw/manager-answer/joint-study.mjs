@@ -1,4 +1,5 @@
 import { Clarify, modelText } from "./study-kit.mjs";
+import { spaceGoal } from "./studies/space-intent.mjs";
 
 // Require both an explicit goal and a positive result from each installed
 // adapter. These cues distinguish concurrent requests from adjacent readings
@@ -7,7 +8,7 @@ const goals = new Map([
   ["BA-06", /为什么.{0,10}(?:下滑|下降|少卖|掉量)|(?:少卖|下降|下滑|掉量).{0,15}(?:原因|为什么|先查|市场|自己)|市场问题|经营诊断/u],
   ["MR-05", /市场位置|排第几|排名(?:如何|变|上升|下降)|处在哪个市场/u],
   ["CI-05", /(?:为什么|凭什么|为何|为啥)[^。？！，,;；!?]{0,16}(?:购买|选中|入选|备选|买|选择|放弃|下单)|(?:购买|放弃)理由/u],
-  ["MR-06", /可争取空间|参考份额|还能多卖/u],
+  ["MR-06", spaceGoal],
   ["PS-01", /(?:如果|假如|若|试|要是)?(?:降|涨|下调|上调)(?:价|低)?\s*\d+(?:\.\d+)?\s*[%％]|调价试算/u],
 ]);
 
