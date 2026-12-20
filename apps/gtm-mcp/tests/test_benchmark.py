@@ -1,17 +1,23 @@
 """PR-06 respects one channel, one price band, membership and the same stated use condition."""
 
 import asyncio
+import json
+import shutil
+import subprocess
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from jsonschema import validate
 
-from catforge_gtm.benchmark import ProductBenchmark, read_product_benchmarks
+from catforge_gtm.benchmark import NoBandTable, PeerCheck, ProductBenchmark, _capability, read_product_benchmarks
+from catforge_gtm.benchmark_report import coverage_note
 from catforge_gtm.catalog import Material, Selector, Weekly, canonical_hash
 from catforge_gtm.categories import RoutingError
 from catforge_gtm.cli import PROFILE, application
-from catforge_gtm.conditions import Dimension
-from catforge_gtm.profile import DemandData, ProfileData, PurchaseDecisionData
+from catforge_gtm.conditions import Check, Dimension
+from catforge_gtm.market import MarketFilter, read_market_map
+from catforge_gtm.profile import DemandData, ProfileData, ProfileRequest, PurchaseDecisionData, get_sku_profile
 from catforge_gtm.retail import MarketBands, WeeklyEdition
 from catforge_gtm.semantic import Membership, Profile
 from test_market import bundle, snap
@@ -53,6 +59,184 @@ def cohort(snap):
 def _read(snapshot, maximum=600):
     condition = Dimension(metric="body_width", maximum=maximum, unit="mm")
     return read_product_benchmarks(snapshot, [TARGET], channel="平台", conditions=(condition,))["A"]
+
+
+WIDTH = dict(metric="body_width", maximum="590", unit="mm")
+DEPTH = dict(metric="body_depth", maximum="60", unit="cm")
+DRAWER = dict(metric="drawer_removal_90")
+
+
+def _report(snapshot, *conditions, sku="A", channel="平台"):
+    query = ProfileRequest(sku=sku, profile_type="product_benchmark", channel=channel, conditions=conditions)
+    return get_sku_profile({"REFRIGERATOR": snapshot}, query)
+
+
+@pytest.mark.parametrize("votes, expected, gap, sensitive, phrase", [
+    ("", "insufficient", 3, None, "没有其他参考款"),
+    ("ff", "insufficient", 1, None, "仍少 1 款"),
+    ("pfuuu", "insufficient", 1, None, "还需核实 1 款"),
+    ("pffuu", "leading", 0, True, "反转"),
+    ("pffu", "leading", 0, True, "打平"),
+    ("ppffu", "not_comparable", 0, None, "4/5"),
+    ("pppfu", "comparable", 0, False, "仍不变"),
+    ("ff" + "u" * 55, "insufficient", 27, None, "覆盖门槛 29 款"),
+])
+def test_known_majority_and_unresolved_cases(votes, expected, gap, sensitive, phrase):
+    def outcome(key):
+        status, reason = {"p": ("pass", "explicit_yes"), "f": ("fail", "explicit_no"),
+                          "u": ("unknown", "missing")}[key]
+        return Check(condition=DRAWER, status=status, reason=reason, observations=())
+
+    group = tuple(PeerCheck(sku=str(i), check=outcome(s)) for i, s in enumerate(votes))
+    row = _capability(outcome("p"), group, "示例档")
+    stats, note = coverage_note(row)
+    assert (row.status, stats.missing, stats.sensitive) == (expected, gap, sensitive)
+    assert stats.known == votes.count("p") + votes.count("f") and phrase in note
+    assert "0/0" not in note
+    assert _capability(outcome("u"), group, "示例档").status == "insufficient"
+
+
+def test_limit_and_unpriced_members_are_independent(cohort):
+    selected = _report(cohort, WIDTH)
+    row, = selected.benchmark.capabilities
+    assert row.target.status == "pass" and row.target.excess == 0
+    assert row.status == "not_comparable" and "没有多数" in selected.text()
+    same = _report(cohort, WIDTH | dict(maximum="59", unit="cm"))
+    assert same.benchmark.capabilities[0].target.excess == 0 and same.analysis_id != selected.analysis_id
+    smaller = _report(cohort, WIDTH | dict(maximum="589"))
+    assert "超出上限 1 mm" in smaller.summary
+    assert smaller.benchmark.capabilities[0].failed > row.failed
+    assert "相当" in smaller.text() and smaller.analysis_id != selected.analysis_id
+    cohort.catalog.retail.pop("A")
+    unpriced = _report(cohort, WIDTH | dict(maximum="589"))
+    assert "超出上限" in unpriced.summary and "含本款" in unpriced.text()
+    assert "另有" not in unpriced.text() and not unpriced.coverage
+    assert unpriced.benchmark.status == "unavailable" and unpriced.reference_scope
+    assert unpriced.benchmark.same_market_without_band == 1
+
+
+def test_no_release_has_no_reference_votes_or_default_condition(cohort):
+    missing = replace(cohort, market_bands=None)
+    result = _report(missing)
+    assert isinstance(result.benchmark, NoBandTable)
+    assert "未绑定价格带表" in result.summary and not result.coverage and not result.reference_scope
+    assert result.benchmark.definition is None and not result.benchmark.checks
+    assert not {"peers", "capabilities", "weekly_version", "price_period"} & result.benchmark.model_dump().keys()
+    limited = _report(missing, DEPTH, WIDTH | dict(maximum="589"), DRAWER)
+    assert [x.status for x in limited.benchmark.checks] == ["unknown", "fail", "unknown"]
+    assert "超出上限 1 mm" in limited.summary and "同档强弱不可比" in limited.text()
+    assert limited.benchmark.definition.product.sku == "A"
+    assert len(limited.follow_ups) == 3 and limited.analysis_id != result.analysis_id
+    with pytest.raises(RoutingError):
+        _read(missing)
+    with pytest.raises(RoutingError):
+        _report(cohort, WIDTH, channel="未发布")
+    with pytest.raises(RoutingError):
+        _report(replace(cohort, weekly_edition=None), WIDTH)
+
+
+def test_full_membership_and_channel_switch(cohort, monkeypatch):
+    bands = cohort.market_bands.model_copy(update={"channels": ("平台", "专业")})
+    snap = replace(cohort, market_bands=bands)
+    result = _report(snap, WIDTH)
+    m = result.benchmark.market
+    full = read_market_map(snap, MarketFilter(channel="平台"))
+    assert [x.sku for x in result.reference_scope.members] == [x.sku for x in full.members if x.market == m.market]
+    assert {p.sku for p in result.benchmark.peers} == {
+        x.sku for x in full.members if x.market == m.market and x.band == m.band and x.sku != m.sku}
+    changed = _report(snap, WIDTH, channel="专业")
+    assert not changed.benchmark.peers and not changed.coverage
+    assert changed.benchmark.capabilities[0].target == result.benchmark.capabilities[0].target
+    assert changed.analysis_id != result.analysis_id
+    monkeypatch.setattr("catforge_gtm.benchmark.read_market_map", lambda *a, **kw: full.model_copy(
+        update={"members": (*full.members[1:], full.members[1])}))
+    with pytest.raises(ValueError, match="完整"):
+        _report(snap, WIDTH)
+
+
+def test_exact_axis_object_and_explicit_drawer(cohort):
+    profile = cohort.knowledge.profiles["A"]
+    original = profile.questions[0]
+
+    def read(*titles):
+        paths = [original.paths[0].model_copy(update={"response": s, "quote": q}) for s, q in titles]
+        profile.questions[0] = original.model_copy(update={"paths": tuple(paths)})
+        return _report(cohort, WIDTH, DEPTH, DRAWER)
+
+    data = read(("590mm面板宽", "590mm面板宽"), ("60cm机身深度", "60cm宽度"), ("开门90°", "开门90°"))
+    assert all(x.target.status == "unknown" for x in data.benchmark.capabilities)
+    no = "开门90°不可完整取出抽屉"
+    data = read(("590mm宽度", "590mm宽度"), ("59cm宽度", "59cm宽度"),
+                ("601mm机身深度", "601mm机身深度"), (no, no))
+    assert [c.target.status for c in data.benchmark.capabilities] == ["pass", "fail", "fail"]
+    assert "超出上限 0.1 cm" in data.summary and "开门 90°" in data.text()
+    conflict = read(("59cm宽度", "59cm宽度"), ("60cm宽度", "60cm宽度"))
+    assert conflict.benchmark.capabilities[0].target.reason == "conflicting" and "有冲突" in conflict.text()
+    default = _report(cohort)
+    assert "默认" in default.summary and default.benchmark.capabilities[0].target.condition.metric == DRAWER["metric"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node is provided by the GTM CI job")
+def test_sdk_profile_and_node_share_the_same_receipts(cohort):
+    async def run(snapshot):
+        cases = []
+        async with client(application(snapshot, "fixture")) as session:
+            for sku, conditions in (("A", []), ("A", [WIDTH, DEPTH, DRAWER]), ("X", [WIDTH]), ("B", [DRAWER])):
+                args = dict(sku=snapshot.catalog.view(sku).model, lookup="model", profile_type="product_benchmark",
+                            channel="平台", conditions=conditions)
+                result = await session.call_tool(PROFILE.name, args)
+                assert not result.isError, result.content
+                data = result.structuredContent
+                for answer in data["follow_ups"]:
+                    follow = dict(analysis_id=data["analysis_id"], question=answer["question"])
+                    reply = await session.call_tool(PROFILE.name, args | dict(follow_up=follow, version=data["version"]))
+                    assert reply.structuredContent["reply"] == answer
+                cases.append([args, data])
+            return cases
+
+    cases = asyncio.run(run(cohort)) + asyncio.run(run(replace(cohort, market_bands=None)))
+    cohort.catalog.retail.pop("A")
+    cases.extend(asyncio.run(run(cohort)))
+    script = """
+      import { readFileSync } from "node:fs";
+      import assert from "node:assert/strict";
+      import study from "./studies/PR-06.mjs";
+      import { acceptStudy } from "./study-receipt.mjs";
+      for (const [args, data] of JSON.parse(readFileSync(0, "utf8"))) {
+        const ctx = {args, prompt: "同档比较", question: "PR-06"};
+        const task = {...ctx, models:[args.sku], tool:"get_sku_profile", skill:"catforge-product-definition",
+          study:{adapter:study, ctx}};
+        assert.equal(study.verify(data, ctx), true);
+        const bound = acceptStudy(task, data);
+        assert.deepEqual(bound.subjects, [args.sku]);
+        assert.equal(bound.followUps.length, 3);
+        for (const change of [
+          x => { x.benchmark.channel = "其他" },
+          x => { x.follow_ups[0].answer = "错误" },
+          x => { x.report.findings[0].evidence_refs.reverse() },
+          x => { x.benchmark.market.node = "其他" },
+          x => { x.provenance.evidence[0].field_path = "/benchmark/market_edition" },
+        ]) {
+          const copy = structuredClone(data);
+          change(copy);
+          assert.throws(() => study.verify(copy, ctx));
+        }
+        if (data.benchmark.peers?.length) {
+          for (const change of [
+            b => { b.peers.pop() },
+            b => { b.capabilities[0].peer_checks.reverse() },
+            b => { b.capabilities[0].target.condition.unit = "cm" },
+            b => { b.capabilities[0].passed++ },
+          ]) {
+            const copy = structuredClone(data);
+            change(copy.benchmark);
+            assert.throws(() => study.verify(copy, ctx));
+          }
+        }
+      }
+    """
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True, input=json.dumps(cases), text=True,
+                   cwd=Path(__file__).resolve().parents[3] / "tools/openclaw/manager-answer")
 
 
 def test_reference_set_uses_one_band_and_registered_configuration_never_ranks(cohort):
