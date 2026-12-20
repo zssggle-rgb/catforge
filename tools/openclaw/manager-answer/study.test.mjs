@@ -21,6 +21,31 @@ const planText = readFileSync(new URL("../../../docs/expert-qa/delivery-plan.md"
 const examples = [...planText.matchAll(/^### ([A-Z]{2}-\d\d) [^\n]+\n\n[^\n]+\n\n> (.+)$/gm)];
 const participantViews = { "PS-02": "promotion_plan", "PS-03": "pricing_ladder", "PI-03": "portfolio_plan" };
 
+test("a market scope can qualify a layout question but never consumes a separate catalog question", async () => {
+  const modules = new Map([
+    ["MR-03", { ...fake, match: ({prompt}) => /哪些市场|市场地图|成员/u.test(prompt) ? 2 : 0 }],
+    ["PR-04", { ...fake, match: ({prompt}) => /我方缺位|定位重复/u.test(prompt) ? 2 : 0,
+      args({prompt, channel, category}) {
+        if (!channel) throw new Clarify("请确认渠道");
+        assert.match(prompt, /哪些市场已有方案/u);
+        return { category_code: category, view: "layout", channel };
+      } }],
+  ]);
+  const gap = "冰箱哪些市场已有方案而我方缺位？";
+  const task = await route("平台电商，" + gap, modules);
+  assert.equal(task.question, "PR-04");
+  assert.equal(task.prompt, "平台电商，" + gap);
+  assert.equal(task.args.channel, "平台电商");
+  await assert.rejects(route(gap, modules), error => error.question === "PR-04" &&
+    error.missing?.values.join("/") === "专业电商/平台电商" && !error.missing.models.length);
+  for (const text of ["有哪些市场？", "市场地图。", "哪些市场有共同成员，", "哪些市场，", "哪些市场和"]) {
+    await assert.rejects(route(text + gap, modules), error => error instanceof Clarify && !error.question, text);
+  }
+  assert.equal((await route("冰箱有哪些市场？", modules)).question, "MR-03");
+  modules.set("CI-03", fake);
+  await assert.rejects(route(gap, modules), error => error instanceof Clarify && !error.question);
+});
+
 test("all 32 business examples preserve exact model spans and explicit scope", async () => {
   assert.deepEqual(examples.map(m => m[1]).sort(), Object.keys(studyCatalog).sort());
   const single = new Set(["MR-05", "BA-06", "PR-06", "CI-05", "MR-06", "PS-01", "CS-01", "CS-02", "CS-03"]);
