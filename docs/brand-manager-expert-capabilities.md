@@ -71,7 +71,7 @@ MR-05 为首问，附 CI-05，可带独立的 PS-01 保额试算。用户回复�
 | [BA-07](https://github.com/zssggle-rgb/catforge/issues/184) | 经营分析 · SKU | 单品经营动作复盘表 | 待数据 | 待数据 | — | — |
 | [PI-01](https://github.com/zssggle-rgb/catforge/issues/185) | 产品创新 | 新品定义书 | 第5批 | [隔离验证记录](expert-qa/PI-01.md) | [get_product_value_map](../apps/gtm-mcp/new-product.md) · new_product | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
 | [PI-02](https://github.com/zssggle-rgb/catforge/issues/186) | 产品创新 | 产品迭代方案 | 第5批 | [迭代与成交渠道范围](expert-qa/delivery/PI-02.md) | [compare_products](../apps/gtm-mcp/iteration-plan.md) · iteration_plan 1.1 | [双品迭代增补](../tools/openclaw/skills/catforge-competitive-comparison/studies/PI-02.md) |
-| [PI-03](https://github.com/zssggle-rgb/catforge/issues/187) | 产品创新 | 产品布局方案 | 第6批 | [隔离验证记录](expert-qa/PI-03.md) | [get_market_size](../apps/gtm-mcp/portfolio-plan.md) · portfolio_plan | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
+| [PI-03](https://github.com/zssggle-rgb/catforge/issues/187) | 产品创新 | 产品布局方案 | 第6批 | [分题交付](expert-qa/delivery/PI-03.md) | [get_market_size](../apps/gtm-mcp/portfolio-plan.md) · portfolio_plan、coverage_review | [catforge-market-map 分题](../tools/openclaw/skills/catforge-market-map/studies/PI-03.md) |
 | [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 本轮第2批 | [保额门槛与撤回条件，待独立复核](#ps-01) | [analyze_key_product_performance](../apps/gtm-mcp/price-adjustment.md) · price_adjustment | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/PS-01.md) |
 | [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第5批 | [授权选款与试算](#ps-02) | [get_market_size](../apps/gtm-mcp/promotion-plan.md) · promotion_plan | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第5批 | [冰箱价序与活动试算](#ps-03) | [get_market_size](../apps/gtm-mcp/pricing-ladder.md) · pricing_ladder | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/PS-03.md) |
@@ -503,6 +503,7 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 - **来源与方法**　PR-04 按期末周定位同档覆盖，BA-04 按相邻等长窗口计算同渠道可比贡献，CR-04 说明当前战场强弱。复用获准的本品名单，给出角色、缺档、重叠和替换复核顺序。
 - **调用与复用**　`get_market_size` 使用 `view=portfolio_plan`、品类和一个渠道，保存 `structuredContent.portfolio_plan`（PortfolioPlan 1.0）并重读。共用市场图 Skill。
 - **边界**　冰箱隔离回放。实际改款、退出、替换影响、库存及制造资源须经独立确认。
+- **第六批交付**　[分题入口](../tools/openclaw/manager-answer/studies/PI-03.mjs)按原问限定渠道、主品牌、市场和周窗。观察时核授权本品及并列主销，默认四周。独立确认后单撤读指定行，联撤按整组重算。[覆盖复核](../apps/gtm-mcp/src/catforge_gtm/portfolio_coverage_review.py)输出 PortfolioCoverageReview 1.0，按剩余全部本品核对同题、同档、战场、客群及场景的保留或失去，单列跨档假设和同门补供。缺价带只报同版组合事实。[回执核验](../tools/openclaw/manager-answer/studies/PI-03-verify.mjs)对账原件、成员、窗口、行动和证据。详见[交付记录](expert-qa/delivery/PI-03.md)。
 
 ## CS-02
 
