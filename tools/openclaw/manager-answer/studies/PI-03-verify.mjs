@@ -81,12 +81,21 @@ function membership(plan,r,roles) {
     !plan.replacement_reviews.length && !plan.gaps_to_investigate.length);
   for (const gap of r.opportunities) {
     const refs = gap.competitors.map(m=>m.sku);
-    check(unique([...refs,...gap.other_own.map(m=>m.sku)]) && gap.unresolved.every(s=>roles.has(s)) &&
-      [...gap.other_own,...gap.competitors].every(m=>!roles.has(m.sku) && m.evidence_id && Number(m.revenue)>0) &&
+    const proof = sku => links.get(pairKey(sku,gap.value_code,gap.need_key));
+    const pending = [...gap.unresolved,...gap.partial];
+    check(unique([...refs,...gap.other_own.map(m=>m.sku)]) && unique(pending) && pending.every(s=>roles.has(s)) &&
+      [...gap.other_own,...gap.competitors].every(m=>!roles.has(m.sku) && proof(m.sku)?.evidence_ids.length &&
+        m.evidence_id && Number(m.revenue)>0) &&
       (gap.other_own.length || refs.length && gap.fields.length) &&
-      gap.direction===(gap.other_own.length?"coordinate":gap.unresolved.length?"verify":"test_new"));
+      gap.comparable===Boolean(gap.standards.length) &&
+      gap.standards.every(s=>s.standard && s.support && s.prerequisites.length && s.evidence_ids.length &&
+        refs.every(sku=>proof(sku).evidence_ids.some(id=>s.evidence_ids.includes(id)))) &&
+      gap.direction===(gap.other_own.length?"coordinate":pending.length || !gap.comparable?"verify":"test_new"));
     for (const field of gap.fields) check(["competitor_overrepresented","own_not_observed"].includes(field.position) &&
-      digest(field.evidence_sha256) && field.question_nodes.length && field.reference_skus.every(s=>refs.includes(s)));
+      digest(field.evidence_sha256) && field.question_nodes.length && field.reference_skus.length &&
+      field.reference_skus.every(s=>refs.includes(s) && proof(s).fields.includes(field.code) &&
+        proof(s).nodes.some(n=>field.question_nodes.includes(n))));
+    check(refs.every(s=>gap.fields.some(f=>f.reference_skus.includes(s))));
   }
 }
 

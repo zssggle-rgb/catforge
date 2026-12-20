@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from .catalog import Record, Text, canonical_hash, require
+from .layout_findings import _conditions
 from .market_size import MarketStudy, Windows, price_basis_available
 from .portfolio_plan import PlanSources, Role
 from .retail import price_band
@@ -67,14 +68,26 @@ class FieldMatch(Record):
     question_nodes: tuple[Text, ...]
 
 
+class Standard(Record):
+    standard: Text
+    prerequisites: tuple[Text, ...]
+    support: Text
+    evidence_ids: tuple[Text, ...]
+
+
 class Opportunity(Record):
     market: Text
     band: Text
     need: Text
     value: Text
+    need_key: Text
+    value_code: Text
     direction: Literal["coordinate", "verify", "test_new"]
     other_own: tuple[Counterpart, ...]
     unresolved: tuple[Text, ...]
+    partial: tuple[Text, ...]
+    comparable: bool
+    standards: tuple[Standard, ...]
     competitors: tuple[Counterpart, ...]
     fields: tuple[FieldMatch, ...]
     observed_revenue: Decimal
@@ -194,6 +207,25 @@ def _competitive(sources, rows):
     return matches
 
 
+def _standards(row, proofs, qualified):
+    # Apply the PR-04 common-standard rule. For the rivals we actually
+    # cite, support must also come from the same battlefield question.
+    standards = {}
+    for sku in row.market_reference:
+        options = defaultdict(set)
+        for proof in proofs[sku, row.value, row.need]:
+            if sku in qualified and proof.question_node not in qualified[sku]:
+                continue
+            if scope := _conditions(proof):
+                options[scope].add(proof.evidence_id)
+        standards[sku] = options
+    if not standards or not qualified:
+        return
+    for scope in sorted(set.intersection(*(set(o) for o in standards.values()))):
+        yield Standard(standard=scope[0], prerequisites=scope[1], support=scope[2],
+                       evidence_ids=sorted(set.union(*(standards[sku][scope] for sku in qualified))))
+
+
 def opportunities(study: MarketStudy, sources: PlanSources, rows, links):
     plan, layout = sources.plan, sources.layout
     members = {m.sku: m for m in study.market_map.members}
@@ -208,7 +240,7 @@ def opportunities(study: MarketStudy, sources: PlanSources, rows, links):
     for row in layout.coverage:
         if plan.business.selection.market and row.market != plan.business.selection.market or selected.intersection(row.own):
             continue
-        fields, linked = [], set()
+        fields, linked = [], defaultdict(set)
         for field, cell in competitive[row.market, row.band]:
             names, nodes = [], set()
             for sku in sorted(set(cell.competitor_skus).intersection(row.market_reference)):
@@ -217,21 +249,27 @@ def opportunities(study: MarketStudy, sources: PlanSources, rows, links):
                 if common:
                     names.append(sku)
                     nodes.update(common)
+                    linked[sku].update(common)
             if names:
                 fields.append(FieldMatch(code=field.code, position=cell.position, share_gap_pp=cell.share_gap_pp,
                                          evidence_sha256=cell.evidence_sha256, reference_skus=names,
                                          question_nodes=sorted(nodes)))
-                linked.update(names)
         # A sibling brand is a route to check before development. It never
         # changes role into a competitor and cannot silently fill this brand's gap.
         others = tuple(reference(s) for s in sorted(row.own))
         if not linked and not others:
             continue
         unresolved = sorted(selected.intersection(row.unresolved))
+        partial = sorted(s for s in selected.intersection(row.own_scope) if s not in unresolved and
+                         (row.value in layout.members[s].values or row.need in layout.members[s].needs))
+        standards = tuple(_standards(row, sources.proofs, linked))
         rivals = tuple(reference(s) for s in sorted(linked))
         yield Opportunity(market=row.market, band=row.band, need=layout.needs[row.need],
+                          need_key=row.need, value_code=row.value,
                           value=layout.values[row.value], other_own=others, unresolved=unresolved,
-                          direction="coordinate" if others else "verify" if unresolved else "test_new",
+                          comparable=bool(standards), standards=standards, partial=partial,
+                          direction="coordinate" if others else
+                          "verify" if unresolved or partial or not standards else "test_new",
                           competitors=rivals, fields=fields,
                           observed_revenue=sum(r.revenue for r in (*others, *rivals)))
 
@@ -336,6 +374,8 @@ def review_coverage(study: MarketStudy, sources: PlanSources, analysis_id: str,
     actions = rank_actions(plan, coverage, _actions(plan, coverage, remove, available))
     roles = plan.roles
     selected = {r.identity.sku for r in roles}
+    cited = {(other.sku, gap.value_code, gap.need_key)
+             for gap in gaps for other in (*gap.other_own, *gap.competitors)}
     limits = ["主销仅在两期可比且有同题定位的候选中比较。首见有量不等于上市，缺报不作零，零基期只看绝对差。",
               "历史量额仅表示涉及规模。覆盖交集不能证明替代，未验证新品不抵扣现有缺口。",
               "客群和场景仅指同题材料标签。库存、可售、系列、毛利和资源须另核。"]
@@ -349,5 +389,5 @@ def review_coverage(study: MarketStudy, sources: PlanSources, analysis_id: str,
         contribution_analysis_id=analysis_id, windows=plan.business.windows, remove_skus=remove,
         own_count=len(scope), unknown_brand=sorted(m.sku for m in plan.business.members if not m.brand),
         eligible_skus=sorted(r.identity.sku for r in roles if r.role != "verify"),
-        links=tuple(link for link in links.values() if available or link.sku in selected),
+        links=tuple(link for key, link in links.items() if link.sku in selected or key in cited),
         coverage=coverage, opportunities=gaps, actions=actions, limitations=limits)

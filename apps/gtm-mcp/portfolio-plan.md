@@ -25,4 +25,4 @@ python ops/client.py --category REFRIGERATOR --market-size '{"view":"portfolio_p
 2. `links` 绑定同一型号、价值、需求、选购节点及证据。用 `coverage` 查该市场和价档内的授权本品。按整档、同题组合、同题战场、客群、场景分列。每个 `actions` 行中的 `lost` 和 `retained[].coverage` 为从零开始的索引。前者是原覆盖成员全部被移除，后者列剩余完整成员。`unresolved` 标出实质缺口还需核实的对象。
 3. 默认每款独立算一次。`remove_skus=null`。已核单撤只在本地选择对应行。已核联撤必须固定 `version`、最近四周和单渠道，增加 `portfolio_trial`，其 `remove_skus` 是两个或更多互异、属于本次本品的 SKU。返回按原顺序回显的唯一联合动作。业务授权由独立入口核对，不能从请求、文本或回执推定。
 4. `exposed_revenue` 和 `exposed_units` 仅表示被移除成员本窗齐报规模。`other_bands` 列同题跨档候选，`replacement_requirements` 保留原失去项，`after_assumed_transfer` 只假定这些跨档款能接相同组合，其他档位和条件仍需逐项验证。没有已核新机能力时不得冲抵真实缺口。
-5. 查 `opportunities` 中同门供给、同档同题对手的战场节点和去重成交，结合未核款排除缺货与资料缺失。不可跨需求求和。库存、实际首销、退市、确认系列与替代效果须独立核查。追问传原参数、原版和 `follow_up` 的原问题及分析号，换条件须重新读取。
+5. 查 `opportunities` 中同门供给、同档同题对手的战场节点和去重成交。若只有部分关联（`partial`）、本品待核或对手未满足 PR-04 的共同标准（`comparable=false`），先补资料。`standards` 记录共同标准、适用前提、参数支持及证据。不可跨需求求和。库存、实际首销、退市、确认系列与替代效果须独立核查。追问传原参数、原版和 `follow_up` 的原问题及分析号，换条件须重新读取。

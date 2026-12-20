@@ -24,6 +24,7 @@ function match({prompt,models=[]}) {
   if (/主销款/u.test(text) && !/产品线|补位|合并|保留|撤下|分工/u.test(text)) return 0;
   if (removesProduct(text,models)) return 2;
   if (resource.test(text)) return 0;
+  if (/产品线.{0,8}撤哪|(?:怎么|怎样|如何)安排产品线/u.test(text)) return 2;
   if (models.length && !/合并|补位|产品线|去留/u.test(text)) return 0;
   if (/配置|功能|卖点|价格|价差|参数|两条渠道|合并渠道|销售额|合并销量/u.test(text) &&
       !/产品线|补位|主销|合并或保留/u.test(text)) return 0;
@@ -35,7 +36,8 @@ const duration = /(最近|近|过去|前|各)?(\d+|[零一二两三四五六七�
 const week = /(?:20)?\d{2}W\d{2}/giu;
 const numbers = ["零","一","二","三","四","五","六","七","八","九","十","十一","十二","十三"];
 const count = n => /^\d+$/u.test(n) ? Number(n) : numbers.indexOf(n.replace("两","二"));
-const compact = value => value.normalize("NFKC").replace(/\s+/gu,"");
+const compact = value => value.normalize("NFKC").replace(/[「“"][^」”"]*[」”"]|\s+/gu,
+  token=>token.trim() ? token : "");
 
 function periods(text) {
   const spans = [...text.matchAll(duration)];
@@ -119,7 +121,7 @@ const words = new RegExp([
   intro,
   /专业电商|平台电商|渠道|冰箱|洗衣机|空调|冰柜|彩电|电视|油烟机|电热水器|REFRIGERATOR|品类|全品类|一个|整个|全体|全部品牌|所有品牌|全部|授权|本品|我品|我方|我们|自家|同门|最新|截至|末周|对比|对照|相比|比较|比|对/,
   /产品线|产品组合|系列|产品|机型|型号|各款|各自|分工|主销|升级|覆盖|布局|补位|合并|保留|上新|换代|替换|退出|淘汰|退市|去留|新增|安排|调整|规划|精简|收缩|方案|候选|优先|方向|顺序|负责|试算|假设|如果|把|考虑/,
-  /绝对不能撤|不能撤|能撤|先撤|任务|失掉|少了|缺少|缺|谁来|来|是|将|若|要是|之后|丧失|接替|可否|能否|都会/,
+  /绝对不能撤|不能撤|能撤|先撤|撤(?=哪)|任务|失掉|少了|缺少|缺|谁来|来|是|将|若|要是|之后|丧失|接替|可否|能否|都会/,
   /价位|价格带|价档|价带|战场|价值|客群|场景|需求|同档|供给|风险|断档|留下|承接|接住|影响|丢掉|丢失|丢|失去|损失|剩下|还能|还有|会不会|可以|适合|是否|应该|值得|打算|如何|怎么|怎样|什么|哪些|哪几|哪个|哪一|哪|谁|需要|应当|现在|目前|先|几|款|有|要|该|还|能|会|的|在|后|和|与|及|或|而|了|吗|呢|里|中|做|排|按|[ ,。!?、:;()]/,
 ].map(r=>r.source).join("|"),"gu");
 

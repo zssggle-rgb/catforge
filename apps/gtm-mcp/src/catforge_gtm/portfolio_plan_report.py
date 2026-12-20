@@ -123,7 +123,11 @@ def _gap(gap):
     text += f"期末周去重参考销额 {gap.observed_revenue:,.2f} 元，不可跨任务相加。"
     if gap.unresolved:
         text += f"仍有 {len(gap.unresolved)} 款未核清，先补资料。"
-    elif gap.direction == "test_new":
+    if gap.partial:
+        text += f"另有 {len(gap.partial)} 款仅部分关联，需核同题原文。"
+    if gap.competitors and not gap.comparable:
+        text += "对手的适用前提或同题参数支持未齐，先查标准。"
+    if gap.direction == "test_new":
         text += "先排查断供。现款无法覆盖时再验证新品。"
     return text
 

@@ -18,6 +18,8 @@ test("PI-03 original asks for the missing channel, then retains brand, market an
     ["专业电商查下美的冰箱产品线怎么安排？",{...request,brand:"美的"}],
     ["甲牌多门冰箱专业电商最近四周哪些型号需要替换？",full],
     ["冰箱专业电商品牌「甲牌」，基础市场「多门冰箱」产品线怎样安排？",full],
+    ["冰箱专业电商品牌「SAMPLE ONE」，怎么安排产品线？",{...request,brand:"SAMPLE ONE"}],
+    ["容声冰箱专业电商产品线该撤哪款？",{...request,brand:"容声"}],
     ["冰箱专业电商，哪些型号负责主销、升级或补位，哪些应当合并或退出？",request],
     ["冰箱平台电商最近两周对比前两周，哪些型号需要合并？",{...request,channel:"平台电商",weeks:2}],
     ["冰箱专业电商截至26W50最近4周产品线如何安排？",{...request,week:"26W50"}],

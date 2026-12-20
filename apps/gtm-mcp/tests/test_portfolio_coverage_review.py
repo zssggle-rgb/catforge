@@ -59,8 +59,17 @@ def test_brand_selection_uses_independent_basis_and_real_question_proofs(store):
     assert review.comparable_bands and review.eligible_skus == ("A",)
     assert {c.kind for c in review.coverage} >= {"band", "combination", "scene"}
     assert len(review.opportunities) > 3
-    assert all(g.direction == "test_new" and g.observed_revenue == 5000 and
+    assert all(g.direction == "verify" and not g.comparable and g.observed_revenue == 5000 and
                [m.sku for m in g.competitors] == ["X"] and g.fields for g in review.opportunities)
+    assert any(g.partial == ("A",) for g in review.opportunities)
+    study, source = sources(store)
+    supported = {k: [item.model_copy(update={"support": "本规格可核", "prerequisites": ("同环境",),
+                                              "evidence_scope": "linked_parameters"}) for item in ps]
+                 for k, ps in source.proofs.items()}
+    verified = review_coverage(study, replace(source, proofs=supported), review.contribution_analysis_id)
+    assert sum(g.direction == "test_new" for g in verified.opportunities) == 2
+    assert all(g.standards[0].evidence_ids and (g.direction == "verify") == bool(g.partial)
+               for g in verified.opportunities)
     first = next(a for a in review.actions if a.removed[0].sku == "A")
     assert first.status == "protect" and first.exposed_revenue == 12000
     assert first.comparable_decrease == 4000 and first.lost
@@ -276,6 +285,7 @@ def test_mcp_bound_actions_cards_and_wrong_receipts_in_node(store):
               d=>d.coverage_review.actions[0].removed[0].model="XY-999A",
               d=>d.coverage_review.actions[0].removed[0].role="unconfirmed",
               d=>d.coverage_review.actions[0].lost=[99999],
+              d=>d.coverage_review.links.pop(),
               d=>d.coverage_review.actions[0].exposed_revenue="0",
               d=>d.coverage_review.price_period="25W01",
               d=>d.provenance.evidence[0].field_path="/coverage_review/actions",
