@@ -4,6 +4,7 @@ import asyncio
 import json
 import shutil
 import subprocess
+from copy import deepcopy
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -51,6 +52,7 @@ def claim(snap, sku, code):
 
 @pytest.fixture
 def tied(sized):
+    sized = replace(sized, catalog=deepcopy(sized.catalog), knowledge=deepcopy(sized.knowledge))
     sized.knowledge.versions["claim"] = sized.knowledge.versions["parsed"]
     for code, skus in (("V0", "A"), ("V1", "AB"), ("V2", "BX"), ("V3", "Y")):
         for sku in skus:
@@ -67,7 +69,7 @@ def test_whole_order_uses_prior_union_for_ties_and_boolean_sets(tied):
     data = report(tied, limit=1, compare_codes=["V1", "V2"])
     a = data.analysis
     assert data.values[0].definition.code == "V0" and a.rankings[0].rows[0].key == "V3"
-    assert "V3" in data.summary and data.next_offset == 1
+    assert data.summary.startswith("指定的「V1」与「V2」共覆盖 3 款") and "V3" in data.summary and data.next_offset == 1
     rows = {r.key: r for r in a.rankings[0].rows}
     assert [r.rank for r in rows.values()] == [1, 2, 2, 4]
     assert rows["V1"].added.skus == ("A", "B") and rows["V2"].added.skus == ("B", "X")
@@ -85,7 +87,8 @@ def test_whole_order_uses_prior_union_for_ties_and_boolean_sets(tied):
     units = report(tied, rank_by="units", compare_codes=["V2", "V1"]).analysis
     assert units.rankings[0].rows[0].key == "V1" and units.overlap.left_only == pair.right_only
     assert units.overlap.union == pair.union
-    assert report(tied, rank_by="members").analysis.rankings[0].rows[0].rank == 1
+    breadth = report(tied, rank_by="members").analysis.rankings[0].rows
+    assert [(row.key, row.score, row.rank) for row in breadth[:2]] == [("V1", 2, 1), ("V2", 2, 1)]
 
 
 def test_same_title_on_different_column_preserves_parent_and_requires_original(valued):
@@ -116,7 +119,7 @@ def test_separate_reporting_and_opposite_directions(valued):
     assert first.opposite == ("units", "revenue")
     assert (first.channel.current.units_cells, first.channel.current.revenue_cells) == (2, 2)
     assert first.channel.current.units == 6 and first.channel.current.revenue == 601
-    assert first.channel.growth.revenue_pct == -50 and "方向相反" in data.text()
+    assert first.channel.growth.revenue_pct == -50 and "观察净变化为销量4台、销额401元，与同款方向相反" in data.text()
     assert first.detail.bands.leading[0].label == "厨房 · 高" and first.detail.bands.sensitive
     missing = report(replace(valued, market_bands=None))
     current = missing.analysis.rankings[0].rows[0]
@@ -126,6 +129,30 @@ def test_separate_reporting_and_opposite_directions(valued):
     valued.catalog.retail["A"] *= 2
     with pytest.raises(ValueError, match="重复"):
         report(valued)
+
+
+def test_repeated_opposites_beyond_the_page_do_not_require_hidden_details(tied):
+    tied.catalog.retail = {
+        "A": (sale("A", 2, 200, "26W02"), sale("A", 1, 100)),
+        "B": (sale("B", 4, 400),),
+    }
+    for code in ("V4", "V5"):
+        for sku in ("A", "B"):
+            claim(tied, sku, code)
+    data = report(tied, limit=1)
+    rows = data.analysis.rankings[0].rows
+    assert all(r.opposite == ("units", "revenue") for r in rows[:3])
+    assert not rows[2].detail and "方向相反" in data.text()
+
+
+def test_representative_uses_larger_paid_amount_across_tied_bands(valued):
+    valued.catalog.retail = {
+        "A": (sale("A", 1, 50, "26W02"), sale("A", 1, 150)),
+        "B": (sale("B", 2, 100),),
+    }
+    detail = report(valued, weeks=2).analysis.rankings[0].rows[0].detail
+    assert len(detail.bands.leading) == 2 and detail.example.band == "厨房 · 高"
+    assert detail.example.sales_evidence == ("26W03-A",)
 
 
 @pytest.mark.parametrize("filters", [{}, {"view": "members"}, {"view": "members", "value_code": "VALUE1"},
@@ -213,7 +240,10 @@ def test_mcp_receipts_reach_cards_and_original_answers(valued, tied):
       for (const [args, data, answers] of JSON.parse(readFileSync(0, "utf8"))) {
         const ctx = {args, category: args.category_code, question: "PR-03"};
         assert.equal(study.verify(data, ctx), true);
-        assert.deepEqual(study.present(data, ctx).subjects, []);
+        const card = study.present(data, ctx);
+        assert.deepEqual(card.subjects, []);
+        if (args.compare_codes) assert.equal(card.primary[0].label, "交并与双向新增");
+        if (args.value_code) assert.ok(card.primary.some(r => r.label.endsWith("全部方案")));
         const bad = [
           x => x.version = "stale",
           x => x.analysis.parent_skus.pop(),

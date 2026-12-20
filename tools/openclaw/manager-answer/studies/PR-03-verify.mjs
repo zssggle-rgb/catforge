@@ -238,13 +238,13 @@ function validateRefs(d, q) {
   for (const [i, ranking] of d.analysis.rankings.entries()) {
     const path = "/analysis/rankings/" + i;
     leads.push(take(path, "/retail/" + i, ...(ranking.rows.length ? [path + "/rows/0"] : [])));
-    const opp = ranking.rows.findIndex((r, n) => n > 0 && r.opposite.length);
-    if (opp > 0) take(path + "/rows/" + opp);
+    const opp = ranking.rows.findIndex(r => r.opposite.length);
+    if (opp > 0 && !q.compare_codes.includes(ranking.rows[opp].key)) take(path + "/rows/" + opp);
     for (const key of q.compare_codes) {
       const j = ranking.rows.findIndex(r => r.key === key);
-      if (j !== 0 && j !== opp) take(path + "/rows/" + j);
+      if (j !== 0) take(path + "/rows/" + j);
     }
-    if (!d.selected && ranking.rows.length) take(path + "/rows");
+    if (ranking.rows.length) take(path + "/rows");
   }
   const pair = d.analysis.overlap && take("/analysis/overlap");
   const name = d.selected ? "solutions" : "values";

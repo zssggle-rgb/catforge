@@ -34,7 +34,9 @@ def _change(row):
         parts.append(f"{LABEL[metric]}净变化{_amount(delta, '台' if metric == 'units' else '元')}（{change}）")
     warning = ""
     if row.opposite:
-        warning = "、".join(LABEL[m] for m in row.opposite) + "的观察变化与同款方向相反，先查缺报和两期覆盖。"
+        observed = [LABEL[m] + _amount(getattr(ch.current, m) - getattr(ch.previous, m),
+                                      "台" if m == "units" else "元") for m in row.opposite]
+        warning = "观察净变化为" + "、".join(observed) + "，与同款方向相反，先查缺报和两期覆盖。"
     return f"{g.matched_skus} 款逐周可比，" + "，".join(parts) + "。" + warning
 
 
@@ -119,7 +121,7 @@ def describe_values(page, query):
     window = now + (" 对 " + "至".join(dict.fromkeys((previous[0], previous[-1]))) if previous else "，缺完整前窗")
     note = ("同款在同周同渠道只计一次。组间重叠回到机型并集，渠道分开看。"
             "各组新增覆盖只扣除严格排在前面的组，并列用相同基准，不能相加或解释成新增销售。")
-    coverage = (page.summary + f"共 {page.multiple_values} 款跨价值，缺审阅 {page.claim_review_missing} 款，"
+    coverage = (page.summary + f"品类共 {page.multiple_values} 款跨价值，缺审阅 {page.claim_review_missing} 款，"
                 f"已审阅未核出价值 {page.no_confirmed_value} 款。")
     if page.selected:
         coverage += f"该价值有 {page.selected.solution_unknown} 款方案待核，保留在价值成交中。"
@@ -155,25 +157,28 @@ def describe_values(page, query):
         w.findings.append(Finding(label=channel + "重点", detail=line, confidence="conditional",
                                   evidence_refs=[main, parent, *extra]))
         lead_refs.append(main)
-        opp = next((j for j, row in enumerate(rows[1:], 1) if row.opposite), None)
-        if opp is not None:
+        opp = next((j for j, row in enumerate(rows) if row.opposite), None)
+        if opp and rows[opp].key not in query.compare_codes:
             row = rows[opp]
             w.add(channel + "反向变化", _detail(lookup[row.key], row), f"{base}/rows/{opp}",
                   "观察量额与可比同款", "conditional")
         if query.compare_codes:
             for key in query.compare_codes:
                 j = next(j for j, row in enumerate(rows) if row.key == key)
-                if j not in (0, opp):
+                if j:
                     w.add(channel + "指定组", _detail(lookup[key], rows[j]), f"{base}/rows/{j}",
                           "指定组及原文", "conditional")
-        if rows and not page.selected:
+        if rows:
             listing = []
-            for row in rows[:30]:
+            for row in rows[:5 if page.selected else 30]:
                 g = lookup[row.key]
                 t = row.channel.current
-                listing.append(f"{g.title}（{g.key}）{len(g.skus)} 款，{_amount(t.units, '台')}、{_amount(t.revenue, '元')}"
+                title = g.title if page.selected else f"{g.title}（{g.key}）"
+                listing.append(f"{title} {len(g.skus)} 款，{_amount(t.units, '台')}、{_amount(t.revenue, '元')}"
                                f"，量额记录 {t.units_cells}、{t.revenue_cells}/{t.expected_cells}")
-            label = f"前 {len(listing)} 项" if len(rows) > len(listing) else "全部价值"
+            label = "全部方案" if page.selected else "全部价值"
+            if len(rows) > len(listing):
+                label = f"前 {len(listing)} 项"
             w.add(channel + label, "。".join(listing) + "。", base + "/rows", "授权全图分列，含未知", "observed")
     pair_ref = None
     if a.overlap:
@@ -209,6 +214,10 @@ def describe_values(page, query):
                ("".join(warnings[:2]) or "当期缺少可核对的渠道记录。"), *refs),
     )
     heading = page.summary + " " + ("".join(leaders) or "缺少可观察渠道。")
+    if query.compare_codes:
+        pair = a.overlap
+        heading = (f"指定的「{lookup[pair.left].title}」与「{lookup[pair.right].title}」"
+                   f"共覆盖 {len(pair.union.skus)} 款，其中重合 {len(pair.intersection.skus)} 款。" + heading)
     literals = dict(_literals(page.model_dump(mode="json", exclude={"analysis"})))
     result = page.model_copy(update={"summary": heading, "analysis": a.model_copy(update={"number_literals": literals})})
     meta = w.finish(result, "产品价值地图", "全图先按各渠道" + LABEL[a.rank_by] + "排序，原目录按编码翻页。",

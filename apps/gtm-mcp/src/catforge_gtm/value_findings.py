@@ -162,7 +162,7 @@ def describe_solution(group, retail: ValueRetail, selected, study, members, reco
             proof, point = min(candidates, key=lambda x: (priority[x[1].evidence_scope], x[1].point_node))
         else:
             proof, point = member.values[code][0], None
-        paid, band = [], None
+        paid_by_band = defaultdict(list)
         for row in records[retail.channel.channel, m.sku]:
             if not row.quantity or not row.amount:
                 continue
@@ -175,10 +175,11 @@ def describe_solution(group, retail: ValueRetail, selected, study, members, reco
                 continue
             if not lead and label:
                 continue
-            if band is None:
-                band = label
-            if label == band:
-                paid.append(row)
+            paid_by_band[label].append(row)
+        # A single SKU can move between tied leading bands over the window.
+        # Compare its paid amount in each band, independently of week order.
+        band = min(paid_by_band, key=lambda k: (-sum(r.amount for r in paid_by_band[k]), k or ""), default=None)
+        paid = paid_by_band.get(band, ())
         sample = Example(sku=m.sku, model=m.model, value_code=code, evidence_id=proof.source.evidence_id,
                          quote=proof.quote, solution=point, band=band, sales_evidence=tuple(r.evidence_id for r in paid))
         if paid and point:

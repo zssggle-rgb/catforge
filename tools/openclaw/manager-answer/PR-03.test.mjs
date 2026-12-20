@@ -13,13 +13,25 @@ const defaults = { category_code: "REFRIGERATOR", rank_by: "revenue", weeks: 1, 
 
 test("the original and category-level variants select the real value map", async () => {
   for (const s of [original, "看看冰箱产品价值地图", "冰箱同一种价值有哪些技术和产品方案？各方案覆盖哪些机型、价位和成交规模？",
-    "冰箱的共同卖点对应多少成交额", "冰箱产品价值地图，分渠道看销售额和销量"]) {
+    "冰箱的共同卖点对应多少成交额", "冰箱产品价值地图，分渠道看销售额和销量",
+    "冰箱各个价值卖了多少钱？", "冰箱产品到底在卖什么价值？对应多大生意？",
+    "冰箱各产品价值的同款变化，是否受缺报影响", "冰箱产品价值地图，哪些机型成交额最高？",
+    "冰箱产品价值地图，哪些价值覆盖的机型销售额最高？"]) {
     const task = await route(s);
     assert.equal(task.question, "PR-03");
     assert.equal(task.tool, "get_product_value_map");
     assert.deepEqual(task.args, defaults);
   }
-  assert.deepEqual((await route("冰箱哪些价值覆盖机型数最多？")).args, { ...defaults, rank_by: "members" });
+  for (const s of ["冰箱哪些价值覆盖机型数最多？", "冰箱产品价值地图，哪些价值覆盖机型最多？",
+    "冰箱产品价值地图，哪个覆盖的机型最多？", "冰箱哪些价值覆盖了更多机型？",
+    "冰箱产品价值地图，按供给广度排，分别看看销量和销额"]) {
+    assert.deepEqual((await route(s)).args, { ...defaults, rank_by: "members" }, s);
+  }
+  assert.deepEqual((await route("冰箱近4周价值覆盖的生意有多大？")).args, { ...defaults, weeks: 4 });
+  for (const s of ["冰箱产品价值地图看近四周，按销量排", "冰箱近4周哪些价值覆盖的机型销量最高？",
+    "冰箱近四周价值地图按销量排，列出成交额", "冰箱近4周哪些价值卖了多少台？"]) {
+    assert.deepEqual((await route(s)).args, { ...defaults, rank_by: "units", weeks: 4 }, s);
+  }
   assert.deepEqual((await route("冰箱产品价值地图近四周对比前四周看销量变化")).args,
     { ...defaults, rank_by: "units", weeks: 4 });
   assert.deepEqual((await route("冰箱产品价值地图26W04对比26W02")).args,
@@ -29,8 +41,20 @@ test("the original and category-level variants select the real value map", async
   assert.ok(Number.isNaN(weekStart("25W53")));
 });
 
+test("do not rank observed totals as growth or change", async () => {
+  for (const s of ["哪些价值销量增长最多", "销售额增量最高的是哪项", "按销额增长率排序",
+    "销量增速排名", "哪些价值的成交额涨得最快", "销量跌幅最大的价值", "哪个变化最大",
+    "增幅前五", "按增长量从高到低", "哪些价值新增销量最多", "净增台数第一"]) {
+    let calls = 0;
+    await assert.rejects(dispatch("冰箱产品价值地图，近4周" + s + "？", new AbortController().signal, {
+      modules, read: () => { calls++; },
+    }), /本期销额、销量或覆盖款数.*增长/, s);
+    assert.equal(calls, 0);
+  }
+});
+
 test("pin names and codes without guessing synonyms or ignoring an added filter", async () => {
-  assert.deepEqual((await route("冰箱价值「分区与灵活收纳」有哪些方案？")).args,
+  assert.deepEqual((await route("冰箱价值「分区与灵活收纳」有哪些产品方案？能查哪些机型在用？")).args,
     { ...defaults, value_title: "分区与灵活收纳" });
   assert.deepEqual((await route("冰箱价值编码VALUE1查机型原文")).args,
     { ...defaults, view: "members", value_code: "VALUE1" });
