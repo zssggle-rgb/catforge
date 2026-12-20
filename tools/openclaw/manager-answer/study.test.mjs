@@ -411,43 +411,6 @@ test("an environment request must bind the only external channel and the full pe
   await assert.rejects(route(prompt + "和平台电商", modules()), Clarify);
 });
 
-if (existsSync(new URL("./studies/BA-03.mjs", import.meta.url))) {
-  test("installed environment study keeps exclusive channel wording without widening subsets", async () => {
-    const direct = text => plan(text, () => assert.fail("unexpected classifier"));
-    const q = "最近四周冰箱市场、需求和竞争发生了什么变化？";
-    for (const channel of ["专业电商", "平台电商"]) {
-      const only = "只看" + channel;
-      const expected = {category_code: "REFRIGERATOR", channel, weeks: 4, view: "environment"};
-      for (const prompt of [q + only, only + "，" + q, "仅看" + channel + "，" + q])
-        assert.deepEqual((await direct(prompt)).args, expected, prompt);
-      const prompt = only + "，冰箱市场「专业电商多门」战场 M4-01 最近四周市场、需求和竞争怎么变了？";
-      assert.deepEqual((await direct(prompt)).args, {...expected, market: "专业电商多门", fields: ["M4-01"]});
-      for (const tail of ["的本品", "的末周", "只看竞品", "，只看同款", "高价带", "城南店", "2000元以上"])
-        await assert.rejects(direct(q + only + tail), Clarify, tail);
-    }
-  });
-
-  test("installed studies preserve a battlefield on changes and keep independent member requests separate", async () => {
-    const direct = text => plan(text, () => assert.fail("unexpected classifier"));
-    const suffix = "专业电商最近2周市场、需求和竞争发生了什么变化？";
-    for (const [market, name] of [["多门冰箱", "多门冰箱"], ["冰箱市场「多门冰箱」", "多门冰箱"],
-      ["冰箱市场为「平台电商产品布局」", "平台电商产品布局"], ["冰箱市场「M1-02 厨房」", "M1-02 厨房"]]) {
-      const text = market + "战场 m4-01 " + suffix;
-      const task = await direct(text);
-      assert.equal(task.question, "BA-03");
-      assert.equal(task.prompt, text);
-      assert.deepEqual(task.args, { category_code: "REFRIGERATOR", view: "environment", market: name,
-        fields: ["M4-01"], channel: "专业电商", weeks: 2 });
-    }
-    assert.equal((await direct("多门冰箱战场 M4-01 有哪些机型")).question, "MR-03");
-    assert.equal((await direct("多门冰箱战场 M4-01 谁领先")).question, "CR-03");
-    for (const prefix of ["多门冰箱战场 M4-01 只看末周", "冰箱战场 M4-01 ", "多门冰箱战场 M4-01 和 M4-02 ",
-      "多门冰箱战场 M4-01 有哪些战场，", "多门冰箱战场 M4-01 成员有哪些，", "多门冰箱战场 M4-01 平台电商与"]) {
-      await assert.rejects(direct(prefix + suffix), Clarify, prefix);
-    }
-  });
-}
-
 test("a design audience or proposed lead role is not a second request for a brand profile", async () => {
   const market = "专业电商，基础市场「多门冰箱」，";
   const portfolio = "一个品类的产品线怎么安排？哪些客群、价位和价值战场需要覆盖？" +
@@ -522,6 +485,43 @@ test("installed design studies preserve the scope and leave standalone brand que
     }
   }
 });
+
+if (existsSync(new URL("./studies/BA-03.mjs", import.meta.url))) {
+  test("installed environment study keeps exclusive channel wording without widening subsets", async () => {
+    const direct = text => plan(text, () => assert.fail("unexpected classifier"));
+    const q = "最近四周冰箱市场、需求和竞争发生了什么变化？";
+    for (const channel of ["专业电商", "平台电商"]) {
+      const only = "只看" + channel;
+      const expected = {category_code: "REFRIGERATOR", channel, weeks: 4, view: "environment"};
+      for (const prompt of [q + only, only + "，" + q, "仅看" + channel + "，" + q])
+        assert.deepEqual((await direct(prompt)).args, expected, prompt);
+      const prompt = only + "，冰箱市场「专业电商多门」战场 M4-01 最近四周市场、需求和竞争怎么变了？";
+      assert.deepEqual((await direct(prompt)).args, {...expected, market: "专业电商多门", fields: ["M4-01"]});
+      for (const tail of ["的本品", "的末周", "只看竞品", "，只看同款", "高价带", "城南店", "2000元以上"])
+        await assert.rejects(direct(q + only + tail), Clarify, tail);
+    }
+  });
+
+  test("installed studies preserve a battlefield on changes and keep independent member requests separate", async () => {
+    const direct = text => plan(text, () => assert.fail("unexpected classifier"));
+    const suffix = "专业电商最近2周市场、需求和竞争发生了什么变化？";
+    for (const [market, name] of [["多门冰箱", "多门冰箱"], ["冰箱市场「多门冰箱」", "多门冰箱"],
+      ["冰箱市场为「平台电商产品布局」", "平台电商产品布局"], ["冰箱市场「M1-02 厨房」", "M1-02 厨房"]]) {
+      const text = market + "战场 m4-01 " + suffix;
+      const task = await direct(text);
+      assert.equal(task.question, "BA-03");
+      assert.equal(task.prompt, text);
+      assert.deepEqual(task.args, { category_code: "REFRIGERATOR", view: "environment", market: name,
+        fields: ["M4-01"], channel: "专业电商", weeks: 2 });
+    }
+    assert.equal((await direct("多门冰箱战场 M4-01 有哪些机型")).question, "MR-03");
+    assert.equal((await direct("多门冰箱战场 M4-01 谁领先")).question, "CR-03");
+    for (const prefix of ["多门冰箱战场 M4-01 只看末周", "冰箱战场 M4-01 ", "多门冰箱战场 M4-01 和 M4-02 ",
+      "多门冰箱战场 M4-01 有哪些战场，", "多门冰箱战场 M4-01 成员有哪些，", "多门冰箱战场 M4-01 平台电商与"]) {
+      await assert.rejects(direct(prefix + suffix), Clarify, prefix);
+    }
+  });
+}
 
 test("only the requested battlefield and market can disambiguate a strength assessment", async () => {
   const text = "最近四周平台电商多门冰箱战场 M4-01 我品在哪个价位更占优";
