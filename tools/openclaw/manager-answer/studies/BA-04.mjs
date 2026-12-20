@@ -75,8 +75,8 @@ const axes = [
 function focus(prompt) {
   const axis = axes.find(([, pattern]) => pattern.test(prompt));
   if (axis) return axis[0];
-  // The 台 in 平台电商 names a channel, not a request for units.
-  const revenue = /销额|销售额|增额|减额|元/.test(prompt) && !/销量|增量|减量|掉量|台/.test(prompt.replaceAll("平台电商", " "));
+  // 增量 and 减量 specify direction. An explicit 销售额 still sorts by money.
+  const revenue = /销额|销售额|增额|减额|元/.test(prompt) && !/销量|掉量|台/.test(prompt.replaceAll("平台电商", " "));
   const down = /拖累|减量|减额|下降|减少|下滑|跌|少卖|掉量|抵消|对冲/.test(prompt);
   const up = /增量|增额|增长|增加|涨|多卖|拉动|带动|补回/.test(prompt);
   return !down && !up && !revenue ? "overview" : (revenue ? "revenue" : "units") + (down || !up ? "_down" : "_up");
@@ -85,7 +85,7 @@ function focus(prompt) {
 function args({ prompt, category, channel, channels = [], models, dimension }) {
   const subject = prompt.replace(marketName, " ");
   requireInput(category && !models.length && !dimension, "请指定一个品类。单款请另查该型号的经营表现。");
-  requireInput(channels.length <= 1 && !/跨渠道|全渠道|合并渠道|两个渠道|所有渠道合计/.test(prompt),
+  requireInput(channels.length <= 1 && !/跨渠道|全渠道|合并渠道|两个渠道|所有渠道合计/.test(subject),
     "请指定一个已发布渠道，或分渠道查看组合，渠道之间不能直接相加。");
   return { category_code: category, view: "portfolio", portfolio_focus: focus(subject),
     ...(channel && { channel }), ...windows(subject), ...scope(prompt) };

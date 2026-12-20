@@ -30,6 +30,36 @@ test("a channel does not turn portfolio changes into whole-market sales", async 
     { ...base, brand: "容声", channel: "平台电商" });
 });
 
+test("an amount qualifies a change even when the direction ends in 量", async () => {
+  for (const channel of ["平台电商", "专业电商"]) {
+    for (const [metric, unit] of [["销售额", "revenue"], ["销额的", "revenue"], ["销量", "units"], ["", "units"]]) {
+      for (const [change, direction] of [["增量", "up"], ["减量", "down"]]) {
+        const prompt = "容声冰箱在" + channel + "的组合" + metric + change + "主要出在哪几款？";
+        assert.deepEqual((await route(prompt)).args,
+          { ...base, channel, brand: "容声", portfolio_focus: unit + "_" + direction }, prompt);
+      }
+    }
+  }
+});
+
+test("only the channel outside a quoted catalog name scopes either query", async () => {
+  for (const mark of ["", "是", "为", "：", ": "]) {
+    const market = "专业电商产品组合";
+    const scope = "冰箱基础市场" + mark + "「" + market + "」";
+    const size = await route(scope + "的销售额");
+    assert.equal(size.question, "MR-04");
+    assert.deepEqual(size.args, { category_code: "REFRIGERATOR", view: "size", period_comparison: true,
+      comparison_metric: "revenue", weeks: 1, dimension: "market", market });
+    assert.deepEqual(size.conditions.channels, []);
+    const portfolio = await route("容声" + scope + "最近两周平台电商组合销售额下滑");
+    assert.deepEqual(portfolio.args, { ...base, market, channel: "平台电商", brand: "容声",
+      weeks: 2, portfolio_focus: "revenue_down" });
+    assert.deepEqual(portfolio.conditions.channels, ["平台电商"]);
+    for (const suffix of ["的销售额", "组合销售额下滑"])
+      await assert.rejects(route(scope + "专业电商和平台电商" + suffix), Clarify);
+  }
+});
+
 test("portfolio words inside an exact market name do not specify the roster or focus", async () => {
   for (const market of ["产品组合", "高价值组合区", "产品线", "同门", "新老款", "需求组合", "价带组合"]) {
     for (const marker of ["", "是", "为", "：", ": "]) {

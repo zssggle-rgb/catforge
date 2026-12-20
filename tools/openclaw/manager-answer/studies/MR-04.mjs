@@ -82,7 +82,7 @@ function namedShare(prompt, scope, dimension) {
 function marketWithinChannel(prompt, channel, market) {
   const text = prompt.replace(/\s/g, "");
   const name = text.indexOf(market.replace(/\s/g, ""));
-  const place = text.indexOf(channel);
+  const place = text.replace(quoted, label => " ".repeat(label.length)).indexOf(channel);
   if (name < 0 || place < 0) return false;
   // "多门冰箱在专业电商" and "多门冰箱中专业电商" reverse the two roles.
   if (name < place) return text.slice(0, place).endsWith("在");
@@ -112,13 +112,14 @@ function confirmDenominator(prompt, text, scope, grouping, channel, target) {
 
 function args({ category, prompt, models, channel, channels = [], dimension }) {
   requireInput(category && !models.length && !dimension, "请给出一个授权品类，单一品牌或型号请另查市场地位。");
-  requireInput(channels.length <= 1 && !/全渠道|跨渠道|渠道(?:间|占比|份额|构成)|占.{0,5}渠道|两个渠道|合计渠道|各渠道各占/.test(prompt),
+  const subject = prompt.replace(quoted, " ");
+  requireInput(channels.length <= 1 && !/全渠道|跨渠道|渠道(?:间|占比|份额|构成)|占.{0,5}渠道|两个渠道|合计渠道|各渠道各占/.test(subject),
     "渠道是否可相加尚未确认，请指定一个渠道，或分渠道查看各自的市场份额。");
-  requireInput(!/排除|去掉|剔除|除外|除了|以外|非|不含|不看|不要|不限|不包括/.test(prompt),
+  requireInput(!/排除|去掉|剔除|除外|除了|以外|非|不含|不看|不要|不限|不包括/.test(subject),
     "暂不支持排除条件，请明确一个正向选择范围。");
   const scope = selection(prompt);
-  const time = windows(prompt.replace(quoted, " "));
-  let rest = prompt.replace(quoted, " ").replace(doors, " ").replace(fieldCode, " ")
+  const time = windows(subject);
+  let rest = subject.replace(doors, " ").replace(fieldCode, " ")
     .replace(duration, " ").replace(endWeek, " ");
   const selected = [["brand", /品牌/], ["sku", /机型|单品|各款|产品/], ["price_band", /价带|价格带|价位/]]
     .filter(([, pattern]) => pattern.test(rest));
