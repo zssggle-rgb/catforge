@@ -257,6 +257,44 @@ def test_negative_conditions_do_not_produce_a_claim_or_reuse_previous_assets(pro
         selected_claim(stale.model_copy(update=changes), expected=prior.binding)
 
 
+@pytest.mark.parametrize("options", [
+    {"message_focus": MessageFocus()},
+    {"message_focus": MessageFocus(), "focus_need": "Q1"},
+    {"message_focus": MessageFocus(topics=("分区",))},
+])
+def test_explicit_counterevidence_precedes_every_optional_filter(profiles, options):
+    definition, demand = profiles
+    need, = demand.needs
+    base, = need.criteria
+    response = base.responses[0]
+
+    def evaluate(standard, *, support="厂家描述", product=definition, reply=response):
+        criterion = base.model_copy(update={"name": "分区存放", "standard": standard,
+                                            "responses": (reply.model_copy(update={"support": support}),)})
+        use = demand.model_copy(update={"needs": (need.model_copy(update={"criteria": (criterion,)}),)})
+        return build_message_strategy(product, use, **options)
+
+    prior = selected_claim(evaluate("分区存放"))
+    assert prior is not None
+    invalid = [evaluate("不支持分区存放"), evaluate("分区存放不可行"), evaluate("分区存放", support="不能分区存放")]
+    # Change just the signed-off source excerpt in both upstream records. A positive
+    # criterion does not outweigh the manufacturer's explicit rejection.
+    point = definition.points["S1"]
+    quote = point.quotes[0].model_copy(update={"excerpt": "不支持分区存放"})
+    points = dict(definition.points, S1=point.model_copy(update={"quotes": (quote,)}))
+    originals = tuple(m.model_copy(update={"value": quote.excerpt}) if m.evidence_id == quote.evidence_id
+                      else m for m in definition.originals)
+    invalid.append(evaluate("分区存放", product=definition.model_copy(update={"points": points, "originals": originals}),
+                            reply=response.model_copy(update={"quotes": (quote,)})))
+    for plan in invalid:
+        assert plan.selection == "missing" and selected_claim(plan) is None
+        blocked = next(m for m in plan.messages if m.point.code == "S1")
+        assert blocked.action == "hold" and "反证" in blocked.reason
+        assert not any(row.suggestion for row in plan.reviews)
+        with pytest.raises(ValueError, match="已撤下"):
+            selected_claim(plan, expected=prior.binding)
+
+
 def test_withdrawn_quote_reselects_a_different_lead_without_reusing_material(profiles):
     definition, demand = _install_case(profiles)
     focus = MessageFocus(topics=("小厨房",))

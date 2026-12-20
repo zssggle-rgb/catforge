@@ -123,6 +123,22 @@ class MessageStrategy(Record):
 _NEGATIVE_BEFORE = re.compile(
     r"(?:不(?!同|仅|断|锈钢)|没|无(?!缝|霜|障碍)|非(?!常)|(?<!特)别|排除|禁止|拒绝|缺少|缺乏)[^。！？，、；,;但而]{0,8}$")
 _NEGATIVE_AFTER = re.compile(r"^(?:安装|功能|场景|家庭)?(?:不(?:支持|建议|适用|适合|可行|需要|考虑|具备)|不可|不能|无法|除外|未确认|待核)")
+_DENIED_CLAIM = re.compile(
+    r"不(?:支持|适合|适用|适于|建议|具备|提供|允许|兼容|符合|满足|成立|可行|可用|可实现|可|能|足以|需要|含有|带有|达标|生效)"
+    r"|未(?:支持|配备|提供|达到|实现|通过|满足|具备|能|达标|确认|核实)"
+    r"|无法|没法|没有|禁止|缺少(?:支持|依据|证据)|证据不足|(?:功能|效果|结论)待核"
+)
+
+
+def _contradicted(route: MessageRoute, point: SellingPoint) -> bool:
+    """Reject explicit counterevidence before looking at any optional user filters."""
+    for text in (route.concern, route.standard, route.upstream_support or "", point.name,
+                 point.statement or "", *(q.excerpt for q in point.quotes), *(b.benefit for b in route.benefits)):
+        # An odour-avoidance goal is not the absence of a product capability.
+        text = re.sub(r"(?:不能|没有)(?:串味|串气)", "防串味", text)
+        if _DENIED_CLAIM.search(text):
+            return True
+    return False
 
 
 def _denies(text, pattern):
@@ -147,10 +163,6 @@ def _target_route(route: MessageRoute, focus: MessageFocus, point: SellingPoint)
     evidence = (criterion, route.question, route.upstream_support or "", *route.prerequisites,
                 point.name, point.statement or "", *(q.excerpt for q in point.quotes),
                 *(b.benefit for b in route.benefits))
-    # The manager may supply only Qn, or no focus at all. A disallowed installation
-    # cannot become a recommended installation claim merely by dropping the filter.
-    if INSTALL.search(criterion) and any(_denies(text, INSTALL) for text in evidence):
-        return None
     if focus.audience:
         target = re.compile(re.escape(focus.audience))
         if any(_denies(text, target) for text in evidence):
@@ -191,6 +203,7 @@ def _target_route(route: MessageRoute, focus: MessageFocus, point: SellingPoint)
 def _routes(definition, needs, points, focus):
     groups = {group.node: group for group in definition.groups}
     routes = defaultdict(list)
+    contradicted = set()
     for need in needs:
         for criterion in need.criteria:
             audiences = tuple(a for a in need.audiences
@@ -210,11 +223,14 @@ def _routes(definition, needs, points, focus):
                                      local_audiences=criterion.local_audiences, scenes=need.scenes, tasks=need.tasks,
                                      benefits=benefits, prerequisites=response.prerequisites,
                                      upstream_support=response.support)
+                if _contradicted(route, point):
+                    contradicted.add(point.node)
+                    continue
                 if focus is not None:
                     route = _target_route(route, focus, point)
                 if route is not None and route not in routes[point.node]:
                     routes[point.node].append(route)
-    return routes
+    return routes, contradicted
 
 
 def _route_order(route, focus):
@@ -224,7 +240,7 @@ def _route_order(route, focus):
             not any(group.section == "core" for group in route.benefits))
 
 
-def _rank(definition, routes, focus):
+def _rank(definition, routes, focus, contradicted):
     ranked = []
     product_points = {code for group in definition.groups if group.section != "endorsement"
                       for code in group.point_codes}
@@ -232,7 +248,7 @@ def _rank(definition, routes, focus):
                     for code in group.point_codes} - product_points
     for point in definition.points.values():
         paths = tuple(sorted(routes.get(point.node, ()), key=lambda r: _route_order(r, focus)))
-        if (not point.quotes or point.evidence_scope == "check_parameters"
+        if (not point.quotes or point.evidence_scope == "check_parameters" or (not paths and point.node in contradicted)
                 or (focus and (any(s.caution for s in point.specifications)
                                or any(UNRESOLVED.search(r.upstream_support or "")
                                       for r in paths)))):
@@ -247,7 +263,7 @@ def _rank(definition, routes, focus):
     return sorted(ranked, key=lambda item: item[0])
 
 
-def _message(point, paths, tier, order, *, choose=False):
+def _message(point, paths, tier, order, *, choose=False, contradicted=False):
     action: Action
     angle = None
     if tier == 0 and choose:
@@ -255,7 +271,8 @@ def _message(point, paths, tier, order, *, choose=False):
         reason = "有多个符合条件的选购问题，先确认本款问题编号，再定主张。"
     elif tier == 3:
         action, confidence = "hold", "pending"
-        reason = "暂缓使用。发布前核对原文及配置、单位或适用范围。"
+        reason = ("暂缓使用。选择标准或本款产品依据存在反证，不能据此承诺。" if contradicted else
+                  "暂缓使用。发布前核对原文及配置、单位或适用范围。")
     elif tier == 2:
         action, confidence = "deemphasize", "limited"
         reason = ("保留为品牌背书，产品利益使用直接证据。" if paths else
@@ -323,11 +340,12 @@ def build_message_strategy(definition: ProductDefinition, demand: ConsumerDemand
     require(focus_need is None or len(needs) == 1, "未找到所选本款选购问题")
     points = {point.node: point for point in definition.points.values()}
     require(len(points) == len(definition.points), "本款卖点节点重复")
-    routes = _routes(definition, needs, points, message_focus)
-    ranked = _rank(definition, routes, message_focus)
+    routes, contradicted = _routes(definition, needs, points, message_focus)
+    ranked = _rank(definition, routes, message_focus, contradicted)
     viable = {r.need_number: r for priority, _, paths in ranked if priority[0] == 0 for r in paths if r.has_context}
     choose = bool(message_focus and (message_focus.topics or message_focus.audience) and len(viable) > 1)
-    messages = tuple(_message(point, paths, priority[0], order, choose=choose)
+    messages = tuple(_message(point, paths, priority[0], order, choose=choose,
+                              contradicted=not paths and point.node in contradicted)
                      for order, (priority, point, paths) in enumerate(ranked, 1))
     source_items = (*definition.positioning, *definition.originals, *demand.originals)
     sources = {material.evidence_id: material for material in source_items}
@@ -455,6 +473,7 @@ def selected_claim(strategy: MessageStrategy, *, expected: str | None = None) ->
     message = strategy.messages[0]
     require(message.action == "lead" and message.routes and message.routes[0].has_context and message.point.quotes
             and (strategy.focus_need is None or message.routes[0].need_number == strategy.focus_need)
+            and not _contradicted(message.routes[0], message.point)
             and _target_route(message.routes[0], strategy.message_focus, message.point) == message.routes[0],
             "选定路径与要求不符")
     claim = strategy.reviews[0]
