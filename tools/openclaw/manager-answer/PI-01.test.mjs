@@ -20,7 +20,9 @@ test("PI-01 requests one market and channel before any read and preserves exact 
   assert.deepEqual(t.args,args);
   const query = scoped + "26W03，价带「高」，需求键task:b，" + question;
   assert.deepEqual((await ask(query)).args, {...args, week:"26W03", band:"高", need:"task:b"});
-  for (const text of ["怎么定义一款新产品？","下一款做什么？","要不要开发一款新品？","新品怎么规划？","新品定义书"]) {
+  assert.deepEqual((await ask("专业电商，基础市场厨房，给我出一份冰箱新品定义书")).args,args);
+  for (const text of ["怎么定义一款新产品？","下一款做什么？","要不要开发一款新品？","新品怎么规划？","新品定义书",
+    "下款需要哪些核心规格？","下一个新品要不要做？","下一款先做哪个方向？","新品应该聚焦哪个客群？"]) {
     const item = await ask("平台电商，多门冰箱，" + text);
     assert.deepEqual(item.args,{...args, market:"多门冰箱", channel:"平台电商"}, text);
   }

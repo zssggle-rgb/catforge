@@ -14,7 +14,7 @@ from jsonschema import validate
 from catforge_gtm import cli
 from catforge_gtm.market_size import SizingFilter
 from catforge_gtm.new_product import NewProductPlan, read_new_product_plan
-from catforge_gtm.new_product_paths import assess_existing_supply
+from catforge_gtm.new_product_paths import _status, assess_existing_supply
 from catforge_gtm.new_product_report import describe_new_product
 from catforge_gtm.product_value_report import ValueMapRequest
 from test_layout_findings import bundle, change, linked, sized, snap, valued  # noqa: F401
@@ -107,14 +107,28 @@ def test_reverse_with_existing_limitation_and_remove_main_reference(linked):
 
     trial = assess()
     assert trial.action == "prototype" and trial.removed == "X" and trial.remaining_revenue == 160
+    assert assess_existing_supply(cell, {("X", cell.need): [peer], ("test-peer", cell.need): [extra],
+                                         ("A", cell.need): []}, roster, missing_link=True)[0].action == "verify"
     assert assess(item=base).action == "verify"
     assert assess(item=cell.model_copy(update={"own_scope": ()})).action == "verify"
     assert assess(item=cell.model_copy(update={"unresolved": ("B",)})).action == "verify"
     own = peer.model_copy(update={"response": e.response.model_copy(update={"sku": "A", "value": "alternative"})})
     assert assess(own).action == "existing"
     assert assess(own.model_copy(update={"state": "limited"})).action == "iteration"
+    assert assess(own, own.model_copy(update={"state": "limited"})).action == "verify"
     assert assess(own.model_copy(update={"state": "claim"})).action == "verify"
     assert assess(own.model_copy(update={"scenes": ("另一情境",)})).action == "verify"
+
+
+def test_only_scoped_evidence_can_distinguish_a_limit_from_an_unknown(linked):
+    first = read(linked).review.examples[0].reference.response
+    checked = first.model_copy(update={"evidence_scope": "linked_parameters", "prerequisites": ("同工况",)})
+    assert _status(first) == "claim"
+    for source, outcome in [("本规格可核", "linked"), ("同条件实测未达标", "limited"),
+                            ("不支持", "unknown"), ("是否达标待核", "unknown"), ("厂家声明", "claim")]:
+        assert _status(checked.model_copy(update={"support": source})) == outcome
+    assert _status(checked.model_copy(update={"quote": " - "})) == "unknown"
+    assert _status(checked.model_copy(update={"support": "本规格可核", "prerequisites": ()})) == "claim"
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node is required for the in-memory delivery adapter")

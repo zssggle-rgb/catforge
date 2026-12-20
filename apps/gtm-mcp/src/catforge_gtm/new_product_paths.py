@@ -90,14 +90,13 @@ def _status(p):
     text = p.support or ""
     if re.search("待核|未知|不确定|未确认|尚无|是否|缺资料|缺证", text):
         return "unknown"
-    if p.evidence_scope != "linked_parameters" or not known(text) or not p.prerequisites or not all(
-            known(x) for x in p.prerequisites):
-        return "claim"
-    if re.fullmatch(r"(?:同条件)?(?:实测|复测)(?:未达标|未通过|不满足本项标准)[。.]?", text):
+    linked = (p.evidence_scope == "linked_parameters" and known(text) and p.prerequisites
+              and all(known(x) for x in p.prerequisites))
+    if linked and re.fullmatch(r"(?:同条件)?(?:实测|复测)(?:未达标|未通过|不满足本项标准)[。.]?", text):
         return "limited"
-    if re.search("不支持|不能|未通过|未达标|不满足|无法|声明|仅供|不达标|不符合", text):
+    if re.search("不支持|不能|未通过|未达标|不满足|无法|不达标|不符合|不适用|未验证|未实测", text):
         return "unknown"
-    return "linked"
+    return "linked" if linked and not re.search("声明|仅供|宣称|待验|未核", text) else "claim"
 
 
 def _trace(p, question, fields):
@@ -110,14 +109,15 @@ def _trace(p, question, fields):
     people = [a.name for a in question.audiences if not criterion.local_audiences or a.local in criterion.local_audiences]
     tasks = [t.name for t in question.tasks if not p.need.startswith("task:") or
              any(p.need == "task:" + tag.code for tag in t.tags)]
+    scenes = sorted({s.name for s in question.scenes if known(s.name)})
     return Evidence(response=p, fields=tuple(sorted(fields)), core=question.role == "核心选购因素",
-                    people=sorted({x for x in people if known(x)}), scenes=sorted({s.name for s in question.scenes
-                                                                                if known(s.name)}),
+                    people=sorted({x for x in people if known(x)}), scenes=scenes,
                     tasks=sorted({x for x in tasks if known(x)}), state=_status(p))
 
 
-def _direct(layout, consumer, proofs, members):
+def _direct(layout, consumer, product, proofs, members):
     links = {(g.key, a.sku, a.node) for g in consumer.groups for a in g.links}
+    products = {m.market.sku: m for m in product.members}
     field_nodes = defaultdict(set)
     for member in members:
         for field in member.fields:
@@ -127,6 +127,10 @@ def _direct(layout, consumer, proofs, members):
     for member in members:
         sku = member.sku
         questions = {q.node: q for q in consumer.members[sku].needs}
+        sources = {(value, node, point.point_node, point.solution_id, point.evidence_scope,
+                    source.source.evidence_id, source.quote, point.quote)
+                   for value, group in products[sku].values.items() for source in group
+                   for point in source.solutions for node in point.question_nodes}
         for pair in layout.members[sku].pairs:
             for p in proofs.get((sku, pair.value, pair.need), ()):
                 node = p.question_node
@@ -134,7 +138,8 @@ def _direct(layout, consumer, proofs, members):
                 if not fields or (pair.need, sku, node) not in links or node not in pair.question_nodes:
                     continue
                 require((p.sku, p.model, p.need, p.value) == (sku, member.model, pair.need, pair.value) and
-                        node in questions, "同题产品回应越界")
+                        node in questions and (p.value, node, p.point_node, p.solution_id, p.evidence_scope,
+                                               p.evidence_id, p.value_quote, p.quote) in sources, "同题产品回应越界")
                 traces[sku, pair.need].append(_trace(p, questions[node], fields))
     return traces
 
@@ -142,6 +147,7 @@ def _direct(layout, consumer, proofs, members):
 def _same_task(left, right):
     a, b = left.response, right.response
     return (a.need == b.need and a.standard == b.standard and a.prerequisites == b.prerequisites
+            and (a.need.startswith("task:") or bool(set(left.tasks).intersection(right.tasks)))
             and bool(set(left.fields).intersection(right.fields))
             and bool(set(left.people).intersection(right.people)) and bool(set(left.scenes).intersection(right.scenes)))
 
@@ -152,12 +158,16 @@ def _order(item):
             p.sku, p.question_node, p.criterion, p.point_node, p.evidence_id, p.quote)
 
 
-def assess_existing_supply(cell, traces, roster):
+def assess_existing_supply(cell, traces, roster, *, missing_link=False):
     """A different solution to the very same requirement can defeat the proposal."""
     peers = sorted((e for sku in cell.market_reference for e in traces[sku, cell.need]
                     if e.response.value == cell.value and e.state not in ("limited", "unknown")), key=_order)
     own = sorted((e for sku in cell.own_scope for e in traces[sku, cell.need]), key=_order)
-    reference = peers[0] if peers else None
+    # Count corroborating models, not repeated tags or quotations. A high
+    # sales singleton must not displace a better-supported trial.
+    evidence = [e for e in peers if e.qualified]
+    reference = min(evidence, key=lambda target: -len({e.response.sku for e in evidence if _same_task(e, target)}),
+                    default=peers[0] if peers else None)
     aligned = [e for e in own if e.complete and (_same_task(e, reference) if reference else e.response.value == cell.value)]
     usable = [e for e in aligned if e.state == "linked"]
     limited = [e for e in aligned if e.state == "limited"]
@@ -170,7 +180,9 @@ def assess_existing_supply(cell, traces, roster):
         for field in e.fields:
             fields[field].add(e.response.sku)
     action = "verify"
-    if usable:
+    if {e.response.sku for e in usable} & {e.response.sku for e in limited}:
+        reason = "同一现款的参数依据与实测限制冲突，先复核同条件记录。"
+    elif usable:
         action, reason = "existing", "同档现款有相同条件的直接回应。先核现款能否承担，通过就停止新增。"
     elif cell.unresolved:
         reason = "本品仍有价位或同题资料待核。补齐后重排，不能把缺记录当成缺功能。"
@@ -184,6 +196,8 @@ def assess_existing_supply(cell, traces, roster):
         action, reason = "iteration", "同条件有实测限制，先验证改现款。改后达标且保住原任务，就不另开一款。"
     elif own or cell.own:
         reason = "同需求有其他现款回应，标准或适用条件尚未对齐，先做同条件对照。"
+    elif missing_link:
+        reason = "现款已有该需求记录，先补同题回应或战场关联。"
     elif len(supported) < 2:
         reason = "移去主要对标后缺少同条件参照，先补独立样本。"
     else:
@@ -228,16 +242,25 @@ def _examples(results, layout, review, limit):
     positions = {(review.fields[review.baselines[p.baseline_index].field_index].code, p.band): p
                  for p in review.positions}
     examples, trials, seen, shown = [], [], set(), set()
-    for i, (decision, reference, existing) in enumerate(results):
-        cell = decision.cell
-        key = cell.band, cell.need
-        trial = (reference and reference.complete and decision.action != "existing" and key not in seen
-                 and len(trials) < min(3, limit))
-        if not trial and decision.action in shown:
-            continue
-        if trial:
+    # Reserve the first eligible example of each route before taking
+    # additional cases. Prefer a prototype over a second iteration trial.
+    stages = ("prototype", "iteration", "verify")
+    eligible = [i for i, (d, ref, _) in enumerate(results) if ref and ref.complete and d.action in stages]
+    for stage in (*stages, None):
+        for i in eligible:
+            decision = results[i][0]
+            key = decision.cell.band, decision.cell.need
+            if (stage and decision.action != stage) or key in seen or len(trials) >= min(3, limit):
+                continue
             trials.append(i)
             seen.add(key)
+            if stage:
+                break
+    trials.sort()
+    for i, (decision, reference, existing) in enumerate(results):
+        cell = decision.cell
+        if i not in trials and decision.action in shown:
+            continue
         shown.add(decision.action)
         # Retain all overlaps on the decision. One field illustrates the
         # standard, and must be attached to the selected question itself.
@@ -259,7 +282,7 @@ def compare_design_paths(study, layout, consumer, product, strength, proofs, *, 
     rules = BandRules(labels=segment.labels, cuts=segment.cuts_cny) if available else None
     roster, rows = _roster(study, layout, members, rules)
     require(all(layout.members[m.market.sku].role == m.role for m in product.members), "机型归属不一致")
-    traces = _direct(layout, consumer, proofs, members) if rules else {}
+    traces = _direct(layout, consumer, product, proofs, members) if rules else {}
     results, union = [], set()
     expected = defaultdict(set)
     for sku, item in roster.items():
@@ -267,12 +290,15 @@ def compare_design_paths(study, layout, consumer, product, strength, proofs, *, 
             for pair in layout.members[sku].pairs:
                 if not need or need == pair.need:
                     expected[item.band, pair.need, pair.value].add(sku)
+    unknown = {s for s, m in layout.members.items() if m.role == "own" and not m.band and m.market in (None, market)}
     for cell in layout.coverage:
         if cell.market != market or (band and band != cell.band) or (need and need != cell.need):
             continue
         skus = set(cell.own) | set(cell.market_reference)
+        unresolved = unknown | {s for s in cell.own_scope if not layout.members[s].pairs}
         require(skus == expected.pop((cell.band, cell.need, cell.value), None)
                 and len(skus) == len(cell.own) + len(cell.market_reference)
+                and set(cell.unresolved) == unresolved
                 and all(roster[s].role == ("own" if s in cell.own else "competitor") for s in skus)
                 and set(cell.own_scope) == {s for s, m in roster.items() if m.band == cell.band and m.role == "own"},
                 "同档本品或对标成员错位")
@@ -280,7 +306,8 @@ def compare_design_paths(study, layout, consumer, product, strength, proofs, *, 
         require((totals.units, totals.revenue, totals.observed_cells, totals.expected_cells) ==
                 (cell.observed_units, cell.observed_revenue, cell.observed_cells, cell.expected_cells),
                 "同题去重成交不一致")
-        results.append(assess_existing_supply(cell, traces, roster))
+        pending = any(cell.need in layout.members[s].needs and not traces[s, cell.need] for s in cell.own_scope)
+        results.append(assess_existing_supply(cell, traces, roster, missing_link=pending))
         union.update(skus)
     require(not expected, "同题布局有遗漏")
     results.sort(key=_rank)

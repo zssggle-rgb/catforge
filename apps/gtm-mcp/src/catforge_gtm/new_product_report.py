@@ -65,7 +65,7 @@ def _price(plan):
     if not review.rules:
         return plan.gaps[0] + "请先核本版分界及发布渠道，不使用别版或相邻市场的价位。"
     rule = review.rules
-    return (f"用{plan.price_period}发布的{_join(rule.labels)}等档位，分界为"
+    return (f"用{plan.price_period}发布的{'、'.join(rule.labels)}档位，分界为"
             f"{'、'.join(map(str, rule.cuts))}元。按{plan.week}同渠道同款销额除以销量，"
             f"未舍入均价等于分界归高档。{len(review.unpriced)}款无法分档，不能按零价算。")
 
@@ -78,6 +78,8 @@ def _supply(review, example):
         source = f"{p.model}在「{p.standard}」下回应「{p.quote}」，前提为{_join(p.prerequisites)}。"
         if own.state == "limited":
             source += f"记录为「{p.support}」。"
+    elif cell.own:
+        source = "同题布局有" + _join([review.roster[s].model for s in cell.own]) + "。先核对是否在相同战场回应同一标准。"
     elif cell.unresolved:
         source = "待核本品包括" + _join([review.roster[s].model if s in review.roster else s for s in cell.unresolved]) + "。"
     else:
@@ -111,6 +113,8 @@ def _tradeoff(review, example):
         name = review.roster[row.removed].model
         detail += (f"移去{name}后，余下{len(row.supported) - 1}款同条件参照，观察销额{row.remaining_revenue:,.2f}元。"
                    if row.remaining_revenue is not None else f"移去{name}就没有合格对照，不能凭单款立项。")
+        if len(row.supported) == 2:
+            detail += "只剩单款，需再找独立样本。"
     else:
         detail += "缺完整的同条件核心参照，先核实参数、场景和适用范围。"
     return detail
@@ -163,10 +167,11 @@ def _decision_report(plan, query):
             test = f"先核「{example.reference.response.standard}」。" + test
     else:
         first = "当前无法对齐同档本品和同题标准。须核实在售、渠道库存与直接回应，不能断言现款不行。"
-        supply = overview
+        supply = w.cite(first, "/new_product_plan/review/roster", "本次市场名单与未分档成员")
         test = "先补同版分界、同款选择标准、厂家原文和使用条件，再比较现款、改款和样机。"
-    pricing = w.add("价位依据", price, "/new_product_plan/review", "发布分界与单周均价", "coverage")
-    check = w.add("试样与停止条件", test, location + str(priority) if r.examples else "/new_product_plan/review",
+    pricing = w.add("价位依据", price, "/new_product_plan/review/" + ("rules" if r.rules else "unpriced"),
+                    "发布分界与单周均价", "coverage")
+    check = w.add("试样与停止条件", test, location + str(priority) if r.examples else "/new_product_plan/review/directions",
                   "同题标准与试验建议", "conditional")
     w.gaps.extend(plan.gaps)
     tips = (answer("为什么不先用现款？", first, supply), answer("候选价位怎样确定？", price, pricing),
