@@ -5,7 +5,7 @@ from intake_check import require
 from run import fingerprint
 
 
-def _review(item, field, axes, result, topic, local):
+def _review(item, field, axes, result, topic, local, labels):
     # Rebuild the shortlist from the original passages, independent of the proposal code.
     hrefs = {h: set(item["reasons"][h]["refs"]) for h in field["active"]}
     rrefs = {r: set(item["questions"].get(r, {}).get("refs", []))
@@ -50,10 +50,14 @@ def _review(item, field, axes, result, topic, local):
         words = [t for t in axes[code]["terms"] if t.casefold() in quote["text"].casefold()]
         overlap = [t for t in words if any(t.casefold() in x.casefold() for x in context)]
         attributes = [w for w in words if joint and w in topic["compare"] and w in axes[code]["name"]]
-        supported = overlap or attributes or axes[code]["name"] in quote["text"]
+        anchor = max(overlap or attributes or words, key=len)
+        title = axes[code]["name"]
+        partial = any(t == anchor and t != title and t in title for t in labels)
+        equivalent = joint and any(t.casefold() in x.casefold() for t in axes[code]["terms"] for x in context)
+        supported = title in quote["text"] or (not partial and (overlap or attributes or equivalent))
         group = "paths" if (hids or rids) and supported else "leads"
         require(code in result[group] and result[group][code] == dict(ref=ref, evidence_id=quote["evidence_id"],
-                reasons=hids, standards=rids, basis=grade, anchor=max(overlap or attributes or words, key=len)),
+                reasons=hids, standards=rids, basis=grade, anchor=anchor),
                 "利益错接其他对象、理由或证据")
 
 
@@ -84,7 +88,8 @@ def verify(graph, data, decisions, counts):
         for topic, row in fields.items():
             original = item["fields"][topic]
             require(set(row) == {"paths", "leads", "notes", "state"}, "分项越界")
-            _review(item, original, topics[topic], row, data["topics"][topic], data["local"][s])
+            _review(item, original, topics[topic], row, data["topics"][topic], data["local"][s],
+                    {axis["name"] for axis in axes.values()})
             before = ("gap" if not original["paths"] else "direct" if any(
                 p["basis"] == "standard" for p in original["paths"].values()) else "weak")
             counts[before + "_" + row["state"]] += 1

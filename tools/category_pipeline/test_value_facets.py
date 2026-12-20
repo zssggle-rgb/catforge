@@ -78,6 +78,29 @@ class Comparison(TestCase):
         with self.assertRaises(ValueError):
             check.verify(graph, self.data, self.votes, plan)
 
+    def test_short_attribute_does_not_prove_longer_benefit(self):
+        def model(*args):
+            return dict(topics={"1": [["light", ["light"], []]],
+                                "2": [["light resistant", ["light"], []]]})
+        plan = facets.review(self.data, self.old, model)
+        graph = build.generate(self.data, self.votes, plan)
+        check.verify(graph, self.data, self.votes, plan)
+        fields = graph["benefits"]["products"]["a"]["fields"]
+        self.assertTrue(fields["carry"]["paths"])
+        self.assertEqual(fields["life"]["state"], "review")
+        self.assertFalse(fields["life"]["paths"])
+
+    def test_same_source_paraphrase_keeps_literal_quote(self):
+        doc = self.data["docs"]["a"]
+        doc["groups"]["reasons"]["value"]["whole"]["h"]["text"] = "easy to carry"
+        def model(*args):
+            return dict(topics={"1": [["portable", ["light", "easy to carry"], []]], "2": []})
+        plan = facets.review(self.data, self.old, model)
+        graph = build.generate(self.data, self.votes, plan)
+        check.verify(graph, self.data, self.votes, plan)
+        row = graph["benefits"]["products"]["a"]["fields"]["carry"]
+        self.assertEqual(next(iter(row["paths"].values()))["anchor"], "light")
+
     def test_unrelated_passage_is_separate(self):
         original = self.old["products"]["a"]["reasons"]["h"]
         original["refs"] = ["x"]

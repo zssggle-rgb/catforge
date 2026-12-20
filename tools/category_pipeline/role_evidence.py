@@ -203,6 +203,7 @@ def build_product(data, sku, directory):
 def project_benefits(graph, data, decisions):
     """Attach scoped comparisons without rewriting a joint reason or promoting a disputed path."""
     axes = decisions["catalogue"]
+    labels = {unit["name"] for unit in axes.values()}
     index = {c: [] for c in axes}
     products = {s: dict(local=data["local"][s], fields={}, reasons=[]) for s in graph["products"]}
     for s, topic, options in value_facets.requests(graph, axes):
@@ -224,14 +225,18 @@ def project_benefits(graph, data, decisions):
                 context.append(item["questions"][r]["compare"])
                 context.extend(output["local"].get(r, {}).get("benefits", []))
             # A phrase identifies only itself. The broader heading is a search key, never a product claim.
-            agreed = [t for t in phrases if any(t.casefold() in text.casefold() for text in context)]
+            mentioned = {t for t in unit["terms"] if any(t.casefold() in text.casefold() for text in context)}
+            agreed = [t for t in phrases if t in mentioned]
             # A jointly cited comparison attribute need not recur in the paraphrased reason.
             compare = data["topics"][topic]["compare"]
             explicit = [t for t in phrases if shared and t in compare and t in unit["name"]]
             anchor = max(agreed or explicit or phrases, key=len)
             link = dict(ref=ref, evidence_id=source["evidence_id"], reasons=reasons,
                         standards=standards, basis=basis, anchor=anchor)
-            if basis == "elsewhere" or (not agreed and not explicit and unit["name"] not in source["text"]):
+            # A named attribute cannot by itself substantiate a more specific benefit.
+            narrower = anchor in labels and anchor != unit["name"] and anchor in unit["name"]
+            corroborated = agreed or explicit or (shared and mentioned)
+            if basis == "elsewhere" or ((narrower or not corroborated) and unit["name"] not in source["text"]):
                 leads[axis] = link
             else:
                 paths[axis] = link
