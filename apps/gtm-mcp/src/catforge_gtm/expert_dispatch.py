@@ -10,6 +10,7 @@ from .manager_decision import Focus, make_decision, unique
 from .catalog import Record, Text
 from .products import PairRequest, PerformanceRequest, compare, performance
 from .profile import ProfileRequest, get_sku_profile
+from .research import present
 
 
 class DecisionOptions(Record):
@@ -18,7 +19,13 @@ class DecisionOptions(Record):
     with_evidence: bool = Field(False, strict=True, description="按同版原参数读取完整发现和证据")
 
 
-class CategoryImpact(ImpactRequest, CategoryInput, DecisionOptions):
+class ResearchOptions(Record):
+    prompt: Text | None = Field(None, max_length=1800, description="经理研究简报，原样传用户本轮问题，保留条件和单位")
+    plan: bool = Field(False, strict=True, description="受控智能体传true，按原问组织研究")
+    with_evidence: bool = Field(False, strict=True, description="沿用原问题和版本取得可回查的完整研究")
+
+
+class CategoryImpact(ImpactRequest, CategoryInput, DecisionOptions, ResearchOptions):
     compact: bool = Field(False, strict=True, description="智能体传 true。多款返回候选，不擅自选款。")
     trade_channel: Text | None = Field(None, max_length=128, description="专家简报指定成交渠道")
 
@@ -44,15 +51,63 @@ class CategoryPerformance(PerformanceRequest, CategoryInput, DecisionOptions):
         return value
 
 
-class CategoryPair(PairRequest, CategoryInput):
+class CategoryPair(PairRequest, CategoryInput, ResearchOptions):
     compact: bool = Field(False, strict=True, description="双品经营比较时传 true，返回可直接展示的简报。")
 
 
-class CategoryProfile(ProfileRequest):
+class CategoryProfile(ProfileRequest, ResearchOptions):
     compact: bool = Field(False, strict=True, description="产品定义或消费者需求画像传 true，返回简报。")
 
 
+def _research_question(q):
+    if not isinstance(q, ResearchOptions):
+        return None
+    if isinstance(q, CategoryImpact) and (q.focus or q.view == "dynamics"):
+        if q.prompt and not q.focus:
+            raise RoutingError("动态研究需提供 impact 或 prices。")
+        return None
+    if not (q.prompt or q.plan or q.with_evidence):
+        return None
+    if not q.prompt or not q.compact or q.ai:
+        raise RoutingError("研究简报需要 compact=true 和完整原问 prompt，不启用自由改写。")
+    if isinstance(q, CategoryPair) and q.view in ("overview", "competitive_comparison"):
+        return "CR-06"
+    if isinstance(q, CategoryImpact) and q.view in ("auto", "both") and not q.trade_channel:
+        return "CR-05"
+    if isinstance(q, CategoryProfile) and q.profile_type in ("product_definition", "consumer_demand"):
+        return "PR-05" if q.profile_type == "product_definition" else "CI-04"
+    raise RoutingError("当前视图不支持该研究简报。")
+
+
+def _study(snapshots, q, question):
+    # Keep the original study immutable. Versioned follow-ups refer to the new
+    # presentation, not to the original study's default recommendations.
+    args = q.model_dump(exclude={"compact", "prompt", "plan", "with_evidence", "follow_up",
+                                 "trade_channel", "focus"})
+    if question in ("PR-05", "CI-04"):
+        from .profile_study import build
+        data = get_sku_profile(snapshots, ProfileRequest.model_validate(args))
+    else:
+        snap = select(snapshots, q)
+        args.pop("category_code", None)
+        if question == "CR-06":
+            from .pair_study import build
+            args["view"] = "competitive_comparison"
+            data = compare(snap, PairRequest.model_validate(args))
+        else:
+            from .relation_study import build
+            args["view"] = "both" if snap.choices else "rankings"
+            data = explain_impact(snap, ImpactRequest.model_validate(args))
+    return present(data, q, question, build)
+
+
 def dispatch(snapshots, request):
+    question = _research_question(request)
+    if question == "CR-06":
+        group = role_bound_models(snapshots, request, [request.competitor, request.own])
+        if group:
+            peer, own = group
+            request = request.model_copy(update={"competitor": peer, "own": own[0]})
     if isinstance(request, CategoryImpact) and request.focus and request.competitor and request.own_skus:
         group = role_bound_models(snapshots, request, [request.competitor, *request.own_skus])
         if group:
@@ -67,6 +122,15 @@ def dispatch(snapshots, request):
     if isinstance(query, Selection):
         if request.follow_up:
             raise RoutingError("追问必须指定原机型、版本和分析编号。")
+        if request.compact and (question or request.plan):
+            question = question or ("CR-07" if isinstance(request, CategoryImpact) else "BA-05")
+            query = query.model_copy(update={
+                "question_id": question, "requested": getattr(request, query.field),
+                "manager_report": "找到多款型号。请回复序号选择要看的款式，将继续回答原问题。",
+                "next_checks": ("建议核对完整型号，尤其是型号后缀。",),
+            })
+            if question != "CR-07":
+                return query
         if isinstance(request, CategoryImpact):
             if request.focus and request.own_skus:
                 snap = snapshots[query.options[0].category_code]
@@ -74,13 +138,15 @@ def dispatch(snapshots, request):
                 request = request.model_copy(update={"own_skus": keys})
             return preview(snapshots, query, request)
         return query
+    if question:
+        return _study(snapshots, query, question)
     compact = query.compact
     if isinstance(query, CategoryProfile):
-        original = ProfileRequest.model_validate(query.model_dump(exclude={"compact"}))
+        original = ProfileRequest.model_validate(query.model_dump(exclude={"compact", "plan", "prompt", "with_evidence"}))
         data = get_sku_profile(snapshots, original)
     else:
         snap = select(snapshots, query)
-        excluded = {"category_code", "compact"}
+        excluded = {"category_code", "compact", "plan", "prompt", "with_evidence"}
         if isinstance(query, DecisionOptions):
             excluded |= {"focus", "with_evidence", "plan", "trade_channel", "other_own", "reference_model"}
             reverse = isinstance(query, CategoryImpact)

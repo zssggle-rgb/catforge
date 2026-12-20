@@ -25,6 +25,7 @@ from .expert_dispatch import CategoryImpact, CategoryPair, CategoryPerformance, 
 from .identity import Selection
 from .impact_report import ChoiceReport, OwnCompetitorReport, RankingReport
 from .manager_brief import ManagerBrief
+from .research import ResearchBrief
 from .iteration_plan import IterationReport
 from .market import available as market_available
 from .market_competition_report import CompetitionReport
@@ -53,11 +54,11 @@ from .transport import create_app
 TOOL = types.Tool(
     name="analyze_new_competitor_impact",
     description="传 own 查询一款我品的竞品，或传 competitor 反查一款竞品涉及哪些我品。"
-                "可按双向选购关系、类型及购买条件查询，也可查品牌原榜。"
+                "问谁争顾客、选购关系或榜单时传 view=both,compact=true,plan=true,prompt=本轮完整原问，收到选项仅回复 PICK 三个序号。"
                 "竞品冲击、是否抢量或跟价用 view=dynamics, compact=true, focus=impact（价差用prices）, plan=true。被问到的我品完整型号放在 own_skus 数组，不能填own。收到内部选项只回复PICK方案。",
     inputSchema=CategoryImpact.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        ChoiceReport | RankingReport | OwnCompetitorReport | DynamicsReport | ManagerDecision | ManagerBrief | Selection).json_schema(mode="serialization")},
+        ChoiceReport | RankingReport | OwnCompetitorReport | DynamicsReport | ManagerDecision | ManagerBrief | ResearchBrief | Selection).json_schema(mode="serialization")},
     annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
 )
 
@@ -77,24 +78,25 @@ PERFORMANCE = types.Tool(
 PAIR = types.Tool(
     name="compare_products",
     description="指定我品和竞品，对照产品配置、卖点和同周同渠道的成交量价。"
-                "view=competitive_comparison, compact=true 可按双方品牌加型号读取选购问题、价值回应、近四周及十三周的可比成交和观察份额。"
+                "选购、条件与双品经营合问传 view=competitive_comparison,compact=true,plan=true,prompt=本轮完整原问。收到选项仅回复 PICK 三个序号。"
                 "view=iteration_plan 指定渠道，查看冰箱迭代候选及样机验收条件。",
     inputSchema=CategoryPair.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        ProductReport | CompetitiveReport | IterationReport | ManagerBrief | Selection).json_schema(mode="serialization")},
+        ProductReport | CompetitiveReport | IterationReport | ManagerBrief | ResearchBrief | Selection).json_schema(mode="serialization")},
     annotations=TOOL.annotations,
 )
 PROFILE = types.Tool(
     name="get_sku_profile",
     description="必填 sku，接受我品或竞品编码、品牌加型号或冰箱简称。智能体传 compact=true。follow_up 限原机型和版本的推荐原题。默认 product_definition 查厂家定位、价值、卖点与配置。"
                 "为谁解决什么问题、客群、使用场景、任务、关注点、标准及本款回应请指定 profile_type=consumer_demand。"
+                "这两种画像用 compact=true,plan=true,prompt=本轮完整原问，收到选项仅回复 PICK 三个序号。"
                 "冰箱同档配置及安装条件对照请指定 profile_type=product_benchmark 和已发布渠道。"
                 "用 purchase_decision 查入选与比较假设、可核验的消费者自述及具名取舍记录。"
                 "卖点调整方案用 message_strategy，宣传方案用 campaign_plan，内容脚本用 content_script。",
     inputSchema=CategoryProfile.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
         ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport | MessageReport | CampaignReport
-        | ContentScriptReport | ManagerBrief | Selection).json_schema(mode="serialization")},
+        | ContentScriptReport | ManagerBrief | ResearchBrief | Selection).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 

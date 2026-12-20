@@ -25,6 +25,38 @@ function result(fields = {}, tool = impact, direct = false) {
 }
 const bind = (...rows) => bindAnswer({ messages: [user, ...rows] });
 
+test("attributed choice keeps the original profile and the ambiguous field", () => {
+  const options = ["A", "B"].map(s => ({category_code:"REFRIGERATOR", brand:"品牌", version:"v",
+    sku:s, model:"BCD-505" + s}));
+  const selection = { status:"choose_model", requested:"品牌505", field:"sku", question_id:"CI-04", options };
+  const choose = x => bind(result(x, "get_sku_profile"));
+  const answer = renderAnswer(choose(selection), "a free-form guess");
+  assert.equal(answer.question, "CI-04");
+  assert.equal(answer.requested, "品牌505");
+  assert.equal(answer.field, "sku");
+  assert.deepEqual(answer.models, ["品牌 BCD-505A", "品牌 BCD-505B"]);
+  assert.equal(choose({...selection, field:"competitor"}), undefined);
+  assert.equal(choose({...selection, options:[options[0], {...options[1], model:options[0].model}]}), undefined);
+});
+
+test("research receipts bind full model suffixes, scope, tool and evidence", () => {
+  const card = {question_id:"PR-05", headline:"厂家主张", method_version:"1.3", source_analysis_id:"raw",
+    focus:"claim", subjects:["BCD-500XY(E)"], category_code:"REFRIGERATOR", scope:{category_code:"REFRIGERATOR"},
+    sections:[{label:"宽度", body:"需要核对。", evidence_refs:["/definition/points"]}], options:[],
+    follow_ups:[], manager_report:"厂家主张\n\n宽度　需要核对。",
+    evidence_paths:{"/definition/points":"/record/definition/points"}};
+  const read = (d, model="BCD-500XY(E)") => bindAnswer({messages:[
+    {role:"user", content:model+"的宽度"}, result(d,"get_sku_profile")]});
+  assert.ok(read(card));
+  assert.equal(read(card, "BCD-500XY"), undefined);
+  assert.equal(read({...card, source_analysis_id:null}), undefined);
+  assert.equal(read({...card, scope:{category_code:"TV"}}), undefined);
+  assert.equal(read({...card, evidence_paths:{"/definition/points":"/record/demand"}}), undefined);
+  assert.equal(read({...card, manager_report:card.manager_report+"能装下"}), undefined);
+  assert.equal(renderAnswer(read(card), "PICK 1 1 0").actionSource, "default");
+  assert.equal(renderAnswer(read(card), "PICK 0 1 0").actionSource, "agent");
+});
+
 test("only the registered tool and view may supply each report", () => {
   for (const [question_id, tool] of [
     ["CR-05", impact], ["CR-07", impact], ["CI-04", "get_sku_profile"],

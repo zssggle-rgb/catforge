@@ -16,8 +16,10 @@ export async function analyze(prompt, signal) {
     const env = { ...process.env, HOME: temp, OPENCLAW_STATE_DIR: join(temp, "state") };
     const { stdout } = await run(process.execPath, [ask, "--audit", prompt],
       { env, timeout: 149000, signal, maxBuffer: 2 ** 20 });
-    const { report, text, source, action, question, models, followUps, version, sections, headline } = JSON.parse(stdout);
-    return { report, text, source, action, question, models, followUps, version, sections, headline };
+    const { report, text, source, action, question, models, followUps, version, sections, headline,
+      field, requested, subjects } = JSON.parse(stdout);
+    return { report, text, source, action, question, models, followUps, version, sections, headline,
+      field, requested, subjects };
   } finally { rmSync(temp, { recursive: true, force: true }); }
 }
 

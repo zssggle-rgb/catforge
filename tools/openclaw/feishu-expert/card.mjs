@@ -138,8 +138,9 @@ export function managerCard(brief) {
     const elements = [label(brief.headline)];
     for (const [i, item] of items.entries()) {
       const rows = splitLong(item).map(x => line(x));
-      if (!i) elements.push(block(rows, "blue-50"));
-      else if (i < 4 || brief.sections[i].importance === "核查") elements.push(...rows);
+      if (brief.sections[i].importance === "详情") elements.push(panel(brief.sections[i].label, rows));
+      else if (!i) elements.push(block(rows, "blue-50"));
+      else if (!["BA-05", "CR-07"].includes(question) || i < 4 || brief.sections[i].importance === "核查") elements.push(...rows);
       else elements.push(panel(brief.sections[i].label, rows));
     }
     elements.push(block([label("下一步核查"), line(action)], "grey-50"));
@@ -165,7 +166,8 @@ export function managerCard(brief) {
     const title = models.length ? "回复序号，查看对应型号" : "你可能还想问 · 回复序号继续";
     elements.push(label(title), line(options.map((s, i) => (i + 1) + ". " + s).join("\n")));
   }
-  const subtitle = models.length ? "分款查看，销量不合并" : dynamics?.subject || "品牌经理研究";
+  const subtitle = models.length ? (dynamics ? "分款查看，销量不合并" : "选定型号后继续原问题")
+    : dynamics?.subject || "品牌经理研究";
   return makeCard(titles[question], "小奥  ·  " + subtitle, elements);
 }
 
