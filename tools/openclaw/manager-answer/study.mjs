@@ -188,10 +188,17 @@ function opportunityScope(matches, ctx) {
   requireInput(!/市场(?:规模|容量|销额|销售额)\s*(?:是?多少|有多大|怎么样|如何)/u.test(text),
     "请明确要先了解品牌增长空间还是市场容量。");
   if (matches.length === 1) return;
-  const prompt = text.replace(/增长的?(?:空间|潜力|候选)|潜在增长/gu, " ")
+  const screen = text.replace(/增长的?(?:空间|潜力|候选)|潜在增长/gu, " ")
     .replace(/(?:容量|规模)大[、，,]?增长快[、，,]?而?品牌份额(?:仍|还)?低/gu, " ")
     .replace(/已?占优势但整体趋缓/gu, " ");
-  if (text === prompt) return;
+  if (text === screen) return;
+  // Thresholds can cause a second incidental match on 规模 or 增速.
+  // Only hide explicit numeric filters from the adjacent matcher. The
+  // opportunity adapter parses the unmodified amounts, units and bounds.
+  const prompt = screen
+    .replace(/(?:市场)?(?:规模|容量|销额|销售额)(?:门槛|下限|阈值)?(?:至少|不低于|达到|设为|为|>=|≥|=|:|：)\d+(?:\.\d+)?万?元/gu, " ")
+    .replace(/市场(?:规模|容量|销额|销售额)\d+(?:\.\d+)?万?元及?以上/gu, " ")
+    .replace(/(?:同款)?(?:市场)?(?:销额)?增速(?:高于|超过|不高于|不超过|≤|<=|>)-?\d+(?:\.\d+)?[%％]/gu, " ");
   const rest = Object.freeze({ ...ctx, prompt });
   if (matches.every(m => m === match || m.adapter.match(rest) === 0)) return { match };
 }

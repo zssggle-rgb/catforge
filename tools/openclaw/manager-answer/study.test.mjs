@@ -455,6 +455,14 @@ if (existsSync(new URL("./studies/MR-02.mjs", import.meta.url))) {
     }
     const screened = await direct("容声冰箱增长机会在哪些市场？市场规模10000元以上");
     assert.deepEqual(screened.args.rules, {min_market_revenue: "10000"});
+    for (const [filter, rules] of [
+      ["市场规模10000元以上", {min_market_revenue: "10000"}],
+      ["市场规模至少888万元，增速超过10%", {min_market_revenue: "8880000", fast_growth_pct: "10"}],
+    ]) {
+      const prompt = "容声冰箱哪些市场还有增长潜力，" + filter + "？";
+      assert.deepEqual((await direct(prompt)).args.rules, rules);
+      await assert.rejects(direct(prompt + "市场规模是多少？"), /先了解/);
+    }
     await assert.rejects(direct("容声冰箱" + opportunityFilter + "品牌排名呢？"), Clarify);
   });
 }
