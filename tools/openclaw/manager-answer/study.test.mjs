@@ -474,11 +474,36 @@ test("brand drivers qualify metrics but cannot replace an independent market req
   await assert.rejects(route(text, new Map([...driver(), ...size, ...one("MR-02")])), Clarify);
 });
 
+test("a growth decomposition can name share without requesting market position", async () => {
+  const query = { view: "brand_performance", brand: "样牌", weeks: 4 };
+  const modules = new Map([
+    ...one("MR-01", { match: ({ prompt }) => /份额|地位/u.test(prompt) ? 2 : 0 }),
+    ...one("MR-04", { match: ({ prompt }) => /销量|增长|份额/u.test(prompt) ? 2 : 0 }),
+    ...one("BA-01", { args: () => query }),
+  ]);
+  for (const tail of ["增长来自大盘还是份额？", "销量、销额、均价和份额怎样变化？增长或下滑主要来自哪些产品？"]) {
+    const text = "样牌冰箱" + tail;
+    assert.equal((await route(text, modules)).question, "BA-01");
+    for (const extra of ["市场份额是否上升？", "市场地位如何？"]) {
+      await assert.rejects(route(extra + text, modules), Clarify);
+      await assert.rejects(route(text + extra, modules), Clarify);
+    }
+  }
+});
+
 if (existsSync(new URL("./studies/BA-01.mjs", import.meta.url))) {
   test("installed brand performance retains its channel without claiming market totals", async () => {
+    for (const text of ["容声冰箱销量、销额、均价和份额怎样变化？增长或下滑主要来自哪些品类、渠道、系列和产品？",
+      "容声冰箱专业电商增长来自大盘还是份额？"]) {
+      const task = await plan(text);
+      assert.equal(task.question, "BA-01", text);
+      assert.equal(task.args.brand, "容声");
+      assert.equal(task.args.channel, text.includes("专业电商") ? "专业电商" : undefined);
+    }
     for (const name of ["容声冰箱", "冰箱美的", "海尔洗衣机"]) {
       for (const channel of ["专业电商", "平台电商"]) {
         for (const tail of ["增长来自哪里？", "增长来源是什么？", "销量增长来自哪里？",
+          "增长来自大盘还是份额？", "销量、销额、均价和份额如何变化？增长或下滑主要来自哪些产品？",
           "增长靠大盘、份额还是产品结构？", "销额增长来自哪里？", "谁拖累了销量？"]) {
           const text = "近四周" + name + "只看" + channel + "，" + tail;
           const task = await plan(text);
