@@ -134,7 +134,7 @@ def history(proof, data, workspace):
                     and fingerprint(entry["answer"]) == entry["sha256"], "历史请求不符")
             return entry["answer"]
         attempts.update(k for batch in jobs for _, group in batch for k, _ in group)
-        restored.extend(challenge.adjudicate(jobs, replay))
+        restored.extend(challenge.adjudicate(jobs, replay, legacy=True))
     expected = [[s, h, t, {k: x for k, x in v.items() if k not in ("reverse", "critique")}]
                 for s, h, t, v in votes]
     require(sorted(restored) == sorted(expected), "旧引文或送判记录漂移")

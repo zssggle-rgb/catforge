@@ -126,6 +126,26 @@ class TestReason(unittest.TestCase):
         with self.assertRaises(ValueError):
             job.approved({"pilot": {}}, {"stage": "full"}, None, d)
 
+    def test_literal_typography_and_shared_quote(self):
+        ids = [["u"], ["v"], ["屏幕可旋转180度"]]
+        row = [1, "部", "旋转180°", "角度", "速度"]
+        self.assertIsNone(review.verdict(row, ids, legacy=True))
+        self.assertEqual(review.verdict(row, ids)["excerpt"], "旋转180度")
+        self.assertIsNone(review.original_phrase("旋转180°", ["旋转180度", "旋转１８０度"]))
+        self.assertIsNone(review.verdict([1, "部", "旋转90°", "角度", "速度"], ids))
+        d = sample()
+        product = d["graph"]["products"]["a"]
+        fact = dict(role="核心", text="持续供电", sources=["v"])
+        product["passages"]["v"] = dict(slot="x", text="持续供电20h", evidence_id="a")
+        product["reasons"]["second"] = dict(fact, refs=["v"])
+        d["docs"]["a"]["groups"]["reasons"]["value"]["whole"]["second"] = fact
+        d["docs"]["a"]["passages"]["v"] = ("x", "持续供电20h")
+        g, votes, counts = job.build(d, ["a"], model, 1)
+        self.assertEqual(counts["shared_excerpt"], 2)
+        g["products"]["a"]["reasons"]["h"]["trials"]["b"]["business"] = "收窄"
+        with self.assertRaises(ValueError):
+            check.verify(g, d, ["a"], votes)
+
     def test_calendar(self):
         periods = dict(recent=["one"], channels=["online"])
         row = dict(model_code="s", period_label="one", channel="online", amount_cny=12, quantity_units=3)

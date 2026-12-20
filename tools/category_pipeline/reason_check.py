@@ -106,7 +106,7 @@ def verify(graph, data, skus, votes):
                 require(len(slots) <= 2 and set(slots) <= set(refs[t].values()) and len(extra) <= 2
                         and set(extra) <= refs[t].keys() and trial["prior"] == sorted(paths[t].get(h, []))
                         and set(trial) <= ({"prior", "slots", "challenge", "review", "echoes"}
-                                           | ({"business"} if priority else set())), "证据来源或旧路径不符")
+                                           | ({"business", "shared_excerpt"} if priority else set())), "证据来源或旧路径不符")
                 links = [(k, x, y) for x, y, tokens in trial.get("echoes", []) for k in tokens]
                 require(sorted(links) == sorted((k, local[k], counter[t][k]) for k in local.keys() & counter[t].keys()),
                         "对照原文交集遗漏或串款")
@@ -213,6 +213,13 @@ def check_dispatch(product, source, counts, docs):
                         and not trial["prior"], "补查范围错误")
             sent.add((h, t))
             counts["sent_" + kind] += 1
+    def partial(h, t):
+        vote = rows[h]["trials"][t].get("review", {})
+        action = vote.get("action")
+        second = guards.get((h, t))
+        return rows[h]["role"] == "核心" and action in ("收窄", "保留") and (
+            second == "部" or (action == "收窄" and second in (None, "同")))
+
     for h, row in rows.items():
         choices, checked, useful = set(), set(), set()
         for t, trial in row["trials"].items():
@@ -234,6 +241,13 @@ def check_dispatch(product, source, counts, docs):
                     state = "待核"
                 elif guards[key] == "部":
                     state = "收窄"
+            repeated = state == "收窄" and row["role"] == "核心" and any(
+                partial(other, t) and trial["review"]["excerpt"] == related["trials"][t]["review"]["excerpt"]
+                and set(row["refs"]).isdisjoint(related["refs"]) for other, related in rows.items())
+            require(trial.get("shared_excerpt", False) is repeated, "不同利益重复用证")
+            if repeated:
+                state = "待核"
+                counts["shared_excerpt"] += 1
             require(trial["business"] == state, "判读状态或证据边界错误")
             if state in ("收窄", "保留"):
                 useful.add(t)

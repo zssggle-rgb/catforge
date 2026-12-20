@@ -157,7 +157,22 @@ def batches(products, index, keys, limit):
         yield batch
 
 
-def verdict(raw, ids):
+def original_phrase(quote, texts):
+    """Recover the literal text only if a typographic variant has one unambiguous source."""
+    def typography(s):
+        return re.sub(r"(?<=\d)°", "度", normalize("NFKC", s))
+    target = typography(quote)
+    options = set()
+    for text in texts:
+        if target in typography(text):
+            for i in range(len(text)):
+                candidate = text[i:i+len(quote)]
+                if typography(candidate) == target:
+                    options.add(candidate)
+    return options.pop() if len(options) == 1 else None
+
+
+def verdict(raw, ids, *, legacy=False):
     """Malformed, duplicate and unsupported answers cannot promote a proposed relation."""
     if not isinstance(raw, list) or len(raw) != 5:
         return None
@@ -172,13 +187,18 @@ def verdict(raw, ids):
     if not isinstance(quote, str) or len(quote.strip()) < 2:
         return None
     left, refs, texts = ids
-    right = [r for r, text in zip(refs, texts) if quote.strip() in text]
+    quote = quote.strip()
+    if not legacy and not any(quote in text for text in texts):
+        quote = original_phrase(quote, texts)
+        if not quote:
+            return None
+    right = [r for r, text in zip(refs, texts) if quote in text]
     if not left or not right:
         return None
     return dict(relation=relation, left=left, right=right, excerpt=quote.strip(), topic=topic, boundary=limit)
 
 
-def adjudicate(jobs, ask):
+def adjudicate(jobs, ask, *, legacy=False):
     def one(batch):
         payload = [[i, *record[0]] for i, record in enumerate(batch, 1)]
         try:
@@ -199,7 +219,7 @@ def adjudicate(jobs, ask):
             if counts[raw[0]] != 1:
                 continue
             for key, ids in batch[raw[0]-1][1]:
-                opinion = verdict(raw, ids)
+                opinion = verdict(raw, ids, legacy=legacy)
                 if opinion:
                     votes.append([*key, opinion])
         return votes

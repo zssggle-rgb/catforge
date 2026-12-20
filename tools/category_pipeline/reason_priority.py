@@ -154,6 +154,7 @@ def annotate(products, trace):
     sent.update(tuple(r[:3]) for wave in trace["waves"] for r in wave)
     guards = {(s, h, t): x for s, h, t, x, _ in trace["guards"]}
     for s, product in products.items():
+        shared = defaultdict(list)
         for h, row in product["reasons"].items():
             for t, trial in row["trials"].items():
                 key = s, h, t
@@ -166,3 +167,10 @@ def annotate(products, trace):
                     elif guards[key] == "部":
                         state = "收窄"
                 trial["business"] = state
+                if row["role"] == "核心" and state == "收窄":
+                    shared[t, trial["review"]["excerpt"]].append(trial)
+        # A single partial quote cannot independently establish two unrelated claims.
+        for group in shared.values():
+            for trial in group:
+                if any(set(trial["review"]["left"]).isdisjoint(v["review"]["left"]) for v in group):
+                    trial.update(business="待核", shared_excerpt=True)
