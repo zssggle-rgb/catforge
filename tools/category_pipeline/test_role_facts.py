@@ -91,6 +91,23 @@ class TestFacts(TestCase):
         self.assertFalse(self.build()["markets"]["m"]["fields"]["q"]["pairs"])
         self.assertEqual(0, self.counts["paired"])
 
+    def test_target_only_neighbour_is_not_proof(self):
+        graph = self.data["graph"]["products"]
+        del graph["a"]["fields"]["q"]
+        graph["b"]["passages"]["extra"] = dict(slot="x", text="重量", evidence_id="b")
+        graph["b"]["questions"]["k"] = dict(refs=["extra", "other"])
+        self.data["docs"]["b"]["passages"]["extra"] = ("x", "重量")
+        out = self.build()
+        target = out["products"]["a"]["comparisons"]["b"]
+        self.assertEqual(["q"], target["target_only"])
+        self.assertFalse(target["shared"])
+        self.assertIsNone(target["reasons"]["h"]["quote"])
+        ctx = out["index"]["b"]["context"]["q"]
+        self.assertEqual({"extra": ["k"]}, ctx["standard_leads"])
+        ctx["reason_refs"].append("extra")
+        with self.assertRaises(ValueError):
+            audit.verify(out, self.data, self.keys)
+
     def test_mutations_fail(self):
         graph = self.build()
         for path, val in [

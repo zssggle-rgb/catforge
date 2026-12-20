@@ -120,6 +120,8 @@ def _market(data, segment):
 
 def _product(data, s):
     product = data["reviews"][s]
+    nodes = data["graph"]["products"]
+    active = {q for q, field in nodes[s]["fields"].items() if field["active"]}
     contrasts = {}
     for t, link in sorted(product["pool"].items()):
         comparisons = {}
@@ -132,9 +134,30 @@ def _product(data, s):
                                   refs=vote.get("right", []), check=vote.get("check"),
                                   leads=trial["challenge"], slots=trial["slots"],
                                   echoes=sorted({r for _, r, _ in trial.get("echoes", [])}))
-        contrasts[t] = dict(relation=link, reasons=comparisons,
+        other = {q for q, field in nodes[t]["fields"].items() if field["active"]}
+        contrasts[t] = dict(relation=link, reasons=comparisons, shared=sorted(active & other),
+                            target_only=sorted(other - active),
                             counter=product["counterexamples"].get(t, []))
     return dict(segment=data["members"][s]["segment"], comparisons=contrasts)
+
+
+def _context(node, passages):
+    """A neighbouring standard in the same original item is a lookup lead only."""
+    by_slot = defaultdict(lambda: defaultdict(set))
+    for key, question in node["questions"].items():
+        for ref in question["refs"]:
+            if ref in passages:
+                by_slot[passages[ref]["slot"]][ref].add(key)
+    result = {}
+    for q, field in node["fields"].items():
+        if not field["active"]:
+            continue
+        direct = {r for h in field["active"] for r in node["reasons"][h]["refs"] if r in passages}
+        slots = {passages[r]["slot"] for r in direct}
+        local = {r: sorted(ids) for slot in sorted(slots)
+                 for r, ids in by_slot[slot].items() if r not in direct}
+        result[q] = dict(reason_refs=sorted(direct), standard_leads=local)
+    return result
 
 
 def generate(data, skus) -> FactGraph:
@@ -159,7 +182,8 @@ def generate(data, skus) -> FactGraph:
         index[s] = dict(identity=node["identity"], source_sha256=node["source_sha256"],
                         market=data["members"][s], parameters=node["parameters"], conflicts=node["conflicts"],
                         fields=node["fields"], benefits=data["graph"]["benefits"]["products"][s]["fields"],
-                        reasons=node["reasons"], standards=node["questions"], passages=quotes[s])
+                        reasons=node["reasons"], standards=node["questions"], passages=quotes[s],
+                        context=_context(node, quotes[s]))
     return FactGraph(schema="role-facts-v1", scope=data["scope"], source=data["pins"],
                      review_status="candidate", confidence="supply_evidence_only",
                      markets=markets, products=focus, index=index, topics=data["topics"],

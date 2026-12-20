@@ -126,14 +126,30 @@ def _index(data, index, needed):
         require(row["identity"]["sku"] == s and row["segment"] == data["members"][s]["segment"],
                 "证据机型或市场错位")
         raw = {i: row["passages"][i] for i in sources(data, s)}
+        context = {}
+        for q, field in row["fields"].items():
+            if not field["active"]:
+                continue
+            direct = {r for r in raw if any(r in row["reasons"][h]["refs"] for h in field["active"])}
+            slots = {raw[r]["slot"] for r in direct}
+            local = defaultdict(set)
+            for key, question in row["questions"].items():
+                for ref in set(question["refs"]) & raw.keys() - direct:
+                    if raw[ref]["slot"] in slots:
+                        local[ref].add(key)
+            context[q] = dict(reason_refs=sorted(direct),
+                              standard_leads={k: sorted(v) for k, v in local.items()})
         _equal(index[s], dict(identity=row["identity"], source_sha256=row["source_sha256"],
                               market=data["members"][s], parameters=row["parameters"], conflicts=row["conflicts"],
                               fields=row["fields"], benefits=data["graph"]["benefits"]["products"][s]["fields"],
-                              reasons=row["reasons"], standards=row["questions"], passages=raw), "证据索引失真")
+                              reasons=row["reasons"], standards=row["questions"], passages=raw,
+                              context=context), "证据索引失真")
 
 
 def _product(data, s, obj, counts):
     parent = data["reviews"][s]
+    fields = data["graph"]["products"]
+    active = {k for k, v in fields[s]["fields"].items() if v["active"]}
     require(set(obj) == {"segment", "comparisons"} and obj["segment"] == data["members"][s]["segment"]
             and obj["comparisons"].keys() == parent["pool"].keys(), "对照池越界")
     ranks = {r["sku"]: r["rank"] for r in data["main"][s]}
@@ -141,8 +157,11 @@ def _product(data, s, obj, counts):
         row = obj["comparisons"][t]
         require(ranks.get(t) == rel["rank"] and t != s and row["reasons"].keys() == parent["reasons"].keys(),
                 "顺位或理由不符")
+        other = [k for k, v in fields[t]["fields"].items() if v["active"]]
         _equal({k: v for k, v in row.items() if k != "reasons"},
-               dict(relation=rel, counter=parent["counterexamples"].get(t, [])), "混淆主榜、跨段或同门")
+               dict(relation=rel, counter=parent["counterexamples"].get(t, []),
+                    shared=sorted(k for k in other if k in active),
+                    target_only=sorted(k for k in other if k not in active)), "对照范围或战场错位")
         for h, record in row["reasons"].items():
             raw = parent["reasons"][h]["trials"][t]
             vote = raw.get("review", {})
