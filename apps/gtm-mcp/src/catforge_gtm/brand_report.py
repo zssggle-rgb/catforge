@@ -56,9 +56,22 @@ class AudienceFocus(Record):
     groups: tuple[AudienceSignal, ...]
 
 
+def _example(group: AudienceCoverage):
+    # Prefer an example of a widely supported task, then the most complete
+    # same-question evidence. Never borrow another question's factor or task.
+    support = {t.target.code: len(t.skus) for t in group.tasks}
+    examples = ((c, t) for c in group.cases for t in (c.tasks or (None,)))
+
+    def rank(pair):
+        case, task = pair
+        weight = max((support[tag.code] for tag in task.tags), default=0) if task else -1
+        return -weight, not case.criteria, case.sku, case.question_node, case.audience.local
+
+    return min(examples, key=rank)
+
+
 def _signal(profile: BrandAudience, group: AudienceCoverage) -> AudienceSignal:
-    # Prefer a complete example. Never borrow a task from another question on this SKU.
-    case = min(group.cases, key=lambda c: (not c.tasks, not c.criteria, c.sku, c.question_node, c.audience.local))
+    case, task = _example(group)
     count = len(group.skus)
     # Even without one supporting model, a broad audience must retain multiple
     # models and a strict majority of the entire remaining authorized range.
@@ -72,7 +85,7 @@ def _signal(profile: BrandAudience, group: AudienceCoverage) -> AudienceSignal:
         code=group.audience.code, name=group.audience.name, coverage=count,
         breadth="broad" if broad else "repeated" if count > 1 else "single",
         sku=case.sku, model=profile.members[case.sku].product.model, question_node=case.question_node,
-        local_audience=case.audience.local, task=case.tasks[0].name if case.tasks else None, factor=case.factor,
+        local_audience=case.audience.local, task=task.name if task else None, factor=case.factor,
         shared_task=strongest(group.tasks, profile.shared_tasks, True),
         shared_concern=strongest(group.concerns, profile.shared_concerns, True),
         distinct_task=strongest(group.tasks, profile.shared_tasks, False),
@@ -149,7 +162,9 @@ def get_brand_profile(snapshots: dict[str, Snapshot], query: BrandRequest) -> Br
     else:
         summary += "按产品覆盖筛选主打候选，品牌定位仍需核实。"
     coverage = (f"{missing} 款缺通用客群依据，其中 {len(profile.no_question_skus)} 款缺选购问题。"
-                f"{len(focus.overlap_skus)} 款涉及多个客群，覆盖数不能相加。")
+                if missing else "全部授权机型都有通用客群依据。")
+    if focus.overlap_skus:
+        coverage += f"{len(focus.overlap_skus)} 款涉及多个客群，覆盖数不能相加。"
     if page.total_local_audiences:
         coverage += f"另有 {page.total_local_audiences} 条本款人群与标准的关系待归类。"
     ref = w.add("资料覆盖", coverage, "/brand_audience", "授权机型和同题人群关系", "coverage")

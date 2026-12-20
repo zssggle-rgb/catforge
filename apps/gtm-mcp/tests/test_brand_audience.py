@@ -115,13 +115,29 @@ def test_breadth_counts_missing_models_and_checks_loss_of_one_supporter(snap):
         assert ("主打候选" in brand_report._describe(row)) == (level == "broad")
 
 
+def test_representative_follows_most_supported_task_without_mixing_questions(snap):
+    _brand(snap, "A", "样例")
+    group = brand_audience.read_brand_audience(snap, "样例").audiences[0]
+    case = group.cases[0]
+    first, second = case.tasks
+    tag = group.audience
+    tagged = second.model_copy(update={"tags": (tag,)})
+    earlier = case.model_copy(update={"question_node": "Q1", "tasks": (first,)})
+    later = case.model_copy(update={"question_node": "Q2", "tasks": (tagged,), "factor": "费用"})
+    target = brand_audience.TargetCoverage(target=tag, skus=("A",))
+    example, task = brand_report._example(group.model_copy(update={"cases": (earlier, later), "tasks": (target,)}))
+    assert example.question_node == "Q2" and example.factor == "费用" and task.name == second.name
+    absent = earlier.model_copy(update={"tasks": ()})
+    assert brand_report._example(group.model_copy(update={"cases": (absent,)})) == (absent, None)
+
+
 def test_brand_without_mapped_questions_keeps_unknowns(snap):
     _brand(snap, "B", "样例")
     _brand(snap, "X", None)
     result = brand_report.get_brand_profile({"REFRIGERATOR": snap}, brand_report.BrandRequest(
         category_code="REFRIGERATOR", brand="样例"))
     assert not result.audience_focus.groups and not result.audience_focus.overlap_skus
-    assert "暂无依据" in result.summary and "品牌待核" in result.gaps[0] + result.gaps[1]
+    assert "暂无依据" in result.summary and any("品牌待核" in gap for gap in result.gaps)
     assert len(result.report.findings) == 1 and result.brand_audience.no_question_skus == ("B",)
 
 
