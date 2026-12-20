@@ -86,6 +86,29 @@ function ladderScope(ctx, leaders) {
   if (leaders.every(row => row === ladder || row.adapter.match(rest) === 0)) return ladder;
 }
 
+const newProduct = new RegExp("下一?[款台代]|新(?:产品|款|" + Object.keys(labels).join("|") + ")", "u");
+const targetAudience = /(^|[，,、：:]|新产品|新款)(?:主要|优先|应该|要|该)?(?:(?:服务|面向|针对)(?:谁|哪[些类]人群?)|目标(?:客群|人群)(?:是谁|有哪些)?)(?=[，,。？?；;、]|$)/u;
+
+// Only recheck the competing profile without the proposed audience or sales
+// role. The design adapter must still validate the whole original question.
+function innovationScope(ctx, leaders) {
+  if (leaders.length !== 2 || ctx.models.length) return;
+  const design = leaders.find(row => row.id === "PI-01" || row.id === "PI-03");
+  if (!design) return;
+  const neighbor = leaders.find(row => row !== design);
+  const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
+  if (/另外|另问|再查|同时查|另看|还想|竞品|对手|竞争品牌|现有品牌|当前品牌/u.test(text)) return;
+  let rest;
+  if (design.id === "PI-01" && neighbor.id === "CI-01") {
+    if (!newProduct.test(text) || !/定义|设计|开发|规划/u.test(text)) return;
+    rest = text.replace(targetAudience, "$1 ");
+  } else if (design.id === "PI-03" && neighbor.id === "CR-01") {
+    if (!/补位/u.test(text) || !/合并|退出|保留|去留/u.test(text)) return;
+    rest = text.replace(/负责主销(?=[、,，和与或]升级)/u, " ");
+  }
+  if (rest && rest !== text && neighbor.adapter.match(Object.freeze({ ...ctx, prompt: rest })) === 0) return design;
+}
+
 function candidates(ctx, modules) {
   const matches = [];
   for (const [id, adapter] of modules) {
@@ -95,7 +118,7 @@ function candidates(ctx, modules) {
   }
   const best = matches.some(x => x.priority === 2) ? 2 : 1;
   const leaders = matches.filter(x => x.priority === best);
-  const scoped = best === 2 && (layoutScope(ctx, leaders) ?? ladderScope(ctx, leaders));
+  const scoped = best === 2 && (layoutScope(ctx, leaders) ?? ladderScope(ctx, leaders) ?? innovationScope(ctx, leaders));
   return scoped ? [scoped] : leaders;
 }
 
