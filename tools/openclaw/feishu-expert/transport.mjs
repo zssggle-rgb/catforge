@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { request } from "node:http";
 
-export function askWorker(socketPath, prompt, signal, resume) {
+function requestWorker(socketPath, path, body, signal) {
   return new Promise((resolve, reject) => {
-    const req = request({ socketPath, path: "/ask", method: "POST", signal }, res => {
+    const req = request({ socketPath, path, method: "POST", signal }, res => {
       let data = "";
       res.setEncoding("utf8");
       res.on("data", part => {
@@ -18,8 +18,26 @@ export function askWorker(socketPath, prompt, signal, resume) {
       });
     });
     req.on("error", reject);
-    req.end(JSON.stringify({ prompt, resume }));
+    req.end(JSON.stringify(body));
   });
+}
+
+export function askWorker(socketPath, prompt, signal, resume, scope) {
+  return requestWorker(socketPath, "/ask", { prompt, resume, scope }, signal);
+}
+
+export function cardDigest(card) {
+  return createHash("sha256").update(JSON.stringify(card)).digest("hex");
+}
+
+// Only the trusted gateway supplies scope and the Feishu delivery receipt.
+// No chat text is parsed as a protocol object, credential or tool parameter.
+export function bindCard(socketPath, scope, card, content, signal) {
+  return requestWorker(socketPath, "/bind", { scope, card, digest: cardDigest(content) }, signal);
+}
+
+export function followWorker(socketPath, scope, card, { number, question }, signal) {
+  return requestWorker(socketPath, "/follow", { scope, card, number, question }, signal);
 }
 
 const base = "https://open.feishu.cn/open-apis/";

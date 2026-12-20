@@ -1,11 +1,13 @@
+import { createHash } from "node:crypto";
 import { managerCard, followCard, choices } from "./card.mjs";
-import { askWorker, replyCard } from "./transport.mjs";
+import { askWorker, bindCard, followWorker, replyCard } from "./transport.mjs";
 import { continueWith } from "../manager-answer/dispatch.mjs";
 import { explicitModels, modelText } from "../manager-answer/study-kit.mjs";
 import { hasStudyIntent } from "../manager-answer/study.mjs";
 
 const ttl = 15 * 60_000;
 const fallback = "本次未取得可核对的专家卡片，请提供品牌、完整型号和要分析的问题后重试。";
+const unavailable = "原分析不可用，请重新查询原问题。";
 const short = /^(?:选|看|查看|第|追问)?\s*([1-9]|1[0-2])\s*(?:款|个|题)?[。？?]?$/;
 const contextQuestion = /^(?:那|再|这款|它|上述|这台|刚才|继续|为什么|具体|哪个渠道|只看|改看|换成)/u;
 const shortContext = /^(?:那)?(?:为什么|具体(?:呢|点)?|继续|哪个渠道|这款呢|这台呢|它呢|怎么判断|怎么看|怎么核对)[？?。]?$/u;
@@ -67,18 +69,21 @@ function compactCache(map, now) {
 }
 
 export function createHandler({ agentId, socket }, { ask = askWorker, send = replyCard, studyIntent = hasStudyIntent,
-  now = Date.now, log = () => {} } = {}) {
+  bind = bindCard, follow = followWorker, now = Date.now, log = () => {} } = {}) {
   const memory = new Map(), seen = new Map(), pending = new Set();
   return async (event, ctx) => {
     const c = event.ctx;
+    const session = c?.SessionKey || event.sessionKey;
     if (c?.Provider !== "feishu" || (c.Surface && c.Surface !== "feishu") ||
-        !(c.SessionKey || event.sessionKey || "").startsWith("agent:" + agentId + ":") ||
-        !["group", "direct"].includes(c.ChatType) || !c.SenderId ||
-        !c.To || event.sendPolicy !== "allow" || event.suppressUserDelivery ||
+        typeof session !== "string" || !session.startsWith("agent:" + agentId + ":") ||
+        !["group", "direct"].includes(c.ChatType) ||
+        ![c.SenderId, c.To].every(value => typeof value === "string" && value.trim()) ||
+        event.sendPolicy !== "allow" || event.suppressUserDelivery ||
         event.suppressReplyLifecycle || event.isTailDispatch || event.images?.length) return;
     const text = String(c.CommandBody || c.RawBody || c.BodyForAgent || "").trim();
     if (!text || text.startsWith("/") || (c.InboundEventKind && c.InboundEventKind !== "user_request")) return;
-    const key = JSON.stringify([c.AccountId, c.SessionKey || event.sessionKey, c.ChatType, c.To, c.SenderId, c.MessageThreadId]);
+    const key = createHash("sha256").update(JSON.stringify([c.AccountId, session,
+      c.ChatType, c.To, c.SenderId, c.MessageThreadId])).digest("hex");
     const message = c.MessageSid || c.MessageSidFull;
     const time = now();
     compactCache(memory, time);
@@ -90,10 +95,10 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
       return { handled: true, queuedFinal: !!final, counts: { tool: 0, block: 0, final } };
     };
     const notice = msg => done("notice", Number(!!ctx.dispatcher.sendFinalReply({ text: msg })));
-    if (message && seen.has(message)) return done("duplicate");
+    if (message && seen.has(key + message)) return done("duplicate");
     const prior = memory.get(key);
     // A quote of a different card must never silently select the latest SKU.
-    const quoted = c.ReplyToId || c.ReplyToIdFull;
+    const quoted = [c.ReplyToId, c.ReplyToIdFull].filter(Boolean);
     const number = short.exec(text);
     const matching = prior && choices(prior).findIndex(q => q === text);
     const index = number ? Number(number[1]) - 1 : matching ?? -1;
@@ -109,11 +114,11 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
       (change || (study ? /^(?:那)?(?:它|这款|这台)/u.test(text)
         : shortContext.test(text) || (business && contextQuestion.test(text))));
     if (!explicit && !(prior && index >= 0) && !contextual && !study && !(model && business)) return;
-    if (prior && (index >= 0 || contextual) && quoted && prior.message !== quoted)
+    if (prior && (index >= 0 || contextual) && quoted.some(id => prior.message !== id))
       return notice("请针对最新卡片回复，或带上完整型号重新提问。");
     if (contextual && prior.models.length && index < 0) return notice("请先回复卡片序号确定型号。");
     if (!/^om_[A-Za-z0-9_-]+$/.test(message || "")) return notice(fallback);
-    seen.set(message, { until: time + ttl });
+    seen.set(key + message, { until: time + ttl });
     if (pending.has(key)) return notice("上一张专家卡片正在生成，请稍后再问。");
     pending.add(key);
     if (index < 0 && !contextual) memory.delete(key);
@@ -123,7 +128,13 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
       if (text.length > 800) return notice("请把问题缩短到 800 字以内。");
       if (prior && index >= 0 && index >= choices(prior).length) return notice("请回复上一张卡片中列出的序号。");
       if (prior && index >= 0 && !prior.models.length) {
-        card = followCard(prior.followUps[index]);
+        if (!prior.bound) return notice(unavailable);
+        const question = prior.followUps[index].question;
+        const item = await follow(socket, { session: key, origin: prior.origin }, prior.message,
+          { number: index + 1, question }, signal);
+        if (memory.get(key) !== prior || prior.until <= now() || item?.question !== question ||
+            typeof item.answer !== "string" || !item.answer.trim()) return notice(unavailable);
+        card = followCard({ question, answer: item.answer });
       } else {
         let prompt = text.replace(/^专家(?:分析|研究)?[\s，,：:]+/, "");
         const selected = prior && index >= 0 ? prior.models[index] : null;
@@ -136,7 +147,7 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
           } else prompt = models ? models + "，" + text : text;
         } else if (contextual) prompt = "上次问题为「" + prior.prompt + "」。本次问题为「" + text + "」。沿用原型号重新查询。";
         const resume = selected ? continueWith(prior, selected) : undefined;
-        result = await ask(socket, prompt, signal, resume);
+        result = await ask(socket, prompt, signal, resume, { session: key, origin: message });
         if (result.clarification) return notice(result.clarification);
         if (result.text !== result.report + "\n\n" + result.action || !result.version || !result.source)
           throw Error("missing verified brief");
@@ -144,16 +155,29 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
           return notice("候选型号或数据版本已变化，请用完整型号重新查询。");
         if (selected) result.confirmed = [...(prior.confirmed ?? []), selected];
         if (contextual && result.version !== prior.version) return notice("图谱版本已更新，请重新指定型号查询。");
-        result.prompt = contextual && !result.binding && !result.models.length ? prior.prompt : prompt;
+        result = { ...result, followUps: result.followUps.map(({ question }) => ({ question })),
+          prompt: contextual && !result.binding && !result.models.length ? prior.prompt : prompt };
         card = managerCard(result);
       }
       signal.throwIfAborted();
       const sent = await send(ctx.cfg.channels.feishu, message, card, Boolean(c.MessageThreadId), signal);
-      if (result) memory.set(key, { ...result, message: sent, until: now() + ttl });
+      if (result) {
+        // Only the real send receipt may activate a recommendation. A failed
+        // acknowledgement does not undo the primary or resend the card.
+        let bound = false;
+        if (!result.models.length && result.followUps.length) {
+          try {
+            const ack = await bind(socket, { session: key, origin: message }, sent, card, signal);
+            bound = ack?.bound === true;
+          } catch { log("follow_unavailable"); }
+        }
+        memory.set(key, { ...result, origin: message, message: sent, bound, until: now() + ttl });
+      }
       return done("delivered", 1);
     } catch (error) {
       if (ctx.abortSignal?.aborted) return done("cancelled");
       if (error.message === "busy") return notice("专家正在分析另一项请求，请稍后重试。");
+      if (prior && index >= 0 && !prior.models.length) return notice(unavailable);
       log("failed_" + (error.message.startsWith("card rejected") ? "card" : "analysis_or_delivery"));
       return notice(fallback);
     } finally { pending.delete(key); }

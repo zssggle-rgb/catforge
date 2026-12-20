@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { classifier, dispatch } from "./dispatch.mjs";
+import { captureReceipt, resolveFollow } from "./follow-binding.mjs";
 import { Clarify } from "./task.mjs";
 import { studyCatalog } from "./study.mjs";
 
@@ -86,13 +87,13 @@ export async function loadRuntime(configPath, token, root) {
         throw Error("unavailable expert data");
       }
       if (!result.structuredContent) throw Error("missing expert data");
-      return result.structuredContent;
+      return captureReceipt(name, args, result.structuredContent);
     } finally {
       if (transport.sessionId) await transport.terminateSession().catch(() => {});
       await client.close();
     }
   }
-  return async (prompt, parent, resume) => {
+  const run = async (prompt, parent, resume) => {
     const signal = AbortSignal.any([parent, AbortSignal.timeout(60000)]);
     try {
       return await dispatch(prompt, signal, {
@@ -103,4 +104,8 @@ export async function loadRuntime(configPath, token, root) {
       throw error;
     }
   };
+  // A selected recommendation never enters the classifier or the model.
+  run.follow = (evidence, selection, parent) => resolveFollow(evidence, selection,
+    AbortSignal.any([parent, AbortSignal.timeout(60000)]), read);
+  return run;
 }

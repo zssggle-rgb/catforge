@@ -16,6 +16,8 @@ function session({ studyIntent = () => false, answer = () => brief() } = {}) {
   const handle = createHandler({ agentId: "expert" }, {
     studyIntent,
     ask: async (_, text, _signal, resume) => { prompts.push(text); return answer(text, resume); },
+    bind: async () => ({ bound: true }),
+    follow: async (_, _scope, _card, { number }) => brief().followUps[number - 1],
     send: async (_, id, card) => { cards.push(card); return id + "_reply"; },
   });
   const ask = (text, chat = "direct", policy = "allow") => handle({

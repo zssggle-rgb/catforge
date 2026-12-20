@@ -1,8 +1,10 @@
 // Bind an MCP Presentation to one scheduled study before the agent may choose
 // an optional finding. Never send the adapter's own prose as a research result.
+import { isDeepStrictEqual } from "node:util";
 import { studyCatalog as studies } from "./study.mjs";
 import { verifyParticipants } from "./study-participants.mjs";
 import { checkNamedBrands } from "./study-kit.mjs";
+import { inspectReceipt } from "./follow-binding.mjs";
 
 const text = value => typeof value === "string" && !!value.trim();
 const record = value => !!value && typeof value === "object" && !Array.isArray(value);
@@ -96,7 +98,7 @@ function verifyFilters(args, study, base) {
 
 // Resolve only own JSON fields in the same receipt. Zero, false and an empty
 // collection can be evidence of coverage. A dangling path cannot.
-function resolvePointer(data, path) {
+export function resolvePointer(data, path) {
   check(text(path) && path.startsWith("/") && !/~(?![01])/u.test(path));
   let item = data;
   for (const part of path.slice(1).split("/")) {
@@ -108,12 +110,11 @@ function resolvePointer(data, path) {
   check(item != null);
 }
 
-function verifyPresentation(data) {
+function verifyPresentation(data, authorized) {
   const { report, provenance, follow_ups: answers } = data;
   check(text(data.summary) && [report?.title, report?.context, report?.focus].every(text) &&
     Array.isArray(report.findings) && Array.isArray(data.gaps) && data.gaps.every(text) &&
-    Array.isArray(provenance.evidence) && Array.isArray(answers) &&
-    answers.length === (report.findings.length ? 3 : 0));
+    Array.isArray(provenance.evidence));
   const evidence = new Map();
   for (const row of provenance.evidence) {
     check(text(row?.evidence_id) && !evidence.has(row.evidence_id) && text(row.source) && text(row.excerpt));
@@ -130,12 +131,14 @@ function verifyPresentation(data) {
     original.set(row, { label: row.label, body: row.detail, confidence: row.confidence,
       evidence_refs: [...row.evidence_refs] });
   }
-  const followUps = answers.map(item => {
-    check(traced(item) && text(item.question) && text(item.answer) &&
-      [...item.question].length <= 500 && [...item.answer].length <= 1200);
-    return { question: item.question, answer: item.answer };
-  });
-  check(new Set(followUps.map(x => x.question)).size === answers.length);
+  const valid = Array.isArray(answers) && answers.length === (report.findings.length ? 3 : 0) &&
+    answers.every(item => traced(item) && text(item.question) && text(item.answer) &&
+      [...item.question].length <= 500 && [...item.answer].length <= 1200) &&
+    new Set(answers.map(x => x.question)).size === answers.length;
+  // Keep direct schema checks strict. A separately verified primary can still
+  // be delivered when the authorized response has no usable recommendations.
+  check(valid || authorized);
+  const followUps = valid ? answers.map(({ question, answer }) => ({ question, answer })) : [];
   return { original, followUps };
 }
 
@@ -181,17 +184,19 @@ function checkActions(actions) {
   return [...actions];
 }
 
-export function acceptStudy(task, data) {
+export function acceptStudy(task, input) {
+  const { data, verify, authorized } = inspectReceipt(task, input);
   const identity = verifyStudy(task, data);
   const expected = boundModels(task, identity);
   checkNamedBrands(task.prompt, expected);
-  const { original, followUps } = verifyPresentation(data);
+  const { original, followUps } = verifyPresentation(data, authorized);
   const { summary, manager_report, report: { title, context, focus }, version, analysis_id: source } = data;
   const gaps = [...data.gaps];
   const { study } = identity;
   const paged = Boolean(task.args.offset || study.next_offset ||
     (Array.isArray(study.channels) && study.channels.some(row => row?.next_offset)));
   const { adapter, ctx } = task.study;
+  const contextSnapshot = structuredClone(ctx);
   // The common schema can prove reachability, not membership in a particular
   // market or period. Domain checks must finish before choosing any wording.
   if (adapter.verify !== undefined) {
@@ -201,8 +206,12 @@ export function acceptStudy(task, data) {
     // the adapter contract so a plugin mistake cannot crash the host.
     if (verified instanceof Promise) verified.catch(() => {});
     check(verified === true);
+    check(isDeepStrictEqual(ctx, contextSnapshot));
+    verify();
   }
   const { subjects, primary, optional = [], headline = summary, actions } = adapter.present(data, ctx);
+  check(isDeepStrictEqual(ctx, contextSnapshot));
+  if (!verify()) followUps.length = 0;
   check(Array.isArray(subjects) && subjects.length === expected.size && new Set(subjects).size === expected.size &&
     subjects.every(model => expected.has(model)));
   check(Array.isArray(primary) && Array.isArray(optional) && optional.length <= 9 &&
