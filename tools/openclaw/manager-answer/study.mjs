@@ -91,8 +91,8 @@ const newProduct = new RegExp("下一?[款台代]|新(?:产品|款|" + Object.ke
 // adapters to check. Do not consume "容声服务谁" as a question about a new SKU.
 const targetAudience = /(^|[，,、：:]|新产品|新款)(?:主要|重点|优先|应该|应当|要|该){0,2}(?:(?:服务|面向|针对|适合|主攻|卖给|瞄准|给|为)(?=谁|哪|什么)|目标(?:客群|人群|消费者|用户|客户|顾客|受众|家庭|群体)(?=是|有|[，,。？?；;、]|$))/u;
 
-// Only recheck the competing profile without the proposed audience or sales
-// role. The design adapter must still validate the whole original question.
+// Only remove a planning cue for the neighboring matcher. The design
+// adapter must still validate the whole original question.
 function innovationScope(ctx, leaders) {
   if (leaders.length !== 2 || ctx.models.length) return;
   const design = leaders.find(row => row.id === "PI-01" || row.id === "PI-03");
@@ -104,6 +104,12 @@ function innovationScope(ctx, leaders) {
   if (design.id === "PI-01" && neighbor.id === "CI-01") {
     if (!newProduct.test(text) || !/定义|设计|开发|规划/u.test(text)) return;
     rest = text.replace(targetAudience, "$1 ");
+  } else if (design.id === "PI-01" && neighbor.id === "CR-02") {
+    // A week can be a cutoff, not an observed change. Keep launch and
+    // price actions visible even when the week is their only time cue.
+    if (!/新品|新款/u.test(text) || !/定义|设计|开发|规划|立项|试制/u.test(text) ||
+        action.test(text) || /上市|推出|策略|战略|主推|重心/u.test(text)) return;
+    rest = text.replace(/(?:业务周|末周)?(?:20)?\d{2}W\d{2}|第[一二三四五六七八九十零\d]+周/giu, " ");
   } else if (design.id === "PI-03" && neighbor.id === "CR-01") {
     if (!/补位/u.test(text) || !/合并|退出|保留|去留/u.test(text)) return;
     rest = text.replace(/负责主销(?=[、,，和与或]升级)/u, " ");
