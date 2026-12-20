@@ -136,15 +136,23 @@ const channelWords = new RegExp([
 ].map(word => word.source).join("|"), "gu");
 
 export function confirmChannelRequest(prompt, { models, question, args, tool }) {
-  const outside = question === "MR-02" ? prompt.replace(marketName, " ") : prompt;
+  const outside = ["MR-02", "BA-03"].includes(question) ? prompt.replace(marketName, " ") : prompt;
   const only = outside.match(/只看\s*((?:平台|专业)电商)/u);
   if (!only) return;
+  const scopedMarket = tool === "get_market_size" && !models.length && args?.channel === only[1] &&
+    new Set(outside.match(/(?:平台|专业)电商/gu)).size === 1;
+  if (question === "BA-03") {
+    // BA-03 already consumes each 只看 clause, including market, field and
+    // window. Verify the resulting channel instead of using SKU vocabulary.
+    requireInput(scopedMarket && args.view === "environment" && args.category_code &&
+      Number.isInteger(args.weeks) && args.weeks > 0 && args.weeks <= 13,
+    "请确认品类、成交渠道和业务周，不能缩小到个别机型。");
+    return;
+  }
   // Both brand studies validate the entire scope with the MR-01 parser.
   const landscape = question === "MR-01" && args?.view === "size" && args.brand_landscape === true;
   const opportunity = question === "MR-02" && args?.view === "opportunity" && args.opportunity_review === true;
-  if ((landscape || opportunity) && tool === "get_market_size" && !models.length &&
-      typeof args.brand === "string" && args.brand.trim() && args.channel === only[1] &&
-      new Set(outside.match(/(?:平台|专业)电商/gu)).size === 1) return;
+  if ((landscape || opportunity) && scopedMarket && typeof args.brand === "string" && args.brand.trim()) return;
   // These studies consume the complete scope themselves, including
   // comparison roles, dimensions, explicit battlefields and price groups.
   if (["MR-05", "MR-06", "PR-06", "PI-02"].includes(question)) return;
