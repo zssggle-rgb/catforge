@@ -1,0 +1,251 @@
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual as same } from "node:util";
+import { requireInput } from "../study-kit.mjs";
+import strategy from "./CS-01.mjs";
+
+const labels = { short_video: "短视频", product_page: "商品详情页", livestream: "直播", store: "门店" };
+const channelNames = { 短视频: "short_video", 商品详情页: "product_page", 详情页: "product_page",
+  直播: "livestream", 直播间: "livestream", 门店: "store", 线下店: "store" };
+const media = /短视频|商品详情页|详情页|直播间?|门店|线下店/g;
+const goals = [
+  ["recall", /记住|记忆|复述|记牢/],
+  ["comparison", /完成比较|完成(?:条件|适配)?核对|比较目标|看懂适(?:用|配)条件|目标(?:是|为)?比较/],
+  ["qualified_inquiry", /合格咨询|有效咨询|带(?:着)?(?:条件|尺寸)咨询/],
+];
+const approvals = [
+  ["budget", /预算/], ["calendar", /档期|日历|排期/], ["review", /产品审核/],
+  ["measurement", /观察窗、基线及停止阈值/],
+];
+const resources = [
+  ["同款展机", /(?:同款|同型号)?展机/], ["同款样机", /(?:同款|同型号)?样机/],
+  ["素材许可", /素材(?:使用)?(?:许可|授权)|拍摄授权|授权/], ["页面位", /页面位|详情页位/],
+  ["直播间", /直播间/], ["主播", /主播|直播人员/], ["资料核对表", /(?:资料)?核对表/],
+  ["同款安装图", /(?:同款|同型号)?安装图/],
+];
+const deny = "(?:不可用|不能用|不再可用|不安排|不投放?|不做|不走|不使用|不用|不要|不开放|不考虑|禁用|停用|没有|没了?|暂无|无|排除|取消|下架|收回|撤(?:下|掉|回|销)?)";
+const beforeDeny = new RegExp(deny + "(?:了|的)?$");
+const afterDeny = new RegExp("^(?:已|被|已经)?" + deny + "(?:了|的)?$");
+const assetName = resources.map(([, cue]) => cue.source).join("|");
+const assetList = new RegExp("(?:(?:" + assetName + ")(?:和|及|与|、|以及))+$");
+const channelList = /(?:(?:短视频|商品详情页|详情页|直播|门店)(?:和|及|与|、|以及))+$/;
+const only = /(?:只|仅)(?:做|用|限|有|选|投|走)?(短视频|商品详情页|详情页|直播|门店)(?!和|及|与|、|以及)/;
+const pending = /待核|待定|未定|待确认|未确认|未通过|暂未|尚未|还没|不确定|未知|未获|申请中/;
+const confirmed = /(?:已(?:经)?(?:确认|通过|批准|落实|取得|获批)|确认可用)/;
+
+function match({ prompt, models }) {
+  if (models.length > 1 || /脚本|分镜|口播|逐句|讲解稿|写.{0,4}文案|逐镜|投放后|宣传后|效果如何|效果怎么样|效果复盘|复盘投放/.test(prompt)) return 0;
+  const text = prompt.replace(/\s+/g, "");
+  if (/(?:宣传|传播|推广)(?:的)?(?:方案|计划|安排|节奏|物料|渠道分工)|投放节奏/.test(text)) return 2;
+  if (!models.length && !/这款|这台|冰箱/.test(text)) return 0;
+  return /(?:如何|怎么|咋)(?:组织|做|搞|安排)?(?:一波|一次)?(?:宣传|传播|推广)|(?:宣传|传播|推广)(?:该|要)?(?:怎么|咋|如何)|(?:渠道|物料).{0,6}(?:分工|分配|先做|安排|准备)|(?:短视频|详情页|直播|门店).{1,14}(?:怎么配合|如何分工|怎么分工)/.test(text) ? 2 : 0;
+}
+
+function availability(before, after, room) {
+  if (beforeDeny.test(before.replace(channelList, "")) || afterDeny.test(after) ||
+      /^(?:不可用|不能用|不再可用|禁用|停用)/.test(after)) return "unavailable";
+  if (pending.test(before.slice(-4) + after.slice(0, 4))) return "unknown";
+  if (/筹备|计划开|拟用|准备开/.test(before.slice(-4)) || /^(?:在)?(?:筹备|计划|准备中)/.test(after)) return "planned";
+  if (!room && (/(?:可用的?|已开通的?|已确认的?|现有)$/.test(before) ||
+      /^(?:均|都|已|已经)?(?:可用|能用|已开通|开通|已确认可用)/.test(after))) return "available";
+  return "unknown";
+}
+
+function readChannels(text) {
+  const rows = new Map(), parts = text.split(/[，,。！？；;\n]/);
+  const groups = parts.map(part => {
+    const mentions = [...part.matchAll(media)];
+    const list = mentions.map(({ 0: word }) => channelNames[word]);
+    for (const [i, hit] of mentions.entries()) {
+      const channel = list[i], word = hit[0];
+      const rest = part.slice(hit.index + word.length);
+      const linked = rest.replace(/^(?:(?:和|与|及|、|以及)(?:商品详情页|详情页|短视频|直播|门店))+/, "");
+      const status = availability(part.slice(0, hit.index), linked, word === "直播间");
+      const row = rows.get(channel) ?? { channel, availability: "unknown", resources: [] };
+      requireInput(row.availability === "unknown" || status === "unknown" || row.availability === status,
+        "同一渠道的可用状态有冲突，请明确本次要用的渠道。");
+      if (status !== "unknown") row.availability = status;
+      rows.set(channel, row);
+    }
+    return { part, list: [...new Set(list)] };
+  });
+  let current;
+  for (const { part, list } of groups) {
+    if (list.length) current = list.length === 1 ? list[0] : undefined;
+    for (const [name, cue] of resources) {
+      for (const hit of part.matchAll(new RegExp(cue, "g"))) {
+        const before = part.slice(0, hit.index).replace(assetList, ""), after = part.slice(hit.index + hit[0].length);
+        const removed = beforeDeny.test(before) || afterDeny.test(after) ||
+          /^(?:已|已经|被)?(?:撤下|撤掉|撤回|撤销|停用|取消|收回|不可用)/.test(after);
+        if (!removed && (pending.test(before.slice(-4) + after.slice(0, 4)) ||
+            hit[0] === "授权" || !(/(?:有|备好|已有|已提供|已取得|已获得|已确认|具备)$/.test(before) ||
+              /^(?:已确认|齐全|可用|已就绪|已到位|已获批)/.test(after)))) continue;
+        const owner = current ?? (rows.size === 1 ? rows.keys().next().value : undefined);
+        requireInput(owner && list.length <= 1, "请分别说明每种素材属于哪个渠道及是否获准使用。");
+        if (!removed && name.startsWith("同款") && !/^同(?:款|型号)/.test(hit[0])) continue;
+        const row = rows.get(owner);
+        const items = removed ? (row.withdrawn ??= []) : row.resources;
+        if (!items.includes(name)) items.push(name);
+      }
+    }
+  }
+  const locked = text.match(only)?.[1];
+  requireInput(!locked || [...rows.values()].every(r => r.channel === channelNames[locked] ||
+    r.availability === "unavailable"), "已限定单一渠道，请确认其他提到的渠道是否排除。");
+  return [...rows.values()];
+}
+
+function args(ctx) {
+  const { prompt, models } = ctx, text = prompt.replace(/\s/g, "");
+  requireInput(models.length === 1, "请指定一款产品，再按同款主张和素材准备宣传方案。");
+  requireInput(!ctx.channels?.length && !ctx.dates?.length && !ctx.dimension &&
+    !/抖音|小红书|公众号|电梯广告|户外广告|微博|朋友圈|电视广告|海报投放|[0-9一二三四五六七八九十百]+(?:万元?|元|天|周|月|日)|保证适配/.test(text),
+    "请明确本次适用的渠道及资源，本题不安排具体金额、日期或未经验证的适配承诺。");
+  const choices = goals.filter(([, cue]) => cue.test(text));
+  requireInput(choices.length <= 1 && !/销量|销售额|转化率|提高成交|促成下单|不(?:要|以|做|是).{0,4}(?:记住|比较|咨询|复述)/.test(text),
+    "请先选一个主要行动，例如复述卖点、完成条件比较或产生合格咨询。");
+  const brief = { goal: choices[0]?.[0] ?? null, channels: readChannels(text) };
+  const checks = approvals.filter(([, cue]) => {
+    const parts = text.split(/[，,。；;]/).filter(part => cue.test(part));
+    if (parts.some(part => pending.test(part) || /不|无|撤|取消|没/.test(part))) return false;
+    return parts.some(part => {
+      const keys = new RegExp(approvals.map(([, pattern]) => pattern.source).join("|"), "g");
+      const list = part.replace(keys, "#").replace(/#(?:(?:、|和|及|与)#)+/g, "#");
+      return new RegExp(confirmed.source + "#|#" + confirmed.source).test(list) && list.match(/#/g)?.length === 1;
+    });
+  }).map(([key]) => key);
+  if (checks.length) brief.confirmed = checks;
+  // Delegate customer constraints and the question-number lock to CS-01.
+  const declarations = [media.source, ...resources.map(([, cue]) => cue.source), ...approvals.map(([, cue]) => cue.source)];
+  const filtered = text.replace(new RegExp("(?:" + deny + ")?(?:" + declarations.join("|") + ")(?:" + deny + ")?", "g"), "")
+    .replace(/、(?:担心|关注|在意)(?=串味|分区|保鲜)/g, "和");
+  const base = strategy.args({ ...ctx, prompt: filtered });
+  return { ...base, profile_type: "campaign_plan", campaign_brief: brief };
+}
+
+function check(condition) {
+  if (!condition) throw Error("宣传方案与本次目标、渠道资源或卖点原件不一致。");
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+  if (value && typeof value === "object")
+    return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
+  return JSON.stringify(value);
+}
+
+// Recompute the server's typed projection after the MCP wire round trip.
+function verifyBinding(plan) {
+  const projected = structuredClone(plan);
+  delete projected.delivery.binding;
+  delete projected.product.facts;
+  if (projected.message) {
+    const point = projected.message.point;
+    point.specifications = point.specifications.map(s => [s.material.evidence_id, s.caution]);
+  }
+  check(createHash("sha256").update(canonical(projected)).digest("hex") === plan.delivery.binding);
+}
+
+function verifyClaim(plan) {
+  const d = plan.delivery, claim = d.claim, message = plan.message;
+  if (!claim) {
+    check(!message && ["missing", "choose"].includes(d.selection) &&
+      !plan.pace.length && !Object.keys(plan.sources).length && plan.state !== "draft");
+    return;
+  }
+  const { route: r, point: p } = message;
+  const audience = Object.keys(r.local_audiences).length ? Object.keys(r.local_audiences) : r.audiences.map(a => a.local);
+  const ids = [...new Set([...p.quotes.map(q => q.evidence_id), ...r.audiences.flatMap(a => a.source_ids)])];
+  check(d.selection === "selected" && claim.product_node === plan.product.node && claim.point_node === p.node &&
+    r.need_node === claim.need_node && r.criterion_node === claim.criterion_node &&
+    (!plan.focus_need || r.need_number === plan.focus_need) && p.quotes.length && r.scenes.length && audience.length &&
+    r.benefits.some(b => b.section !== "endorsement" && b.point_codes.includes(p.code)) &&
+    same([...claim.audience_ids].sort(), audience.sort()) && same(claim.scene_nodes, r.scenes.map(s => s.node)) &&
+    same(claim.source_ids, ids) && same(Object.keys(plan.sources).sort(), [...ids].sort()) &&
+    message.angle === claim.suggestion && d.core.includes(message.angle) && claim.limits.every(x => d.core.includes(x)));
+  for (const q of p.quotes) {
+    const source = plan.sources[q.evidence_id];
+    check(source?.evidence_id === q.evidence_id && ["selling_point", "positioning"].includes(source.kind) &&
+      q.excerpt && [source.value, source.label, source.tag].some(x => typeof x === "string" && x.includes(q.excerpt)));
+  }
+  check(r.audiences.every(a => a.source_ids.every(id => plan.sources[id]?.kind === "audience_text")));
+}
+
+function verifyRows(data) {
+  const p = data.campaign, d = p.delivery, goal = p.brief.goal;
+  const rows = data.report.findings, refs = data.provenance.evidence;
+  let i = 0;
+  function row(label, detail, path, conditional) {
+    const item = rows[i], ref = refs[i], id = "E" + (++i);
+    check(item.label === label && item.detail === detail && same(item.evidence_refs, [id]) &&
+      item.confidence === (conditional ? "conditional" : "coverage") &&
+      ref.evidence_id === id && ref.field_path === "/campaign/" + path && ref.excerpt === detail);
+    return id;
+  }
+  const core = row("核心信息与边界", d.core, p.message ? "message" : "delivery/selection", p.message);
+  const objective = row(goal ? "传播目标" : "目标待选", d.objective, goal ? "brief/goal" : "goal_options", goal);
+  const preparation = row("先做什么", d.preparation, "delivery/preparation", true);
+  const channels = p.channels.map((item, j) => {
+    const task = item.task, declared = p.brief.channels.find(c => c.channel === item.channel);
+    const active = ["trial", "prepare"].includes(task.status);
+    check(labels[item.channel] && task.claim_binding === (d.claim?.binding ?? null) &&
+      !d.excluded.includes(item.channel) && (!task.demonstration || active));
+    if (declared) {
+      check(item.origin === "brief" && declared.availability === item.availability &&
+        same(declared.resources, item.resources) && same(task.withdrawn, declared.withdrawn ?? []) &&
+        same(task.missing, task.required.filter(key => !item.resources.includes(key) || task.withdrawn.includes(key))));
+    } else check(item.origin === "option" && !p.brief.channels.length && task.status === "option");
+    if (active) check(declared && goal && p.message && item.availability === "available" &&
+      !task.missing.length && task.required.includes("素材许可"));
+    if (task.status === "trial") check(p.brief.confirmed?.length === approvals.length);
+    return row(labels[item.channel] + (declared ? "" : "（备选）"), task.instruction, "channels/" + j, active);
+  });
+  const release = row("投放条件和顺序", d.release, "delivery/release", true);
+  const metric = goal ? row("观察指标", p.measurement, "measurement", true) : objective;
+  const stop = row("停止条件", d.stop, "delivery/stop", true);
+  check(rows.length === i && refs.length === i);
+  const answer = (question, body, evidence_refs) => ({ question, answer: [...body].slice(0, 1200).join(""), evidence_refs });
+  check(same(data.follow_ups, [
+    answer("这次向谁讲什么？", d.core, [core]),
+    answer("哪些物料可以先准备？", d.preparation + p.channels.map(c => c.task.instruction).join("") + d.release,
+      [preparation, ...channels, release]),
+    answer("如何观察，什么情况下先停？", (p.measurement ?? d.objective) + d.stop, [metric, stop]),
+  ]));
+}
+
+function verify(data, ctx) {
+  const p = data.campaign, req = ctx.args, d = p?.delivery;
+  check((!ctx.question || ctx.question === "CS-02") && req.profile_type === "campaign_plan" && req.lookup === "model" &&
+    p?.question_id === "CS-02" && p.method_version === "1.1" && p.source_method_version === "1.1" &&
+    p.version === data.version && (!req.version || req.version === p.version) && data.analysis_id &&
+    same(data.scope, p.scope) && p.scope.snapshot === data.provenance.snapshot_id && p.scope.project_id &&
+    (!req.category_code || req.category_code === p.scope.category_code) && p.state === data.status &&
+    same(p.gaps, data.gaps) && d?.summary === data.summary && same(p.brief, req.campaign_brief) &&
+    same(d.message_focus, req.message_focus) && p.focus_need === (req.focus_need ?? null));
+  if (ctx.prompt && ctx.models) {
+    const { version, ...rest } = req;
+    check(same(args(ctx), rest));
+  }
+  const clean = x => x.normalize("NFKC").replace(/\s/g, "").toUpperCase();
+  const name = clean(req.sku), model = clean(p.product.model), brand = clean(p.product.brand ?? "");
+  const capacity = model.match(/^[A-Z]+-(\d+)/)?.[1];
+  check(name === model || name === brand + model || (p.scope.category_code === "REFRIGERATOR" && brand &&
+    capacity && name.replace(/(?:L|升)?(?:冰箱)?$/, "") === brand + capacity));
+  const channel = c => c.channel;
+  check(same(d.excluded, p.brief.channels.filter(c => c.availability === "unavailable").map(channel)) &&
+    new Set(p.channels.map(channel)).size === p.channels.length && (!p.brief.channels.length ||
+      same(p.channels.map(channel).sort(), p.brief.channels.map(channel).filter(k => !d.excluded.includes(k)).sort())) &&
+    (p.state === "draft") === !!p.pace.length && !!p.pace.length === p.channels.some(c => c.task.status === "trial"));
+  verifyBinding(p);
+  verifyClaim(p);
+  verifyRows(data);
+  return true;
+}
+
+function present(data, ctx) {
+  verify(data, ctx);
+  const [core, objective, prepare, ...remaining] = data.report.findings;
+  return { subjects: [data.campaign.product.model], primary: [core, prepare, ...remaining], optional: [objective],
+    actions: ["建议先核对同款主张、使用前提与渠道许可。", "建议资源变化后重查物料清单和停止条件。"] };
+}
+
+export default { match, args, verify, present };

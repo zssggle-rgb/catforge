@@ -48,9 +48,12 @@ class ProfileRequest(CategoryInput, Options):
     def validate_focus(self):
         require(self.focus_need is None or self.profile_type in ("message_strategy", "campaign_plan", "content_script"),
                 "仅传播方案支持选购问题筛选")
-        require(self.message_focus is None or self.profile_type == "message_strategy", "仅卖点调整支持同题场景限定")
+        require(self.message_focus is None or self.profile_type in ("message_strategy", "campaign_plan"),
+                "仅卖点调整和宣传方案支持同题场景限定")
         require(self.campaign_brief is None or self.profile_type in ("campaign_plan", "content_script"),
                 "仅宣传方案与内容脚本支持目标与渠道资源")
+        require(not self.campaign_brief or not self.campaign_brief.requires_review or self.message_focus is not None,
+                "请传入本次宣传方案的卖点条件，核对撤回和投放确认")
         require(self.script_brief is None or self.profile_type == "content_script", "仅内容脚本支持具体客群及场景筛选")
         return self
 

@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { Clarify } from "./study-kit.mjs";
+import study from "./studies/CS-02.mjs";
+
+const ctx = phrase => ({ prompt: "容声505" + phrase, models: ["容声505"] });
+const brief = phrase => study.args(ctx(phrase + "，宣传方案怎么做？")).campaign_brief;
+
+test("CS-02 routes the original campaign request with no invented operational inputs", async () => {
+  const { plan } = await import("./task.mjs");
+  const p = "容声505面向小厨房家庭的宣传方案怎么做？";
+  for (const prompt of [p, "面对小厨房家庭，BCD-505Q50CZLBD 如何组织一次传播？",
+    "容声505想记住卖点，短视频和详情页可用，怎么分工？", "容声505怎么搞一波宣传？",
+    "这台容声505做传播方案，物料先做哪些？"]) {
+    const task = await plan(prompt, () => { throw Error("unexpected fallback"); });
+    assert.equal(task.question, "CS-02");
+    assert.equal(task.args.profile_type, "campaign_plan");
+  }
+  assert.deepEqual(study.args(ctx("面向小厨房家庭的宣传方案怎么做？")), {
+    sku: "容声505", lookup: "model", profile_type: "campaign_plan",
+    message_focus: { topics: ["小厨房"], audience: null, terms: ["小厨房"] },
+    campaign_brief: { goal: null, channels: [] },
+  });
+  const conditions = study.args(ctx("，问题Q3，面对小厨房、担心串味的家庭，品牌宣传方案怎么做？"));
+  assert.equal(conditions.focus_need, "Q3");
+  assert.deepEqual(conditions.message_focus.topics, ["小厨房", "串味"]);
+  for (const prompt of ["卖点是什么？", "主卖点怎么调？", "主卖点要不要换", "主卖点怎么调整？",
+    "帮我写短视频口播", "用宣传方案写一版脚本", "宣传后销量涨了吗？", "调价后怎么样？", "投放后效果如何？"])
+    assert.equal(study.match(ctx(prompt)), 0);
+});
+
+test("CS-02 separates goal, availability, equipment, permission and business approvals", () => {
+  const recall = brief("面向小厨房，记住卖点，短视频和详情页可用");
+  assert.equal(recall.goal, "recall");
+  assert.deepEqual(recall.channels, [
+    { channel: "short_video", availability: "available", resources: [] },
+    { channel: "product_page", availability: "available", resources: [] },
+  ]);
+  const noEquipment = brief("完成比较，有直播间");
+  assert.deepEqual(noEquipment.channels, [{ channel: "livestream", availability: "unknown", resources: ["直播间"] }]);
+  assert.equal(noEquipment.goal, "comparison");
+  const known = brief("仅门店可用，目标是合格咨询，有同款展机和素材许可，产品审核已通过，预算未确认");
+  assert.equal(known.goal, "qualified_inquiry");
+  assert.deepEqual(known.channels[0].resources, ["同款展机", "素材许可"]);
+  assert.deepEqual(known.confirmed, ["review"]);
+  assert.deepEqual(brief("门店可用，有展机，素材授权待确认").channels[0].resources, []);
+  const withdrawn = brief("门店可用，没有同款展机和素材许可").channels[0];
+  assert.deepEqual(withdrawn.resources, []);
+  assert.deepEqual(withdrawn.withdrawn, ["同款展机", "素材许可"]);
+  assert.deepEqual(brief("不做门店和直播").channels.map(c => c.availability), ["unavailable", "unavailable"]);
+  assert.equal(brief("门店可用，预算已确认，预算取消").confirmed, undefined);
+  const planned = brief("短视频筹备中，直播不可用，门店待定");
+  assert.deepEqual(planned.channels.map(c => c.availability), ["planned", "unavailable", "unknown"]);
+  for (const term of ["撤掉展机", "没有展机", "展机已撤下", "展机不可用"]) {
+    const store = brief("合格咨询，仅门店，" + term);
+    assert.deepEqual(store.channels, [{ channel: "store", availability: "unknown", resources: [], withdrawn: ["同款展机"] }]);
+  }
+  const all = brief("门店可用，合格咨询，有同款展机和素材许可，已确认预算、档期、产品审核、观察窗、基线及停止阈值");
+  assert.deepEqual(all.confirmed, ["budget", "calendar", "review", "measurement"]);
+});
+
+test("CS-02 clarifies unsupported scopes, conflicts and ambiguous attribution", () => {
+  for (const phrase of ["目标提高销量", "既要记住卖点又要合格咨询", "同款小厨房，保证适配", "只做抖音", "只做门店，直播也可用",
+    "短视频和门店可用，有同款样机", "直播可用，直播不可用", "不考虑制冰", "面向露营家庭", "预算两千元，投放10天"])
+    assert.throws(() => brief(phrase), Clarify, phrase);
+  for (const extra of [{ models: [] }, { models: ["A", "B"] }, { channels: ["专业电商"] }, { dates: ["最近三周"] }])
+    assert.throws(() => study.args({ ...ctx("宣传方案"), ...extra }), Clarify);
+  assert.throws(() => study.verify({}, { args: {} }));
+  assert.throws(() => study.present({}, { args: {} }));
+});
