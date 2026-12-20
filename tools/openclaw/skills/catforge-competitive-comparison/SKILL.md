@@ -1,6 +1,6 @@
 ---
 name: catforge-competitive-comparison
-description: Compare the purchase questions, value evidence and channel sales of a specified own SKU and competitor, and evaluate next-model iteration candidates.
+description: 比较指定的我品和竞品，两款冰箱的选购条件、主张与产品回应、分渠道成交量价和份额。支持迭代方案。
 ---
 
 # 我品与竞品比较

@@ -24,7 +24,7 @@ def _basis(row):
     return "；".join(reasons)
 
 
-def relationships(data):
+def relationships(data, preview=False):
     forward = isinstance(data, OwnCompetitors)
     if forward:
         choices = data.choices.rows if data.choices else ()
@@ -44,19 +44,27 @@ def relationships(data):
         for direction, side in ((row.own_to_competitor, "我品榜"), (row.competitor_to_own, "竞品榜")):
             if direction.status == "matched" and direction.pair:
                 tied = "并列" if (direction.pair.tied or 1) > 1 else ""
-                notes.append(f"{side}{tied}第{direction.pair.rank}")
+                owner, candidate = (data.own, row.competitor) if forward else (row.own, data.competitor)
+                if side == "竞品榜":
+                    owner, candidate = candidate, owner
+                notes.append(f"{name(candidate)}在{name(owner)}的榜单{tied}第{direction.pair.rank}")
         if notes:
             ranks[partner(row).sku] = (partner(row), "、".join(notes))
     result = []
+    if not preview and not forward and getattr(data, "matches", None) is not None and data.coverage:
+        c = data.coverage
+        result.append(f"选购图两向已查，覆盖我品{c.covered_own}/{c.own_count}款。"
+                      f"{c.own_to_competitor}款我品将该竞品列为备选，该竞品将{c.competitor_to_own}款我品列为备选，"
+                      f"其中双向{c.mutual}款。")
     for key, (product, why) in linked.items():
         result.append(f"{name(product)} {ranks[key][1] if key in ranks else ''} {why}")
-    others = [f"{name(p)} {rank}" for sku, (p, rank) in ranks.items() if sku not in linked]
+    others = [rank for sku, (_, rank) in ranks.items() if sku not in linked]
     if others:
         label = "仅原榜命中" if choices or getattr(data, "matches", None) is not None else "原榜命中"
         result.append(f"{label}{len(others)}款，" + "，".join(others))
     if not linked and not ranks:
         result.append("本次查询未命中可见关系，不能据此排除竞争。")
-    if not forward and ranked:
+    if not preview and not forward and ranked:
         missing = sum(row.own_to_competitor.status == "board_missing" for row in ranked)
         result.append(f"{len(ranked)}款我品中{missing}款无原榜。"
                       + ("竞品侧无原榜。" if all(row.competitor_to_own.status == "board_missing"
@@ -103,11 +111,15 @@ def _channel(channel, row, detailed, own, peer, preview=False):
         v, m = ref.own_units, ref.own_revenue
         lines.append(f"{ref.market}固定{ref.count}款销量变化{num(ref.growth_pct, '%')}。"
                      f"前四周→近四周→末周，我品量份额{_shares(v)}，额份额{_shares(m)}；"
-                     f"竞品量份额{_shares(ref.peer_units)}。")
+                     f"竞品量份额{_shares(ref.peer_units)}（四周变化{num(ref.peer_units.delta_pp)}个百分点）。")
         if v.gap is not None and m.gap is not None:
             lines.append(f"按原份额折算我品差额{num(v.gap)}台、{num(m.gap / 10000)}万元，仅作参照。")
     else:
         lines.append("缺同市场完整八周样本，不能比较份额。")
+    if row.pressure == "watch":
+        latest = row.comparisons[-3:]
+        lines.append("三周信号只来自以下两项差值连续下降，和前后四周均价变化分开判断。" + "、".join(f"{x.week} 我品减竞品{units(x.own_minus_other_units)}，"
+                                       f"竞品减我品{num(x.other_minus_own_cny, '元')}" for x in latest))
     if preview:
         return "\n".join(lines)
     for side, facts in (("我品", t.own), ("竞品", t.competitor)):
@@ -154,7 +166,7 @@ def _alternative(snapshot, sku, peer, channel):
         w = trend.recent
         if (w.average_change_cny is not None and w.average_change_cny < 0
                 and w.units_growth_pct is not None and w.units_growth_pct > 0):
-            return f"同渠道另有直接竞品{name(products[other])}降价且放量，{movement(w)}，也应核查。"
+            return f"{channel}另有直接竞品{name(products[other])}降价且放量，{movement(w)}，也应核查。"
     return ""
 
 
@@ -163,7 +175,7 @@ def dynamic_lines(snapshot, data, preview=False):
     if not peer:
         return [data.summary]
     p = read_business_performance(snapshot, Selector(role="competitor", value=peer.sku))
-    lines = [name(peer) + "｜" + _price(data, p), *relationships(data.relations)]
+    lines = [name(peer) + "｜" + _price(data, p), *relationships(data.relations, preview)]
     if data.products and not preview:
         signals = [r.pressure for prod in data.products for r in prod.channels.values()]
         lines.append(f"机型与渠道组合，三周触发{signals.count('watch')}组，"
@@ -206,7 +218,7 @@ def dynamic_lines(snapshot, data, preview=False):
     return lines
 
 
-LIMIT = "上榜不等于销量受损。三周未触发不等于没有压力。成交不能证明转单，缺周不补零，渠道不相加。"
+LIMIT = "上榜不等于销量受损。三周未触发不等于没有压力。仅上榜不表示缺成交。固定样本不等于全市场。成交不能证明转单或内部原因，缺周不补零，渠道不相加。"
 
 
 def preview(snapshots, selection, q):

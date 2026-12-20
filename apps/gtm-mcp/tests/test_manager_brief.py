@@ -122,8 +122,9 @@ def test_impact_aliases_and_pressure(release):
         item = dispatch(mapping, CategoryImpact(competitor="样牌 BCD-405X", view=which, compact=True))
         brief = item.brief(item.original)
         assert "样牌 BCD-405X" in brief.text()
+        assert "选购图两向已查" in brief.text() and "该竞品将1款我品列为备选" in brief.text()
         if which == "dynamics":
-            assert "三周连续压力信号" in brief.text()
+            assert "三周连续压力信号" in brief.text() and "26W08 我品减竞品" in brief.text()
             assert "竞品样牌 BCD-405X 销量" in brief.text()
             assert "0台→18台（基数不足）" in brief.text()
 
@@ -136,3 +137,9 @@ def test_legacy_rank_only_keeps_auto_and_limits_access():
     s.catalog.grant = s.catalog.grant.model_copy(update={"evidence": False})
     with pytest.raises((RoutingError, ValueError, PermissionError)):
         dispatch(mapping, CategoryImpact(competitor="样牌405", compact=True, view="dynamics"))
+    # A role reversal is a new query about our own product, never about X as an own SKU.
+    mapping = models(sample())
+    reverse = dispatch(mapping, CategoryImpact(competitor="样牌 BCD-405X", compact=True))
+    assert "在样牌 BCD-405A的榜单" in reverse.brief(reverse.original).text()
+    forward = dispatch(mapping, CategoryImpact(own="样牌 BCD-405A", view="rankings", compact=True))
+    assert "在样牌 BCD-405A的榜单" in forward.brief(forward.original).text()

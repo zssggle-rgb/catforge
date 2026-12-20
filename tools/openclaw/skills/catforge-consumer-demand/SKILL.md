@@ -7,7 +7,7 @@ description: 用 CatForge MCP 解读单款产品的消费者需求、场景、�
 
 ## 单款与竞品问答
 
-沿用图谱的目标人群、任务和同题回应。不能把设计目标写成买家统计。
+先区分用户要看的是产品做法还是消费者需求。询问产品靠什么打动人、具体做法、配置与适用条件，使用 get_sku_profile 的 product_definition，compact=true。问人群、场景或关注点时用下方 consumer_demand。沿用目标人群、任务和同题回应。不能把设计目标写成买家统计，也不能据画像推断缺销量、缺数据的日期或购买原因。
 
 优先调用 `get_sku_profile`，参数为 `{"sku":"用户提供的品牌及型号","profile_type":"consumer_demand","lookup":"model","compact":true}`。将示意文字换成原问题的产品名，保留完整后缀。不要预先猜编码、补品类或从目录枚举。
 
