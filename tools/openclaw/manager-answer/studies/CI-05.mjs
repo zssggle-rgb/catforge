@@ -21,7 +21,7 @@ const actualChoice = /具名(?:选择|取舍)|选择记录|实际选|最后选�
 const noInference = /(?:只|仅)(?:看|问|要|给|查|讲).{0,8}(?:买家|原话|原评|自述|取舍记录)|不要(?:推断|假设)/;
 const rawBuyer = /(?:买家|顾客|消费者|用户).{0,6}(?:原话|原评|自述|亲述|自己说)|(?:原话|原评).{0,5}(?:下单|购买|选择|放弃)/;
 const decision = /备选|候选|门槛|入选|入围|可能|图什么|图啥/;
-const competitor = /(?:与|跟|和)([\p{Script=Han}A-Za-z0-9()_-]{2,32}?)(?:之间|对比|相比|比较|二选一)|(?:对比|对手是|对照款是|改选了?|放弃了?)([\p{Script=Han}A-Za-z0-9()_-]{2,32}?)(?:时|后|而|这款|那款|的(?:原话|记录)|[，。？！、,!?\s]|$)/u;
+const competitor = /(?:与|跟|和)([\p{Script=Han}A-Za-z0-9()_-]{2,32}?)(?:之间|对比|相比|比较|二选一)|(?:对比|对手[为是]|对照款[为是]|而不是|而没选|改选了?|放弃了?)([\p{Script=Han}A-Za-z0-9()_-]{2,32}?)(?:时|后|而|这款|那款|的(?:原话|记录)|[，。？！、,!?\s]|$)/u;
 const payment = /支付意愿|愿意多(?:花|付)|愿付|愿意加价/;
 
 function focus(factors, prompt, terms) {
@@ -54,33 +54,34 @@ function priority(a, b) {
 
 function buyerRows({ selected, reviews }, prompt, terms, product) {
   const match = competitor.exec(prompt);
-  const name = match?.[1] ?? match?.[2];
+  const name = (match?.[1] ?? match?.[2])?.replace(/冰箱$/u, "");
   const target = name && ![product.model, product.brand].includes(name) &&
     !/^(?:本款|这款|它|另一款|对手|竞品|原因|理由|条件|原话|了吗|购买|什么|哪些|满足|记录|的是|的原因|的理由|的条件)/.test(name) &&
     !terms.some(t => t.test(name)) ? name : null;
   const relevant = x => terms.every(t => t.test(x.topic));
   const order = (a, b) => Number(b.counter) - Number(a.counter) ||
     (b.day ?? "").localeCompare(a.day ?? "") || (a.id ?? "").localeCompare(b.id ?? "");
-  const choices = selected.filter(x => relevant(x) && (!payment.test(prompt) || x.stated) && (!target || x.other &&
+  const quotesOnly = /原话|原评|自述|亲述|亲口/.test(prompt);
+  const choices = selected.filter(x => relevant(x) && (!quotesOnly || x.other) && (!payment.test(prompt) || x.stated) && (!target || x.other &&
     [x.other.brand, x.other.model, x.other.brand + x.other.model].includes(target))).sort(order);
   if (target) requireInput(choices.length, "没有与指定对手身份、条件一致的具名选择原话。请核对对手完整型号和同次选择记录。");
   if (payment.test(prompt)) requireInput(choices.length, "暂缺同次同权益报价及买家明确表达的支付意愿，不能由成交价差推断。");
   const accounts = target || actualChoice.test(prompt) || payment.test(prompt) ? [] : reviews.filter(relevant).sort(order);
-  return tradeoff.test(prompt) || target ? [choices, accounts] : [accounts, choices];
+  return { target, groups: tradeoff.test(prompt) || target ? [choices, accounts] : [accounts, choices] };
 }
 
 function pickRows(data, rows, prompt) {
   const { factors, missing } = rows;
-  const directOnly = noInference.test(prompt) || actualChoice.test(prompt) || payment.test(prompt) ||
-    (rawBuyer.test(prompt) && !/(?:以及|还想|同时|另外|再看|并列|也要)/.test(prompt)) ||
-    ((direct.test(prompt) || rawBuyer.test(prompt)) && !decision.test(prompt));
   const positive = prompt.replace(/(?:不关心|不考虑|不用管|不看|不问|忽略|不在意|排除)[^，,。；;！？]*?(?=只看|只问|只关心|[，,。；;！？]|$)/gu, "");
   const terms = topics.filter(t => t.test(positive));
+  const { target, groups: evidence } = buyerRows(rows, positive, terms, data.purchase_decision.product);
+  const directOnly = !!target || noInference.test(prompt) || actualChoice.test(prompt) || payment.test(prompt) ||
+    (rawBuyer.test(prompt) && !/(?:以及|还想|同时|另外|再看|并列|也要)/.test(prompt)) ||
+    ((direct.test(prompt) || rawBuyer.test(prompt)) && !decision.test(prompt));
   const needs = !directOnly && factors.length ? focus(factors, positive, terms).sort(priority) : [];
-  const evidence = buyerRows(rows, positive, terms, data.purchase_decision.product);
   const first = evidence.map(items => items[0]?.row).filter(Boolean);
   const more = evidence.flatMap(items => items.slice(1).map(item => item.row));
-  const noEvidence = !rows.reviews.length && !rows.selected.length;
+  const noEvidence = !rows.reviews.length && !rows.selected.some(s => s.other);
   if (directOnly && !first.length && missing && (noEvidence ||
       (actualChoice.test(prompt) && !rows.selected.length))) first.push(missing);
   requireInput(!directOnly || first.length || data.status === "unavailable",
@@ -109,6 +110,7 @@ export default {
     if (/竞品榜|备选竞品|哪些备选|哪些竞品|哪些对手|怎么选|选哪款|怎么讲|怎么写|文案|脚本|调价|促销方案|买的人(?:少|多)|销量下滑|体验评价|使用后|用完/.test(prompt)) return 0;
     if (models.length > 1 && !rawBuyer.test(prompt) && !actualChoice.test(prompt)) return 0;
     if (motive.test(prompt) || why.test(prompt) || intent.test(prompt) || rawBuyer.test(prompt) || payment.test(prompt) ||
+        /放弃条件|哪些条件.{0,5}放弃|(?:打动|劝退)(?:他|她|顾客|买家).{0,10}(?:什么|哪)/.test(prompt) ||
         actualChoice.test(prompt) || (direct.test(prompt) && /购买|买它|下单|选择|支付意愿/.test(prompt))) return 2;
     return /(?:顾客|消费者|买家|客户).{0,12}(?:看中|看上|看重|会考虑|图啥|图什么|会放弃)/.test(prompt) ? 1 : 0;
   },

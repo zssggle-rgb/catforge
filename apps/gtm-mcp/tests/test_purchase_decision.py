@@ -157,6 +157,8 @@ def test_chosen_competitor_and_redacted_direction(snap):
     assert a.model not in limited.model_dump_json()
     assert not limited.purchase_decision.direct.choices and limited.purchase_decision.direct.directions[0].chose_target
     assert "仅核实选择方向" in limited.text()
+    missing = check_adapter(limited.model_dump(mode="json"), "只看买家原话")
+    assert [item["confidence"] for item in missing["primary"]] == ["coverage"]
 
 
 def test_sdk_purchase_receipt_and_adapter_agree_on_direct_and_missing_evidence(snap):

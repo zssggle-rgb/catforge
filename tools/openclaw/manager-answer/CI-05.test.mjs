@@ -159,6 +159,8 @@ test("buyer records respect competitor, contrary choice and intent", () => {
   assert.equal(present(data, "购买理由").primary[2], review);
   assert.deepEqual(present(data, "关于安装的买家原话").primary, [review]);
   assert.deepEqual(present(data, "与小冰相比，买家原话").primary, [declined]);
+  assert.deepEqual(present(data, "为什么买小美372而不是小冰冰箱？").primary, [declined]);
+  assert.throws(() => present(data, "为什么买小美372而不是别家冰箱？"), Clarify);
   assert.throws(() => present(data, "与大冰相比，买家原话"), Clarify);
   assert.throws(() => present(data, "关于省电的买家原话"), Clarify);
   assert.throws(() => present(data, "买家的支付意愿"), Clarify);
