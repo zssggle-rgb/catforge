@@ -306,7 +306,9 @@ def test_pending_evidence_preserves_legacy_ranking_but_does_not_authorize_new_co
         use = demand.model_copy(update={"needs": (need.model_copy(update={"criteria": (criterion,)}),)})
         return build_message_strategy(definition, use, message_focus=focus)
 
-    for text in ("效果待核", "未确认", "证据不足", "没有充分证据", "无法确认", "尚未验证", "不能据此证明"):
+    for text in ("效果待核", "未确认", "证据不足", "没有充分证据", "无法确认", "尚未验证", "不能据此证明",
+                 "未提供证据", "未能证实分区存放", "无法证实分区存放", "不能直接比较", "不能横向对比",
+                 "尚未提供有效的实测数据", "不能据此承诺效果"):
         legacy = evaluate(text, None)
         assert legacy.method_version == "1.0" and legacy.messages[0].action == "lead"
         assert legacy.messages[0].point.code == "S1" and legacy.messages[0].routes[0].upstream_support == text
@@ -317,7 +319,8 @@ def test_pending_evidence_preserves_legacy_ranking_but_does_not_authorize_new_co
         assert item.action == "hold" and item.confidence == "pending" and selected_claim(review) is None
         assert "尚待核实" in render_message_strategy(review) and "反证" not in render_message_strategy(review)
     for focus in (None, MessageFocus()):
-        for text in ("不能分区存放", "效果待核，且不支持分区存放"):
+        for text in ("不能分区存放", "效果待核，且不支持分区存放", "未提供分区存放功能", "未能实现分区存放",
+                     "不能直接比较，且未提供分区存放功能", "未能实现分区存放，未提供证据"):
             plan = evaluate(text, focus)
             item = next(m for m in plan.messages if m.point.code == "S1")
             assert item.action == "hold" and "反证" in item.reason and selected_claim(plan) is None

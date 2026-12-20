@@ -11,12 +11,25 @@ const topics = [
   ["制冰", /制冰/], ["耐用", /耐用/],
 ];
 const actionLabels = { lead: "首位候选", support: "辅助", deemphasize: "弱化", hold: "暂缓" };
-const adjacent = /宣传方案|传播方案|宣传计划|投放|物料|脚本|写.{0,6}文案|口播|分镜|讲解稿|迭代|下一代|竞品榜|直接竞品|(?:调整|换|修改|改).{0,6}(?:后|以来|效果|有用)|在投|原来.{0,5}讲|现在.{0,6}在讲/;
+const adjacent = /宣传方案|传播方案|宣传计划|投放|物料|脚本|写.{0,6}文案|口播|分镜|讲解稿|迭代|下一代|竞品榜|直接竞品|在投|原来.{0,5}讲|现在.{0,6}在讲/;
+const priceOrResult = /调价|改价|降价|涨价|提价|定价|(?:价格|售价|零售价|价位|成交价).{0,8}(?:调|降|涨|换|改)|(?:调|改|换).{0,6}(?:价格|售价|价位|成交价)|(?:调整?|换|修改|改|优化|重排).{0,8}(?:后|以来|效果|有用|有效|提升|带来|转化|销量|销售额)/;
+// Require an action question attached to a selling point, not a description of
+// the current proposition or a question about changing another business lever.
+const change = "(?:重新)?(?:调整?|改|换|更换|替换|重排|优化)(?!价|配置|渠道|包装|型号)";
+const decision = new RegExp("(?:要不要|需不需要|该不该|能不能|可不可以|值不值得|有没有必要|有无必要)(?=" + change + ")", "g");
+const changeRequest = "(?:怎么|咋|如何|是否|是不是|要|该|需要)" + change;
+const adjustPoint = new RegExp([
+  "(?:卖点|利益点)(?:的?(?:主次|排序|顺序|先后|表达|说法|优先级))?" +
+    "(?:现在|到底|应该|还|该|得|建议|需要|要|是否|是不是){0,3}(?:" + changeRequest + "|调不调|改不改|换不换)",
+  changeRequest + "(?:一下|一换)?(?:这款的?)?(?:主|核心|首位)?(?:卖点|利益点)",
+].join("|"));
 
 function match({ prompt, models }) {
-  if (models.length > 1 || adjacent.test(prompt)) return 0;
+  const text = prompt.replace(/\s+/g, "");
+  if (models.length > 1 || adjacent.test(text) || priceOrResult.test(text)) return 0;
   // Plain speech-writing and meeting questions must stay outside the product workflow.
   if (!models.length && !/卖点|利益点|这款|这台|这件产品/.test(prompt)) return 0;
+  if (adjustPoint.test(text.replace(decision, "是否"))) return 2;
   if (/(?:首屏|标题|第一句|首句).{0,8}(?:放|留|说|写|打|先讲).{0,3}(?:啥|什么|哪)|(?:卖点|利益点).{0,10}(?:放最前|打头|先提|往后放|该留|该删)|(?:最该|优先|先)(?:讲|说|打|推|强调|突出)(?:什么|啥|哪[个条项一点])/.test(prompt)) return 2;
   if (/(?:调整|重排|弱化|撤下|删掉|别讲|突出|主推|主讲|先讲|先说|先打|首推|放大).{0,7}(?:卖点|利益点)|(?:卖点|利益点).{0,14}(?:先讲|先说|先打|排在?第[一1]|排前|放在?前|摆在?前|摆在?首位|首位|首推|主推|主打|主次|取舍|突出|弱化|撤下|排序|怎么排|删掉|调整|怎么改|怎么讲)/.test(prompt)) return 2;
   return /(?:(?:最该|应该|该|优先|先|重点)(?:先)?(?:讲|说|打|推|强调|突出)|主讲|最该主打)(?:什么|啥|哪[个条项一点])|(?:哪些|什么).{0,3}(?:别讲|该弱化|该撤下)/.test(prompt)
@@ -29,7 +42,7 @@ function messageFocus(text) {
   const terms = hits.map(([, cue]) => text.match(cue)[0]);
   // The MCP focus can express only positive requirements. An excluded topic must
   // neither become a filter nor disappear into a whole-product query.
-  const polarity = text.replace(/厨房(?:空间)?不大/g, "小厨房")
+  const polarity = text.replace(decision, "").replace(/厨房(?:空间)?不大/g, "小厨房")
     .replace(/(?:希望|最好|要求)?(?:不想|不能|不会|不再|不)串味/g, "防串味");
   const exclusion = /除了?|排除|不(?:需|要|用|考虑|谈|看|针对|面向|讲|说|提|在意|关心|关注|是|含|打算|想要|想讲|希望|支持|建议|适合|接受|喜欢|想用)|别(?:提|讲|说|用)|忽略|只字不提|无需|没必要|并非|放弃|不感兴趣/;
   const negated = /(?:不(?!同|仅|锈钢)|没|无(?!缝|霜|障碍)|非(?!常)|(?<!特)别)[^，。！？,;；#]{0,8}#/;

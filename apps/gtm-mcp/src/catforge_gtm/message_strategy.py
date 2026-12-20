@@ -16,12 +16,18 @@ NEED_ORDER = {"核心选购因素": 0, "重点比较因素": 1, "辅助考虑因
 ACTION_LABELS = {"lead": "首位候选", "support": "辅助", "deemphasize": "弱化", "hold": "暂缓"}
 MEASUREMENT = ("同渠道、同受众、同一有效样本定义下，比较原稿和候选稿的理解率"
                "（正确复述人数除以有效答题人数）。无观察或分母为零时不评效果，不推断销量。")
-UNRESOLVED = re.compile(
+# Classify what is being negated. Restrictions on proof or comparison say
+# nothing about the presence of a feature on the product.
+_QUALIFICATION = re.compile(
     r"待(?:核|确认|验证|实测)|未(?:经)?(?:确认|核实|核验|验证|实测|测量|知|披露|登记)|不确定|冲突"
     r"|(?:资料|依据|证据|信息|数据|样本|支持)(?:不足|缺失|不全|待补)"
-    r"|(?:缺少|缺乏|尚无|没有|未经|未提供|未见|无)(?:充分|足够|可靠|相关|可用|有效|实测|直接)*"
-    r"(?:资料|记录|证据|依据|支持|数据|信息|报告|样本|结果|证明)"
-    r"|(?:不能|无法|没法|不足以|未能)(?:直接|据此|完全|独立)?(?:确定|证明|确认|核实|验证|判断|保证|评价|承诺|认定)"
+    r"|(?:缺少|缺乏|尚无|没有|未经|未提供|未见|无法提供|不能提供|未能提供|不提供|无)"
+    r"(?:充分|足够|可靠|相关|可用|有效|实测|直接|相应|完整|可核实|的)*"
+    r"(?:资料|材料|记录|证据|依据|支持|数据|信息|报告|样本|结果|证明|测试|说明|原文|安装图)"
+    r"|(?:不能|不可|不宜|不建议|不足以|不支持|不具备|无法|没法|未能|未经|未|禁止|不得)"
+    r"(?:直接|据此|完全|独立|单独|简单|横向|相互|用于|作为|进行|充分|可靠|进一步|随意|对外)*"
+    r"(?:证实|确定|证明|确认|核实|核验|验证|判断|保证|评价|评估|认定|推断|推导|断言|推定|比较|对比|类比|"
+    r"比对|换算|排名|归因|宣传|发布|承诺|宣称|下结论|实测)"
 )
 INSTALL = re.compile("尺寸|宽度|深度|高度|机身宽|预留|嵌入|平嵌|零嵌|开门|占地|放得下")
 FIT = re.compile("尺寸|宽度|深度|高度|机身宽|预留|开门|放得下")
@@ -131,7 +137,7 @@ _NEGATIVE_BEFORE = re.compile(
 _NEGATIVE_AFTER = re.compile(r"^(?:安装|功能|场景|家庭)?(?:不(?:支持|建议|适用|适合|可行|需要|考虑|具备)|不可|不能|无法|除外|未确认|待核)")
 _DENIED_CLAIM = re.compile(
     r"不(?:支持|适合|适用|适于|建议|具备|提供|允许|兼容|符合|满足|成立|可行|可用|可实现|可|能|足以|需要|含有|带有|达标|生效)"
-    r"|未(?:支持|配备|达到|实现|通过|满足|具备|达标)|无法|没法|没有|禁止"
+    r"|未(?:提供|能|支持|配备|达到|实现|通过|满足|具备|达标)|无法|没法|没有|禁止"
 )
 
 
@@ -140,21 +146,18 @@ def _claim_texts(route, point):
             point.statement or "", *(q.excerpt for q in point.quotes), *(b.benefit for b in route.benefits))
 
 
-def _pending(route, point):
-    return any(UNRESOLVED.search(text) for text in _claim_texts(route, point))
-
-
-def _contradicted(route: MessageRoute, point: SellingPoint) -> bool:
-    """Reject explicit counterevidence before looking at any optional user filters."""
+def _basis(route: MessageRoute, point: SellingPoint) -> Literal["available", "pending", "contradicted"]:
+    """Classify each clause before filtering, ranking or reusing a statement."""
+    pending = False
     for text in _claim_texts(route, point):
-        # "没有证据" is unknown; "没有这项功能" is contrary evidence. Do not let a
-        # qualification mask an independent denial elsewhere in the same statement.
-        text = UNRESOLVED.sub(" ", text)
+        # Remove only the qualification. A separate denial in the same sentence still wins.
+        text, count = _QUALIFICATION.subn(" ", text)
+        pending = pending or count > 0
         # An odour-avoidance goal is not the absence of a product capability.
         text = re.sub(r"(?:不能|没有)(?:串味|串气)", "防串味", text)
         if _DENIED_CLAIM.search(text):
-            return True
-    return False
+            return "contradicted"
+    return "pending" if pending else "available"
 
 
 def _denies(text, pattern):
@@ -239,7 +242,7 @@ def _routes(definition, needs, points, focus):
                                      local_audiences=criterion.local_audiences, scenes=need.scenes, tasks=need.tasks,
                                      benefits=benefits, prerequisites=response.prerequisites,
                                      upstream_support=response.support)
-                if _contradicted(route, point):
+                if _basis(route, point) == "contradicted":
                     contradicted.add(point.node)
                     continue
                 if focus is not None:
@@ -268,7 +271,7 @@ def _rank(definition, routes, focus, contradicted):
         # requires a resolved claim to produce new copy or a reusable binding.
         if (not point.quotes or point.evidence_scope == "check_parameters" or (not paths and point.node in contradicted)
                 or (focus is not None and (any(s.caution for s in point.specifications)
-                                           or any(_pending(r, point) for r in paths)))):
+                                           or any(_basis(r, point) == "pending" for r in paths)))):
             tier = 3
         elif not paths or point.code in endorsements:
             tier = 2
@@ -424,7 +427,7 @@ def _limits(message):
     point = message.point
     if message.action in ("hold", "deemphasize"):
         limits = [s.caution for s in point.specifications if s.caution]
-        if any(_pending(r, point) for r in message.routes):
+        if any(_basis(r, point) == "pending" for r in message.routes):
             limits.append("同题资料尚待核实。请补齐配置、单位或效果验证依据，暂不判断能否兑现。")
         return tuple(limits)
     route = message.routes[0]
@@ -490,7 +493,7 @@ def selected_claim(strategy: MessageStrategy, *, expected: str | None = None) ->
     message = strategy.messages[0]
     require(message.action == "lead" and message.routes and message.routes[0].has_context and message.point.quotes
             and (strategy.focus_need is None or message.routes[0].need_number == strategy.focus_need)
-            and not _contradicted(message.routes[0], message.point) and not _pending(message.routes[0], message.point)
+            and _basis(message.routes[0], message.point) == "available"
             and _target_route(message.routes[0], strategy.message_focus, message.point) == message.routes[0],
             "选定路径与要求不符")
     claim = strategy.reviews[0]

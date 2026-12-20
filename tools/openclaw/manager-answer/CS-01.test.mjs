@@ -26,6 +26,25 @@ test("CS-01 recognises priority changes without taking profile, campaign or comp
   assert.equal(study.match(ctx("卖点怎么排？", { models: [] })), 2);
 });
 
+test("CS-01 distinguishes changing a proposition from describing it, pricing or measuring effects", () => {
+  for (const model of ["美菱502", "BCD-502EXAMPLE(E)"]) {
+    const request = question => ctx(model + question, { models: [model] });
+    for (const prompt of ["主卖点怎么调？", "主卖点该怎么调？", "主卖点要不要换？", "主卖点怎么调整？",
+      "核心卖点应该如何优化", "主卖点需不需要换个说法", "主卖点换不换？", "卖点排序咋调？",
+      "主卖点到底要不要改", "该不该换主卖点", "要不要换主卖点", "主卖点是否需要调整"]) {
+      const input = request(prompt);
+      assert.equal(study.match(input), 2, input.prompt);
+      assert.equal(study.args(input).sku, model);
+    }
+    for (const prompt of ["主卖点是什么？", "这款的主卖点有哪些", "现在主打什么", "怎么调价",
+      "主卖点没变，价格怎么调？", "主卖点怎么调价？", "主卖点调整后效果怎么样？", "主卖点换了有用吗",
+      "主卖点调完销量提升了多少？", "主卖点换过以后转化怎么样", "宣传方案里主卖点怎么调？",
+      "主卖点换了，怎么做传播方案？"]) assert.equal(study.match(request(prompt)), 0, prompt);
+    assert.throws(() => study.args(request("不需要制冰，主卖点要不要换？")), Clarify);
+    assert.deepEqual(study.args(request("只看串味，主卖点要不要换？")).message_focus.topics, ["串味"]);
+  }
+});
+
 test("CS-01 clarifies exclusions before lookup and preserves affirmative needs", () => {
   for (const condition of ["不需要制冰", "家里不囤货", "家里没有老人", "家里没老人", "不用讲串味",
     "先别讲嵌入", "小厨房但不考虑嵌入", "只关注容量，制冰就算了", "老人除外", "家里并不常囤菜"]) {
