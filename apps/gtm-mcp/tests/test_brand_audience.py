@@ -254,13 +254,17 @@ def test_brand_mcp_reassembles_report_and_checks_scope(snap):
             assert focus == second.structuredContent["coverage_comparison"]
             assert focus["tag_buckets"] == {"2": ["A"]}
             assert "1/1" in first.structuredContent["summary"] and "1/2" in first.structuredContent["summary"]
+            findings = second.structuredContent["report"]["findings"]
+            assert findings[2]["label"] == "两组需求" and "同一问题共标" in findings[2]["detail"]
+            overlap = second.structuredContent["follow_ups"][0]
+            assert "两组重合 1 款" in overlap["answer"] and len(overlap["evidence_refs"]) == 2
             for i, row in enumerate(focus["groups"]):
                 case = p1["audiences"][i]["cases"][0]
                 example = row["example"]
                 assert example["case"] == case and example["model"] == p1["members"]["A"]["product"]["model"]
                 assert example["original"]["evidence_id"] in case["audience"]["source_ids"]
                 assert row["breadth"] == "single" and example["task_node"] in [t["node"] for t in case["tasks"]]
-                assert "单款线索" in second.structuredContent["report"]["findings"][i + 1]["detail"]
+                assert "单款线索" in findings[1 + 2 * i]["detail"]
             members = {**p1["members"], **p2["members"]}
             assert members == expected["members"]
             for grp1, grp2, final in zip(p1["audiences"], p2["audiences"], expected["audiences"], strict=True):
@@ -272,6 +276,7 @@ def test_brand_mcp_reassembles_report_and_checks_scope(snap):
             specific = dict(args, audience_names=["关注费用", "A10"])
             chosen = await session.call_tool(tool.name, specific)
             assert chosen.structuredContent["coverage_comparison"]["focus"] == ["A11", "A10"]
+            assert chosen.structuredContent["report"]["findings"][1]["label"] == "关注费用"
             assert chosen.structuredContent["analysis_id"] != first.structuredContent["analysis_id"]
             for changes in ({"version": "old"}, {"brand": "未授权"}, {"offset": 1},
                             {"audience_names": ["A10", "日常节能"]}, {"audience_names": ["无记录"]},

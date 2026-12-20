@@ -266,22 +266,30 @@ function audienceRows(data, args) {
     return {primary: [coverage, ...rows.slice(0, 2)], optional: rows.slice(2, 4)};
   }
   verifyComparison(data, args, groups, counts);
+  const overlapPaths = ["/coverage_comparison/tag_buckets"];
+  if (table.pair) overlapPaths.push("/coverage_comparison/pair");
+  const expectedPaths = [overlapPaths, ["/coverage_comparison/missing_models"],
+    ["/brand_audience/buyer_profile_status"]];
+  verify(data.follow_ups.length === 3 && data.follow_ups.every((q, i) =>
+    same(q.evidence_refs.map(id => paths.get(id)?.field_path), expectedPaths[i])));
   const primary = [finding("资料覆盖", "/coverage_comparison")];
-  const rows = new Map(table.groups.map((r, i) => {
+  const rows = new Map(table.groups.map((r, i) => [r.code, {r, i}]));
+  function groupFinding({r, i}) {
     const label = table.groups.some(g => g.name === r.name && g.code !== r.code) ? r.name + "（" + r.code + "）" : r.name;
-    return [r.code, finding(label, "/coverage_comparison/groups/" + i)];
-  }));
-  for (const code of table.focus) {
-    primary.push(rows.get(code));
-    rows.delete(code);
+    return finding(label, "/coverage_comparison/groups/" + i);
   }
-  if (table.pair) primary.push(finding("两组需求", "/coverage_comparison/pair"));
+  for (const [i, code] of table.focus.entries()) {
+    primary.push(groupFinding(rows.get(code)));
+    rows.delete(code);
+    if (i === 0 && table.pair) primary.push(finding("两组需求", "/coverage_comparison/pair"));
+  }
   const optional = [];
   if (groups.size && table.unclassified) {
     optional.push(finding("补齐会改判吗", "/coverage_comparison/challenger_ceiling"));
   }
+  const extras = Array.from(rows.values(), groupFinding);
   verify(report.findings.length === index);
-  return {primary, optional: [...optional, ...Array.from(rows.values()).slice(0, 2)]};
+  return {primary, optional: [...optional, ...extras.slice(0, 2)]};
 }
 
 

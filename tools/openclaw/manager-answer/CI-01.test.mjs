@@ -95,7 +95,7 @@ function receipt({empty = false, legacy = false} = {}) {
     pair: empty ? null : {left: "X", right: "Y", overlap_skus: ["B"], same_question_skus: ["B"],
       tasks: contrast, concerns: {...contrast, shared: "C"}}};
   const data = {version: "v", analysis_id: "ID", summary: "仅作单款线索", brand_audience: page, report: {findings: []},
-    gaps: ["买家待查"], follow_ups: [{question: "重叠吗", answer: "一款", evidence_refs: ["E1"]}],
+    gaps: ["买家待查"], follow_ups: [],
     provenance: {snapshot_id: "s", evidence: []}};
   function add(label, field_path, detail) {
     const id = "E" + (data.provenance.evidence.length + 1);
@@ -106,7 +106,10 @@ function receipt({empty = false, legacy = false} = {}) {
     legacy ? "1 款缺通用客群依据，1 款缺选购问题。" : "资料不足");
   for (const [i, code] of codes.entries()) {
     if (legacy) add("家庭", "/brand_audience/audiences/" + i, "涉及 1 款。通用任务关系待补。共同关注点包括家庭。");
-    else add("家庭（" + code + "）", "/coverage_comparison/groups/" + i, "单款线索");
+    else {
+      add("家庭（" + code + "）", "/coverage_comparison/groups/" + i, "单款线索");
+      if (i === 0) add("两组需求", "/coverage_comparison/pair", "共标一款。");
+    }
   }
   if (legacy) {
     data.provenance.evidence.push({evidence_id: "groups", field_path: "/brand_audience/audiences"},
@@ -121,9 +124,16 @@ function receipt({empty = false, legacy = false} = {}) {
     ]};
   }
   if (!empty) {
-    add("两组需求", "/coverage_comparison/pair", "共标一款。");
     add("补齐会改判吗", "/coverage_comparison/challenger_ceiling", "可能改判。");
   }
+  data.provenance.evidence.push({evidence_id: "tags", field_path: "/coverage_comparison/tag_buckets"},
+    {evidence_id: "missing", field_path: "/coverage_comparison/missing_models"},
+    {evidence_id: "buyer", field_path: "/brand_audience/buyer_profile_status"});
+  data.follow_ups = [
+    {question: "重叠吗", answer: empty ? "待核" : "一款", evidence_refs: empty ? ["tags"] : ["tags", "E3"]},
+    {question: "还缺哪些款", answer: "查未归类清单", evidence_refs: ["missing"]},
+    {question: "代表买家吗", answer: "待核", evidence_refs: ["buyer"]},
+  ];
   return seal({...data, coverage_comparison: comparison});
 }
 
@@ -132,6 +142,7 @@ test("CI-01 preserves the source findings and the obligatory overlap, accepts re
   assert.equal(study.verify(data, {args}), true);
   const selected = study.present(data, {args});
   assert.equal(selected.primary[0], data.report.findings[0]);
+  assert.equal(selected.primary[2].label, "两组需求");
   assert.equal(selected.primary[3], data.report.findings[3]);
   assert.equal(selected.optional[0], data.report.findings[4]);
   assert.deepEqual(selected.subjects, []);
@@ -173,7 +184,8 @@ test("CI-01 rejects cross-question examples, bad denominators, wrong breadth, va
     d => d.coverage_comparison.lead_at_risk = false, d => d.coverage_comparison.pair.tasks.shared = "第三组",
     d => d.coverage_comparison.tag_buckets[2].push("A"), d => d.coverage_comparison.pair.overlap_skus = [],
     d => d.provenance.evidence[1].field_path = "/coverage_comparison/groups/1",
-    d => d.report.findings[1].detail = "替换内容", d => d.report.findings[1].evidence_refs = ["E3"],
+    d => d.follow_ups[0].evidence_refs = ["tags", "E2"],
+    d => d.report.findings[1].detail = "替换内容", d => d.report.findings[1].evidence_refs = ["E4"],
   ]) {
     const data = receipt();
     corrupt(data);

@@ -85,14 +85,27 @@ def _describe(row: AudienceSignal, group) -> str:
     return detail
 
 
-def _pair_detail(profile, comparison):
+def _pair_sides(comparison):
     pair = comparison.pair
     signals = {r.code: r for r in comparison.groups}
-    left, right = signals[pair.left], signals[pair.right]
+    return signals[pair.left], signals[pair.right]
+
+
+def _pair_overlap(comparison):
+    pair = comparison.pair
+    left, right = _pair_sides(comparison)
     a, b = _label(left, comparison), _label(right, comparison)
-    detail = f"{a}与{b}重合 {len(pair.overlap_skus)} 款。"
+    detail = f"{a}有 {left.coverage} 款，{b}有 {right.coverage} 款，两组重合 {len(pair.overlap_skus)} 款。"
     if pair.same_question_skus:
         detail += f"其中 {len(pair.same_question_skus)} 款在同一问题共标，不能当成独立需求。"
+    return detail
+
+
+def _pair_detail(profile, comparison):
+    pair = comparison.pair
+    left, right = _pair_sides(comparison)
+    a, b = _label(left, comparison), _label(right, comparison)
+    detail = _pair_overlap(comparison)
     for field, label in (("tasks", "任务"), ("concerns", "关注点")):
         contrast = getattr(pair, field)
         one, two = ({t.target.code: t for t in getattr(profile.audiences[r.group_index], field)}
@@ -184,18 +197,26 @@ def get_brand_profile(snapshots: dict[str, Snapshot], query: BrandRequest) -> Br
     coverage = _coverage(profile, comparison)
     overlap = _overlap(comparison)
     w.add("资料覆盖", coverage + overlap, "/coverage_comparison", "全体授权机型、未归类名单与标签分布", "coverage")
-    for i, row in enumerate(comparison.groups):
+
+    def add_group(i, row):
         group = profile.audiences[row.group_index]
         w.add(_label(row, comparison), _describe(row, group), f"/coverage_comparison/groups/{i}",
               "同题客群、代表款引文和去重支持款", "conditional")
-    if comparison.pair:
-        w.add("两组需求", _pair_detail(profile, comparison), "/coverage_comparison/pair",
-              "指定两组的机型交集、通用任务和关注点", "conditional")
+
+    # Keep the contrast within the first three findings on both text and card clients.
+    rows = {row.code: (i, row) for i, row in enumerate(comparison.groups)}
+    for i, code in enumerate(comparison.focus):
+        add_group(*rows.pop(code))
+        if i == 0 and comparison.pair:
+            w.add("两组需求", _pair_detail(profile, comparison), "/coverage_comparison/pair",
+                  "指定两组的机型交集、通用任务和关注点", "conditional")
     if comparison.groups and comparison.unclassified:
         w.add("补齐会改判吗", _risk(comparison), "/coverage_comparison/challenger_ceiling",
               "把未归类款全计入另一组的上界", "conditional")
         if comparison.lead_at_risk:
             w.gaps.append("未归类款可能改变排序，只能按已知款判断。")
+    for entry in rows.values():
+        add_group(*entry)
     if profile.unknown_brand_count:
         w.gaps.append(f"品类目录有 {profile.unknown_brand_count} 款品牌待核，未计入本品牌。")
     w.gaps.append("实际购买者构成待独立调查。")
@@ -206,9 +227,13 @@ def get_brand_profile(snapshots: dict[str, Snapshot], query: BrandRequest) -> Br
         missing = coverage + (f"先查{examples}。" if len(examples) < 800 else "")
         if len(models) > 3 or len(examples) >= 800:
             missing += "完整名单见未归类机型表，按原版本翻页复核原文。"
+    overlap_refs = [w.cite(overlap, "/coverage_comparison/tag_buckets", "每款关联的不同通用客群数")]
+    if comparison.pair:
+        joint = _pair_overlap(comparison)
+        overlap_refs.append(w.cite(joint, "/coverage_comparison/pair", "所选两组重合机型与同题共标"))
+        overlap = joint + overlap
     questions = [
-        answer("这些客群覆盖的机型重叠多少？", overlap,
-               w.cite(overlap, "/coverage_comparison/tag_buckets", "每款关联的不同通用客群数")),
+        answer("这些客群覆盖的机型重叠多少？", overlap, *overlap_refs),
         answer("哪些型号缺少可归类的客群依据？", missing,
                w.cite(missing, "/coverage_comparison/missing_models", "未归类 SKU 与完整型号")),
         answer("这些客群可以代表实际买家吗？", "当前只有产品面向的人群资料，实际买家构成待独立调查。",
