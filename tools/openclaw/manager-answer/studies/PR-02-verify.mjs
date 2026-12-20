@@ -149,6 +149,13 @@ function verifySide(side, a, shared) {
   }
 }
 
+function direction(l,r) {
+  if (l.known<l.threshold || r.known<r.threshold) return "insufficient";
+  const low = l.passed*r.n - (r.passed+r.unknown)*l.n;
+  const high = (l.passed+l.unknown)*r.n - r.passed*l.n;
+  return low > 0 ? "left" : high < 0 ? "right" : !low && !high ? "equal" : "uncertain";
+}
+
 function verifyCell(c, a, config) {
   const groups = a.sides.map(side => side.skus.filter(s => atBand(a.roster[s],c)));
   check(groups.every(list => list.length) && same(groups[0], c.left_skus) && same(groups[1], c.right_skus));
@@ -158,25 +165,49 @@ function verifyCell(c, a, config) {
     const item = m.configurations[c.metric];
     return !item ? "unknown" : item.value === c.registered_value ? "pass" : "fail";
   };
-  const bounds = (b, drop) => {
+  const bounds = b => {
     const {left:l, right:r} = b;
-    partition(l,groups[0].filter(s => s !== drop).map(get));
-    partition(r,groups[1].filter(s => s !== drop).map(get));
     const low = l.passed*r.n - (r.passed+r.unknown)*l.n;
     const high = (l.passed+l.unknown)*r.n - r.passed*l.n;
-    const direction = l.known<l.threshold || r.known<r.threshold ? "insufficient" :
-      low > 0 ? "left" : high < 0 ? "right" : !low && !high ? "equal" : "uncertain";
-    check(direction === b.direction && (l.n*r.n ? named(b.low_pp) && named(b.high_pp) &&
+    check(direction(l,r) === b.direction && (l.n*r.n ? named(b.low_pp) && named(b.high_pp) &&
       Math.abs(Number(b.low_pp) - low*100/(l.n*r.n))<1e-9 &&
       Math.abs(Number(b.high_pp) - high*100/(l.n*r.n))<1e-9 : b.low_pp === null && b.high_pp === null));
   };
+  partition(c.bounds.left,groups[0].map(get));
+  partition(c.bounds.right,groups[1].map(get));
   bounds(c.bounds);
-  check(unique(c.sensitive.map(r => r.sku)) &&
-    c.stable === (!c.sensitive.length && ["left","right"].includes(c.bounds.direction)));
-  for (const r of c.sensitive) {
-    check(groups.some(list => list.includes(r.sku)) && r.after.direction !== c.bounds.direction);
-    bounds(r.after,r.sku);
+  // A truncated list of changed trials could turn a one-model exception into
+  // a general claim. Check every SKU, even failed and undocumented models.
+  const changed = new Map(c.sensitive.map(r => [r.sku,r])), before = c.bounds.direction;
+  check(changed.size === c.sensitive.length && c.stable === (!changed.size && ["left","right"].includes(before)));
+  for (const [i,group] of groups.entries()) {
+    const side = i ? "right" : "left", other = i ? "left" : "right";
+    const original = c.bounds[side], trials = new Map();
+    for (const sku of group) {
+      const state = get(sku);
+      if (!trials.has(state)) {
+        const n = original.n - 1, known = original.known - Number(state !== "unknown");
+        const checkSide = {n,known,threshold:Math.max(3,Math.ceil(n/2)),
+          passed:original.passed-Number(state === "pass"), unknown:n-known};
+        const after = i ? direction(c.bounds.left,checkSide) : direction(checkSide,c.bounds.right);
+        trials.set(state,{after, rows:after === before ? null : group.filter(s => s !== sku).map(get)});
+      }
+      const trial = trials.get(state), {after,rows} = trial;
+      if (after === before) continue;
+      const item = changed.get(sku);
+      const effect = after === "insufficient" ? "lost_threshold" : !["left","right"].includes(before)
+        ? "new_direction" : ["left","right"].includes(after) ? "reversed" : "disappeared";
+      check(item && item.effect === effect && item.after.direction === after && same(item.after[other],c.bounds[other]));
+      if (trial.checked) check(same(item.after,trial.checked));
+      else {
+        partition(item.after[side],rows);
+        bounds(item.after);
+        trial.checked = item.after;
+      }
+      changed.delete(sku);
+    }
   }
+  check(!changed.size);
 }
 
 function verifyMap(data, q) {

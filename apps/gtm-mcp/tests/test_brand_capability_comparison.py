@@ -161,6 +161,7 @@ def test_two_observed_series_do_not_imply_a_flagship_or_a_named_brand_win(brands
     assert sample.flagship_identification == "unavailable" and sample.ranges[0].scope == "uncertain"
     d = describe_comparison(source, sample, q)
     assert "跨系列有领先样例" in d.follow_ups[2].answer and "不能判断" in d.follow_ups[2].answer
+    assert "已有领先记录只覆盖一个确认系列" in d.follow_ups[2].answer
     brands.catalog.materials["A"] += (Material(kind="parameter", label="product_series",
         value="冲突", source="test", evidence_id="A-duplicate"),)
     assert report(brands).comparison.roster["A"].series.status == "conflicting"
@@ -183,6 +184,38 @@ def test_page_reconstruction_rejects_holes_opponent_changes_and_bad_requests(bra
                 {"capability_insights": False}, {"offset": 1}, {"weeks": 2}, {"market": "厨房"}):
         with pytest.raises(ValueError):
             ValueMapRequest(**(ARGS | bad))
+
+
+def paired_example(brands, *, omit=False):
+    """Two common bands, only the second depends on a single passing model."""
+    q = ValueMapRequest(**ARGS)
+    source, a = read_comparison(brands, q)
+    roster = {}
+    for band, states in (("低", "PPPPFFFF"), ("高", "PFFFFFFF")):
+        for i, state in enumerate(states):
+            sku = f"{band}-{i}"
+            brand = a.sides[int(i >= 4)].brand
+            proto = a.roster["A" if state == "P" else "X"]
+            status = "leading" if state == "P" else "lagging" if band == "低" else "comparable"
+            passed = states.count("P") - (state == "P")
+            ref = proto.reference["body_width"].model_copy(update={
+                "status": status, "passed": passed, "failed": 7 - passed})
+            roster[sku] = proto.model_copy(update={
+                "sku": sku, "model": sku, "node": f"node-{sku}", "brand": brand, "band": band,
+                "reference": {"body_width": ref}, "configurations": {}, "price_evidence": f"price-{sku}"})
+    result = _assemble(roster, ("甲牌", "乙牌"), a.conditions, 0, True)
+    r, = result.ranges
+    assert r.scope == "local" and r.stable_count == 1
+    assert r.cells[r.priority].sensitive[0].sku == "高-0"
+    if omit:
+        # Regenerate a consistent presentation signature over an incomplete trial list.
+        cells = [c.model_copy(update={"sensitive": ()}) if c.sensitive else c for c in r.cells]
+        result = result.model_copy(update={"ranges": (r.model_copy(update={"cells": tuple(cells)}),)})
+    data = describe_comparison(source, result, q)
+    if not omit:
+        assert "原方向不再成立" in data.follow_ups[1].answer
+        assert "高-0" in data.follow_ups[1].answer and "局部" in data.follow_ups[1].answer
+    return data.model_dump(mode="json")
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node needed to check study and card")
@@ -210,7 +243,7 @@ def test_sdk_adapter_card_follow_and_edited_receipts(brands):
                             assert response.structuredContent["reply"] == item
                             for change in ({"compare_brand": "丙牌"}, {"conditions": [WIDTH | {"maximum": "601"}]}):
                                 assert (await session.call_tool(tool.name, q | change)).isError
-        return rows
+        return rows, paired_example(brands), paired_example(brands, omit=True)
 
     script = """
 import assert from 'node:assert/strict';
@@ -219,7 +252,7 @@ import study from './studies/PR-02.mjs';
 import {dispatch} from './dispatch.mjs';
 import {captureReceipt, followEvidence, resolveFollow} from './follow-binding.mjs';
 import {managerCard} from '../feishu-expert/card.mjs';
-const rows = JSON.parse(readFileSync(0,'utf8'));
+const [rows,example,omitted] = JSON.parse(readFileSync(0,'utf8'));
 const signal = new AbortController().signal;
 for(const [args,data,main] of rows){
   assert.equal(study.verify(data,{args}),true);
@@ -248,6 +281,8 @@ for(const [args,data,main] of rows){
   if (!data.band_basis) assert.ok(card.includes('缺同版价带表'));
 }
 const [args,data] = rows[0];
+assert.equal(study.verify(example,{args}),true);
+assert.throws(()=>study.verify(omitted,{args}));
 for (const alter of [
   d=>d.compare_brand="丙牌",
   d=>d.members.reverse(),

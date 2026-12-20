@@ -36,6 +36,23 @@ test("explicit limits, axes, drawer and configuration reach the MCP request", as
   }
   assert.deepEqual((await route("冰箱专业电商容声品牌和美菱品牌，制冷方式哪家强？")).args,
     {...pair,configuration:"refrigeration"});
+  assert.deepEqual((await route("专业电商容声冰箱和美菱冰箱，机身宽度不超过600毫米、开门90°能完整取出抽屉，谁更强？")).args,
+    {...pair,conditions:[{metric:"body_width",maximum:"600",unit:"mm"},{metric:"drawer_removal_90"}]});
+});
+
+test("keep exact brand endings and distinguish concentration from a flagship-only roster", async () => {
+  for (const text of ["专业电商的容声和美菱冰箱，产品优势和短板分别是什么？",
+    "专业电商容声冰箱相比美菱冰箱哪些能力更强？","专业电商容声冰箱比较美菱冰箱，谁强？",
+    "专业电商容声冰箱对比美菱，长处和不足是什么？","专业电商容声冰箱和美菱冰箱相比，少数旗舰支撑了优势吗？"])
+    assert.deepEqual((await route(text)).args,pair,text);
+  for (const other of ["美的","海尔"]) {
+    assert.deepEqual((await route("专业电商冰箱容声和"+other+"哪个品牌更强？")).args,
+      {...pair,compare_brand:other});
+  }
+  for (const text of ["有哪些能力只有少数旗舰款才有？","是全系领先还是少数旗舰款占优？"])
+    assert.deepEqual((await route("专业电商容声冰箱"+text)).args,base,text);
+  for (const text of ["的旗舰款谁更强？","旗舰款哪家强？","哪个系列更强？","只比旗舰谁占优？"])
+    await assert.rejects(route("专业电商容声和美菱冰箱"+text), /旗舰/u, text);
 });
 
 test("do not broaden a named subgroup or change the opponent", async () => {
@@ -51,6 +68,29 @@ test("do not broaden a named subgroup or change the opponent", async () => {
     }),Clarify,s);
     assert.equal(reads,0,s);
   }
+});
+
+test("request verbs are complete on both brands and an exclusion never reaches read", async () => {
+  const cases = [["容声","美菱"],["海尔","海信"],["美的","松下"]];
+  for (const [brand,compare_brand] of cases) {
+    for (const channel of ["专业电商","平台电商"]) {
+      for (const link of ["和","与","跟","对比","比"]) {
+        const question = (left,right) => channel+left+brand+"冰箱"+link+right+compare_brand+"冰箱相比，哪些能力更突出？";
+        for (const verb of ["看下","查询","核查","检查","请查询","先看","请确认","帮我查一下","比较一下"]) {
+          for (const text of [question(verb,""),question("",verb)])
+            assert.deepEqual((await route(text)).args,{...pair,brand,compare_brand,channel},text);
+        }
+        for (const prefix of ["不看","不查","不选","不要","除","除了","别查","仅看","排除","不考虑"]) {
+          for (const text of [question(prefix,""),question("",prefix)])
+            await assert.rejects(dispatch(text,new AbortController().signal,{
+              classify:()=>assert.fail(text),read:()=>assert.fail(text)
+            }),Clarify,text);
+        }
+      }
+    }
+  }
+  assert.deepEqual((await route("请先查看专业电商美的冰箱与同类产品相比，哪些能力更突出？")).args,
+    {...base,brand:"美的"});
 });
 
 test("neighboring studies and a market label are not brand strength", () => {

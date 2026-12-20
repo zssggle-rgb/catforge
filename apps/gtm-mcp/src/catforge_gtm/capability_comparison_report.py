@@ -63,7 +63,8 @@ def _cell(c, sides):
         counts, brand = min(choices, key=lambda item: _distance(item[0]))
         return text + (f"{brand}样本不足三款，先扩大可核样本。" if counts.n < 3 else
                        f"先补{brand}的 {counts.threshold-counts.known} 款资料才可能达到该侧门槛。")
-    text += f"未知项向两侧补齐，前者减后者的差界为 {b.low_pp:.2f} 至 {b.high_pp:.2f} 个百分点。"
+    text += (f"已知款的达标率分别为 {b.left.known_rate:.1%} 和 {b.right.known_rate:.1%}。"
+             f"计入未知款后，前者减后者的差界为 {b.low_pp:.2f} 至 {b.high_pp:.2f} 个百分点。")
     if b.direction in ("left", "right"):
         text += f"{left if b.direction == 'left' else right}在此档达标覆盖较广。"
     else:
@@ -143,12 +144,17 @@ def _series(a, index):
             continue
         if len(row.leading_examples) >= 2:
             text += f"跨系列有领先样例，涉及{'、'.join(row.leading_examples[:2])}等 {len(row.leading_examples)} 个确认系列。"
+            if len(row.leading_examples) == 2:
+                critical = next((s.leading[0] for s in row.series if len(s.leading) == 1), None)
+                if critical:
+                    text += f"若不计{a.roster[critical].model}这条样例，已有领先记录只覆盖一个确认系列。"
         elif row.leading_examples:
             text += f"只核到{row.leading_examples[0]}系列有领先样例。"
         else:
             text += "尚无已确认系列的领先样例。"
         for s in sorted(row.series, key=lambda r: (-len(r.leading), -len(r.lagging), r.name))[:2]:
-            text += f"{s.name}已评 {s.evaluated}/{len(s.skus)}，领先 {len(s.leading)}、落后 {len(s.lagging)} 款。"
+            text += (f"{s.name}已评 {s.evaluated}/{len(s.skus)}，领先 {len(s.leading)}、"
+                     f"落后 {len(s.lagging)}、未评 {len(s.unresolved)} 款。")
     return text + "没有已确认的旗舰名单，不能判断优势是否集中在旗舰。"
 
 
@@ -161,7 +167,8 @@ def _config(a, field):
     if a.configurations:
         c = max(a.configurations, key=lambda r: (min(r.bounds.left.known, r.bounds.right.known),
                                                  r.bounds.left.known + r.bounds.right.known))
-        return (f"{FIELDS[c.metric]}登记为「{c.registered_value}」的覆盖。"
+        unit = next(m.configurations[c.metric].unit for m in a.roster.values() if c.metric in m.configurations)
+        return (f"{FIELDS[c.metric]}登记为「{c.registered_value}{unit or ''}」的覆盖。"
                 + _cell(c, a.sides).replace("达标", "相符").replace("不符", "其他登记")
                 + _change(c, a.roster) + "只比较同一登记值，不判技术性能。")
     if len(a.sides) == 1:
