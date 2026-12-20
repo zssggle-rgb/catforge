@@ -228,12 +228,15 @@ test("bind each brand to its complete model even when the request looks up the b
   };
   for (const phrase of ["品牌甲 AB-301X", "查一下品牌甲ＡＢ－３０１Ｘ", "冰箱 AB-301X",
     "请分析 AB-301X", "上周 AB-301X", "专业电商 AB-301X", "顾客为什么选择 AB-301X",
-    "我想知道 AB-301X", "想了解品牌甲 AB-301X", "品牌甲 型号 AB-301X", "品牌甲（AB-301X）"]) {
+    "我想知道 AB-301X", "想了解品牌甲 AB-301X", "品牌甲 型号 AB-301X", "品牌甲（AB-301X）",
+    "冰箱品牌甲 AB-301X", "品牌甲，型号为 AB-301X", "品牌甲冰箱，型号是 AB-301X"]) {
     assert.equal(from(phrase).subjects[0], product.model);
   }
   for (const phrase of ["乙牌AB-301X", "请分析品牌乙 AB-301X", "品牌甲 AB-301X 与乙牌 AB-301X",
     "品牌乙冰箱 AB-301X", "别牌的 AB-301X", "OTHER AB-301X", "品牌乙：AB-301X", "品牌乙（AB-301X）",
-    "品牌乙 型号 AB-301X", "品牌乙 型号：AB-301X", "品牌乙 冰箱 型号 AB-301X"]) {
+    "品牌乙 型号 AB-301X", "品牌乙 型号：AB-301X", "品牌乙 冰箱 型号 AB-301X",
+    "乙牌型号为 AB-301X", "乙牌 型号是 AB-301X", "乙牌，型号：AB-301X", "乙牌，型号 是：AB-301X",
+    "乙牌（型号为 AB-301X）", "乙牌冰箱，款号为 AB-301X", "乙牌，机型是 AB-301X"]) {
     assert.throws(() => from(phrase), /品牌与完整型号/, phrase);
   }
   data.product = { model: product.model, brand: null };

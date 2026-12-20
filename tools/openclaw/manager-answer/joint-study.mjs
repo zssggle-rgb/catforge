@@ -14,7 +14,7 @@ const goals = new Map([
 export function jointOrder(matches, ctx) {
   if (ctx.models.length !== 1 || ctx.channels.length > 1 || matches.length < 2 || matches.length > 3 ||
       !/[，,。？?;；]|以及|同时|另外|还有/u.test(ctx.prompt) ||
-      /不看|不问|先别|无需|不要|只看|只问|不用|已(?:经)?(?:涨|降)|[涨降]了/u.test(ctx.prompt)) return;
+      /不看|不问|不做|先别|无需|不要|只(?:看|问)(?!\s*(?:专业|平台)电商)|不用|已(?:经)?(?:涨|降)|[涨降]了/u.test(ctx.prompt)) return;
   const ordered = matches.map(row => ({ row, index: ctx.prompt.search(goals.get(row.id) ?? /(?!)/u) }));
   if (ordered.some(({ row, index }) => row.priority !== 2 || index < 0)) return;
   if (matches.some(row => row.id === "PS-01") &&
@@ -25,6 +25,21 @@ export function jointOrder(matches, ctx) {
 const fields = ["instance", "source_id", "project_id", "category_code", "snapshot", "fact_manifest_hash"];
 const text = s => typeof s === "string" && s.trim().length > 0;
 const required = ok => { if (!ok) throw Error("incompatible joint study"); };
+
+// business_performance.Period is computed once by the service. Preserve the
+// exact decimals, missing values and evidence multiplicity. Matching dates
+// alone cannot establish that two studies used the same observations.
+function baselineKey(channel, period) {
+  if (!text(channel) || !text(period?.first_week) || !text(period.last_week) ||
+      period.expected_weeks !== 4 || !Array.isArray(period.evidence_ids) ||
+      !period.evidence_ids.length || !period.evidence_ids.every(text)) return null;
+  const counts = [period.reported_volume_weeks, period.reported_revenue_weeks];
+  const values = [period.units, period.revenue, period.average_cny];
+  if (!counts.every(n => Number.isInteger(n) && n >= 0 && n <= period.expected_weeks) ||
+      !values.every(n => n === null || Number.isFinite(n) || text(n))) return null;
+  return JSON.stringify([channel, period.first_week, period.last_week, period.expected_weeks,
+    ...counts, ...values, [...period.evidence_ids].sort()]);
+}
 
 // Keep the exact graph identity private. The report carries analysis IDs,
 // never the ledger, credentials or a prompt supplied by the model.
@@ -46,8 +61,7 @@ function scopeOf(task, data) {
     const rows = record.channels?.filter(row => row.channel === channel);
     const period = key === "PS-01" ? record.channel === channel && record.baseline :
       rows?.length === 1 && rows[0].own?.current;
-    baseline = text(channel) && text(period?.first_week) && text(period.last_week) ?
-      JSON.stringify([channel, period.first_week, period.last_week]) : null;
+    baseline = baselineKey(channel, period);
   }
   return { identity: JSON.stringify([...fields.map(f => scope[f]), product.sku, product.brand, product.model]),
     weekly, baseline, version: data.version, source: data.analysis_id, model: product.model };

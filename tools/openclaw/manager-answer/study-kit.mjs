@@ -28,10 +28,10 @@ export function* capacityMentions(prompt) {
     if (unit.test(tail) || range.test(tail) ||
         (/^(?:\d{2}|20\d\d)$/u.test(match[2]) && /^W\d{1,2}(?!\d)/u.test(tail))) continue;
     const qualifier = /^(?:VS\.?(?![A-Z0-9])|(?:\(|【|\[)?\s*(?:[+\-−]?\s*\d+(?:\.\d+)?\s*(?:%|°|度|元|台|折|周|毫米|厘米|CM|MM)|(?:20)?\d{2}W\d{2}))/u;
-    const rest = tail.replace(/^(?:[-‐‑–—_·/]|[([【])\s*/u, "");
+    const rest = tail.replace(/^(?:[+‐‑–—_·/-]|[([【])\s*/u, "");
+    const marked = rest !== tail && /^(?:\p{Script=Han}{1,6}款|升级|旗舰|增强|经典|尊享|定制|限量|标准|新版|纪念|改进|高配|低配|顶配|豪华)/u.test(rest);
     const variant = !qualifier.test(tail) &&
-      (/^(?:[A-Z0-9]|(?!的|是|有|哪)\p{Script=Han}{1,6}版|(?:升级|标准|旗舰|纪念|经典|改进|新)款)/u.test(rest) ||
-       /^(?:[-‐‑–—_·/]|[([【])\s*[\p{Script=Han}]{1,6}款/u.test(tail));
+      (marked || /^(?:[A-Z0-9]|(?!的|是|有|哪)\p{Script=Han}{1,6}版|(?:升级|标准|旗舰|纪念|经典|改进|新)款)/u.test(rest));
     yield { prefix: match[1], index: match.index, end, variant };
   }
 }
@@ -48,9 +48,11 @@ export function checkNamedBrands(prompt, products) {
     // Peel off only the syntactic suffix attached to this particular model.
     // Splitting on spaces first would discard the brand in “品牌乙 型号：AB-301X”.
     const before = text.slice(0, match.index).trimEnd()
-      .replace(/(?:(?:[:(【\[]|冰箱|空调|洗衣机|彩电|电视|冰柜|油烟机|电热水器|型号|这款|这台|上周|本周|近期|最近)\s*){1,6}$/u, "")
+      .replace(/[,、]?\s*(?:型号|款号|机型|SKU)\s*[为是]?\s*[:(【\[]?\s*$/u, "")
+      .trimEnd()
+      .replace(/(?:(?:[:(【\[]|冰箱|空调|洗衣机|彩电|电视|冰柜|油烟机|电热水器|这款|这台|上周|本周|近期|最近)\s*){1,6}$/u, "")
       .trimEnd();
-    const token = before.split(/(?:请问|知道|了解|帮我|分析|看看|比较|对比|换成|关于|查下|一下|顾客|选择|购买|买|给|与|跟|把|查|看|和|对|比|用|或|选|让|为|问|是|从|将|到|竞品|我品|本品|平台电商|专业电商|\bVS\.?\b|[\s，,。？?、])/u).at(-1);
+    const token = before.split(/(?:请问|知道|了解|帮我|分析|看看|比较|对比|换成|关于|查下|一下|顾客|选择|购买|买|给|与|跟|把|查|看|和|对|比|用|或|选|让|为|问|是|从|将|到|竞品|我品|本品|平台电商|专业电商|冰箱|空调|洗衣机|彩电|电视|冰柜|油烟机|电热水器|\bVS\.?\b|[\s，,。？?、])/u).at(-1);
     if (!/^(?:\p{Script=Han}{2,8}|[A-Z]{2,14})$/u.test(token) ||
         /^(?:消费者|用户|产品|冰柜|油烟机|电热水器|市场|单品|品牌|系列|重点产品|SKU|REFRIGERATOR|AC|TV|WASHER|FREEZER)$/u.test(token)) continue;
     const actual = names.get(code);

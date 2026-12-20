@@ -25,7 +25,8 @@ function receipt(id) {
   const study = { question_id: id, scope: { ...scope }, version: "v1" };
   const detail = labels[id];
   const row = { ...study, product };
-  const period = { first_week: "26W47", last_week: "26W50" };
+  const period = { first_week: "26W47", last_week: "26W50", expected_weeks: 4, reported_volume_weeks: 4,
+    reported_revenue_weeks: 4, units: "20", revenue: "60000.00", average_cny: "3000.00", evidence_ids: ["t1", "t2"] };
   const target = {
     "BA-06": { ...study, identity: product, channels: [{ channel: "专业电商", own: { current: period } }] },
     "PS-01": { price_adjustment: { ...row, channel: "专业电商", baseline: period } },
@@ -89,6 +90,14 @@ test("never join a second SKU, scope, channel, snapshot or week; preserve the in
     d => d.price_adjustment.channel = "平台电商",
     d => d.price_adjustment.baseline.first_week = "26W48",
     d => d.price_adjustment.baseline = null,
+    d => d.price_adjustment.baseline.expected_weeks = 2,
+    d => d.price_adjustment.baseline.reported_volume_weeks = 1,
+    d => d.price_adjustment.baseline.reported_revenue_weeks = 2,
+    d => d.price_adjustment.baseline.units = "0",
+    d => d.price_adjustment.baseline.revenue = null,
+    d => delete d.price_adjustment.baseline.average_cny,
+    d => d.price_adjustment.baseline.evidence_ids = ["t1", "t1"],
+    d => d.price_adjustment.baseline.evidence_ids = ["t1", "t3"],
     d => d.provenance.weekly_version = "w2",
     d => d.version = "v2",
     d => d.price_adjustment.product.brand = "错牌",
@@ -110,6 +119,20 @@ test("never join a second SKU, scope, channel, snapshot or week; preserve the in
   }
 });
 
+test("only the channel is restricted, with identical sources in different order", async () => {
+  for (const order of ["只看专业电商销量下降，先查市场还是自己？降5%要多卖多少台才能保住销额？",
+    "只看 专业电商，降5%要多卖多少台才能保住销额？销量下降先查市场还是自己？"]) {
+    const result = await dispatch("样牌 XY-618A " + order, signal, { modules: pair, read: (_, args) => {
+      if (args.view === "diagnosis") return receipt("BA-06");
+      const extra = receipt("PS-01");
+      extra.price_adjustment.baseline.evidence_ids.reverse();
+      return extra;
+    }, pick: () => "PICK 0 1 1" });
+    assert.equal(result.binding.studies.length, 2);
+    assert.equal(result.question, order.indexOf("降5%") < order.indexOf("销量") ? "PS-01" : "BA-06");
+  }
+});
+
 test("the secondary study is withdrawn as a whole if its limitations cannot fit", async () => {
   const reply = await dispatch(prompt, signal, { modules: pair, read: (_, args) => {
     if (args.view === "diagnosis") return receipt("BA-06");
@@ -125,6 +148,7 @@ test("the secondary study is withdrawn as a whole if its limitations cannot fit"
 
 test("only intentional combinations are scheduled and a missing constraint never triggers a guessed read", async () => {
   for (const bad of [prompt.replace("降5%", "不问降5%"), prompt.replace("降5%", "已经降了5%"),
+    prompt.replace("销量下降", "只看销量下降"), prompt.replace("降5%", "不做降5%"),
     prompt.replace("样牌 XY-618A", "XY-618A 和 ET-517X"), prompt.replace("专业电商", "专业电商和平台电商"),
     "样牌 XY-618A 降价前为什么下滑？"]) {
     await assert.rejects(plan(bad, undefined, undefined, pair), Clarify);
