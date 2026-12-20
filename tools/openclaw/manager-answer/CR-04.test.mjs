@@ -10,6 +10,7 @@ const args = { category_code: "REFRIGERATOR", view: "battlefield_strength", week
 
 test("CR-04 preserves the authorized field, the observation period and the channel", async () => {
   for (const prompt of [original, "冰箱，同一战场哪个价位我们吃亏", "冰箱的价值战场优势和短板",
+    "冰箱战场有哪些竞争优势与薄弱点", "冰箱哪些位置缺少有力产品",
     "冰箱在哪些价值、价位和产品组合上，我方或对手有明显优势？哪些位置缺少有力产品？"]) {
     const t = await route(prompt);
     assert.equal(t.question, "CR-04", prompt);
@@ -48,8 +49,21 @@ test("CR-04 leaves competition, single products, brand positioning and market na
     assert.equal((await route(p)).question, q, p);
   }
   for (const p of ["这款冰箱同档有什么优势", "冰箱品牌的核心价值是什么", "哪个品牌在冰箱市场最有优势",
-    "海尔冰箱市场地位如何", "冰箱市场为「我们的战场短板」的销量", "冰箱战场的竞争格局强弱"]) {
+    "海尔冰箱市场地位如何", "冰箱市场为「我们的战场短板」的销量", "冰箱战场的竞争格局强弱",
+    "容声冰箱和对手在同档产品上有什么优势和短板？", "容声冰箱同档产品有什么优势和短板",
+    "平台电商，容声冰箱和海尔冰箱同价位产品上有什么优势和短板", "专业电商容声冰箱同档机身宽度有优势吗"]) {
     assert.equal(adapter.match({ prompt: p, models: [] }), 0, p);
   }
   assert.equal(adapter.match({ prompt: original, models: ["BCD-123"] }), 0);
+});
+
+test("CR-04 keeps the scope when both structure and strength words appear", () => {
+  const ctx = { category: "REFRIGERATOR", models: [] };
+  for (const prompt of ["冰箱哪些战场我们强，哪些战场我们弱？", "冰箱战场强弱如何", "我们在同档冰箱上有什么优势"]) {
+    assert.equal(adapter.match({ ...ctx, prompt }), 2);
+    assert.deepEqual(adapter.args({ ...ctx, prompt }), args);
+  }
+  const prompt = "平台电商，最近四周多门冰箱战场M4-01我品在哪个价位更占优";
+  assert.deepEqual(adapter.args({ ...ctx, prompt, channel: "平台电商", channels: ["平台电商"] }),
+    { ...args, weeks: 4, channel: "平台电商", market: "多门冰箱", field: "M4-01" });
 });
