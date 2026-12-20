@@ -75,7 +75,7 @@ def _echo(title, text, original):
     terms = set(re.findall("[a-z0-9]+", title))
     terms.update(title[i:i+2] for i in range(len(title)-1) if re.fullmatch("[一-鿿]{2}", title[i:i+2]))
     present = {x for x in terms if x in text}
-    return bool(present) and len(present.union(x for x in terms if x in original)) > 1
+    return len(present.union(x for x in terms if x in original)) > 1
 
 
 def _paths(data, sku, item, names, allowed, views, counts):
@@ -157,10 +157,13 @@ def _pairs(graph, main, counts):
             reverse[opponent].append(sku)
             axes = {}
             for q, field in products[sku]["fields"].items():
-                if not field["paths"]:
+                if not field["active"]:
                     continue
                 right = products[opponent]
-                buckets = dict(both=[], readback=[], unknown=[])
+                others = right["fields"].get(q, {}).get("paths", {})
+                different = [c for c in sorted(others) if c not in field["paths"]]
+                buckets = dict(both=[], readback=[], unknown=[], alternatives=different)
+                counts["alternatives"] += len(different)
                 for c in sorted(field["paths"]):
                     end = right["fields"].get(q, {}).get("paths", {}).get(c, {})
                     if end.get("basis") == "standard" and field["paths"][c]["basis"] == "standard":

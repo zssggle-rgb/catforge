@@ -116,6 +116,15 @@ class Grounding(unittest.TestCase):
         with self.assertRaises(ValueError):
             job.approved({"pilot": True}, dict(stage="pilot"), None, self.data)
 
+    def test_different_factors_on_same_axis(self):
+        links = self.data["purposes"]["products"]
+        links["b"] = deepcopy(links["a"])
+        self.data["comparison"]["products"]["a"]["evidence"].clear()
+        graph = build.generate(self.data, self.votes)
+        self.assertEqual(audit.verify(graph, self.data, self.votes)["alternatives"], 1)
+        self.assertEqual(graph["pairs"]["a"]["b"]["axes"]["life"]["alternatives"], ["s"])
+        self.assertEqual(graph["pairs"]["a"]["b"]["axes"]["carry"]["both"], ["w"])
+
     def test_offline_order_and_pin(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

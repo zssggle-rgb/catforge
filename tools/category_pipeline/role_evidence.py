@@ -109,8 +109,7 @@ def echoes(title, reason, quote):
     words = set(re.findall(r"[a-z0-9]+", title.lower()))
     parts = words | set(re.findall(r"(?=([一-鿿]{2}))", title))
     matched = {word for word in parts if word in reason.lower() or word in quote.lower()}
-    return (title.lower() in quote.lower() or title.lower() in reason.lower()
-            or len(matched) >= 2 and any(word in reason.lower() for word in matched))
+    return (title.lower() in quote.lower() or title.lower() in reason.lower() or len(matched) >= 2)
 
 
 def build_product(data, sku, directory):
@@ -191,13 +190,14 @@ def generate(data, votes) -> EvidenceGraph:
             right = products[k]
             axes = {}
             for q, field in left["fields"].items():
-                if not field["paths"]:
+                if not field["active"]:
                     continue
                 target = right["fields"].get(q, {}).get("paths", {})
                 both = {c for c in field["paths"].keys() & target.keys()
                         if field["paths"][c]["basis"] == target[c]["basis"] == "standard"}
                 recall = (field["paths"].keys() & right["factors"].keys()) - both
                 axes[q] = dict(both=sorted(both), readback=sorted(recall),
+                               alternatives=sorted(target.keys() - field["paths"].keys()),
                                unknown=sorted(field["paths"].keys() - right["factors"].keys()))
             pairs[s][k] = dict(rank=row["rank"], axes=axes)
             reverse[k].append(s)
