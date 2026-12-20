@@ -77,6 +77,18 @@ for channel in channel_sizes(study, members):
 
 `read_brand_position(study, brand_name)` 可读取全部行，保存并用 `BrandPosition.model_validate_json` 重读。调用方负责按项目、品类、品牌、时间窗口、数据和方法版本保存。下游 MR-02 和 BA-01 可对照整行门槛、分母及证据，业务情景阈值需单独指定。
 
+### 品牌地位全图与跨页证据
+
+```json
+{"name":"get_market_size","arguments":{"category_code":"REFRIGERATOR","brand":"主品牌原名","view":"size","brand_landscape":true,"channel":"专业电商","weeks":4,"brand_comparison":true,"limit":5}}
+```
+
+- 显式传 `brand_landscape=true`。仅限 `view=size` 与单一主品牌。可指定一个 `market` 和一个 `channel`。省略时间时采用最新完整一周。省略新选项继续保留旧版分页与原问答。
+- 可用 `brand_field` 点名一个直接战场的编码或全名，用 `market` 和 `brand_band` 点名一个已发布价带。也可传 `brand_breakdown=field` 或 `price_band` 展开所选市场范围内相应位置，默认 `market` 查看基础市场。品牌地位的展示重点不改变全市场分母。缺同版分界期或渠道依据时记录缺口，不代入其他版本。
+- `landscape.lines` 保存判断所用全部位置和同渠道品类基线。每行保留原 BrandRow、主品牌量额实报周格、未知品牌桶、主品牌及全组证据摘要。仅互斥基础市场和归属缺口核内部销额贡献。各渠道 `channels` 用零起始行号定位主要生意、相对强弱、点名范围、相反方向的市场及对应基线。
+- `rows` 仍按原口径分页。指定市场时本页排除品类行，基线可从 `landscape` 取。翻页保留品牌、渠道、版本、周窗、范围和显示选项。依次读到 `next_offset=null`，拼接后核对 `row_count`、每行的渠道、市场、战场和价带，以及 `landscape.rows_sha256`。分页不会改变首答所引用的全量位置。追问须沿用对应页原分析编号。
+- 仅显式传 `brand_comparison=true` 比较两期。按 MR-04 同渠道两期每周量额齐全的机型重建品牌组、份额和排名。指定 `compare_week` 时应同时开启比较。价带比较要求两期每周同档。缺前期或同组可比品牌、分母为零时不下升降结论。市场相对品类的同期百分点差与前后期份额差分别保留。
+
 ## MR-02 品牌增长空间
 
 同一工具传 `view=opportunity`、`brand` 和品类，可选基础市场与渠道。返回 `question_id=MR-02` 的筛选行、门槛和交叠去重后的候选范围。机会基于本期和对比期的观察，渠道准入、供应及可达性仍需核实。

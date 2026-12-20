@@ -4,10 +4,12 @@ from typing import Literal
 
 from pydantic import Field, model_serializer, model_validator
 
+from .brand_landscape import BrandLandscape, Breakdown, select_brand_positions
 from .brand_opportunity import BrandOpportunity, OpportunityRules, read_brand_opportunity
 from .brand_performance import read_brand_performance
 from .brand_performance_report import BrandPerformanceReport, brand_performance_report
 from .brand_position import BrandPosition, read_brand_position
+from .brand_position_brief import landscape_findings
 from .brand_risk import read_brand_risk
 from .brand_risk_report import BrandRiskReport, brand_risk_report
 from .brief import Options, Presentation, Writer, answer
@@ -85,7 +87,19 @@ class PricingInput(OperatingInput):
         return data
 
 
-class SizingRequest(PricingInput):
+class LandscapeOptions(Record):
+    brand_landscape: bool = Field(False, strict=True, description="先按完整授权成员算各渠道品牌地位与品类基线，再分页")
+    brand_comparison: bool = Field(False, strict=True, description="显式比较两期固定成员品牌份额和名次")
+    brand_breakdown: Breakdown = Field("market", description="品牌地位按基础市场、各战场或各价带展开")
+    brand_field: Text | None = Field(None, description="优先核对的已发布直接战场编码或全名")
+    brand_band: Text | None = Field(None, description="指定基础市场内的已发布价带全名")
+
+
+class LandscapeInput(BrandInput, LandscapeOptions):
+    pass
+
+
+class SizingRequest(PricingInput, LandscapeOptions):
     view: Literal[
         "size", "competition", "environment", "portfolio", "portfolio_plan", "brand_performance",
         "brand_risk", "competitor_profile", "competitor_strategy", "pricing_ladder", "opportunity", "promotion_plan",
@@ -98,6 +112,14 @@ class SizingRequest(PricingInput):
 
     @model_validator(mode="after")
     def pagination(self):
+        require(not self.brand_landscape or (self.brand and self.view == "size"), "全图地位需指定主品牌及规模视图")
+        require(self.brand_landscape or not (self.brand_comparison or self.brand_field or self.brand_band),
+                "战场、价带和品牌比较须开启品牌地位全图")
+        require(self.brand_breakdown == "market" or (self.brand_landscape and not self.brand_band and not self.brand_field),
+                "展开全部战场或全部价带时不接受额外目标")
+        require(not self.brand_band or (self.market and not self.brand_field), "价带应指定基础市场，不能与战场混查")
+        require(not self.brand_landscape or not self.compare_week or self.brand_comparison,
+                "指定对照期时需开启品牌两期比较")
         require(not self.period_comparison or (self.view == "size" and not self.brand),
                 "两期构成仅适用市场容量查询，不接受单一品牌")
         require(self.period_comparison or self.comparison_metric == "revenue", "优先指标需开启两期构成")
@@ -147,6 +169,9 @@ class SizingRequest(PricingInput):
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         data = super().serialize(handler)
+        if not self.brand_landscape:
+            for key in LandscapeOptions.model_fields:
+                data.pop(key, None)
         if self.portfolio_focus is None:
             data.pop("portfolio_focus", None)
         if not self.period_comparison:
@@ -193,9 +218,17 @@ class SizingReport(SizingData, Presentation):
 
 
 class BrandPage(BrandPosition):
+    landscape: BrandLandscape | None = None
     summary: Text
     row_count: int
     next_offset: int | None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.landscape is None:
+            data.pop("landscape", None)
+        return data
 
 
 class BrandReport(BrandPage, Presentation):
@@ -226,6 +259,21 @@ def _format(value):
 
 
 def _brand_report(study, query: SizingRequest) -> BrandReport:
+    if query.brand_landscape:
+        result, landscape = select_brand_positions(study, query.brand, market=query.market, channel=query.channel,
+                                                   field=query.brand_field, band=query.brand_band,
+                                                   compare=query.brand_comparison, breakdown=query.brand_breakdown)
+        if query.offset and query.offset >= len(result.rows):
+            raise RoutingError("该页超出查询范围。")
+        stop = query.offset + query.limit
+        w, summary, context, questions = landscape_findings(result, landscape)
+        page = BrandPage(**result.model_dump(exclude={"rows"}), rows=result.rows[query.offset:stop],
+                         summary=summary, landscape=landscape, row_count=len(result.rows),
+                         next_offset=stop if stop < len(result.rows) else None)
+        identity = LandscapeInput.model_validate(query.model_dump(include=set(LandscapeInput.model_fields)))
+        meta = w.finish(page, result.brand_name + "市场地位图", context,
+                        "建议核对主力市场的相对弱项、品牌归属和缺报，再决定是否调查增长空间。", questions, identity)
+        return BrandReport(**page.model_dump(), **meta)
     result = read_brand_position(study, query.brand, market=query.market, channel=query.channel)
     stop = query.offset + query.limit
     if query.offset and query.offset >= len(result.rows):

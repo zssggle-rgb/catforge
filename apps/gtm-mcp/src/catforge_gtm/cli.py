@@ -115,6 +115,7 @@ MARKET_SIZE = types.Tool(
     description="按品类、基础市场、价值战场和观察渠道计算授权范围周成交、可比增速及品牌、机型或价带份额。"
                 "跨战场用集合运算去重，量额按本期同渠道观察值计算。"
                 "view=competition 查看战场竞争格局。提供 brand 主品牌名返回品牌市场地位与排位。"
+                "brand_landscape=true 全图核对主力、强弱和同渠道品类基线。"
                 "view=opportunity 筛查品牌增长空间。"
                 "view=environment 查看市场、需求关联货品、竞争格局和本品的同期变化。"
                 "view=competitor_profile 查看该竞争品牌在本品类的人群、价值与布局。"

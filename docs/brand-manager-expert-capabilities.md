@@ -35,7 +35,7 @@
 | [PR-04](https://github.com/zssggle-rgb/catforge/issues/156) | 产品研究 · 品类 | 产品布局、价值覆盖与空缺 | 第3批 | [分题研究与验收](#pr-04) | [get_consumer_map](../apps/gtm-mcp/product-layout.md) · view=layout | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/PR-04.md) |
 | [PR-05](https://github.com/zssggle-rgb/catforge/issues/157) | 产品研究 · SKU | 单款产品定义画像 | 第1批 | [已隔离验证](#pr-05) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [get_sku_profile](../apps/gtm-mcp/product-definition.md) · product_definition | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) · [经理简报 1.3](expert-qa/four-brief.md) · [任务分流](expert-qa/task-routing.md) |
 | [PR-06](https://github.com/zssggle-rgb/catforge/issues/158) | 产品研究 · SKU | 单款能力与同档基准对照表 | 第2批 · 小奥第2批 | [分题开发回放](#pr-06) | [get_sku_profile](../apps/gtm-mcp/product-benchmark.md) · product_benchmark | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md#单款同档能力对照) · [分题](../tools/openclaw/skills/catforge-product-definition/studies/PR-06.md) |
-| [MR-01](https://github.com/zssggle-rgb/catforge/issues/159) | 市场研究 · 品牌 | 品牌市场地位图 | 第4批 | [独立复核通过，已隔离合入](#mr-01) | [get_market_size](../apps/gtm-mcp/market-size.md#mr-01-品牌市场地位) · 传 `brand`，默认 `view=size` | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
+| [MR-01](https://github.com/zssggle-rgb/catforge/issues/159) | 市场研究 · 品牌 | 品牌市场地位图 | 本轮第4批 | [全图比较开发，待独立复核](#mr-01) | [get_market_size](../apps/gtm-mcp/market-size.md#mr-01-品牌市场地位) · 传 `brand`，默认 `view=size` | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [MR-02](https://github.com/zssggle-rgb/catforge/issues/160) | 市场研究 · 品牌 | 品牌增长空间分布表 | 第5批 | [独立复核通过，已隔离合入](#mr-02) | [get_market_size](../apps/gtm-mcp/market-size.md#mr-02-品牌增长空间) · opportunity | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [MR-03](https://github.com/zssggle-rgb/catforge/issues/161) | 市场研究 · 品类 | 品类市场地图 | 第1批 · 小奥第2批 | [分题开发回放](#mr-03) · [成交占比分流](expert-qa/delivery/MR-04.md#点名市场及渠道分母) · [战场分流](expert-qa/delivery/MR-03.md#战场目录与竞争) | [get_market_map](../apps/gtm-mcp/market-map.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) · [分题](../tools/openclaw/skills/catforge-market-map/studies/MR-03.md) |
 | [MR-04](https://github.com/zssggle-rgb/catforge/issues/162) | 市场研究 · 品类 | 市场规模、结构与份额表 | 第2批 | [两期实图已核，入口修订待复核](#mr-04) · [战场分流](expert-qa/delivery/MR-04.md#战场份额与竞争) | [get_market_size](../apps/gtm-mcp/market-size.md) | [catforge-market-map · MR-04](../tools/openclaw/skills/catforge-market-map/studies/MR-04.md) |
@@ -341,12 +341,13 @@
 ## MR-01
 [共用分流](expert-qa/delivery-contract.md#品牌与品类分流)保留单品牌的查询范围和原渠道，不改读全部品牌构成。
 
-**品牌市场地位图**　[冰箱验收](expert-qa/MR-01.md) · [调用说明](../apps/gtm-mcp/market-size.md#mr-01-品牌市场地位)
+**品牌市场地位图**　[本轮交付](expert-qa/delivery/MR-01.md) · [历史冰箱验收](expert-qa/MR-01.md) · [调用说明](../apps/gtm-mcp/market-size.md#品牌地位全图与跨页证据)
 
-- **程序与时机**　有同版 MR-04 的 `MarketStudy` 后运行 [read_brand_position](../apps/gtm-mcp/src/catforge_gtm/brand_position.py)。依据事实主品牌，计算冰箱品类、市场、战场、有效价带在同渠道的观察量额、份额和竞争排名。
-- **调用与复用**　`get_market_size` 传 `category_code`、`brand`。机构工作台按原条件和版本翻页，读取 `question_id=MR-01` 的 `rows`。调用方保存可复用 `BrandPosition` 1.0。供 MR-02、BA-01 核查同范围分母和可比位置。
-- **验收边界**　冻结授权冰箱快照已做隔离回放。本品名单是角色，强弱是相对同渠道品类观察基线的份额差。业务验收待登记。
-- **独立复核**　[PR #210 · 9/10](https://github.com/zssggle-rgb/catforge/pull/210#issuecomment-7869033673)，隔离合入 `484c86a2a0fd`。
+- **程序与时机**　有同版 MR-04 的 `MarketStudy` 后，先按全体授权机型计算[观察位置](../apps/gtm-mcp/src/catforge_gtm/brand_position.py)，再按事实主品牌[核对各渠道基线、主力和相对强弱](../apps/gtm-mcp/src/catforge_gtm/brand_landscape.py)。品牌未知的成交保留在分母，量额分别排名。
+- **调用与复用**　`get_market_size` 传 `category_code`、`brand`、`view=size`，显式 `brand_landscape=true` 返回 BrandPosition 1.0 的原行及 BrandLandscape 1.0。按同版保留全范围行、缺报、未归属、贡献、反向市场和可选两期同款位置。MR-02 和 BA-01 可核对同范围分母、排位及证据。
+- **分题交付**　[入口与证据校验](../tools/openclaw/manager-answer/studies/MR-01.mjs)核对品牌、品类、渠道、窗口和全表与当页的对应关系。[分题 Skill](../tools/openclaw/skills/catforge-market-map/studies/MR-01.md)保留主力市场相对弱、跨渠道相反、量额排位不同及原追问。
+- **验收边界**　按授权观察口径，角色、系列、店铺不替代登记主品牌。缺同版分档仍核实可用的基础市场与战场。同期差不作时间变化。开发合成验证与历史实测分列，本轮实图和业务验收待核。
+- **历史独立复核**　[PR #210 · 9/10](https://github.com/zssggle-rgb/catforge/pull/210#issuecomment-7869033673)，隔离合入 `484c86a2a0fd`。
 
 ## BA-01
 
