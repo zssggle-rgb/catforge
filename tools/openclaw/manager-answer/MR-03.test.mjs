@@ -13,18 +13,20 @@ const query = (prompt, conditions) => study.args({ ...ctx, prompt, ...conditions
 test("distinguish a market map from position, size, competition and other studies", () => {
   for (const text of [prompt, "冰箱怎么分块，一台能进好几个场吗", "冰箱市场都分哪几块？", "彩电怎么划分细分市场？", "多门冰箱有没有重叠的价值战场？",
     "按价格、规格等如何划分冰箱细分市场？在各市场中，消费者围绕哪些选购问题比较，涉及哪些机型？",
+    "多门冰箱M4-01和M4-02的交集", "冰箱市场有哪些？", "多门冰箱有哪些款",
     "冰箱哪些机型没进战场？", "冰箱还有多少款未归属？", "多门冰箱战场 M4-01 和 M4-04 交集有哪些机型？"]) {
     assert.equal(study.match({ ...ctx, prompt: text }), 2, text);
     assert.ok(query(text));
   }
   for (const text of ["冰箱", "冰箱的产品价值地图", "冰箱市场容量和各品牌份额", "容声冰箱市场地位怎么样",
     "冰箱价值战场竞争格局", "冰箱哪些细分市场增长快？", "冰箱最值得买哪款", "冰箱品牌布局",
-    "冰箱怎么选", "冰箱的消费者洞察地图", "容声505卖得怎么样",
+    "冰箱怎么选", "冰箱的消费者洞察地图", "容声505卖得怎么样", "多门冰箱哪些款卖得好",
     "冰箱哪些价值战场竞争最集中，哪些最分散？", "我们在哪些冰箱战场更有优势，弱点在哪？",
     "容声冰箱主要在哪些市场有地位？", "美菱冰箱在哪些价带和战场重点布局？"]) {
     assert.equal(study.match({ ...ctx, prompt: text }), 0, text);
   }
   assert.equal(study.match({ ...ctx, models: ["容声505"], prompt: "容声505进了哪些战场" }), 0);
+  assert.equal(study.match({ models: [], prompt: "煮饭的肉怎么分块" }), 0);
   assert.equal(study.match({ ...ctx, prompt: "冰箱分哪几类" }), 1);
 });
 
@@ -36,6 +38,11 @@ test("send only explicit catalog filters and preserve left/right order", () => {
   assert.deepEqual(query("冰箱归属有冲突的机型"), { ...args, coverage: "conflict" });
   assert.deepEqual(query("冰箱市场「多门冰箱」专业电商3200至低于5000的机型", { channel: "专业电商" }),
     { ...args, market: "多门冰箱", channel: "专业电商", band: "3200至低于5000" });
+  for (const unit of ["", "元"]) {
+    const text = "冰箱市场「多门冰箱」专业电商3200至低于5000" + unit + "的机型";
+    assert.equal(study.match({ ...ctx, prompt: text }), 2);
+    assert.equal(study.match({ ...ctx, prompt: text, models: ["至低于5000"] }), 0);
+  }
   for (const [word, operation] of [["交集", "intersection"], ["去重合计", "union"], ["仅前者", "left_only"], ["仅后者", "right_only"]]) {
     assert.deepEqual(query("多门冰箱价值战场M4-04和M4-01的" + word),
       { ...args, market: "多门冰箱", fields: ["M4-04", "M4-01"], operation });
