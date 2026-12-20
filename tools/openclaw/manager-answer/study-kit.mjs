@@ -17,6 +17,10 @@ export function* capacityMentions(prompt) {
   const spans = /(\p{Script=Han}{2,30})\s*([1-9]\d{1,3})(?!\d)(?:L|升(?!级))?/gu;
   for (const match of text.matchAll(spans)) {
     const end = match.index + match[0].length;
+    // Catalog bands may omit 元. Leave the exact label for the market
+    // adapter and skip only its endpoints, never a separate SKU in the text.
+    if (match[1].endsWith("低于") || (/(?:价带|价位|价格|档位|电商|市场)$/u.test(match[1]) &&
+        /^(?:至低于\d+|及以上)/u.test(text.slice(end)))) continue;
     const tail = text.slice(end).trimStart()
       .replace(/^(?:(?:的|冰箱|空调|洗衣机|彩电|电视|冰柜|油烟机|电热水器)\s*){1,3}/u, "");
     const unit = /^(?:[%元台款个名只件套年周月日天万千百折倍点°]|毫米|厘米|(?:MM|CM|KG)(?![A-Z0-9版])|\.\d)/u;

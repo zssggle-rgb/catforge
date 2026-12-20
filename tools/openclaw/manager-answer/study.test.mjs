@@ -106,6 +106,23 @@ function receipt() {
     follow_ups: ["交集", "边界", "去重"].map(question => ({question, answer: "见原图", evidence_refs: ["E0"]})) };
 }
 
+test("market price labels never become SKUs and cannot suppress a separately named model", async () => {
+  const markets = one("MR-03", { match: ({models}) => models.length ? 0 : 2,
+    args: ({channel}) => ({channel}) });
+  for (const label of ["3200至低于5000", "低于2800", "5000及以上"]) {
+    for (const unit of ["", "元"]) {
+      for (const text of ["多门冰箱专业电商" + label + unit + "战场名单",
+        "冰箱市场「多门冰箱」专业电商" + label + unit + "的机型", "冰箱平台电商价带" + label + unit + "的成员"]) {
+        assert.equal(hasStudyIntent(text, markets), true, text);
+        assert.deepEqual((await route(text, markets)).models, [], text);
+        assert.equal(hasStudyIntent("甲牌505，" + text, markets), false);
+        assert.equal(hasStudyIntent(text + "和 AB-301X", markets), false);
+        await assert.rejects(route("甲牌505冰箱（E），" + text, markets), /完整型号/);
+      }
+    }
+  }
+});
+
 test("a capacity with an unresolved suffix never reads or renders the base product", async () => {
   const sku = one("CI-05", { args: ({ models, channel }) => ({sku: models[0], lookup: "model", channel}) });
   for (const variant of ["甲牌505（E）", "乙牌 619 (E)", "甲牌505-E", "丙牌600 E版",
