@@ -6,6 +6,33 @@ import brand from "./studies/MR-01.mjs";
 
 const route = prompt => plan(prompt, () => assert.fail("unexpected classifier"));
 const home = { view: "size", category_code: "REFRIGERATOR", brand: "容声", brand_landscape: true, weeks: 1 };
+const args = prompt => brand.args({ prompt, category: "REFRIGERATOR", models: [] });
+
+test("a qualifier on either side of the category cannot be part of a registered brand", async () => {
+  for (const name of ["上菱", "美的", "TCL", "日立", "西门子", "华凌", "东芝", "中科美菱"]) {
+    assert.deepEqual(args(name + "冰箱市场份额多少？"), { ...home, brand: name });
+    assert.deepEqual(args("冰箱" + name + "近四周的市场地位如何？"), { ...home, brand: name, weeks: 4 });
+    assert.deepEqual((await route("近四周专业电商" + name + "冰箱市场地位如何？")).args,
+      { ...home, brand: name, weeks: 4, channel: "专业电商" });
+  }
+  for (const prefix of ["广东", "华东", "内蒙古", "中档", "中端", "西南", "东北", "北京市", "地区", "部分", "局部", "我方", "我的", "只要",
+    "仅考虑", "除开", "不看", "未归属", "冲突", "今年", "今年以来", "上个月", "近30天", "本季度", "对开门",
+    "三门", "双门", "单开门", "进口", "大容量", "四千到五千", "不计", "北上广", "500升", "3000元以下", "高端", "低价",
+    "五千元档", "旗舰店", "城南店", "京东", "自营", "专业电商上海", "平台电商中档",
+    "这台", "我的这台", "这两款", "自有", "自己的", "竞争对手", "我的那款", "指定款", "一台", "单台", "一款"]) {
+    for (const name of ["容声", "美的", "TCL"]) for (const subject of [prefix + name + "冰箱", "冰箱" + prefix + name]) {
+      for (const end of ["市场份额多少？", "市场地位如何？"]) {
+        const prompt = subject + end;
+        assert.throws(() => args(prompt), Clarify, prompt);
+        await assert.rejects(dispatch(prompt, new AbortController().signal, {
+          read: () => assert.fail("unexpected read " + prompt), classify: () => assert.fail("classifier " + prompt),
+        }), Clarify, prompt);
+      }
+    }
+  }
+  for (const prompt of ["冰箱市场里不看三门冰箱的份额", "冰箱未归属的销量份额", "十字对开门冰箱市场份额",
+    "冰箱市场只看多门冰箱的销量份额"]) assert.throws(() => args(prompt), Clarify, prompt);
+});
 
 test("single registered brand and category, before and after the category name", async () => {
   for (const [prompt, name] of [
