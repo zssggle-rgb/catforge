@@ -23,6 +23,7 @@
 | 共用入口 | 分流与补问 | 验证方式 |
 | --- | --- | --- |
 | [MR-03 市场地图](#mr-03) | 查市场划分、成员与交集，另问产品缺位时先澄清 | [范围对照](expert-qa/delivery-contract.md#市场范围与产品布局) |
+| [PR-02 品牌产品优势与短板](#pr-02) | 补渠道后保留品牌顺序、同档对照与限宽、开门取屉条件。开门角度不计入机型数 | [模拟私聊与群聊](../tools/openclaw/feishu-expert/clarification.test.mjs) |
 | [PR-04 产品布局](#pr-04) | “哪些市场已有方案而我方缺位”查产品布局，单独补渠道后沿用原问的周和视图 | [模拟私聊与群聊](../tools/openclaw/feishu-expert/clarification.test.mjs) |
 
 工作台通过已有凭据访问 `/mcp/gtm`，以 `tools/list` 实际返回的工具为准。OpenClaw 可加载对应 Skill 了解何时调用和怎样表达。内部研究程序直接复用同版结构化成果。仅有已有工具的行表示发现了可复用入口，仍按原题验收。

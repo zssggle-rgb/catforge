@@ -248,7 +248,7 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
       const count = ctx.models.length;
       if (selected.id === "MR-05" && count === 1 && !ctx.category)
         error.missing = { models: ctx.models, values: Object.keys(labels) };
-      if (!ctx.channels.length && ((selected.id === "PR-04" && ctx.category && count === 0) ||
+      if (!ctx.channels.length && ((["PR-02", "PR-04"].includes(selected.id) && ctx.category && count === 0) ||
           (selected.id === "PR-06" && count === 1) ||
           (selected.id === "PI-02" && count === 2)))
         error.missing = { models: ctx.models, values: ["专业电商", "平台电商"] };

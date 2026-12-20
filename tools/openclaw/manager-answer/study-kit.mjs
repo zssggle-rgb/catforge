@@ -48,6 +48,9 @@ export function* capacityMentions(prompt) {
   const spans = /(\p{Script=Han}{2,30})\s*([1-9]\d{1,3})(?!\d)(?:L|升(?!级))?/gu;
   for (const match of text.matchAll(spans)) {
     const end = match.index + match[0].length;
+    // Only an explicit door angle is equivalent to °. A capacity label
+    // (e.g. 对开门505升) and a separate brand + number remain candidates.
+    if (match[1].endsWith("开门") && match[0].endsWith(match[2]) && /^\s*度/u.test(text.slice(end))) continue;
     // Catalog bands may omit 元. Leave the exact label for the market
     // adapter and skip only its endpoints, never a separate SKU in the text.
     if (match[1].endsWith("低于") || (/(?:价带|价位|价格|档位|电商|市场)$/u.test(match[1]) &&
