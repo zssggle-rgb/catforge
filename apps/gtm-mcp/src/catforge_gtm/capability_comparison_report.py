@@ -192,14 +192,23 @@ def _scope(a, period):
                    "每款与同档其余全部授权机型比较，可能包括同品牌其他款。")
 
 
+def _page_skus(a):
+    """Follow requested brand order even if the roster was loaded by band."""
+    skus = tuple(sku for side in a.sides for sku in side.skus)
+    require(len(skus) == len(set(skus)) and set(skus) == a.roster.keys()
+            and all(a.roster[s].sku == s and a.roster[s].brand == side.brand for side in a.sides for s in side.skus),
+            "授权品牌成员不完整或顺序不符")
+    return skus
+
+
 def describe_comparison(source, a, query):
     indices = {c.metric: i for i, c in enumerate(a.conditions)}
     selected = query.metric or a.conditions[0].metric
     if selected not in indices:
         raise RoutingError("请从所查条件中选择机型页指标。")
     start, stop = query.offset, query.offset + query.limit
-    members = tuple(a.roster.values())
-    if start >= len(members):
+    skus = _page_skus(a)
+    if start >= len(skus):
         raise RoutingError("机型页超出本次授权范围。")
     scope = _scope(a, source.price_period)
     label = _label(a.conditions[indices[selected]])
@@ -211,8 +220,8 @@ def describe_comparison(source, a, query):
         compare_brand=a.sides[1].brand if len(a.sides) == 2 else None, channel=query.channel,
         weekly_edition=source.weekly_edition, price_period=source.price_period, band_basis=source.band_basis,
         source_methods={"PR-01": "1.0", "PR-06": "1.0"}, comparison=a, selected_metric=selected,
-        configuration=query.configuration, offset=start, members=members[start:stop],
-        next_offset=stop if stop < len(members) else None, summary=summary)
+        configuration=query.configuration, offset=start, members=[a.roster[s] for s in skus[start:stop]],
+        next_offset=stop if stop < len(skus) else None, summary=summary)
     data = data.model_copy(update={"number_literals": dict(_literals(data.model_dump(mode="json")))})
     w = Writer()
 
@@ -251,7 +260,7 @@ def describe_comparison(source, a, query):
     w.gaps.extend(["明确不符可能同时落在任一相对等级中。未知不能当失败，安装还需核对预留和安装图。",
                    "单款等级按同档全体其余款计算，具名差界只比较指定双方。系列样例不证明品牌全线或长期领先。"])
     if data.offset or data.next_offset is not None:
-        w.gaps.append(f"以全部授权成员研究。本页明细从第 {start+1} 款开始，共 {len(members)} 款。")
+        w.gaps.append(f"以全部授权成员研究。本页明细从第 {start+1} 款开始，共 {len(skus)} 款。")
     text, refs = reports.get(selected, ("缺同版价带表，不能判断移除后的相对强弱。", scope_refs))
     questions = (
         answer("这次的同档对手指谁？", scope, *scope_refs),
@@ -268,9 +277,7 @@ def collect_comparison_pages(first, query, fetch, *, limit=15):
     require(query.capability_insights and query.offset == 0 and query.version in (None, first.version)
             and 1 <= limit <= 15, "请从同版能力研究首页开始")
     rows, page = [], first
-    expected = tuple(m for s in first.comparison.sides for m in s.skus)
-    require(len(expected) == len(set(expected)) and set(expected) == first.comparison.roster.keys(),
-            "授权品牌成员不完整")
+    expected = _page_skus(first.comparison)
     baseline = first.model_dump(include=set(CapabilityReview.model_fields) - {
         "offset", "members", "next_offset", "number_literals"})
     while True:

@@ -213,6 +213,11 @@ def paired_example(brands, *, omit=False):
         result = result.model_copy(update={"ranges": (r.model_copy(update={"cells": tuple(cells)}),)})
     data = describe_comparison(source, result, q)
     if not omit:
+        assert [m.sku for m in data.members] == ["低-0", "低-1", "低-2", "低-3", "高-0"]
+        reordered = result.model_copy(update={"roster": dict(reversed(roster.items()))})
+        assert describe_comparison(source, reordered, q).analysis_id == data.analysis_id
+        all_rows = collect_comparison_pages(data, q, lambda page: describe_comparison(source, reordered, page), limit=3)
+        assert [m.sku for m in all_rows] == [s for side in result.sides for s in side.skus]
         assert "原方向不再成立" in data.follow_ups[1].answer
         assert "高-0" in data.follow_ups[1].answer and "局部" in data.follow_ups[1].answer
     return data.model_dump(mode="json")

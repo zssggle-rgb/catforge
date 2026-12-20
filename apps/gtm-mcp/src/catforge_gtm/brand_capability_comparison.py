@@ -259,7 +259,7 @@ def _assemble(roster, brands, conditions, unknown_brand_count, has_table, config
     names = tuple(c.metric for c in conditions)
     sides, by_band = [], []
     for brand in brands:
-        rows = [m for m in roster.values() if m.brand == brand]
+        rows = sorted((m for m in roster.values() if m.brand == brand), key=lambda m: m.sku)
         index = defaultdict(list)
         for m in rows:
             if m.band:
