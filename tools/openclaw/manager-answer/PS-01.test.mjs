@@ -56,6 +56,62 @@ test("ordinary sales, past price changes, rival pressure, coupons and ladder que
   assert.equal((await route("容声505专业电商近四周少卖多少台？")).question, "BA-05");
 });
 
+test("specific shops and custom price bands cannot become channel-wide trials", async () => {
+  let reads = 0;
+  for (const model of ["容声505，", "容声 505 ", "样牌 XY-505B", "样牌 XY-505B只看"])
+    for (const channel of ["平台电商", "专业电商"])
+      for (const limit of ["城南店", "的旗舰店", "某专柜", "某站点", "华东区", "高价带", "中价位", "低价段", "中高端档",
+        "3000至4000这一档", "3000至低于4000", "3000以上", "三千到四千档", "3K-4K", "3000档"]) {
+        const prompt = "冰箱" + model + channel + limit + "降5%要多卖多少台保销额？";
+        const own = model.includes("XY-") ? "XY-505B" : model.replace("，", "").trim();
+        assert.throws(() => price.args({ prompt, models: [own], channels: [channel], channel }),
+          e => e instanceof Clarify && /店铺.*价档/u.test(e.message), prompt);
+        await assert.rejects(dispatch(prompt, new AbortController().signal, { read() { reads++; } }), Clarify, prompt);
+      }
+  assert.equal(reads, 0);
+  assert.equal((await route("样牌 XK-505-123专业电商降5%多卖20台能保额吗？")).args.own, "XK-505-123");
+  for (const clause of ["降5%多卖20台能保额吗？", "降5%这一档要多卖多少台才能保住销额？"]) {
+    const task = await route("容声505，专业电商" + clause);
+    assert.deepEqual(task.args, { ...query, price_step_pct: "5" });
+  }
+});
+
+test("a separate share target is not a second price step, in either order", async () => {
+  const space = { match: () => 2, args: ctx => ({ sku: ctx.models[0], lookup: "model", channel: ctx.channel }) };
+  const modules = new Map([["PS-01", price], ["MR-06", space]]);
+  const combined = q => plan("冰箱容声505" + q, assert.fail, undefined, modules);
+  const goal = "按目标份额15%，还有多少可争取空间？";
+  const hold = "专业电商近四周降5%，要多卖多少台才能保住销额？";
+  for (const share of [goal, "按目标销量份额15.25％，还有多少可争取空间？", "如果拿到同档参考份额，还有多少可争取空间？"]) {
+    for (const clause of [share + hold, hold + share]) {
+      const task = await combined(clause);
+      const item = task.question === "PS-01" ? task : task.additional[0].task;
+      assert.deepEqual(item.args, { ...query, price_step_pct: "5", category_code: "REFRIGERATOR" });
+      assert.equal(item.study.ctx.prompt, "冰箱容声505" + clause);
+    }
+  }
+  const missing = await combined(goal + hold.replace("专业电商", ""));
+  assert.match(missing.additional[0].missing, /试价渠道/u);
+  await assert.rejects(combined(hold.replace("专业电商", "") + goal), /试价渠道/u);
+  for (const condition of ["城南店", "中价位", "本周", "近两周", "按标价", "不打算"]) {
+    const clause = hold.replace("近四周", condition);
+    await assert.rejects(combined(clause + goal), Clarify, clause);
+    assert.ok((await combined(goal + clause)).additional[0].missing, clause);
+  }
+  const two = hold.replace("降5%", "降8%后降5%");
+  for (const clause of [two + goal, goal + two]) await assert.rejects(combined(clause), Clarify, clause);
+  for (const note of ["在城南店", "近两周", "上月", "高价带", "按标价"]) {
+    const task = await combined(note + goal + hold);
+    assert.ok(task.additional[0].missing, note);
+  }
+  for (const clause of [goal.replace("？", "，") + hold, goal + hold.replace("降5%", "降5%或8%"),
+    goal + hold.replace("降5%", "取消降5%的试算"), goal.replace("15%", "15%或25%") + hold,
+    goal.replace("15%", "150%") + hold, goal.replace("目标份额", "销额目标份额") + hold]) {
+    assert.throws(() => price.args({ prompt: "冰箱容声505" + clause, models: ["容声505"],
+      channels: ["专业电商"], channel: "专业电商" }), Clarify, clause);
+  }
+});
+
 test("the original three questions keep MR-05 and CI-05 independent when only the price channel is missing", async () => {
   const joint = "容声 505 的市场位置变了吗？消费者可能因为什么把它列入备选？降 5% 需要多卖多少才保住销额？";
   await assert.rejects(route(joint), e => e instanceof Clarify && e.question === "MR-05" && /品类/u.test(e.message));

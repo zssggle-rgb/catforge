@@ -1,4 +1,4 @@
-import { hasUnresolvedVariant, modelText, requireInput } from "../study-kit.mjs";
+import { explicitModels, hasUnresolvedVariant, modelText, requireInput } from "../study-kit.mjs";
 import { verify } from "./PS-01-verify.mjs";
 
 const otherOwner = /跟价|冲击|抢量|威胁|竞争压力|同门倒挂|价格梯度|价格体系|产品组合|发券|优惠券|限时|大促|促销|满减|补贴/u;
@@ -65,6 +65,23 @@ function direction(text) {
   return { side: lower === raise ? "both" : lower ? "lower" : "raise", active, switched };
 }
 
+// A price step and an absolute share target can coexist as two independent
+// questions. Remove only the share's number from the step parser. The original
+// text still governs scope, direction, restrictions and the picker binding.
+function priceInput(text) {
+  const clauses = text.split(/[。?!;]|同时|以及|另外/u).filter(Boolean);
+  if (clauses.length !== 2) return text;
+  const i = clauses.findIndex(part => /可争取空间|还能多卖|参考份额/u.test(part));
+  if (i < 0 || trial.test(clauses[i]) || action.test(clauses[i])) return text;
+  const price = clauses[1 - i];
+  if (!/(?:降价?|涨价?|上调|下调)\d+(?:\.\d+)?%/u.test(price) || !target.test(price)) return text;
+  const share = /((?:目标(?:销量)?份额|(?:销量)?份额目标)(?:为|是|按|设为|定为|:)?)(\d+(?:\.\d{1,4})?)%/u;
+  const found = clauses[i].match(share);
+  if (!found || Number(found[2]) > 100 || /(?:销额|销售额|金额|成交额)的?目标份额/u.test(clauses[i])) return text;
+  clauses[i] = clauses[i].replace(share, "$1");
+  return clauses.join("。");
+}
+
 function step(text) {
   const message = "请给一个相对本款近四周成交均价的调幅，范围为 0.01% 到 20%，最多两位小数。";
   requireInput(!/元|块钱|(?:降|涨|调)(?:价)?[至到]\d|标价|吊牌价|挂牌价|到手价为|建议零售价|按原价|百分点|百分之|[+\-]\d|(?:至|到)\d+%/u.test(text), message);
@@ -89,19 +106,29 @@ function step(text) {
   return String(Number(value));
 }
 
+const outlet = /店|门市|专柜|卖场|商场|商城|超市|分销商|经销商|分站|站点|分部|专区|分区|片区|大区|[东南西北][站区]|华[东南西北中]|地区|省份/u;
+const priceBand = /价格?带|价格?段|价位|价档|档位|价格(?:区间|范围)|[高低中](?:价|档|端)/u;
+const priceRange = /[\d百千万K](?:元|块)?(?:这?一?档|及?以[上下内]|左右|[~～—–至到-](?:低于)?[一二两三四五六七八九十\d])|(?:低于|高于|超过|不到)\d{3,}(?![\d台%])/u;
+
 function args({ models, prompt, channel, channels = [], dates = [], dimension }) {
   const text = normalize(prompt);
   const { active } = direction(text);
   requireInput(!already.test(text), "请先核实已发生调价的时间和对照条件，不能用试算判断效果。");
   requireInput(!/利润|毛利|保(?:住|持)?(?:销量|量)|预测|销量会|会多卖|弹性/u.test(text),
     "本题只能试算销额持平门槛。保利润需成本与毛利口径，销量预测需试行或弹性证据。");
-  requireInput(channel && channels.length === 1 && !/全渠道|线上|线下|门店|直播|京东|天猫|自营|其他渠道/u.test(text),
+  // Keep unlabelled ranges visible even if a price resembles a capacity.
+  // A hyphen inside a full model code is never a price separator.
+  const scope = explicitModels(prompt).reduce((rest, code) => rest.replaceAll(code, "本款"), text);
+  requireInput(!outlet.test(scope.replace(/(?:专业|平台)电商/gu, " ")) && !priceBand.test(scope) && !priceRange.test(scope),
+    "试价只支持一个完整渠道，无法限定具体店铺、地区或自定价档。请确认是否按整个专业电商或平台电商试算。");
+  requireInput(channel && channels.length === 1 && !/全渠道|线上|线下|直播|京东|天猫|自营|其他渠道/u.test(text),
     "请指定一个试价渠道，专业电商或平台电商。");
   requireInput(!dimension && dates.every(d => /^(?:最近|近|过去)(?:4|四)周$/u.test(d)) &&
-    !/本周|上周|今年|去年|季度|月度|同期|前四周|前4周|上个|过去一个月|同比|环比|(?:[一二三五六七八九十]|\d+)周(?!后)/u.test(text.replace(/(?:最近|近|过去)?4周/gu, "")),
+    !/本周|上周|本月|上月|今年|去年|季度|月度|同期|前四周|前4周|上个|过去一个月|同比|环比|(?:[一二三五六七八九十]|\d+)周(?!后)/u.test(text.replace(/(?:最近|近|过去)?4周/gu, "")),
     "试价只用同渠道最近四个完整业务周，请确认这个口径。");
   const roles = participants(text, models);
-  const rate = step(models.reduce((rest, model) => rest.replaceAll(normalize(model), "本款"), active));
+  const masked = models.reduce((rest, model) => rest.replaceAll(normalize(model), "本款"), active);
+  const rate = step(priceInput(masked));
   return { view: "price_adjustment", ...roles, lookup: "model", channel, ...(rate && { price_step_pct: rate }) };
 }
 
