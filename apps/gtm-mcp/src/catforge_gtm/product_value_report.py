@@ -267,7 +267,8 @@ def get_product_value_map(
             raise RoutingError("周表未发布指定渠道。")
         strength = read_battlefield_strength(study, source, snapshot.catalog.grant.own,
                                             market=query.market, channel=query.channel)
-        return strength_report(strength, query, field=query.field, offset=query.offset, limit=query.limit)
+        return strength_report(strength, query, field=query.field, offset=query.offset, limit=query.limit,
+                               study=study, values=source)
     baseline = ValueMapInput.model_validate(query.model_dump(exclude={"market", "channel", "field"}))
     if baseline.brand:
         return describe_brand_value(project_brand_product_value(snapshot, source, baseline.brand), baseline)
