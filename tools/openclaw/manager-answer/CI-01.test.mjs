@@ -67,6 +67,17 @@ test("CI-01 separates market connectors from brands and recognizes consumer grou
   }
 });
 
+test("CI-01 clarifies possible audience qualifiers before reading a brand", () => {
+  for (const prompt of ["冰箱里，容声的家庭用户画像", "冰箱，容声家庭用户画像", "容声冰箱的家庭用户画像",
+    "冰箱里的美的的家庭用户画像", "冰箱，容声的年轻消费者画像"]) {
+    assert.equal(study.match(context(prompt)), 2, prompt);
+    assert.throws(() => study.args(context(prompt)), Clarify, prompt);
+  }
+  assert.deepEqual(study.args(context("冰箱里，容声的消费者画像，重点看“家庭用户”")),
+    {...args, audience_names: ["家庭用户"]});
+  assert.deepEqual(study.args(context("冰箱里，美的的消费者画像")), {...args, brand: "美的"});
+});
+
 test("CI-01 leaves single products, buyer research, market maps, campaigns and rival strategy alone", () => {
   for (const prompt of ["这款冰箱适合谁", "美菱冰箱主要布局在哪些价带、面向谁？",
     "海尔冰箱用户怎么评价品牌？", "容声冰箱实际购买者有哪些人群？", "哪些冰箱需求组合已形成规模，谁在满足它们？",

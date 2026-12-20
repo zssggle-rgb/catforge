@@ -12,7 +12,8 @@ const audience = new RegExp([
   `(?:哪[些类种几]|什么).{0,5}(?:人|家庭|${groups}).{0,4}(?:适合|用|考虑)`,
   /家庭.{0,28}家庭.{0,12}(?:共同|差异|区别|重叠|不同)/u.source,
 ].join("|"), "u");
-const brandEnd = new RegExp(`主要|到底|究竟|重点|${directed}|都?是给|目标|${groups}|[，,：:]`, "u");
+const compoundAudience = new RegExp(`^(?:家庭|住户)${groups}`, "u");
+const brandEnd = new RegExp(`主要|到底|究竟|重点|${directed}|都?是给|目标|(?:家庭|住户)?${groups}|[，,：:]`, "u");
 const buyerOrPerception = /买家|实际|真实|已购|购买者|购买群体|为什么买|品牌认知|品牌印象|品牌形象|评价|联想|满意度/u;
 const adjacent = /洞察地图|市场空间|多大市场|成交规模|布局|竞争品牌|竞争对手|竞品|价值战场|卖点|脚本|促销|宣传|传播|文案|新品|迭代|怎么选|这款|这台/u;
 const categoryWord = /电热水器|热水器|油烟机|烟机|洗衣机|冰箱|冰柜|冷柜|空调|彩电|电视机?|厨房电器/gu;
@@ -42,6 +43,8 @@ function brandQuery(prompt) {
     const unclearSuffix = /^(?:市场|品类)[上中](?!的|[，,：:])/u.test(parts[1]) &&
       /^.的$/u.test(candidate) && /^(?:目标|消费|用户|人群|客群|群体|受众)/u.test(body);
     requireInput(!unclearPrefix && !unclearSuffix, "请把品牌全名放在品类之前，以便区分品牌首字和品类后的连接词。");
+    // Leftover text after a possessive may qualify the audience, e.g. 容声的年轻消费者.
+    requireInput(!/^.{2,}的./u.test(brand), audienceHint);
   }
   requireInput(/^[\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z0-9-]{1,31}$/u.test(brand) &&
     !/我们|我[方品家]|自家|本品|本品牌|这个|这牌子|哪些|什么|所有|该品牌|各个|品牌|全体|大家|主要|[和与及跟或]|对比|比较|还有|以及|分别|这款|哪类/u.test(brand),
@@ -64,6 +67,8 @@ const audienceHint = "请指定一个品牌和品类，范围为全部授权机�
 function requestedAudiences(body) {
   const names = [];
   while (body) {
+    // 家庭用户 could name a group. Never consume it as two generic terms.
+    requireInput(!compoundAudience.test(body), audienceHint);
     const word = questionWords.find(pattern => pattern.test(body));
     if (word) {
       body = body.replace(word, "");
