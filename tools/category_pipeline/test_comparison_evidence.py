@@ -1,0 +1,163 @@
+"""No-network comparison controls. The fixture category is unrelated to the acceptance sample."""
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+import comparison_evidence as ev
+import comparison_order as job
+from comparison_verify import verify
+from run import digest, write_state
+
+
+class EvidenceTest(TestCase):
+    def setUp(self):
+        self.scope = dict(project_id="p", category_code="audio", version="v")
+        self.old = dict(scope=self.scope, drivers={"one": dict(name="耳机轻便又防水", members=["a/R1"])},
+                        questions={"a/R1": dict(codes=["one"])}, sources={"a": "h", "b": "i"})
+        self.claims = dict(scope=self.scope, slots={})
+        self.docs = {}
+        for s, quote in (("a", "充电盒防水"), ("b", "耳机防水")):
+            row = dict(kind="selling_point", title="", description=quote, evidence_id=s)
+            self.docs[s] = dict(identity=dict(self.scope, sku=s, brand=s), source_sha256=self.old["sources"][s],
+                                passages={"E.1": ["E", quote]},
+                                groups=dict(facts=dict(value=dict(source_slots=dict(E=row)))))
+            self.claims["slots"][s + "/E"] = dict(evidence_id=s, decision=dict(
+                claims=[dict(name=quote, use="防水", ref="1")]))
+        proposals = {"rules": {"1": [["耳机轻便", ["耳机"], ["轻便"]], ["耳机防水", [], ["耳机防水"]]]}}
+        catalog = ev.dictionary(self.old["drivers"], [], Mock(return_value=proposals), 1)
+        self.draft = catalog
+        self.catalog = catalog = ev.reconcile(self.old, catalog, catalog)
+        self.topic = next(i for i, name in catalog["topics"].items() if name == "耳机轻便又防水")
+        p = ev.review(self.docs, self.claims, catalog)
+        self.audit = dict(catalog=catalog, decisions=p)
+        self.graph = ev.project(self.docs, self.claims, self.old, catalog, self.audit['decisions'])
+
+    def check(self, graph):
+        return verify(graph, self.docs, self.claims, self.old, self.audit)
+
+    def test_discovery_is_blind_and_order_invariant(self):
+        for docs in (self.docs, dict(reversed(self.docs.items()))):
+            votes = ev.review(docs, self.claims, self.catalog)
+            self.assertEqual(votes, {"a/E": [], "b/E": [[self.topic, "E.1", "耳机防水"]]})
+        self.assertEqual(self.check(self.graph)["quoted"], 0)
+        self.assertEqual(self.graph["products"]["b"]["drivers"]["one"]["state"], "related")
+        self.assertEqual(self.graph["products"]["a"]["drivers"]["one"]["state"], "review")
+        self.assertEqual(ev.compare(self.graph, "a", "b"), ev.compare(self.graph, "b", "a"))
+        self.assertIsNone(ev.compare(self.graph, "a", "b")["耳机防水"]["a"])
+        self.assertEqual(len(self.graph["source_terms"]["防水"]), 2)
+        with self.assertRaises(ValueError):
+            ev.compare(self.graph, "a", "a")
+
+    def test_reverse_and_omission(self):
+        self.assertEqual(set(ev.lookup(self.graph, ["防水"])), {"a", "b"})
+        with self.assertRaises(ValueError):
+            ev.lookup(self.graph, "防水")
+        self.audit["decisions"]["b/E"] = []
+        fresh = ev.project(self.docs, self.claims, self.old, self.catalog, self.audit["decisions"])
+        with self.assertRaises(ValueError):
+            self.check(fresh)
+
+    def test_wrong_object_and_missing_patterns(self):
+        rules = {"rules": {"1": [["防护", ["充电盒"], ["防水"]]]}}
+        draft = ev.dictionary(self.old["drivers"], [], Mock(return_value=rules), 1)
+        cat = ev.reconcile(self.old, draft, draft)
+        decisions = ev.review(self.docs, self.claims, cat)
+        fresh = ev.project(self.docs, self.claims, self.old, cat, decisions)
+        self.assertFalse(fresh["products"]["b"]["evidence"])
+        self.assertFalse(ev.leads(fresh, "耳机轻便又防水")["b"][0]["object_match"])
+        self.assertIsNone(ev.compare(fresh, "a", "b")["防水"]["b"])
+        with self.assertRaises(ValueError):
+            ev.dictionary(self.old["drivers"], [], Mock(return_value={"rules": {}}), 1)
+
+    def test_independent_reread_not_voting(self):
+        def read(stage, prompt, payload):
+            self.assertEqual(stage, "compare_counterexample")
+            self.assertEqual(payload["rows"]["1"][0], "耳机轻便又防水")
+            return {"review": {"1": ["耳机防水/*/耳机防水", "轻便/耳机/佩戴轻便"]}}
+        cat = ev.challenge(self.docs, self.claims, self.old, self.draft, read, 1)
+        self.assertEqual(cat["pending"], [])
+        self.assertEqual(cat["parts"]["one"], ["耳机防水","轻便"])
+        self.assertEqual(len(ev.review(self.docs, self.claims, ev.reconcile(self.old, self.draft, cat))["b/E"]),1)
+
+    def test_tampering_and_scope(self):
+        for edit in (
+            lambda g: g["index"].clear(),
+            lambda g: g["source_terms"].clear(),
+            lambda g: g["products"]["b"]["evidence"]["耳机轻便又防水"][0].update(quote="耳机轻便"),
+            lambda g: g["products"]["a"].update(source_sha256="i"),
+            lambda g: g["products"]["b"]["drivers"]["one"].update(state="supported"),
+            lambda g: g.update(scope={}),
+        ):
+            bad = deepcopy(self.graph)
+            edit(bad)
+            with self.assertRaises(ValueError):
+                self.check(bad)
+        self.claims["slots"]["a/E"]["evidence_id"] = "other"
+        with self.assertRaises(ValueError):
+            ev.sources(self.docs["a"], self.claims)
+
+    def test_new_source_withdrawal(self):
+        self.docs["b"]["groups"]["facts"]["value"]["source_slots"] = {}
+        self.audit["decisions"].pop("b/E")
+        fresh = ev.project(self.docs, self.claims, self.old, self.catalog, self.audit["decisions"])
+        self.assertEqual(self.check(fresh)["anchors"], 0)
+        self.assertEqual(ev.compare(fresh, "a", "b"), {})
+        self.assertEqual(len(fresh["source_terms"]["防水"]), 1)
+
+    def test_unmapped_driver_retained(self):
+        response = {"rules": {"1": [["有依据", [], ["有依据"]]]}}
+        out = ev.dictionary({"a": {"name": "有依据"}, "b": {"name": "新价值"}}, [],
+                            Mock(return_value=response), 1)
+        self.assertEqual(out["parts"]["b"], ["新价值"])
+        self.assertEqual(out["pending"], ["b"])
+
+    def test_no_network_resume_and_limit(self):
+        with TemporaryDirectory() as root, patch("model_api.deepseek", side_effect=[TimeoutError(), {"rows": {}}]) as model:
+            cache = Path(root)
+            ask = job.bounded("model", cache, 2)
+            self.assertEqual(ask("read", "same", {}), {"rows": {}})
+            replay = job.bounded("model", cache, 2)
+            self.assertEqual(replay("read", "same", {}), {"rows": {}})
+            with self.assertRaises(ValueError):
+                replay("read", "updated", {})
+            self.assertEqual(model.call_count, 2)
+
+    def test_registration_both_stages_refusal_and_replay(self):
+        with TemporaryDirectory() as root:
+            self.root = Path(root)
+            graph = deepcopy(self.old)
+            graph["sources"]["c"] = "extra"
+            common = dict(action=job.ACTION, program_sha256=job.program_hash(), workers=1, budget=4,
+                          baseline_sha256="b", manifest_sha256="m")
+
+            def submit(agent, workspace, folder, run, phase, payload, task):
+                p = workspace / (run + "-" + phase + ".json")
+                write_state(p, payload)
+                return p
+
+            plan = self.root / "plan.json"
+            def execute(run, **kw):
+                write_state(plan, dict(common, run_id=run, **kw))
+                job.execute(plan, digest(plan), None, self.root)
+            with patch.object(job, "inputs", return_value=(self.docs, self.claims, graph, "model")), \
+                 patch.object(job, "submit", side_effect=submit), \
+                 patch.object(ev, "dictionary", return_value=self.draft), \
+                 patch.object(ev, "challenge", return_value=self.draft) as calls:
+                execute("pilot")
+                execute("pilot")
+                graph["sources"].pop("c")
+                with self.assertRaises(ValueError):
+                    execute("full")
+                graph["sources"]["c"] = "extra"
+                pilot = self.root / "comparison/pilot/manifest.json"
+                approval = self.root / "pass.json"
+                write_state(approval, dict(manifest=str(pilot), sha256=digest(pilot), decision="pass",
+                                           reviewer="test", checks=dict.fromkeys(job.CHECKS, True)))
+                self.docs["c"] = deepcopy(self.docs["b"])
+                self.docs["c"]["identity"].update(sku="c")
+                self.docs["c"].update(source_sha256="extra")
+                self.docs["c"]["groups"]["facts"]["value"]["source_slots"] = {}
+                execute("full", pilot=dict(path=str(approval), sha256=digest(approval)), skus=["a", "b", "c"])
+                self.assertEqual(calls.call_count, 1)
