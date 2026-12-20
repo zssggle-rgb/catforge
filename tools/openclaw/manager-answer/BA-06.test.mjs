@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Clarify, plan } from "./task.mjs";
+import { dispatch } from "./dispatch.mjs";
 import { hasStudyIntent } from "./study.mjs";
 const { default: study } = await import("./studies/BA-06.mjs");
 
@@ -33,6 +34,33 @@ test("BA-06 refuses missing conditions, swapped roles and abbreviated variants b
     "容声505只看多门冰箱为什么掉量？", "容声505只统计5000元以上为什么掉量？"]) {
     await assert.rejects(route(prompt), Clarify, prompt);
   }
+});
+
+test("a channel cannot stand for a named shop, price tier, or amount range", async () => {
+  const signal = new AbortController().signal;
+  let calls = 0;
+  for (const prefix of ["容声505只看专业电商", "容声505在专业电商", "BCD-505A 只看平台电商", "容声505专业电商"]) {
+    for (const filter of ["城南店", "的城南分店", "城南站", "中价位", "低价段", "3000至4000这一档",
+      "３０００到４０００", "三千至四千元", "的高端款", "四千以上", "低于 3999 元"]) {
+      const prompt = prefix + filter + "为什么掉量？";
+      await assert.rejects(dispatch(prompt, signal, { read: () => { calls++; } }), Clarify, prompt);
+      // Exercise the same spelling even before the common alias parser can
+      // split 容声505只看. Keep this study's own validation independent.
+      if (prefix.startsWith("容声505")) {
+        assert.throws(() => study.args({ prompt, models: ["容声505"], channels: ["专业电商"], channel: "专业电商" }),
+          Clarify, prompt);
+      }
+    }
+  }
+  assert.equal(calls, 0);
+  for (const prompt of ["容声505在专业电商为什么掉量？", "容声505专业电商少卖20台，是市场问题吗？",
+    "容声505，只看专业电商销量下降，先查市场还是自己？", "容声505专业电商最近四周销量下降，先查市场还是自己？降5%要多卖多少台才保住销额？"]) {
+    const task = await route(prompt);
+    assert.equal(task.question, "BA-06");
+    assert.deepEqual(task.args, { ...query, channel: "专业电商" });
+  }
+  assert.deepEqual(study.args({ prompt: "容声505只看专业电商为什么掉量？", models: ["容声505"],
+    channels: ["专业电商"], channel: "专业电商" }), { ...query, channel: "专业电商" });
 });
 
 test("BA-06 leaves counting, recovery, ranking, competition and price trials to their owners", async () => {

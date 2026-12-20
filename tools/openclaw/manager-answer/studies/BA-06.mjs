@@ -20,6 +20,19 @@ function match({ prompt, models }) {
   return reason.test(prompt) || market.test(prompt) && /问题|影响|有关|拖累|怪|因为|一起|跟着|也跌/u.test(prompt) ? 2 : 0;
 }
 
+// Classify numbers only after removing resolved model spans. Four-week windows,
+// reported changes and a separate price trial do not specify a price segment.
+function checkScope(text) {
+  const rest = text.replace(/(?:只看\s*)?(?:平台电商|专业电商)|按渠道|分渠道|各渠道|哪[个些]渠道|同渠道/gu, " ")
+    .replace(/[四4]周|(?:降|涨|下调|上调)(?:价|低)?\s*\d+(?:\.\d+)?\s*%/gu, " ")
+    .replace(/(?:少卖|多卖|减少|下降|下滑|下跌|增加|增长|掉了|跌了)了?\s*\d+(?:\.\d+)?\s*(?:台|%|万元|元)/gu, " ");
+  const outlet = /电商|渠道|天猫|京东|抖音|淘宝|拼多多|线上|线下|店|平台|分站|站点|分部|商场|商城|专柜|卖场|专区|门市|分区|片区|大区|[东南西北]站|[东南西北]区|华[东南西北中]|地区|省份/u;
+  const segment = /[0-9]|[百千万]元|[一二两三四五六七八九十][百千万]|价位|价带|价档|价格带|价段|档位|[一这那哪高低中]档|[高中低]端|[高中低]价|以上|以下|高于|低于|不超|区间/u;
+  const subset = /战场|剔除|排除|不含|不要看|仅限|只算|只统计|只看.{1,9}市场|市场\s*[为是]?\s*[「“"]|[「“"][^」”"]+[」”"]市场|(?:多门|对开门|三门|单门|双门|两门)冰箱/u;
+  requireInput(!outlet.test(rest) && !segment.test(rest) && !subset.test(rest),
+    "诊断只支持已发布成交渠道和本款所在基础市场。请去掉店铺、地点、价位或其他筛选后再查。");
+}
+
 function args({ prompt, models, category, channel, channels = [], dates = [], dimension }) {
   requireInput(models.length >= 1 && models.length <= 2 && !hasUnresolvedVariant(prompt),
     "请给出要诊断的本品完整型号，冰箱也可用品牌加容量。可另指定一款同门。");
@@ -41,11 +54,8 @@ function args({ prompt, models, category, channel, channels = [], dates = [], di
     !windows[0]?.startsWith("前") && (windows.length < 2 || windows[1].startsWith("前")) &&
     !/同比|[上本下这每当]周|[天月季年]|截至|截止|\d{2}W\d+|前期对|上期|[0-9]日/u.test(rest),
     "经营诊断按最近四周对照前四周，请确认这一时间范围。");
-  rest = rest.replace(/平台电商|专业电商|按渠道|分渠道|各渠道|哪[个些]渠道|同渠道/gu, "");
-  requireInput(!dimension && channels.length <= 1 &&
-    !/电商|渠道|天猫|京东|抖音|淘宝|拼多多|线上|线下|门店|平台|战场|价带|价档|剔除|排除|不含|不要看|仅限|只算|只统计|只看.{1,9}市场/u.test(rest) &&
-    !/市场\s*[为是]?\s*[「“"]|[「“"][^」”"]+[」”"]市场|(?:多门|对开门|三门|单门|双门|两门)冰箱|[高低中]端市场|[0-9]元(?:以上|以下|内)|[0-9](?:至|到|~|-)\d+元/u.test(rest),
-    "请指定一个已发布成交渠道，或按渠道分别诊断。不能套用门店、战场或自定义市场筛选。");
+  requireInput(!dimension && channels.length <= 1, "请指定一个已发布成交渠道，或按渠道分别诊断。");
+  checkScope(rest);
   return { own, lookup: "model", view: "diagnosis", ...(category && { category_code: category }),
     ...(channel && { channel }), ...(sibling && { sibling }) };
 }
