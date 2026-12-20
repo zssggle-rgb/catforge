@@ -43,7 +43,18 @@ function fromMessage(message) {
     .filter(x => typeof x?.question === "string" && typeof x.answer === "string")
     .map(({ question, answer }) => ({ question, answer })) : [];
   const models = preview ? data.options.map(x => [x.brand, x.model].filter(Boolean).join(" ")) : [];
-  return { question, source, version, report, choices, followUps, models };
+  const base = { question, source, version, report, choices, followUps, models };
+  if (data.method_version !== "1.3") return base;
+  const { sections, options, headline, focus, subjects, evidence_paths: refs } = data;
+  const traced = x => Array.isArray(x?.evidence_refs) && x.evidence_refs.length &&
+    x.evidence_refs.every(id => Object.hasOwn(refs ?? {}, id) && /^\/(records\/\d+|events)$/.test(refs[id]));
+  if (!["BA-05", "CR-07"].includes(question) || !Array.isArray(subjects) || !subjects.length ||
+      !subjects.every(s => typeof s === "string" && s.length) ||
+      !Array.isArray(sections) || !sections.length || !Array.isArray(options) || !headline ||
+      ![...sections, ...options].every(s => s?.label && s.body && traced(s)) ||
+      !Array.isArray(data.follow_ups) || !data.follow_ups.every(traced) ||
+      [headline, ...sections.map(s => s.label + "　" + s.body)].join("\n\n") !== report) return;
+  return { ...base, sections, options, focus, headline, subjects };
 }
 
 export function bindAnswer(event) {
@@ -53,6 +64,17 @@ export function bindAnswer(event) {
   if (start < 0) return;
   const reports = messages.slice(start + 1).map(fromMessage).filter(Boolean);
   if (!reports.length || new Set(reports.map(x => x.version)).size > 1) return;
+  if (reports.some(r => r.sections)) {
+    if (new Set(reports.map(r => JSON.stringify(r))).size !== 1) return;
+    const input = messages[start]?.content;
+    const prompt = typeof input === "string" ? input : Array.isArray(input) ? input.map(p => p.text ?? "").join(" ") : "";
+    const explicit = prompt.toUpperCase().match(/[A-Z]{2,}-\d{2,}[0-9A-Z-]+/gu) ?? [];
+    const models = reports[0].subjects.map(s => s.toUpperCase());
+    if (explicit.some(m => !models.includes(m))) return;
+    if (explicit.length && (reports[0].question === "BA-05" || new Set(explicit).size > 1) &&
+        models.some(m => !explicit.includes(m))) return;
+    return reports[0];
+  }
   // Never guess the target if a turn carries distinct results.
   const primary = reports.filter(x => x.question === "CR-07");
   const eligible = primary.length ? primary : reports;
@@ -61,6 +83,20 @@ export function bindAnswer(event) {
 }
 
 export function renderAnswer(bound, draft) {
+  if (bound.sections) {
+    const pick = /^PICK\s+(\d)\s+(\d)\s+(\d)$/u.exec(draft.trim());
+    const valid = !!pick && +pick[1] <= bound.options.length && !!bound.choices[pick[2]-1] &&
+      (bound.followUps.length ? !!bound.followUps[pick[3]-1] : +pick[3] === 0);
+    const extra = valid && bound.options[pick[1]-1];
+    const action = valid ? bound.choices[pick[2]-1] : bound.choices[0];
+    const followUps = [...bound.followUps];
+    if (valid && followUps.length) followUps.unshift(...followUps.splice(pick[3]-1, 1));
+    const sections = extra ? [...bound.sections, extra] : bound.sections;
+    const report = [bound.headline, ...sections.map(s => s.label + "　" + s.body)].join("\n\n");
+    return { text: report + "\n\n" + action, report, sections, headline: bound.headline,
+      focus: bound.focus, followUps, models: [], action, actionSource: valid ? "agent" : "default",
+      exact: valid, question: bound.question, source: bound.source, version: bound.version };
+  }
   const selected = bound.choices.find(s => draft.trim().endsWith(s));
   const action = selected ?? bound.choices[0];
   const text = bound.report + "\n\n" + action;

@@ -88,7 +88,10 @@ test("local receipt is bound to the session and draft, conflicting retries inval
     process.env.CATFORGE_HANDOFF_DIR = dir;
     process.env.CATFORGE_HANDOFF_SESSION = "s";
     let finalize;
-    plugin.register({ on(name, fn) { assert.equal(name, "before_agent_finalize"); finalize = fn; } });
+    plugin.register({ on(name, fn) {
+      if (name === "before_prompt_build") assert.match(fn().prependSystemContext, /PICK/);
+      else { assert.equal(name, "before_agent_finalize"); finalize = fn; }
+    } });
     const e = { sessionId: "s", lastAssistantMessage: report, messages: [user, result()] };
     const read = draft => JSON.parse(readFileSync(join(dir, candidateKey(draft) + ".json"), "utf8"));
     finalize({ ...e, sessionId: "unrelated" });

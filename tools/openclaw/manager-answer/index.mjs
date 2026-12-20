@@ -6,11 +6,42 @@ export default {
   id: "catforge-manager-answer",
   name: "CatForge manager answer",
   register(api) {
+    api.on("before_prompt_build", event => {
+      if (!process.env.CATFORGE_HANDOFF_SESSION) return;
+      const models = event?.prompt?.toUpperCase().match(/[A-Z]{2,}-\d{2,}[0-9A-Z-]+/gu) ?? [];
+      return { prependSystemContext: [
+        "此会话由品牌经理简报交付程序接收。自主读取最适用的 CatForge Skill 并调用对应 MCP。",
+        "冲击、抢量和跟价属竞品动态。明确了我品就必须传 own_skus 数组，不能省略。仅问成交价高低、跨渠道均价或复盘经验属单品经营，指定对手用 reference_model。多款复盘与先查谁合用一次 review。",
+        "经营与动态简报需用 focus 和 plan=true。收到带内部选项的完整结果即停止查询，只返回 PICK 加三个空格分隔的序号。程序直接交付正文、限制和建议。",
+        "原样保留每款完整型号（包括横线和字母），勿自行生成未指定的型号。其他专家沿用对应的完整简报交付。",
+        models.length ? "本轮请求中出现的型号为 " + JSON.stringify([...new Set(models)]) : "",
+      ].join("\n") };
+    });
     api.on("before_agent_finalize", event => {
       const dir = process.env.CATFORGE_HANDOFF_DIR;
       if (!dir || !event.sessionId || event.sessionId !== process.env.CATFORGE_HANDOFF_SESSION ||
           !event.lastAssistantMessage?.trim()) return;
       const record = bindAnswer(event);
+      if (process.env.CATFORGE_AUDIT_SKILLS === "1") {
+        const messages = event.messages.slice(event.messages.findLastIndex(x => x.role === "user") + 1);
+        const trace = messages.filter(m => m.role === "toolResult").map(m => {
+          const detail = m.details?.result?.details ?? m.details;
+          const data = detail?.structuredContent;
+          return { tool: m.details?.tool?.id ?? m.toolName, failed: !!(m.isError || m.details?.result?.isError),
+            question: data?.question_id, focus: data?.focus, status: data?.status };
+        });
+        writeFileSync(join(dir, "trace.json"), JSON.stringify(trace), { mode: 0o600 });
+        if (record) {
+          const reads = messages.filter(m => m.role === "toolResult" && !m.isError && !m.details?.result?.isError &&
+            (m.toolName === "read" || m.details?.tool?.id === "openclaw:core:skills_read"));
+          record.skillReads = reads.flatMap(m => {
+            const names = JSON.stringify(m.content).match(/name: catforge-[\w-]+/g) ?? [];
+            return names.map(x => x.substring(6));
+          });
+          record.tools = trace.map(m => m.tool);
+          record.failedTools = trace.filter(m => m.failed).length;
+        }
+      }
       // Separate attempts can have different tool results. The client uses only the
       // record matching the accepted draft in its own single-use directory.
       const key = candidateKey(event.lastAssistantMessage);

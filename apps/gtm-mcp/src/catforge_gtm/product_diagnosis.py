@@ -181,6 +181,12 @@ def read_diagnosis(snapshot: Snapshot, own: Selector, sibling: Selector | None =
     subject = read_business_performance(snapshot, own, channel=channel, version=version)
     reference = read_business_performance(snapshot, sibling, channel=channel, version=version) if sibling else None
     require(reference is None or reference.identity.sku != subject.identity.sku, "请指定不同的同门型号")
+    position, study, brand_channels = comparison_context(snapshot, subject, channel)
+    return _diagnose(snapshot, subject, reference, channel, position, study, brand_channels)
+
+
+def comparison_context(snapshot, subject, channel=None):
+    """Share the same fixed denominator and brand ledger with BA-05, without running BA-06."""
     position = study = None
     brand_channels = {}
     weeks = snapshot.weekly_edition.weeks[-4:] if snapshot.weekly_edition else ()
@@ -191,6 +197,10 @@ def read_diagnosis(snapshot: Snapshot, own: Selector, sibling: Selector | None =
         if study.windows.previous and known(position.product.brand):
             brand = read_brand_performance(snapshot, study, position.product.brand, channel=channel)
             brand_channels = {c.channel: c for c in brand.channels}
+    return position, study, brand_channels
+
+
+def _diagnose(snapshot, subject, reference, channel, position, study, brand_channels):
     peers, candidates = _peers(snapshot, subject.identity.sku, channel) if snapshot.choices or snapshot.rankings else ((), 0)
     channels = []
     for name, trend in subject.channel_trends.items():

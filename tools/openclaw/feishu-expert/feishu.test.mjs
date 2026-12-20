@@ -80,6 +80,15 @@ test("front of the card keeps the right period, model index, sales, share and un
   assert.doesNotMatch(front(first, second.replace("选购关联", "仅榜单")), /1,000台/);
 });
 
+test("recovery, market share and pressure questions enter the same channel as sales", async () => {
+  const t = setup();
+  for (const text of ["样牌 BCD-400A 最后一周恢复了吗，还用查吗？", "样牌 300 份额怎么样？",
+    "对手 401 在抢量吗？", "样牌 405 少卖了多少台？"]) {
+    assert.ok((await t.call(text)).handled);
+  }
+  assert.equal(t.cards.length, 4);
+});
+
 test("native scope and deduplication", async () => {
   const t = setup();
   for (const c of [{ Provider: "other" }, { Surface: "webchat" }, { SessionKey: "agent:other:x" }])
