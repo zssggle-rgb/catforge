@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import study from "./studies/PR-01.mjs";
+import { Clarify, plan } from "./task.mjs";
+import { dispatch } from "./dispatch.mjs";
+
+const original = "容声冰箱反复提供的核心产品价值是什么？";
+const route = prompt => plan(prompt, () => assert.fail("unexpected classifier"));
+const base = { category_code: "REFRIGERATOR", brand: "容声", view: "solutions", limit: 15 };
+const ctx = prompt => ({ prompt, category: "REFRIGERATOR", models: [], channels: [], dates: [] });
+
+test("PR-01 binds one registered brand and category, preserving repetition and series questions", async () => {
+  for (const prompt of [original, "冰箱，容声的品牌产品价值画像", "容声冰箱有哪些核心价值？", "容声品牌的冰箱反复提供哪些价值",
+    "容声冰箱哪些系列、技术和产品支撑这些核心价值？", "容声冰箱的核心价值，哪些只靠一款支撑？",
+    "容声冰箱，去掉任意一款后，核心产品价值还成立吗？", "容声冰箱反复提供的核心产品价值，对应哪些技术方案？",
+    "容声冰箱持续为消费者提供哪几类价值？分别由哪些系列、技术和产品支撑？"]) {
+    const task = await route(prompt);
+    assert.equal(task.question, "PR-01", prompt);
+    assert.equal(task.tool, "get_product_value_map");
+    assert.deepEqual(task.args, base);
+  }
+  assert.deepEqual((await route("美的冰箱反复提供的核心产品价值是什么")).args, { ...base, brand: "美的" });
+  assert.deepEqual((await route("海尔洗衣机反复提供的核心产品价值是什么")).args,
+    { ...base, brand: "海尔", category_code: "WASHER" });
+});
+
+test("a verified value code is distinct from a product or solution title", async () => {
+  const t = await route("容声冰箱核心产品价值编码 Value_1 的支撑机型");
+  assert.deepEqual(t.args, { ...base, value_code: "Value_1", view: "members" });
+  for (const prompt of ["容声冰箱一直在讲什么价值", "容声冰箱主打哪些产品价值", "容声冰箱有哪些价值是多款重复的"]) {
+    assert.equal(study.match(ctx(prompt)), 2);
+    assert.deepEqual(study.args(ctx(prompt)), base);
+  }
+  for (const prompt of ["这个品牌冰箱一直在讲什么价值", "容声冰箱主打的核心价值“节能”",
+    "容声冰箱品牌产品价值编码 C1 和价值编码 C2", "容声冰箱核心价值使用零度保鲜技术吗"]) {
+    assert.throws(() => study.args(ctx(prompt)), Clarify, prompt);
+  }
+});
+
+test("no broadening on missing brands, brand pairs, channels, time, model or subgroup", async () => {
+  for (const prompt of ["冰箱品牌产品价值画像", "冰箱的核心产品价值有哪些？", "冰箱哪几款核心产品价值反复出现",
+    "容声和海尔冰箱核心产品价值是什么", "容声多门冰箱反复提供的核心产品价值",
+    "容声冰箱平台电商反复提供的核心产品价值", "容声冰箱最近四周反复提供的核心产品价值",
+    "容声冰箱核心产品价值，仅限甲系列", "容声冰箱核心产品价值只看500升", "容声冰箱和洗衣机反复提供的核心产品价值"]) {
+    await assert.rejects(dispatch(prompt, new AbortController().signal, {
+      classify: () => assert.fail("unexpected classifier"), read: () => assert.fail("unexpected read"),
+      pick: () => assert.fail("unexpected picker"),
+    }), Clarify, prompt);
+  }
+});
+
+test("separate full map, individual model, perception, positioning, and same-tier comparison", () => {
+  for (const prompt of ["冰箱产品价值地图", "冰箱各个产品价值覆盖的生意有多大", "冰箱有哪些产品价值",
+    "容声冰箱的产品价值比海尔更强吗", "容声冰箱品牌认知是什么", "容声品牌定位和布局",
+    "容声冰箱的核心价值有什么短板", "顾客怎样评价容声冰箱的产品价值", "容声冰箱主要服务谁",
+    "容声冰箱品牌价值估值", "冰箱市场为「核心产品价值」的成交规模", "冰箱价值「多款共同价值」有哪些方案"]) {
+    assert.equal(study.match(ctx(prompt)), 0, prompt);
+  }
+  assert.equal(study.match({ ...ctx("BCD-500冰箱的核心产品价值"), models: ["BCD-500"] }), 0);
+});
