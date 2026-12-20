@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { Clarify, plan } from "./task.mjs";
 import { continueWith, dispatch } from "./dispatch.mjs";
 import { managerCard } from "../feishu-expert/card.mjs";
+import { createHandler } from "../feishu-expert/index.mjs";
 import { skillInstructions } from "./runtime.mjs";
 import { hasStudyIntent, studyCatalog } from "./study.mjs";
 
@@ -74,6 +75,38 @@ const missingInput = {
   "CS-03": /人群|家庭|目标|渠道/u,
 };
 
+// Keep the real Feishu handler, picker and planner together. Stop at the
+// worker boundary with no report, model call, socket or real delivery.
+async function chatPlan(prompt, chat, options) {
+  const requests = [], sent = [], notices = [];
+  const handle = createHandler({ agentId: "study-test" }, {
+    ask: async (_, text, signal, resume) => {
+      requests.push({ text, resume });
+      if (options && !resume) return dispatch(text, signal, {
+        read: () => ({ status: "choose_model", field: "sku", options }),
+      });
+      return { clarification: "stop before report" };
+    },
+    send: async (_, id, card) => { sent.push(card); return id + "_reply"; },
+  });
+  const enter = (text, id) => handle({
+    sendPolicy: "allow", ctx: { Provider: "feishu", ChatType: chat, SenderId: "reader", To: "room",
+      SessionKey: "agent:study-test:feishu:" + chat, CommandBody: text, MessageSid: id },
+  }, { cfg: { channels: { feishu: {} } }, recordProcessed() {}, markIdle() {},
+    dispatcher: { sendFinalReply: msg => notices.push(msg.text) } });
+  await enter(prompt, "om_first");
+  assert.deepEqual(requests, [{ text: prompt, resume: undefined }], chat + " " + prompt);
+  if (options) {
+    assert.equal(sent.length, 1, prompt);
+    await enter("2", "om_second");
+    assert.equal(requests.length, 2, prompt);
+    assert.ok(requests[1].resume, prompt);
+  }
+  assert.deepEqual(notices, ["stop before report"], prompt);
+  const { text, resume } = requests.at(-1);
+  return plan(text, () => assert.fail("unexpected classifier for " + text), resume);
+}
+
 test("each installed study receives its planned question and only its own Skill supplement", async () => {
   for (const [, id, prompt] of examples) {
     if (!existsSync(new URL("./studies/" + id + ".mjs", import.meta.url))) {
@@ -81,16 +114,67 @@ test("each installed study receives its planned question and only its own Skill 
       continue;
     }
     assert.equal(hasStudyIntent(prompt), true, id);
-    try {
-      const task = await plan(prompt, () => assert.fail("missed " + id));
-      assert.equal(task.question, id, prompt);
-      assert.equal(task.skill, studyCatalog[id].skill);
-    } catch (error) {
-      if (!(error instanceof Clarify) || !missingInput[id]) throw error;
-      assert.equal(error.question, id, prompt);
-      assert.match(error.message, missingInput[id]);
+    for (const chat of ["direct", "group"]) {
+      try {
+        const task = await chatPlan(prompt, chat);
+        assert.equal(task.question, id, prompt);
+        assert.equal(task.skill, studyCatalog[id].skill);
+      } catch (error) {
+        if (!(error instanceof Clarify) || !missingInput[id]) throw error;
+        assert.equal(error.question, id, prompt);
+        assert.match(error.message, missingInput[id]);
+      }
     }
     assert.ok(skillInstructions(studyCatalog[id].skill, id).trim());
+  }
+});
+
+test("installed studies do not divert adjacent single-product, comparison and operating questions", async () => {
+  for (const [id, prompt] of [
+    ["CR-05", "XX-654QR(B) 平台电商哪些对手也主打净化？"],
+    ["CR-06", "XX-654QR(B) 和 ZY-59000 机身宽度最多 745 mm 哪款符合？"],
+    ["PR-05", "XX-654QR(B) 的净化技术是什么？"],
+    ["CI-04", "XX-654QR(B)回应了哪些家庭的净化需求？"],
+    ["BA-05", "XX-654QR(B) 平台电商近四周少卖多少台？"],
+    ["CR-07", "美菱502价格这么低，对我们哪些产品有影响？这些产品的销量有没有受到冲击？"],
+  ]) {
+    for (const chat of ["direct", "group"]) assert.equal((await chatPlan(prompt, chat)).question, id, prompt);
+  }
+  if (existsSync(new URL("./studies/MR-04.mjs", import.meta.url))) {
+    for (const chat of ["direct", "group"]) {
+      const map = await chatPlan("冰箱市场包含哪些细分市场？", chat);
+      const size = await chatPlan("平台电商的冰箱，最近4周哪些细分市场占比升了？", chat);
+      assert.equal(map.question, "MR-03");
+      assert.equal(size.question, "MR-04");
+      assert.deepEqual([size.args.dimension, size.args.channel, size.args.weeks], ["market", "平台电商", 4]);
+    }
+  }
+});
+
+test("selecting a candidate changes only the subject and locks the same version and conditions", async () => {
+  const options = ["A", "B"].map(k => ({
+    category_code: "REFRIGERATOR", brand: "样牌", sku: "key" + k, model: "XY-505" + k, version: "v1",
+  }));
+  for (const [id, prompt] of [
+    ["CI-05", "顾客为什么放弃了样牌505？"],
+    ["CS-01", "样牌505主卖点怎么调？"],
+    ["PR-06", "样牌505专业电商和同档比，机身厚度最多 60 cm，符合条件吗？"],
+  ]) {
+    if (!existsSync(new URL("./studies/" + id + ".mjs", import.meta.url))) continue;
+    const initial = await plan(prompt, () => assert.fail("missed " + id));
+    assert.equal(initial.question, id);
+    if (id === "PR-06") {
+      assert.equal(initial.args.channel, "专业电商");
+      assert.deepEqual(initial.args.conditions, [{ metric: "body_depth", maximum: "60", unit: "cm" }]);
+    }
+    for (const chat of ["direct", "group"]) {
+      const task = await chatPlan(prompt, chat, options);
+      assert.equal(task.question, id);
+      assert.equal(task.via, "selection");
+      assert.equal(task.prompt, prompt.replace("样牌505", "样牌 XY-505B"));
+      assert.deepEqual(task.args, { ...initial.args, sku: "XY-505B", version: "v1" });
+      assert.equal(task.study.picks[0].sku, "keyB");
+    }
   }
 });
 
