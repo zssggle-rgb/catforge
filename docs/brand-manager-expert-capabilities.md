@@ -158,7 +158,7 @@
 - **调用与复用**　现有工具传 `{"category_code":"REFRIGERATOR","brand":"登记主品牌","view":"competitor_profile"}`。保存 `CompetitorProfile 1.0` 和同版机型、图入口、证据与渠道窗口，CR-02 读取品牌基线及成对比较范围。
 - **交付**　冰箱 362 款授权底册，三种规模的品牌各自核对机型、人群、价值、基础市场与价位。实机和业务验收分别确认。
 - **独立复核**　[PR #223 · 9/10](https://github.com/zssggle-rgb/catforge/pull/223#issuecomment-7869942084)，隔离合入 `b4900a626569`。
-- **本轮交付**　[rank_brand_layouts](../apps/gtm-mcp/src/catforge_gtm/competitor_layout.py) 按查询窗口取同版 MR-04 机型周、PR-03 厂家引文和 CI-01 客群问题。原画像仍为 1.0，CR-01 报告新增布局分析 1.1。按渠道复核价带和战场的前两位、覆盖、关联销额和逐一移去品牌或首档主力款的变化。[分题入口](../tools/openclaw/manager-answer/studies/CR-01.mjs) 核验品牌与市场条件，[Skill](../tools/openclaw/skills/catforge-competitor-profile/studies/CR-01.md) 选择代表款、移除检验或系列原答。无档不推价位，战场可交叠。实图和相邻题联装见[验收记录](expert-qa/delivery/CR-01.md)。
+- **本轮交付**　[rank_brand_layouts](../apps/gtm-mcp/src/catforge_gtm/competitor_layout.py) 按查询窗口取同版 MR-04 机型周、PR-03 厂家引文和 CI-01 客群问题。原画像仍为 1.0，CR-01 报告新增布局分析 1.1。按渠道复核价带和战场的前两位、覆盖、关联销额和逐一移去品牌或首档主力款的变化。[分题入口](../tools/openclaw/manager-answer/studies/CR-01.mjs) 核验单一品牌、渠道和市场，保留 PR-04 无品牌布局的补渠道流程。[Skill](../tools/openclaw/skills/catforge-competitor-profile/studies/CR-01.md) 选择代表款、移除检验或系列原答。无档不推价位，战场可交叠。实图和相邻题联装见[验收记录](expert-qa/delivery/CR-01.md)。
 
 ## CR-06
 

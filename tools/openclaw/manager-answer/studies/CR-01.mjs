@@ -15,29 +15,43 @@ const weekNames = ["零", "一", "二", "三", "四", "五", "六", "七", "八"
 
 function match({ prompt, models }) {
   const text = prompt.replace(marketName, " ");
-  if (models.length || adjacent.test(text)) return 0;
+  // In “空调价带” the middle two characters are not a pricing action.
+  if (models.length || adjacent.test(text.replace(categoryWord, " "))) return 0;
   if (/产品布局/u.test(text)) return namedBrand(subject(text).brand) ? 2 : 0;
   if (rival.test(text) && /定位|画像|人群|客群|布局|铺|价值|主打|主攻/.test(text)) return 2;
   return focus.test(text) && (layout.test(text) || /品牌定位|移去|去掉|拿掉|靠哪|哪款支撑/.test(text)) ? 2 : 0;
 }
 
-const request = /^(?:专家分析|麻烦|请问|请|我想知道|我想了解|帮我|给我|看看|看一下|看下|分析一下|查一下|查询|分析|说说|看|查|竞争品牌|竞争对手|竞品品牌|竞品|对手|主品牌|品牌[是为：:]?|[，,：:\s])+/u;
+const request = /^(?:专家分析|麻烦|请问|请|我?想知道|我?想了解|帮我|帮忙|给我|看看|看一下|看下|分析一下|分析下|查一下|查询|分析|说说|讲讲|看|查|展示|列出|梳理|告诉我|介绍一下|说一下|竞争品牌|竞争对手|竞品品牌|竞品|对手|主品牌|品牌[是为：:]?|[，,：:\s])+/u;
 const terms = new RegExp([
   /竞争品牌|竞品|竞争对手|对手|主要|主攻|主力款|主销款|主打款|主销|主打|重点|重心|侧重|布局|定位|画像|产品线|品牌|产品|铺货|铺款|铺|放在|放|争取|面向|瞄准|针对|服务|靠|移去|去掉|拿掉|删除|支撑|代表款|稳定|成立|第一|是否|哪些|哪个|哪款|哪几|哪种|哪一|哪|什么|怎么样|怎么|如何|多少|哪里|到底|分别/,
   /基本市场|基础市场|市场|品类|战场|价带|价格带|价位|价档|价格段|价值|系列|技术|方案|档|人群|客群|群体|机型|型号|卖|做|看|款|证据|原文|渠道|最新|业务周|同款|剔除主力|之后|后|分渠道/,
   /的|及|还有|还|在|有哪些|有|里|中|上|按|和|与|以及|各|都|更|几|最|了|是|否|能|吗|呢|一|[\s，,：:、。.!！?？；;]/,
 ].map(r => r.source).join("|"), "gu");
-const restriction = /(?:只看|仅看|仅限|只要|指定|限定|部分|在售|品牌|除开|除去|不要|除了|不含|不算|排除|以外|市场|品类|地区|广东|东北|西南|华[东西南北中]|门店|店|平台|专业|电商|线上|线下|京东|天猫|渠道|销售|高端|低端|价格|价带|以上|以下|元|最近|此前|今年|去年|周|月|季度|系列|[一二单双两三四多十]门|和|与|跟|还是|对比|相比|其他|所有|我们|我品|本品|咱们|自家|这家|这个|哪个|什么|某个|主要|重点|各个|主攻|主打|代表款|主力|布局|对手|竞品|竞争)/u;
+// Validate the whole candidate before a directory lookup. Keep a refusal intact,
+// since removing a constraint could widen the query to the whole brand.
+const restricted = new RegExp([
+  /^(?:在|的|哪|怎么|有|都|去掉|拿掉|移去|我|你|您|他|她|它|这|那|该|本公司|某|咱|此|各|整个|当前|最新|授权|目前|现在|全部|到底|同门|自有|同品牌|产品|查|看|如何|单一|整体|分渠道|区别|比较|能不能|能讲讲|可以|详细|自己|参考款)/,
+  /^(?:范围|档位|同一|不同|已有|已经|本款|成交记录|记录|一下|大盘|行业|厂家|公司|本家|总的|全品|具体|情况|典型|对照|的)+$/,
+  /的.|和|与|跟|或|及|等$|产品$|还是|对比|相比|其他|所有|我们|我品|本品|咱们|自家|这家|这个|哪个|什么|某个|主要|重点|各个|主攻|主打|代表款|主力|布局|对手|竞品|竞争/,
+  /仅|只|限于|限量|限看|指定|限定|部分|在售|上架|在卖|热销|品牌|除|不要|不含|不算|不看|不考虑|排除|以外|市场|品类|单品|型号|机型|[零一二两三四五六七八九十几双多单数\d][台款件种个]/,
+  /最近|近期|此前|当期|前期|本期|上期|同期|截至|过去|季度|[年月周]|[昨今明前近当][日天]|[一二三四五六七八九十两\d]+[天日]/,
+  /销售|系列|[一二单双两三四多十]门|对开门|十字门|法式|嵌入|超薄|容量|能效|国补|补贴|促销|进口|国产|外资|[高中低][端档]|同档|入门款|旗舰款|价|以上|以下|高于|低于|元|\d+[升Ll]/,
+  /店|平台|专业|电商|线上|线下|京东|天猫|淘宝|抖音|拼多多|渠道|自营|直营|经销|专柜|卖场/,
+  /全国|地区|区域|大区|本地|北上广|京津冀|江浙沪|华[东西南北中]|[省市]|[东西][南北]|[东南西北][区部方]|中部/,
+  /北京|上海|天津|重庆|河北|山西|内蒙古|辽宁|吉林|黑龙江|江苏|浙江|安徽|福建|江西|山东|河南|湖北|湖南|广东|广西|海南|四川|贵州|云南|西藏|陕西|甘肃|青海|宁夏|新疆|香港|澳门|台湾|广州|深圳|杭州|南京|成都|武汉|苏州/,
+].map(r => r.source).join("|"), "u");
 
 function namedBrand(brand) {
-  return brand && /^[\p{L}][\p{N}\p{L}·-]{1,31}$/u.test(brand) && !restriction.test(brand) &&
-    !/^(?:在|的|哪|怎么|有|都|去掉|拿掉|移去|我|你|您|他|她|它|这|那|该|本公司|某|咱|此|各|整个|当前|最新|授权|目前|现在|全部|到底|部分|同门|自有|同品牌|产品|查|看|如何|单一|整体|分渠道|区别|比较)/u.test(brand) &&
-    !/的.|[零一二两三四五六七八九十几双多单数\d][台款件种个]|对开门|十字门|旗舰款|单品|型号|机型|仅|只|除|自营|直营|区域|[省市]|[东西][南北]|[南北]方|北京|上海|浙江|江苏|山东|福建|四川|河南|\d+升|在售|上架/u.test(brand);
+  return brand && /^[\p{L}][\p{N}\p{L}·-]{1,31}$/u.test(brand) && !restricted.test(brand);
 }
 
 function subject(text) {
-  const plain = text.replace(doors, "冰箱").replace(week, " ").replace(duration, " ")
-    .replace(/在?(?:专业|平台)电商/gu, " ").replace(/截至(?=\s)/gu, " ").trim().replace(request, "");
+  // A named door market may itself supply the category, or follow a separate 冰箱.
+  const outside = text.replace(doors, " ");
+  const category = outside.includes("冰箱") ? outside : text.replace(doors, "冰箱");
+  const plain = category.replace(week, " ").replace(duration, " ")
+    .replace(/在?(?:专业|平台)电商的?/gu, " ").replace(/截至(?=\s)/gu, " ").trim().replace(request, "");
   const parts = plain.split(categoryWord);
   if (parts.length !== 2) return {};
   const before = parts[0].trim().replace(/[，,:：]$/u, "").trim().replace(/^(.{2,})的$/u, "$1");
