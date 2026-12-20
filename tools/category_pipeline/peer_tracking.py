@@ -79,6 +79,8 @@ def _window(rows, weeks):
 def _proofs(product):
     result = {}
     for topic, link in product["links"].items():
+        if link["level"] not in ("lead", "option"):
+            continue
         rows = []
         for e in link["evidence"]:
             if not e["refs"]:
@@ -244,11 +246,13 @@ def generate(data, nodes) -> Tracking:
     members = data["markets"]["members"]
     groups = defaultdict(list)
     for k in sorted(nodes):
-        if members[k]["spec"]:
+        if members[k]["spec"] and members[k]["segment"]:
             groups[members[k]["spec"]].append(k)
     main, leads, inverse = ({s: [] for s in nodes} for _ in range(3))
     recent = set(weeks[-4:])
     for s in sorted(nodes):
+        if not members[s]["segment"]:
+            continue
         pools, fallback = _pool(s, groups[members[s]["spec"]], nodes, proofs, data, windows, recent)
         base, now = pools[:2]
         continuing = {k for k, v in base.items() if recent.intersection(v["close"])}

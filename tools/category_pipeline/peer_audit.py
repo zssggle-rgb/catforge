@@ -47,6 +47,13 @@ def _sources(graph, data):
                       if len({params[k][q]["raw"] for k in group if q in params[k]}) > 1}
         require(leads == node["lead"] and options == node["options"] and conditions == node["conditions"],
                 "目的、主打或条件不一致")
+        if "tracking" in data:
+            proofs = {}
+            for q in options:
+                proofs[q] = [dict(reason=e["reason"], refs=e["refs"])
+                             for e in product["links"][q]["evidence"] if e["refs"]
+                             and (e["recovered"] or whole[e["reason"]]["role"] in {"核心", "重要"})]
+            require(proofs == node.get("option_evidence"), "备选引用缺失或错位")
 
 
 def _prices(ledger, s, k, rule, recent, same):
@@ -191,6 +198,9 @@ def verify(result, data, ledger):
             and result["unplaced"] == sorted(k for k in keys if not members[k]["segment"]), "竞品覆盖或来源不符")
     _sources(result, data)
     counts = Counter(skus=len(keys), unplaced=len(result["unplaced"]))
+    if "tracking" in data:
+        from peer_tracking_check import verify as verify_tracking
+        counts.update(verify_tracking(result["tracking"], data, result["nodes"]))
     inverse = defaultdict(list)
     for s in sorted(keys):
         expected, pending = {}, {}
@@ -204,17 +214,35 @@ def verify(result, data, ledger):
                 expected[k] = item
                 inverse[k].append(s)
         _shortlist(expected, result["nodes"])
+        if "tracking" in data:
+            for item in result["tracking"]["main"][s]:
+                k = item["sku"]
+                if k in expected:
+                    continue
+                require(k in pending and item["independent"][2] > 0, "入榜对手没有竞争依据")
+                a, b = (set(result["nodes"][z]["lead"]) for z in (s, k))
+                exact = a & b and not item["changes"] and not item["unknown"]
+                rule = dict(boundary_gap=data["tracking"]["price_gap"])
+                rows, _, close, _ = _prices(ledger, s, k, rule, data["markets"]["periods"]["recent"], False)
+                expected[k] = dict(sku=k, recalled=pending.pop(k), kinds=["direct" if exact else "functional"],
+                                   shared=sorted(a & b), independent=[], relax=item["changes"],
+                                   unknown=item["unknown"], recheck=sorted(a - b), alternatives=sorted(b - a),
+                                   observed=rows, close_weeks=close, pressure=[], price_signal="none",
+                                   displaced_by=[], priority="review" if item["unknown"] or not item["current"]
+                                   else "compare")
+                inverse[k].append(s)
+                counts["recalled"] += 1
         for item in expected.values():
             counts.update(item["kinds"] + [item["priority"]])
             counts["pressure"] += bool(item["pressure"])
             counts["alert"] += item["price_signal"] == "alert"
-        require(result["peers"][s] == list(expected.values()) and result["pending"][s] == pending,
+        require(result["peers"][s] == [expected[k] for k in sorted(expected)] and result["pending"][s] == pending,
                 f"遗漏、误升或双端依据、价差与条件错误 {s}")
         counts["pending"] += len(pending)
         counts["edges"] += len(expected)
         counts["with_primary"] += any(x["priority"] in ("key", "repeated") for x in expected.values())
     require(all(result["reverse"][s] == inverse[s] for s in keys), "反查错位")
     if "tracking" in data:
-        from peer_tracking_check import verify as verify_tracking
-        counts.update(verify_tracking(result["tracking"], data, result["nodes"]))
+        counts["with_strong_signal"] = counts.pop("with_primary")
+        counts["with_primary"] = len(keys) - counts["no_rank"]
     return dict(counts)

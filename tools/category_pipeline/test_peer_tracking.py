@@ -54,11 +54,29 @@ class TrackingTests(TestCase):
         for q in "xy":
             offer(d, "b", q)
         before = compare(d)
-        self.assertEqual(before["pending"]["a"]["b"], "option_only")
+        self.assertNotIn("b", before["pending"]["a"])
+        edge = next(e for e in before["peers"]["a"] if e["sku"] == "b")
+        self.assertEqual(edge["recalled"], "option_only")
+        self.assertEqual(edge["kinds"], ["functional"])
+        self.assertEqual(edge["price_signal"], "none")
+        self.assertIn("a", before["reverse"]["b"])
+        self.assertEqual(before["nodes"]["b"]["option_evidence"]["x"][0]["refs"], ["x"])
         row = rank(d)["b"]
         self.assertEqual(row["covered"], ["x", "y"])
         self.assertEqual(row["independent"], [2, 0, 2])
         self.assertIn("a", before["tracking"]["tracked_by"]["b"])
+        for field in ("reverse", "pending", "nodes", "peers"):
+            fake = deepcopy(before)
+            if field == "reverse":
+                fake[field]["b"].remove("a")
+            elif field == "pending":
+                fake[field]["a"]["b"] = "option_only"
+            elif field == "nodes":
+                fake[field]["b"]["option_evidence"]["x"].clear()
+            else:
+                next(x for x in fake[field]["a"] if x["sku"] == "b")["price_signal"] = "alert"
+            with self.assertRaises(ValueError):
+                verify(fake, d)
         d["skus"].reverse()
         d["weekly"].reverse()
         self.assertEqual(before, compare(d))
@@ -126,6 +144,29 @@ class TrackingTests(TestCase):
         self.assertFalse(rank(d))
         d["tracking"].update(scale_gap=None)
         self.assertEqual(list(rank(d)), ["c"])
+
+    def test_recent_entrant_and_new_form(self):
+        d = records()
+        d["skus"] = list("abcdef")
+        for row in d["weekly"]:
+            if row["model_code"] == "f" and row["period_label"] in "1234":
+                row["amount_cny"] *= 3
+        target = rank(d)["f"]
+        self.assertFalse(target["persistent"])
+        self.assertTrue(target["current"])
+        self.assertEqual(target["roles"], {})
+        # With four stable peers, only three angles may add the new fifth SKU.
+        # All candidates tie on fit, so persistence leads 3! orders and cannot add it.
+        self.assertEqual(target["history"], [0, 0, 0, 0, 24 - 6])
+        del d["comparison"]["products"]["f"]["parameters"]["P.form"]
+        self.assertIn("P.form", rank(d)["f"]["unknown"])
+
+    def test_absent_market_membership_never_backfilled(self):
+        d = records()
+        d["skus"] = ["a", "h"]
+        d["weekly"] += [dict(x, model_code="h") for x in d["weekly"] if x["model_code"] == "a"]
+        self.assertEqual(rank(d), {})
+        self.assertEqual(compare(d)["tracking"]["main"]["h"], [])
 
     def test_independent_reconstruction_and_mutations(self):
         d = records()

@@ -2,7 +2,7 @@
 from collections import defaultdict
 from decimal import Decimal
 from itertools import combinations
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from intake import require
 from peer_links import _overlap, _within
@@ -21,6 +21,7 @@ class Node(TypedDict):
     parameters: dict
     lead: dict[str, list[Evidence]]
     options: list[str]
+    option_evidence: NotRequired[dict[str, list[Evidence]]]
     conditions: dict[str, list[str]]
     price: str | None
     units: int | None
@@ -28,6 +29,7 @@ class Node(TypedDict):
 
 class Relation(TypedDict):
     sku: str
+    recalled: NotRequired[str]
     kinds: list[str]
     shared: list[str]
     independent: list[list[str]]
@@ -188,6 +190,21 @@ def _prioritize(edges, nodes):
             edge["priority"] = "compare"
 
 
+def _recall(row, reason, nodes, prices, s, gap):
+    """Bring a supported alternative into the graph without granting a key or alert signal."""
+    k = row["sku"]
+    left, right = nodes[s], nodes[k]
+    records, _ = _overlap(prices[s], prices[k], (1 + Decimal(str(gap)), 1))
+    conditional = row["changes"] or row["unknown"] or not row["joint"]
+    return Relation(sku=k, recalled=reason, kinds=["functional" if conditional else "direct"],
+                    shared=row["joint"], independent=[], relax=row["changes"], unknown=row["unknown"],
+                    recheck=sorted(left["lead"].keys() - right["lead"].keys()),
+                    alternatives=sorted(right["lead"].keys() - left["lead"].keys()),
+                    observed=records, close_weeks=sorted({r["week"] for r in records if r["eligible"]}),
+                    pressure=[], price_signal="none", displaced_by=[],
+                    priority="compare" if row["current"] and not row["unknown"] else "review")
+
+
 def generate(data, prices, limits):
     graph, market = data["purposes"], data["markets"]
     require(data["scope"] == graph["scope"] == market["scope"] == data["comparison"]["scope"]
@@ -206,6 +223,15 @@ def generate(data, prices, limits):
                         values[q].add(item["raw"])
         varying[segment] = {q for q, v in values.items() if len(v) > 1}
     nodes = {s: _node(data, s, varying.get(members[s]["segment"], set())) for s in skus}
+    if "tracking" in data:
+        from peer_tracking import generate as track
+        tracking = track(data, nodes)
+        for s, node in nodes.items():
+            links = graph["products"][s]["links"]
+            node["option_evidence"] = {
+                t: [Evidence(reason=w["reason"], refs=w["refs"]) for w in links[t]["evidence"]
+                    if w["refs"] and (w["role"] in ("核心", "重要") or w["recovered"])]
+                for t in node["options"]}
     groups = defaultdict(list)
     for sku, node in nodes.items():
         if node["segment"]:
@@ -224,12 +250,19 @@ def generate(data, prices, limits):
                 peers[s].append(outcome)
                 reverse[k].append(s)
         _prioritize(peers[s], nodes)
+        if "tracking" in data:
+            for row in tracking["main"][s]:
+                k = row["sku"]
+                if k in pending[s]:
+                    peers[s].append(_recall(row, pending[s].pop(k), nodes, prices, s,
+                                            data["tracking"]["price_gap"]))
+                    reverse[k].append(s)
+            peers[s].sort(key=lambda item: item["sku"])
     result = dict(schema="category-purpose-peers-v2", scope=data["scope"], source=data["pin"],
                 review_status="candidate", confidence="按厂家资料和成交窗口推演。单方主张待核，不推定缺失、调价或销售转移。",
                 nodes=nodes, peers=peers, pending=pending, reverse=reverse,
                 unplaced=[s for s in skus if not nodes[s]["segment"]])
     if "tracking" in data:
-        from peer_tracking import generate as track
         result["schema"] = "category-purpose-peers-v3"
-        result["tracking"] = track(data, nodes)
+        result["tracking"] = tracking
     return result

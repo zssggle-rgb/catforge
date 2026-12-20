@@ -91,6 +91,8 @@ def _universe(data, nodes, cells, source, averages, blocks, s):
         params.update(data["purposes"]["products"][s]["links"][t]["config"])
     params -= {"P." + x for x in data["config"]["market"]["spec_fields"]}
     for k, b in nodes.items():
+        if not market[s]["segment"] or not market[k]["segment"]:
+            continue
         if not market[s]["spec"] or market[s]["spec"] != market[k]["spec"]:
             continue
         if (not all(x["brand"] and x["own"] is not None for x in (a, b))
