@@ -199,7 +199,7 @@ test("native research replays its own analysis, exact prompt and nested record, 
     assert.match(failed.clarification, /原分析不可用/);
   }
   for (const change of [d => d.record.analysis_id = "other", d => d.record.scope.category_code = "TV",
-    d => d.record = null]) {
+    d => d.record = null, d => delete d.record, d => delete d.record.comparison]) {
     const detached = serialized(data);
     change(detached);
     await assert.rejects(native(detached), /inconsistent/);
@@ -208,6 +208,43 @@ test("native research replays its own analysis, exact prompt and nested record, 
   missing.follow_ups[0].evidence_refs = ["/missing"];
   missing.evidence_paths["/missing"] = "/record/missing";
   assert.deepEqual((await native(missing)).followUps, []);
+});
+
+test("operating briefs require the source type and every main pointer, without requiring BA-05 events", async () => {
+  for (const reverse of [false, true]) {
+    const question = reverse ? "AB-459XYZ 对我品有什么冲击？" : "AB-459XYZ 销量如何？";
+    const identity = { model: "AB-459XYZ" };
+    const data = { question_id: reverse ? "CR-07" : "BA-05", category_code: args.category_code,
+      scope: { category_code: args.category_code }, version: "v1", analysis_id: "decision", method_version: "1.3",
+      compact: true, headline: "本期", subjects: [identity.model], focus: reverse ? "impact" : "review",
+      manager_report: "本期\n\n对照　核实口径。", options: [], next_checks: ["建议复查。"],
+      sections: [{ label: "对照", body: "核实口径。", evidence_refs: ["R"] }],
+      records: reverse ? [] : [{ identity }], events: reverse ? { competitor: identity } : null,
+      follow_ups: [{ ...expected, evidence_refs: ["R"] }],
+      evidence_paths: { R: reverse ? "/events" : "/records/0" } };
+    const native = input => dispatch(question, signal, { read: transport((_, query) => {
+      assert.equal(query.with_evidence, true);
+      return input;
+    }), pick: () => "PICK 0 1 1" });
+    const valid = await native(data);
+    assert.equal(valid.report, data.manager_report);
+    assert.deepEqual(await resolveFollow(followEvidence(valid), selection, signal), expected);
+    for (const change of [d => d.records = null, d => delete d.records, d => d.scope.category_code = "TV",
+      d => d.evidence_paths.R = "/records/3", d => {
+        if (reverse) d.events = null;
+        else d.records[0].identity.model = "XY-620B";
+      }]) {
+      const bad = serialized(data);
+      change(bad);
+      await assert.rejects(native(bad), /inconsistent/);
+    }
+    const missing = serialized(data);
+    missing.follow_ups[0].evidence_refs = ["missing"];
+    missing.evidence_paths.missing = "/records/9";
+    const primary = await native(missing);
+    assert.equal(primary.report, data.manager_report);
+    assert.deepEqual(primary.followUps, []);
+  }
 });
 
 test("a worker restart verifies the original question, full list, records and exact reply in one read", async () => {

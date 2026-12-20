@@ -67,6 +67,27 @@ function nativeFollowUps(task, data) {
   return rows.map(({ question, answer }) => ({ question, answer }));
 }
 
+function verifyNativeSources(task, result, brief) {
+  const { record, records, events, scope, category_code: category } = result;
+  check(category && scope?.category_code === category);
+  if (["BA-05", "CR-07"].includes(task.question)) {
+    // make_decision orders own studies first. A BA-05 comparison can name a
+    // reference model without a competitor event log. CR-07 can have no own hits.
+    const reverse = task.question === "CR-07";
+    const peers = reverse || task.args.reference_model ? 1 : 0;
+    check(Array.isArray(records) && records.length === brief.subjects.length - peers &&
+      records.every((row, index) => row?.identity?.model === brief.subjects[index]) &&
+      (reverse ? events?.competitor?.model === brief.subjects.at(-1) : events == null));
+  } else {
+    check(record?.analysis_id === result.source_analysis_id && record?.version === result.version &&
+      record.scope && ["category_code", "instance", "source_id", "project_id", "snapshot", "fact_manifest_hash"]
+        .every(key => record.scope[key] === scope[key]));
+  }
+  for (const row of [...brief.sections, ...brief.options]) {
+    for (const ref of row.evidence_refs) resolvePointer(result, result.evidence_paths[ref]);
+  }
+}
+
 export function accept(task, input) {
   if (task.study && input?.status !== "choose_model") return acceptStudy(task, input);
   const { data: result, verify, authorized } = inspectReceipt(task, input);
@@ -81,16 +102,8 @@ export function accept(task, input) {
     return { ...brief, requested };
   }
   check(brief.sections && (!task.args.focus || brief.focus === task.args.focus));
-  if (result.record != null) {
-    check(result.source_analysis_id && result.record.analysis_id === result.source_analysis_id &&
-      result.record.version === result.version && result.record.scope &&
-      ["category_code", "instance", "source_id", "project_id", "snapshot", "fact_manifest_hash"]
-        .every(key => result.record.scope[key] === result.scope?.[key]));
-  }
   if ((authorized && task.args.with_evidence) || result.record != null || result.records != null || result.events != null) {
-    for (const row of [...brief.sections, ...brief.options]) {
-      for (const ref of row.evidence_refs) resolvePointer(result, result.evidence_paths[ref]);
-    }
+    verifyNativeSources(task, result, brief);
   }
   const subjects = brief.subjects.map(x => x.toUpperCase());
   const exact = explicitModels(task.prompt);
