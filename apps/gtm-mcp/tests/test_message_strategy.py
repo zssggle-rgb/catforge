@@ -295,6 +295,34 @@ def test_explicit_counterevidence_precedes_every_optional_filter(profiles, optio
             selected_claim(plan, expected=prior.binding)
 
 
+def test_pending_evidence_preserves_legacy_ranking_but_does_not_authorize_new_copy(profiles):
+    definition, demand = profiles
+    need, = demand.needs
+    base, = need.criteria
+
+    def evaluate(support, focus):
+        response = base.responses[0].model_copy(update={"support": support})
+        criterion = base.model_copy(update={"name": "分区存放", "standard": "分区存放", "responses": (response,)})
+        use = demand.model_copy(update={"needs": (need.model_copy(update={"criteria": (criterion,)}),)})
+        return build_message_strategy(definition, use, message_focus=focus)
+
+    for text in ("效果待核", "未确认", "证据不足", "没有充分证据", "无法确认", "尚未验证", "不能据此证明"):
+        legacy = evaluate(text, None)
+        assert legacy.method_version == "1.0" and legacy.messages[0].action == "lead"
+        assert legacy.messages[0].point.code == "S1" and legacy.messages[0].routes[0].upstream_support == text
+        assert {"reviews", "message_focus", "selection"}.isdisjoint(legacy.model_dump())
+        assert selected_claim(legacy) is None and "反证" not in render_message_strategy(legacy)
+        review = evaluate(text, MessageFocus())
+        item = next(m for m in review.messages if m.point.code == "S1")
+        assert item.action == "hold" and item.confidence == "pending" and selected_claim(review) is None
+        assert "尚待核实" in render_message_strategy(review) and "反证" not in render_message_strategy(review)
+    for focus in (None, MessageFocus()):
+        for text in ("不能分区存放", "效果待核，且不支持分区存放"):
+            plan = evaluate(text, focus)
+            item = next(m for m in plan.messages if m.point.code == "S1")
+            assert item.action == "hold" and "反证" in item.reason and selected_claim(plan) is None
+
+
 def test_withdrawn_quote_reselects_a_different_lead_without_reusing_material(profiles):
     definition, demand = _install_case(profiles)
     focus = MessageFocus(topics=("小厨房",))
