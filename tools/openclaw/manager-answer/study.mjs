@@ -174,7 +174,8 @@ function uniqueScopeTask(matches, ctx, constraints) {
     // A rejected competitor filter must never widen the scope to our layout
     // or the category map. A name inside a market label is not a brand request.
     const { brand, view } = choice.task.args;
-    if (choice.match.id !== "CR-01" || view !== "competitor_profile" || ctx.channels.length > 1 || typeof brand !== "string" ||
+    if (choice.match.id !== "CR-01" || view !== "competitor_profile" ||
+        choice.task.conditions.channels.length > 1 || typeof brand !== "string" ||
         !brand.trim() || !ctx.prompt.replace(marketName, " ").includes(brand)) return;
   }
   return choice;
@@ -230,11 +231,14 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
 function prepare(selected, ctx, constraints, resume) {
   const { prompt } = ctx;
   const { id: question, adapter } = selected;
-  // Only these studies bind a literal market name. Do not strip anything
-  // from the request sent to their parsers or from another study's scope.
-  if ((question === "BA-04" || question === "MR-04") && ctx.channels.length) {
+  // Only studies binding a literal market may treat a channel as part of
+  // its label. Never edit the original prompt or another study's scope.
+  let quotedMarkets;
+  if (["BA-04", "MR-04", "MR-03", "MR-01", "CR-01", "CR-03"].includes(question) && ctx.channels.length) {
     const outside = prompt.replace(marketName, " ");
     const channels = Object.freeze(ctx.channels.filter(name => outside.includes(name)));
+    if (channels.length !== ctx.channels.length)
+      quotedMarkets = [...prompt.matchAll(marketName)].map(match => match[1].trim());
     ctx = { ...ctx, channels, channel: channels.length === 1 ? channels[0] : undefined };
     constraints = { ...constraints, channels };
   }
@@ -245,6 +249,11 @@ function prepare(selected, ctx, constraints, resume) {
   let args;
   try {
     args = adapter.args(input);
+    if (quotedMarkets) {
+      requireInput(quotedMarkets.length && quotedMarkets.every(name =>
+        name && !/^(?:平台|专业)电商$/u.test(name) && args?.market === name),
+      "请核对完整的登记市场名称，渠道请在市场名之外单独指定。");
+    }
     ensureScope(args, input);
   } catch (error) {
     // Distinguish a correctly routed request awaiting missing business inputs

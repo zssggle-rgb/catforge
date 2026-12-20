@@ -321,6 +321,44 @@ if (["CR-01", "MR-03", "PR-04"].every(id => existsSync(new URL("./studies/" + id
   });
 }
 
+test("a channel in a catalog name remains part of the name rather than a transaction filter", async () => {
+  const label = "平台电商产品布局", market = "市场为「" + label + "」";
+  for (const [id, query] of [
+    ["CR-01", "美菱冰箱在" + market + "的产品布局如何"],
+    ["CR-01", "美菱冰箱在" + market + "主要铺在哪个价位，哪些战场"],
+    ["MR-01", "容声冰箱" + market + "市场份额多少"],
+    ["MR-03", "冰箱" + market + "有哪些战场"],
+    ["CR-03", "冰箱" + market + "战场M4-01谁领先"],
+    ["MR-04", "冰箱" + market + "的销量"],
+    ["BA-04", "冰箱" + market + "组合销量下降"],
+  ]) {
+    if (!existsSync(new URL("./studies/" + id + ".mjs", import.meta.url))) continue;
+    const direct = prefix => plan(prefix + query, () => assert.fail("unexpected classifier"));
+    for (const channel of ["", "专业电商", "平台电商"]) {
+      const task = await direct(channel);
+      assert.equal(task.question, id);
+      assert.equal(task.prompt, channel + query);
+      assert.equal(task.args.market, label);
+      assert.equal(task.args.channel, channel || undefined);
+      assert.deepEqual(task.conditions.channels, channel ? [channel] : []);
+    }
+    for (const prefix of ["平台电商和专业电商", "不看专业电商", "排除平台电商"]) {
+      await assert.rejects(direct(prefix), Clarify, prefix + query);
+    }
+  }
+});
+
+test("ignoring a quoted channel requires a study that actually binds the complete market name", async () => {
+  const prompt = "冰箱市场「专业电商目录」有哪些战场";
+  for (const id of ["MR-03", "CR-01", "BA-04", "MR-04", "CR-03", "MR-01"]) {
+    await assert.rejects(route("冰箱市场「平台电商」有哪些战场", one(id, { args: () => ({ market: "平台电商" }) })), Clarify);
+    for (const market of [undefined, "不同市场"]) {
+      await assert.rejects(route(prompt, one(id, { args: () => ({ market }) })), Clarify, id);
+    }
+  }
+  await assert.rejects(route(prompt, one("PR-04")), /渠道/);
+});
+
 test("only reviewed brand/category pairs can resolve overlapping strong matches", async () => {
   const prompt = "甲牌冰箱市场份额多少";
   const reject = { args: () => { throw new Clarify("范围不符"); } };
