@@ -30,7 +30,7 @@ def fixture():
     drivers = {c: dict(name=title, members=[s + "/r" for s in docs] if c == "w" else [])
                for c, title in zip("wsu", ("light", "strong", "other"))}
     return dict(skus=list(docs), scope={"version": "v"}, source={}, drivers=drivers, docs=docs,
-                measures={"12kg": "unknown"},
+                measures={s + "/t": "unknown" for s in docs},
                 market=dict(capacity_field="size", capacity_unit="kg"), nodes={s: dict(segment=None) for s in docs},
                 topics={q: dict(name=q, question=q, compare=q) for q in ("carry", "life")},
                 comparison=dict(products=products), purposes=dict(products=links),
@@ -73,6 +73,7 @@ class Grounding(unittest.TestCase):
 
     def test_missing_is_unknown(self):
         for raw in (None, "-", "NaN", 0, "12"):
+            self.data["measures"].pop("b/t", None)
             cp = self.data["comparison"]["products"]["b"]
             cp["parameters"]["P.size"]["raw"] = raw
             cp["evidence"] = {}
@@ -123,10 +124,11 @@ class Grounding(unittest.TestCase):
             job.approved({"pilot": True}, dict(stage="pilot"), None, self.data)
 
     def test_subject_fallback_and_freeze(self):
-        self.assertEqual(build.review_measures(self.data, ask, {}), {"12kg": "unknown"})
-        self.assertEqual(build.review_measures(self.data, None, {"12kg": "other"}), {"12kg": "other"})
+        expected = self.data["measures"]
+        self.assertEqual(build.review_measures(self.data, ask, {}), expected)
+        self.assertEqual(build.review_measures(self.data, None, expected), expected)
         self.assertEqual(build.review_measures(self.data, lambda *a: {"rows": {"0": "whole"}}, {}),
-                         {"12kg": "whole"})
+                         {**expected, "a/t": "whole"})
 
     def test_different_factors_on_same_axis(self):
         links = self.data["purposes"]["products"]

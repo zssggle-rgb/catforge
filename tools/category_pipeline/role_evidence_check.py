@@ -209,11 +209,11 @@ def verify(graph, data, votes):
                 fields[c][q].append(sku)
     subjects = graph["measures"]
     require(subjects == data["measures"] and set(subjects.values()) <= {"whole", "other", "unknown"}
-            and set(subjects) == {z["title"] for item in products.values() for z in item["conflicts"]},
+            and set(subjects) == {s + "/" + z["slot"] for s, item in products.items() for z in item["conflicts"]},
             "规格对象遗漏或越界")
     for kind in ("whole", "other", "unknown"):
-        counts["measure_" + kind] = sum(any(subjects[z["title"]] == kind for z in item["conflicts"])
-                                        for item in products.values())
+        counts["measure_" + kind] = sum(any(subjects[s + "/" + z["slot"]] == kind for z in item["conflicts"])
+                                        for s, item in products.items())
     counts["linked"] = len(fields)
     for c, v in drivers.items():
         disputed = union[c] - allowed[c]
