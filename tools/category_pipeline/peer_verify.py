@@ -6,8 +6,8 @@ from statistics import median
 from intake_check import require
 
 
-def _sources(data):
-    ledger, fields, main = defaultdict(dict), defaultdict(dict), defaultdict(set)
+def _ledger(data):
+    ledger = defaultdict(dict)
     recent = set(data["markets"]["periods"]["recent"])
     for row in data["weekly"]:
         if row["period_label"] not in recent:
@@ -21,6 +21,11 @@ def _sources(data):
             sku, ref = row["model_code"], (row["period_label"], str(row["channel"]))
             require(ref not in ledger[sku], "同期成交重复")
             ledger[sku][ref] = int(q), a / q
+    return ledger
+
+
+def _sources(data):
+    ledger, fields, main = _ledger(data), defaultdict(dict), defaultdict(set)
     values, needs = data["values"], data["needs"]["questions"]
     valid = {d: set(row["members"]) for d, row in values["drivers"].items()}
     for fid, field in data["fields"]["fields"].items():
@@ -79,6 +84,9 @@ def _price_pair(ledger, a, b, permits):
 
 
 def verify(result, data):
+    if "purposes" in data:
+        from peer_audit import verify as check
+        return check(result, data, _ledger(data))
     skus = set(data["skus"])
     require(result["schema"] == "category-peers-v1" and result["review_status"] == "candidate"
             and result["confidence"] and result["scope"] == data["scope"]

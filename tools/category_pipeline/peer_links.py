@@ -117,6 +117,9 @@ def _focus(sku, edges, primary):
 
 
 def generate(data, ask, workers):
+    if "purposes" in data:
+        from peer_purposes import generate as compare
+        return compare(data, _prices(data), _limits(data["config"]["market"]))
     skus = sorted(data["skus"])
     scope, roster, markets = data["scope"], data["roster"], data["markets"]["members"]
     require(all(data[k]["scope"] == scope for k in ("values", "fields", "markets")), "竞品候选批次不符")
