@@ -1,5 +1,21 @@
 # CatForge 品类图谱分段执行
 
+## 具体主竞品的差异化价值候选（#229，PR-03 与 MR-04）
+
+```sh
+python3 -B tools/category_pipeline/role_diff_order.py "$PLAN" "$PLAN_SHA256" \
+  --agent "$OPENCLAW" --workspace "$WORKSPACE"
+```
+
+计划包含 `action=compare_value_differences`、唯一 `run_id`、源码 `commit` 和 `role_diff_order.program_hash()` 对应的 `program_sha256`。用 `plan`、`plan_sha256`、`manifest_sha256` 和 `review_sha256` 锁定已独立核收的全量基础及核心候选及其同目录 `independent.json`。执行器追溯竞争事实、主榜和原始引用，校验 OpenClaw 登记与核收。按 `skus` 指定跨品牌小样，覆盖全部上游机型时自动进入全量模式。
+
+- `batches` 控制首轮最多抽取几批，小样最多三批。每批按机型轮转，至多 84 对。复核按最多 120 对分批。两阶段和失败重试共用 `max_calls`，小样与其后全量合计上限 20。开发试跑另按全部任务回执统计。可选 `prior` 以请求摘要索引封存答复的 `path`、`sha256`，复用需模型、任务、完整输入和答复摘要吻合。纯缓存重放把 `max_calls` 设为零。复核弃判或预算不足时保留可追溯事实。用调用回执检查实际覆盖范围。
+- 结果在 `differences/<run_id>/`。独立验收单包含 `decision=pass`、`reviewer`、`manifest`、`sha256` 及 `checks` 中的 `scope`、`opponents`、`evidence`、`rates`、`counterexamples`、`replay`。全量另传 `pilot={path, sha256}`。检查同版、同源、独立验收、主榜顺序与四周范围，复用小样复核，逐项核对小样产物。全量的 `proposals.json` 只含新增提取，`reviews.json` 合并小样和本次提名。查全流程需连同小样回执和调用缓存。
+- `products[sku].fields` 列出本款或主要对手主推的战场。`emphasis` 是本款主推而同段主竞品未主推的对照，`co_lead` 列出同段主推的对手，需结合本款 `level` 判读。重排留存、同品牌同段及未关联分列。空榜不补位，不能推断无竞品。`peers[sku].registration` 只比较同一相关字段的有效登记，排除分组字段、冲突与未知。未见宣传不能否定能力。
+- 每条核心理由独立保留 `evidence_pair`，范围仅限上游保留或收窄的利益。`context_leads` 是同组旁证，`shared_standard` 仅说明有共同标准。提取和独立复核均通过，且对手原句已获同一理由的上游复验时，才保留 `route_candidate`。其余提名的 `review.status=unconfirmed` 不参加做法判定。`reported_rate` 仅限单位、时间窗及邻近量名可匹配的标称值，试验条件未核实。结果不用于宣称独有、实测领先、购买动机或溢价。新兴价值另行研究。
+
+2026-12-20 奥维 A 隔离候选使用 `d5c33ea4` 和 `cb229-f1`。小样 `df229-p7` 独立验收单 `c541a4385e49`，全量 `df229-f3` 清单 `9a0bc473b8bf`、图 `0cf4b78abb65`、独立单 `a8bf2b73171a`。两次均复用已封存模型答复，核收范围为供给侧比较证据与待核线索。自动识别仍有遗漏，未跨品类验证、未发布。
+
 ## 基础价值与核心价值候选（#229，PR-03 与 MR-04）
 
 ```sh
