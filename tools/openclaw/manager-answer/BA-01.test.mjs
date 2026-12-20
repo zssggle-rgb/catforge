@@ -58,6 +58,7 @@ test("BA-01 unsupported scopes are never widened to a larger denominator", async
 test("position, portfolio and single-product questions are not brand growth decompositions", async () => {
   for (const [prompt, id] of [
     ["容声冰箱市场地位如何？", "MR-01"], ["容声冰箱产品组合谁拖累？", "BA-04"],
+    ["冰箱增长往哪走，谁吃到，我们跟上没？", "BA-03"],
     ["最近四周冰箱平台电商的规模和份额怎样变了？", "MR-04"],
     ["容声505销量下降，应该先查市场还是先查自己？", "BA-06"],
   ]) assert.equal((await route(prompt)).question, id);
