@@ -462,7 +462,8 @@ test("brand drivers qualify metrics but cannot replace an independent market req
     assert.equal(task.question, "BA-01");
     assert.deepEqual(task.args, { ...query, category_code: "REFRIGERATOR" });
     for (const extra of ["市场规模有多大？", "市场销量多少？", "市场份额呢？", "市场销量？",
-      "市场销量如何变化？", "份额是否变了？", "大盘销量和销额？", "市场增长了吗？", "市场增量有多少？"]) {
+      "市场销量如何变化？", "份额是否变了？", "大盘销量和销额？", "市场增长了吗？", "市场增量有多少？",
+      "大盘涨了多少？", "市场变化如何？", "市场均价是多少？", "大盘跌了吗？", "大盘如何？"]) {
       await assert.rejects(route(extra + text, modules), Clarify);
       await assert.rejects(route(text + extra, modules), Clarify);
     }
@@ -513,9 +514,12 @@ if (existsSync(new URL("./studies/BA-01.mjs", import.meta.url))) {
           assert.equal(task.args.weeks, 4);
           assert.ok(name.includes(task.args.brand));
           for (const extra of ["市场规模是多少？", "市场销量多少？", "市场份额呢？", "市场销量？",
-            "市场份额是否上升？", "市场销量如何变化？", "市场销售额变了吗？", "大盘销量和销额？", "市场增量有多少？"])
+            "市场份额是否上升？", "市场销量如何变化？", "市场销售额变了吗？", "大盘销量和销额？"])
             await assert.rejects(plan(text + extra), Clarify, text + extra);
-          await assert.rejects(plan(text.replace(tail, "市场增量有多少？" + tail)), Clarify, text);
+          for (const extra of ["市场增量有多少？", "大盘涨了多少？", "市场变化如何？", "市场均价是多少？"]) {
+            await assert.rejects(plan(text + extra), Clarify, text + extra);
+            await assert.rejects(plan(text.replace(tail, extra + tail)), Clarify, extra + text);
+          }
         }
       }
     }
