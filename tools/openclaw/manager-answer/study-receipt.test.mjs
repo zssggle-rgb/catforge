@@ -214,6 +214,28 @@ test("bind full product, alias, exact suffix and nested market scope without con
   assert.throws(() => acceptStudy(single(product.model), data));
 });
 
+test("bind each brand to its complete model even when the request looks up the bare code", () => {
+  const data = receipt({ question_id: "MR-05", scope, product });
+  const from = prompt => {
+    const q = task("MR-05", { sku: product.model }, d => ({
+      subjects: [product.model], primary: d.report.findings,
+    }), [product.model]);
+    q.prompt = q.study.ctx.prompt = prompt;
+    return acceptStudy(q, data);
+  };
+  for (const phrase of ["品牌甲 AB-301X", "查一下品牌甲ＡＢ－３０１Ｘ", "冰箱 AB-301X",
+    "请分析 AB-301X", "上周 AB-301X", "专业电商 AB-301X", "顾客为什么选择 AB-301X"]) {
+    assert.equal(from(phrase).subjects[0], product.model);
+  }
+  for (const phrase of ["乙牌AB-301X", "请分析品牌乙 AB-301X", "品牌甲 AB-301X 与乙牌 AB-301X",
+    "品牌乙冰箱 AB-301X", "别牌的 AB-301X", "OTHER AB-301X"]) {
+    assert.throws(() => from(phrase), /品牌与完整型号/, phrase);
+  }
+  data.product = { model: product.model, brand: null };
+  assert.throws(() => from("品牌甲 AB-301X"), /品牌与完整型号/);
+  assert.equal(from("AB-301X").subjects[0], product.model);
+});
+
 test("BA-06 compact evidence resolves against the brief. PI-02 keeps both roles and the comparison version", () => {
   const data = receipt({ scope, question_id: "BA-06", compact: true, manager_report: "本款需要先核实。",
     identity: product });

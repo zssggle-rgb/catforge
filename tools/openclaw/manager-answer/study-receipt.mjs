@@ -1,6 +1,7 @@
 // Bind an MCP Presentation to one scheduled study before the agent may choose
 // an optional finding. Never send the adapter's own prose as a research result.
 import { studyCatalog as studies } from "./study.mjs";
+import { checkNamedBrands } from "./study-kit.mjs";
 
 const text = value => typeof value === "string" && !!value.trim();
 const record = value => !!value && typeof value === "object" && !Array.isArray(value);
@@ -178,6 +179,7 @@ function checkActions(actions) {
 export function acceptStudy(task, data) {
   const identity = verifyStudy(task, data);
   const expected = boundModels(task, identity);
+  checkNamedBrands(task.prompt, expected);
   const { original, followUps } = verifyPresentation(data);
   const { summary, manager_report, report: { title, context, focus }, version, analysis_id: source } = data;
   const gaps = [...data.gaps];
