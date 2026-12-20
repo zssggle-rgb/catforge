@@ -68,3 +68,33 @@ test("CS-02 clarifies unsupported scopes, conflicts and ambiguous attribution", 
   assert.throws(() => study.verify({}, { args: {} }));
   assert.throws(() => study.present({}, { args: {} }));
 });
+
+
+test("CS-02 reconciles later withdrawals before dispatch, separately from uncertain availability", async () => {
+  const { plan } = await import("./task.mjs");
+  const request = async text => (await plan("容声505宣传方案怎么做，" + text,
+    () => { throw Error("unexpected classifier"); })).args.campaign_brief.channels[0];
+  const store = "门店可用，目标是合格咨询，有同款展机和素材许可";
+  const positive = await request(store);
+  assert.deepEqual(positive.resources, ["同款展机", "素材许可"]);
+  for (const phrase of [store + "，但展机已撤走", "门店可用，有同款展机但不可用，有素材许可",
+    "门店可用，有同款展机，但已撤下，素材许可已确认", store + "，撤掉展机", store + "，展机已归还",
+    store + "，但已撤掉这台展机", store + "，展机已不在了", store + "，展机后来已撤走"]) {
+    const row = await request(phrase);
+    assert.deepEqual(row, { ...positive, resources: ["素材许可"], withdrawn: ["同款展机"] }, phrase);
+  }
+  for (const phrase of ["素材许可已失效", "素材授权过期", "许可已被收回", "素材许可不可用"]) {
+    const row = await request("短视频可用，有同款样机和素材许可，但" + phrase);
+    assert.deepEqual(row.resources, ["同款样机"]);
+    assert.deepEqual(row.withdrawn, ["素材许可"]);
+  }
+  for (const prefix of ["尚未确认可用的门店", "门店是否可用还未确认", "还未确定可用的门店"]) {
+    const row = await request(prefix + "，有同款展机和素材许可");
+    assert.equal(row.availability, "unknown");
+    assert.deepEqual(row.resources, positive.resources);
+  }
+  assert.deepEqual(await request(store + "，但素材许可待核"), { ...positive, resources: ["同款展机"] });
+  for (const s of [store + "，但已撤走", "门店可用，有同款展机和素材许可，短视频可用，有素材许可，素材许可已过期",
+    "门店可用，没有展机，后来有同款展机", store + "，但那台已经撤走", store + "，但样机已退还"])
+    await assert.rejects(request(s), Clarify);
+});

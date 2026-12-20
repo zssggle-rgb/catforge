@@ -237,7 +237,7 @@ def resolve_channel_readiness(item, origin, claim, goal, installation, pending):
     key = item.channel
     current = set(item.resources) - set(item.withdrawn)
     # Keep legacy descriptions inert. Ambiguous denials need an explicit withdrawal.
-    require(not any(re.search("撤|不允许|未授权|未确认|不可用|没有|取消|停用|待核|暂缺", r)
+    require(not any(re.search("撤|不允许|未授权|未确认|不可用|没有|取消|停用|待核|暂缺|失效|过期|作废|收回", r)
                     for r in item.resources), "可用资源与撤回项须分开填写")
     equipment = EQUIPMENT.get(key)
     physical = bool(equipment and equipment in current)
@@ -277,7 +277,8 @@ def resolve_channel_readiness(item, origin, claim, goal, installation, pending):
     task = AssetTask(status=status, owner=OWNERS[key], required=tuple(required), missing=missing,
                      withdrawn=item.withdrawn, claim_binding=claim.binding if claim else None, demonstration=demo,
                      restriction=restriction, acceptance=acceptance, handoff=handoff, instruction=instruction)
-    return _channel(item, origin).model_copy(update={"role": role, "asset": asset, "task": task})
+    usable = tuple(resource for resource in item.resources if resource in current)
+    return _channel(item, origin).model_copy(update={"role": role, "asset": asset, "task": task, "resources": usable})
 
 
 def _channel_plans(brief, claim, installation, pending):

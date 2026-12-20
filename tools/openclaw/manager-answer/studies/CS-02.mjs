@@ -18,18 +18,20 @@ const approvals = [
 ];
 const resources = [
   ["同款展机", /(?:同款|同型号)?展机/], ["同款样机", /(?:同款|同型号)?样机/],
-  ["素材许可", /素材(?:使用)?(?:许可|授权)|拍摄授权|授权/], ["页面位", /页面位|详情页位/],
+  ["素材许可", /素材(?:使用)?(?:许可|授权|使用权)|拍摄授权|授权|许可/], ["页面位", /页面位|详情页位/],
   ["直播间", /直播间/], ["主播", /主播|直播人员/], ["资料核对表", /(?:资料)?核对表/],
   ["同款安装图", /(?:同款|同型号)?安装图/],
 ];
-const deny = "(?:不可用|不能用|不再可用|不安排|不投放?|不做|不走|不使用|不用|不要|不开放|不考虑|禁用|停用|没有|没了?|暂无|无|排除|取消|下架|收回|撤(?:下|掉|回|销)?)";
-const beforeDeny = new RegExp(deny + "(?:了|的)?$");
-const afterDeny = new RegExp("^(?:已|被|已经)?" + deny + "(?:了|的)?$");
+const removed = "失效|过期|到期|作废|收回|下架|归还|退还|退回|还回去|借出|损坏|撤(?:下|走|掉|回|销|场)?";
+const deny = "(?:" + removed + "|不可用|不能用|不能使用|无法使用|不再(?:可用|使用|有效|提供|有)|不在|不安排|不投放?|不做|不走|不使用|不用|不要|不开放|不考虑|禁用|停用|没有|没了?|暂无|无效|无|排除|取消)";
+const beforeDeny = new RegExp(deny + "(?:了|的)?(?:这台|那台|该|这份|那份)?$");
+const afterDeny = new RegExp("^(?:现已|现在|已经|目前|暂时|已|被|又|均|都|也|被人)*" + deny + "(?:了|的|掉)?$");
+const unresolvedChange = new RegExp(removed + "|不可用|停用|不再有效|不能用|无法使用|授权取消");
 const assetName = resources.map(([, cue]) => cue.source).join("|");
 const assetList = new RegExp("(?:(?:" + assetName + ")(?:和|及|与|、|以及))+$");
 const channelList = /(?:(?:短视频|商品详情页|详情页|直播|门店)(?:和|及|与|、|以及))+$/;
 const only = /(?:只|仅)(?:做|用|限|有|选|投|走)?(短视频|商品详情页|详情页|直播|门店)(?!和|及|与|、|以及)/;
-const pending = /待核|待定|未定|待确认|未确认|未通过|暂未|尚未|还没|不确定|未知|未获|申请中/;
+const pending = /待核|待定|待确认|未|还没|没有确认|不确定|申请中|有待|待审批|需确认|可能|是否|能否|尚不明确/;
 const confirmed = /(?:已(?:经)?(?:确认|通过|批准|落实|取得|获批)|确认可用)/;
 
 function match({ prompt, models }) {
@@ -40,52 +42,96 @@ function match({ prompt, models }) {
   return /(?:如何|怎么|咋)(?:组织|做|搞|安排)?(?:一波|一次)?(?:宣传|传播|推广)|(?:宣传|传播|推广)(?:该|要)?(?:怎么|咋|如何)|(?:渠道|物料).{0,6}(?:分工|分配|先做|安排|准备)|(?:短视频|详情页|直播|门店).{1,14}(?:怎么配合|如何分工|怎么分工)/.test(text) ? 2 : 0;
 }
 
+const ambiguous = "请明确哪一个渠道或哪项素材被撤回或仍待确认。";
+
 function availability(before, after, room) {
+  if (pending.test(before + after)) return "unknown";
   if (beforeDeny.test(before.replace(channelList, "")) || afterDeny.test(after) ||
       /^(?:不可用|不能用|不再可用|禁用|停用)/.test(after)) return "unavailable";
-  if (pending.test(before.slice(-4) + after.slice(0, 4))) return "unknown";
   if (/筹备|计划开|拟用|准备开/.test(before.slice(-4)) || /^(?:在)?(?:筹备|计划|准备中)/.test(after)) return "planned";
   if (!room && (/(?:可用的?|已开通的?|已确认的?|现有)$/.test(before) ||
       /^(?:均|都|已|已经)?(?:可用|能用|已开通|开通|已确认可用)/.test(after))) return "available";
-  return "unknown";
+  return null;
+}
+
+function recordResource(row, name, state) {
+  if (state === "available") {
+    requireInput(!row.withdrawn?.includes(name), "同一素材既被排除又被声明可用，请确认当前状态。");
+    if (!row.resources.includes(name)) row.resources.push(name);
+  } else {
+    row.resources = row.resources.filter(x => x !== name);
+    if (state === "unavailable" && !row.withdrawn?.includes(name)) (row.withdrawn ??= []).push(name);
+  }
+}
+
+function resourceState(part, hit) {
+  const before = part.slice(0, hit.index).replace(assetList, ""), after = part.slice(hit.index + hit[0].length);
+  if (pending.test(before + after)) return "unknown";
+  if (beforeDeny.test(before) || afterDeny.test(after) ||
+    /^(?:已|已经|被)?(?:撤下|撤走|撤掉|撤回|撤销|停用|取消|收回|不可用|失效|过期|作废)/.test(after)) return "unavailable";
+  if (!/^(?:许可|授权)$/.test(hit[0]) && (/(?:有|备好|已有|已提供|已取得|已获得|已确认|具备)$/.test(before) ||
+    /^(?:已确认|齐全|可用|已就绪|已到位|已获批)/.test(after))) return "available";
+  return null;
 }
 
 function readChannels(text) {
-  const rows = new Map(), parts = text.split(/[，,。！？；;\n]/);
-  const groups = parts.map(part => {
+  const rows = new Map(), states = new Map();
+  const parts = text.split(/[，,。！？；;\n]|但是?|不过|然而|可是|后来/).filter(Boolean);
+  const names = [...new Set([...text.matchAll(media)].map(hit => channelNames[hit[0]]))];
+  for (const channel of names) rows.set(channel, { channel, availability: "unknown", resources: [] });
+  let current, previous = [];
+  for (const part of parts) {
     const mentions = [...part.matchAll(media)];
-    const list = mentions.map(({ 0: word }) => channelNames[word]);
-    for (const [i, hit] of mentions.entries()) {
-      const channel = list[i], word = hit[0];
+    const local = [...new Set(mentions.map(hit => channelNames[hit[0]]))];
+    if (local.length) current = local.length === 1 ? local[0] : undefined;
+    for (const hit of mentions) {
+      const word = hit[0], channel = channelNames[word];
       const rest = part.slice(hit.index + word.length);
       const linked = rest.replace(/^(?:(?:和|与|及|、|以及)(?:商品详情页|详情页|短视频|直播|门店))+/, "");
       const status = availability(part.slice(0, hit.index), linked, word === "直播间");
-      const row = rows.get(channel) ?? { channel, availability: "unknown", resources: [] };
-      requireInput(row.availability === "unknown" || status === "unknown" || row.availability === status,
-        "同一渠道的可用状态有冲突，请明确本次要用的渠道。");
-      if (status !== "unknown") row.availability = status;
-      rows.set(channel, row);
+      if (status === null) continue;
+      requireInput(!states.has(channel) || states.get(channel) === status, "同一渠道的可用状态有冲突，请确认当前状态。");
+      states.set(channel, status);
+      rows.get(channel).availability = status;
     }
-    return { part, list: [...new Set(list)] };
-  });
-  let current;
-  for (const { part, list } of groups) {
-    if (list.length) current = list.length === 1 ? list[0] : undefined;
+    const assets = [];
     for (const [name, cue] of resources) {
       for (const hit of part.matchAll(new RegExp(cue, "g"))) {
-        const before = part.slice(0, hit.index).replace(assetList, ""), after = part.slice(hit.index + hit[0].length);
-        const removed = beforeDeny.test(before) || afterDeny.test(after) ||
-          /^(?:已|已经|被)?(?:撤下|撤掉|撤回|撤销|停用|取消|收回|不可用)/.test(after);
-        if (!removed && (pending.test(before.slice(-4) + after.slice(0, 4)) ||
-            hit[0] === "授权" || !(/(?:有|备好|已有|已提供|已取得|已获得|已确认|具备)$/.test(before) ||
-              /^(?:已确认|齐全|可用|已就绪|已到位|已获批)/.test(after)))) continue;
-        const owner = current ?? (rows.size === 1 ? rows.keys().next().value : undefined);
-        requireInput(owner && list.length <= 1, "请分别说明每种素材属于哪个渠道及是否获准使用。");
-        if (!removed && name.startsWith("同款") && !/^同(?:款|型号)/.test(hit[0])) continue;
+        const state = resourceState(part, hit);
+        if (state === null || (state === "available" && name.startsWith("同款") && !/^同(?:款|型号)/.test(hit[0]))) {
+          const owners = names.filter(key => rows.get(key).resources.includes(name));
+          assets.push({ name, row: owners.length === 1 ? rows.get(owners[0]) : undefined });
+          continue;
+        }
+        // An explicit withdrawal can refer back to a previously named asset.
+        // With multiple possible owners never attribute it to the last channel.
+        const known = names.filter(key => rows.get(key).resources.includes(name));
+        const inferred = state !== "available" && !local.length && known.length;
+        requireInput(!inferred || known.length === 1, ambiguous);
+        const owner = inferred ? known[0] : current ?? (names.length === 1 ? names[0] : undefined);
+        requireInput(owner && local.length <= 1, "请分别说明每种素材属于哪个渠道及是否获准使用。");
         const row = rows.get(owner);
-        const items = removed ? (row.withdrawn ??= []) : row.resources;
-        if (!items.includes(name)) items.push(name);
+        if (state !== "available" && /同款[样展]机/.test(name) && !row.resources.includes(name))
+          requireInput(!row.resources.some(key => /同款[样展]机/.test(key)), ambiguous);
+        recordResource(row, name, state);
+        assets.push({ row, name, state });
       }
+    }
+    if (unresolvedChange.test(part) && !approvals.some(([, cue]) => cue.test(part))) {
+      requireInput(assets.some(a => a.state === "unavailable" || a.state === "unknown") ||
+        local.some(key => rows.get(key).availability === "unavailable") || afterDeny.test(part), ambiguous);
+    }
+    if (assets.length || local.length) {
+      previous = assets.length ? assets : local.map(key => ({ row: rows.get(key) }));
+    } else if (afterDeny.test(part) || /^(?:目前|还|仍然?)?(?:待核|未确认|待确认|尚未确认)(?:可用)?$/.test(part)) {
+      requireInput(previous.length === 1 && previous[0].row, ambiguous);
+      const [{ row, name }] = previous;
+      const status = afterDeny.test(part) ? "unavailable" : "unknown";
+      if (name) recordResource(row, name, status);
+      else row.availability = status;
+      previous = [];
+    } else {
+      previous = [];
     }
   }
   const locked = text.match(only)?.[1];
@@ -191,7 +237,8 @@ function verifyRows(data) {
       !d.excluded.includes(item.channel) && (!task.demonstration || active));
     if (declared) {
       check(item.origin === "brief" && declared.availability === item.availability &&
-        same(declared.resources, item.resources) && same(task.withdrawn, declared.withdrawn ?? []) &&
+        same(task.withdrawn, declared.withdrawn ?? []) &&
+        same(declared.resources.filter(key => !task.withdrawn.includes(key)), item.resources) &&
         same(task.missing, task.required.filter(key => !item.resources.includes(key) || task.withdrawn.includes(key))));
     } else check(item.origin === "option" && !p.brief.channels.length && task.status === "option");
     if (active) check(declared && goal && p.message && item.availability === "available" &&

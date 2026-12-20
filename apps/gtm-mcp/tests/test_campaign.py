@@ -110,6 +110,7 @@ def test_store_campaign_revokes_equipment_permissions_or_evidence_without_switch
         current = build_campaign(strategy, brief)
         assert not current.pace and current.state == "partial"
         assert all(item.channel == "store" and not item.task.demonstration for item in current.channels)
+        assert all(set(item.resources).isdisjoint(item.task.withdrawn) for item in current.channels)
         with pytest.raises(ValueError, match="撤下"):
             review_asset(strategy, brief, "store", expected=binding)
     denied = build_campaign(strategy, _store(availability="unavailable"))
@@ -158,14 +159,27 @@ def test_independent_channel_gates_and_campaign_metrics(profiles):
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node required for the study adapter")
-@pytest.mark.parametrize("selected", [True, False])
-def test_sdk_campaign_in_dispatch_and_original_follow_ups(profiles, selected):
+@pytest.mark.parametrize("scenario", ["selected", "missing", "withdrawn", "expired", "unconfirmed"])
+def test_sdk_campaign_in_dispatch_and_original_follow_ups(profiles, scenario):
+    selected = scenario != "missing"
     case = _install_case(profiles) if selected else profiles
     model = "BCD-500EXAMPLE"
     product = case[0].product.model_copy(update={"model": model, "brand": "样牌"})
     case = _live_scope(tuple(profile.model_copy(update={"product": product}) for profile in case))
     focus = MessageFocus(topics=("小厨房",), terms=("小厨房",))
+    phrase = "门店可用，有同款展机、素材许可和同款安装图"
     brief = _store().model_copy(update={"confirmed": ()})
+    if scenario == "withdrawn":
+        phrase = "门店可用，有同款展机和素材许可，但展机已撤走"
+        brief = _store(resources=("素材许可",), withdrawn=("同款展机",)).model_copy(update={"confirmed": ()})
+    if scenario == "expired":
+        phrase = "短视频可用，有同款样机和素材许可，但素材许可已失效"
+        brief = CampaignBrief(goal="qualified_inquiry", channels=(
+            CampaignChannel(channel="short_video", availability="available", resources=("同款样机",),
+                            withdrawn=("素材许可",)),))
+    if scenario == "unconfirmed":
+        phrase = "尚未确认可用的门店，有同款展机和素材许可"
+        brief = _store(availability="unknown", resources=("同款展机", "素材许可")).model_copy(update={"confirmed": ()})
     query = ProfileRequest(sku=model, lookup="model", profile_type="campaign_plan", campaign_brief=brief,
                            message_focus=focus, focus_need="Q1")
 
@@ -196,10 +210,11 @@ def test_sdk_campaign_in_dispatch_and_original_follow_ups(profiles, selected):
         import assert from 'node:assert/strict';
         import { readFileSync } from 'node:fs';
         const { dispatch } = await import('./tools/openclaw/manager-answer/dispatch.mjs');
+        const { managerCard } = await import('./tools/openclaw/feishu-expert/card.mjs');
         const { captureReceipt, followEvidence, resolveFollow } = await import('./tools/openclaw/manager-answer/follow-binding.mjs');
-        const data = JSON.parse(readFileSync(0, 'utf8'));
+        const {data, phrase, scenario} = JSON.parse(readFileSync(0, 'utf8'));
         const model = data.campaign.product.model, signal = new AbortController().signal;
-        const prompt = model + '，问题Q1，面向小厨房，合格咨询，门店可用，有同款展机、素材许可和同款安装图，宣传方案怎么做？';
+        const prompt = model + '，问题Q1，面向小厨房，合格咨询，' + phrase + '，宣传方案怎么做？';
         const input = {prompt, models: [model]};
         const ctx = {...input, args: study.args(input)};
         assert.equal(study.verify(data,ctx), true);
@@ -208,6 +223,14 @@ def test_sdk_campaign_in_dispatch_and_original_follow_ups(profiles, selected):
           pick: (skill, req) => { assert.equal(req.study, 'CS-02'); return 'PICK 0 1 3' }
         });
         assert.equal(out.question,'CS-02');
+        const card = JSON.stringify(managerCard(out));
+        if (scenario === 'selected') {
+          assert.ok(card.includes('展机铭牌与导购核对表') && card.includes('可准备'));
+        } else {
+          assert.ok(card.includes('待补证'));
+          assert.doesNotMatch(card, /同款实拍与条件提示卡|展机铭牌与导购核对表|具备试投条件|可准备物料/);
+          assert.equal(data.campaign.channels[0].task.demonstration, false);
+        }
         const saved = followEvidence(out);
         for (const [index, item] of out.followUps.entries()) {
           const row = await resolveFollow(saved,{number:index+1,question:item.question},signal);
@@ -216,7 +239,7 @@ def test_sdk_campaign_in_dispatch_and_original_follow_ups(profiles, selected):
         for (const change of [
           d => d.campaign.channels[0].task.demonstration = !d.campaign.channels[0].task.demonstration,
           d => d.campaign.channels[0].resources = [],
-          d => d.campaign.brief.channels[0].withdrawn = ['同款展机'],
+          d => d.campaign.brief.channels[0].withdrawn = d.campaign.brief.channels[0].withdrawn ? [] : ['同款展机'],
           d => d.campaign.focus_need = 'Q3',
           d => d.scope.project_id = d.campaign.scope.project_id = 'wrong',
           d => d.campaign.delivery.binding = '0'.repeat(64),
@@ -227,9 +250,10 @@ def test_sdk_campaign_in_dispatch_and_original_follow_ups(profiles, selected):
         ]) {
           const copy = structuredClone(data);
           change(copy);
-          assert.throws(()=>study.present(copy,ctx));
+          assert.throws(()=>study.present(copy,ctx), Error, String(change));
         }
-    """], input=json.dumps(data, ensure_ascii=False), text=True, check=True, cwd=root, timeout=20)
+    """], input=json.dumps(dict(data=data, phrase=phrase, scenario=scenario), ensure_ascii=False),
+                   text=True, check=True, cwd=root, timeout=20)
 
 
 def test_same_task_rebuilt_after_withdrawal_cannot_reuse_a_previous_campaign(profiles):
