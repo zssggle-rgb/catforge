@@ -37,7 +37,7 @@ async function readOnce(prompt, signal, execute, retry = false) {
   } finally { rmSync(temp, { recursive: true, force: true }); }
 }
 
-export function createWorker(execute = analyze) {
+export function createWorker(execute = (prompt, signal) => analyze(prompt, signal)) {
   // Run one model at a time on A. Queue two independent requests instead
   // of rejecting a second user while the first answer is being prepared.
   let chain = Promise.resolve();
@@ -54,7 +54,7 @@ export function createWorker(execute = analyze) {
         raw += chunk;
         if (raw.length > 8192) return res.writeHead(413).end();
       }
-      const { prompt } = JSON.parse(raw);
+      const { prompt, resume } = JSON.parse(raw);
       if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 1800)
         return res.writeHead(400).end();
       if (queued >= 3) return res.writeHead(503).end();
@@ -64,7 +64,7 @@ export function createWorker(execute = analyze) {
       chain = new Promise(done => { release = done; });
       await previous;
       if (controller.signal.aborted || Date.now() - admitted > 60000) return res.writeHead(503).end();
-      const answer = await execute(prompt, controller.signal);
+      const answer = await execute(prompt, controller.signal, resume);
       res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer));
     } catch {
       res.writeHead(502).end();
@@ -79,6 +79,13 @@ export function createWorker(execute = analyze) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.env.LISTEN_FDS !== "1") throw Error("systemd listener required");
-  process.env.CATFORGE_GTM_TOKEN = readFileSync(join(process.env.CREDENTIALS_DIRECTORY, "gtm-token"), "utf8").trim();
-  createWorker().listen({ fd: 3 });
+  const token = readFileSync(join(process.env.CREDENTIALS_DIRECTORY, "gtm-token"), "utf8").trim();
+  if (process.env.CATFORGE_TASK_ROUTING === "1") {
+    const { loadRuntime } = await import("../manager-answer/runtime.mjs");
+    const handler = await loadRuntime(process.env.OPENCLAW_CONFIG_PATH, token, "/run/catforge-oc");
+    createWorker(handler).listen({ fd: 3 });
+  } else {
+    process.env.CATFORGE_GTM_TOKEN = token;
+    createWorker((prompt, signal) => analyze(prompt, signal)).listen({ fd: 3 });
+  }
 }

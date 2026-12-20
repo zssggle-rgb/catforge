@@ -13,6 +13,7 @@ LoadCredential=openclaw.json:/etc/catforge-feishu/worker.json
 LoadCredential=gtm-token:/etc/catforge-feishu/gtm-token
 EnvironmentFile=/opt/catforge-graph-test/config/deepseek.env
 Environment=OPENCLAW_CONFIG_PATH=%d/openclaw.json
+Environment=CATFORGE_TASK_ROUTING=1
 Environment=PATH=/run/catforge-node/bin:/run/catforge-oc/node_modules/.bin:/usr/bin:/bin
 WorkingDirectory=/opt/catforge-feishu/current/tools/openclaw/feishu-expert
 ExecStart=/run/catforge-node/bin/node worker.mjs
