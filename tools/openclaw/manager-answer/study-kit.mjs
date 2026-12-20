@@ -64,6 +64,10 @@ export function* capacityMentions(prompt) {
 // The gateway replaces the exact alias with the selected brand and code.
 // Use the same grammatical boundary before and after that substitution.
 export function subjectPrefix(prefix, tail) {
+  // Treat a sibling label as a role only at a participant boundary. Keep
+  // any following brand intact for the same check after SKU resolution.
+  const sibling = /(?:^|[\s,。?!、]|冰箱|电商|比较|对比|参照|对照|以及|和|与|跟|看|查)(?:同门|同品牌款|兄弟款)(?:型号为?|是|为|的(?=\p{Script=Han}{2}))?/u;
+  prefix = prefix.split(sibling).at(-1);
   // 以 and 拿 may be part of the brand. Only strip a leading preposition
   // when the other half of the comparison immediately follows this SKU.
   if (/^\s*(?:作为|用作|当作|为|做|作|当)(?:对标|对照|参考|参照|竞品|对手|标杆)/u.test(tail)) {

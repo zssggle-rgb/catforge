@@ -350,6 +350,19 @@ test("comparison clauses bind the brand before and after selecting a model", () 
   }
 });
 
+test("sibling role words never replace explicit brand checks", () => {
+  const products = new Map([["XY-505B", "样牌 XY-505B"], ["XY-600C", "样牌 XY-600C"]]);
+  for (const role of ["同门", "同品牌款", "兄弟款"]) {
+    const prompt = "冰箱样牌 XY-505B 专业电商降5%保销额，比较" + role;
+    for (const label of ["", "样牌", " 样牌", "的样牌", "型号为样牌"]) {
+      checkNamedBrands(prompt + label + " XY-600C", products);
+      if (label) assert.throws(() => checkNamedBrands(prompt + label.replace("样牌", "错牌") + " XY-600C", products), /核对/);
+    }
+    assert.throws(() => checkNamedBrands(prompt + "样牌 XY-600C、错牌 XY-600C", products), /核对/);
+    assert.throws(() => checkNamedBrands("甲" + role + "样牌 XY-600C", products), /核对/);
+  }
+});
+
 test("full model comparisons bind both brands while preserving the connector", () => {
   const products = new Map([["AB-301X", "品牌甲 AB-301X"], ["CD-402Y", "品牌乙 CD-402Y"]]);
   for (const verb of ["放弃", "放弃了", "买了", "选择了", "选了"]) {
