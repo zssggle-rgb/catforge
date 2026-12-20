@@ -43,6 +43,13 @@ test("only transient read failure retries, same task and one pick, no stale resu
   assert.equal(result.report, brief.manager_report);
   assert.equal(result.actionSource, "default");
   assert.deepEqual([reads, picks, result.retried], [2, 1, true]);
+  const incomplete = await dispatch(q, signal, {
+    read: () => brief, pick: () => { throw Object.assign(Error(), { stage: "length" }); },
+  });
+  assert.equal(incomplete.presentationFailure, "length");
+  assert.equal(incomplete.actionSource, "default");
+  assert.equal(incomplete.report, brief.manager_report);
+  await assert.rejects(dispatch(q, signal, { read: () => brief, pick: () => { throw Error(); } }));
   await assert.rejects(dispatch(q, signal, { read: () => { reads++; throw Error("timeout"); }, pick }));
   const ac = new AbortController();
   await assert.rejects(dispatch(q, ac.signal, { read: () => { ac.abort(); return brief; }, pick }));
@@ -78,4 +85,34 @@ test("decline underspecified model sets, invalid JSON, mixed tasks and unsupport
   const price = await plan(models.join("和") + "成交价相差多少钱");
   assert.equal(price.args.focus, "prices");
   assert.equal(price.args.reference_model, models[1]);
+});
+
+test("selection cannot be replaced by transaction data. Require both parts of a mixed question", async () => {
+  const both = await plan(models.join(" 与 ") + "怎么选？谁卖得好？");
+  assert.throws(() => accept(both, brief));
+  assert.throws(() => accept(both, { ...brief, focus: "transactions" }));
+  assert.equal(accept(both, { ...brief, focus: "comparison" }).focus, "comparison");
+  const choice = await plan(models.join(" 和 ") + "如何选");
+  assert.throws(() => accept(choice, { ...brief, focus: "transactions" }));
+});
+
+test("two brands with the same capacity are not interchangeable", async () => {
+  const pair = await plan("样牌620和新牌620怎么选", () => ({
+    question: "CR-06", models: ["样牌620", "新牌620"], cue: "怎么选",
+  }));
+  const headline = "样牌 AB-620X 与 新牌 XY-620B";
+  const response = { ...brief, headline, subjects: ["AB-620X", "XY-620B"],
+    manager_report: brief.manager_report.replace("对比", headline) };
+  assert.equal(accept(pair, response).headline, headline);
+  assert.throws(() => accept(pair, { ...response, headline: headline.replace("新牌", "他牌"),
+    manager_report: response.manager_report.replace("新牌", "他牌") }));
+});
+
+test("no silent widening of time, platform exclusions or dimension scope", async () => {
+  for (const query of ["只看京东的成交", "只看平台电商，不要专业电商的销量", "上周销量",
+    "和XY-620B机身宽度75cm，高度180cm可以吗"]) {
+    await assert.rejects(plan("AB-459XYZ " + query), Clarify);
+  }
+  assert.equal((await plan("AB-459XYZ 近四周与前四周销量比较")).question, "BA-05");
+  assert.equal((await plan("AB-459XYZ 宣传10年保修有依据吗")).question, "PR-05");
 });

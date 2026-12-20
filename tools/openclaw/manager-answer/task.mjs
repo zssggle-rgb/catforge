@@ -52,12 +52,15 @@ function businessFocus(text) {
 }
 
 function conditions(prompt) {
+  requireThat(!/(?:不要|只排除|不看|除去|剔除|去掉|排除掉|除了?)\s*(?:专业|平台)电商|(?:平台|专业)电商(?:除外|以外)/.test(prompt),
+    "为避免混入排除项，请只写要查询的成交渠道。");
+  requireThat(!/(?:京东|天猫|苏宁|拼多多|抖音|淘宝|快手|线下|自营店|旗舰店)/.test(prompt),
+    "当前简报只能区分平台电商和专业电商，无法将某个店铺或平台当作成交渠道。");
   const channels = unique(prompt.match(/平台电商|专业电商/g) ?? []);
-  const dates = prompt.match(/\d{2,4}W\d\d|(?:最近|近|前|过去)[零一二两三四五六七八九十百\d]+[周月天]|\d{1,4}[年月日]|上月|上周|昨天|昨日|本月|去年/gi) ?? [];
-  requireThat(dates.every(d => /^(?:最近|近|过去)(?:4|四)周$/.test(d)),
-    "当前经营简报按最近四个完整周与前四周对照，暂时无法按指定日期查询。");
+  const dates = prompt.match(/\d{2,4}W\d\d|(?:最近|近|前|过去)[零一二两三四五六七八九十百\d]+[周月天]|\d{4}年|\d{1,2}[月日]|上月|上周|昨天|昨日|本月|去年/gi) ?? [];
   const sizes = [...prompt.replace(/\s+/gu, "").matchAll(/(机身|整机|柜位|柜体|橱柜|预留|开口|空间)?的?(宽|深|厚)(?:度)?(不超过|最多|不能超过|只有|上限为?|最大为?|限制在|不得超过|≤|仅|为)?(\d+(?:\.\d+)?)(厘米|毫米|cm|mm)(以内|以下)?/giu)];
-  requireThat(sizes.length <= 1, "请一次指定一个尺寸方向和上限。");
+  requireThat(sizes.length <= 1 && (prompt.match(/\d\s*(?:毫米|厘米|cm|mm)/gi)?.length ?? 0) <= 1,
+    "请一次指定一个尺寸方向和上限。");
   const dimension = sizes.map(([, object, axis, limit, value, unit, after]) =>
     ({ object, axis, limit: limit || after, value, unit }))[0];
   requireThat(!/(?:宽|深|厚|高).{0,8}\d+(?:\.\d+)?\s*(?:厘米|毫米|cm|mm)/i.test(prompt) || dimension,
@@ -70,7 +73,7 @@ function conditions(prompt) {
 async function identify(prompt, classify) {
   const exact = unique(explicitModels(prompt));
   const rest = exact.reduce((s, model) => s.replaceAll(model, ""), prompt.toUpperCase())
-    .replace(/(?:度|宽|深|厚|最多|超过|上限|仅|只有|≤|为)?\s*\d+(?:\.\d+)?\s*(?:CM|MM|厘米|毫米|元|台|周|天)/g, "");
+    .replace(/(?:度|宽|深|厚|最多|超过|上限|仅|只有|≤|为)?\s*\d+(?:\.\d+)?\s*(?:CM|MM|厘米|毫米|元|台|周|天|年)/g, "");
   const uncertain = !exact.length || alias.test(rest);
   const fixed = intent(prompt, uncertain ? 0 : exact.length);
   if (fixed && !uncertain) return { question: fixed, models: exact, via: "rule" };
@@ -112,6 +115,12 @@ export async function plan(prompt, classify, resume) {
     question === "CR-07", "同时涉及产品或人群与经营表现，请先选一项研究。");
   const [channel] = constraints.channels.length === 1 ? constraints.channels : [];
   const required = [output];
+  if (question === "BA-05" || question === "CR-07" || question === "CR-06") {
+    const recent = d => /^(?:最近|近|过去)(?:4|四)周$/.test(d);
+    requireThat(constraints.dates.every(d => recent(d) ||
+      (/^前(?:4|四)周$/.test(d) && constraints.dates.some(recent))),
+      "当前经营简报按最近四个完整周与前四周对照，暂时无法按指定日期查询。");
+  }
   const args = { lookup: "model", compact: true, plan: true };
   if (resume) args.version = resume.version;
   requireThat(!constraints.dimension || question === "CR-06",
@@ -141,6 +150,7 @@ export async function plan(prompt, classify, resume) {
       Object.assign(args, { own: first, competitor: second, view: "competitive_comparison" });
       if (channel) args.channel = channel;
       if (sales.test(prompt)) required.push("成交");
+      if (/怎么选|如何选|取舍|选哪|更适合|卖点|配置|优缺点|功能/.test(prompt)) required.push("选购");
       if (constraints.dimension) required.push("尺寸");
     } else {
       requireThat(!second, "请一次指定一款产品，或说明两款如何比较。");

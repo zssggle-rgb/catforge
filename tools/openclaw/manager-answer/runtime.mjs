@@ -37,14 +37,19 @@ export async function loadRuntime(configPath, token, root) {
       initialState: { model, systemPrompt, tools: [], thinkingLevel: "off" },
       getApiKey: () => apiKey,
       streamFn: (m, context, options) => streamSimple(m, context,
-        { ...options, signal, maxTokens: route ? 260 : 48, maxRetries: 0, apiKey }) });
+        { ...options, signal, maxTokens: route ? 320 : 128, maxRetries: 0, apiKey }) });
     const cancel = () => agent.abort();
     signal.addEventListener("abort", cancel, { once: true });
     try {
       await agent.prompt(JSON.stringify(payload));
       signal.throwIfAborted();
       const reply = agent.state.messages.at(-1);
-      if (reply?.role !== "assistant" || reply.stopReason !== "stop") throw Error("incomplete OpenClaw turn");
+      if (reply?.role !== "assistant" || reply.stopReason !== "stop") {
+        const failure = Error("incomplete OpenClaw turn");
+        failure.stage = ["length", "error", "aborted", "toolUse"].includes(reply?.stopReason)
+          ? reply.stopReason : "incomplete";
+        throw failure;
+      }
       return reply.content.filter(x => x.type === "text").map(x => x.text).join("").trim();
     } finally { signal.removeEventListener("abort", cancel); }
   }
@@ -59,7 +64,13 @@ export async function loadRuntime(configPath, token, root) {
     try {
       await client.connect(transport, { signal, timeout: 8000 });
       const result = await client.callTool({ name, arguments: args }, undefined, { signal, timeout: 30000 });
-      if (result.isError || !result.structuredContent) throw Error("unavailable expert data");
+      if (result.isError) {
+        const detail = result.content?.find(x => x.type === "text")?.text ?? "";
+        if (/完整型号|匹配授权|我品.*竞品角色|机型|型号对应/.test(detail))
+          throw new Clarify("未能确定机型或双方角色，请注明我品和竞品的完整型号。");
+        throw Error("unavailable expert data");
+      }
+      if (!result.structuredContent) throw Error("missing expert data");
       return result.structuredContent;
     } finally {
       if (transport.sessionId) await transport.terminateSession().catch(() => {});

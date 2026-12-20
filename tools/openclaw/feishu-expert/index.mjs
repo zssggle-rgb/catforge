@@ -5,7 +5,7 @@ import { continueWith } from "../manager-answer/dispatch.mjs";
 const ttl = 15 * 60_000;
 const fallback = "本次未取得可核对的专家卡片，请提供品牌、完整型号和要分析的问题后重试。";
 const short = /^(?:选|看|查看|第|追问)?\s*([1-9]|1[0-2])\s*(?:款|个|题)?[。？?]?$/;
-const contextQuestion = /^(?:那|再|这款|它|上述|这台|刚才|继续|为什么|具体|哪个渠道|只看)/u;
+const contextQuestion = /^(?:那|再|这款|它|上述|这台|刚才|继续|为什么|具体|哪个渠道|只看|改看|换成)/u;
 const topic = /竞品|竞争|对手|冲击|影响|销量|量价|卖得|低价|价格|降价|调价|成交|表现|目标人群|家庭|需求|客群|解决|对比|比较|取舍|价值|卖点|打动|争顾客|压力|优势|定位|购买|配置|渠道|谁更好|哪些产品|哪些冰箱|替代|哪款好|怎么选|反弹|先查谁|抢走|跟价|销售额|销额|复盘|掉量|便宜|恢复|还用查|核查|抢量|放量|少卖|降额|份额/i;
 const hasModel = /[0-9０-９]{2,}/u;
 const modelOrAlias = /[A-Z]{2,}-\d{2,}|[\p{Script=Han}]{2,}\s*\d{3}(?!\d|\s*(?:元|毫米|mm|台))/iu;
@@ -61,7 +61,7 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
         event.suppressReplyLifecycle || event.isTailDispatch || event.images?.length) return;
     const text = String(c.CommandBody || c.RawBody || c.BodyForAgent || "").trim();
     if (!text || text.startsWith("/") || (c.InboundEventKind && c.InboundEventKind !== "user_request")) return;
-    const key = JSON.stringify([c.AccountId, c.SessionKey, c.ChatType, c.To, c.SenderId, c.MessageThreadId]);
+    const key = JSON.stringify([c.AccountId, c.SessionKey || event.sessionKey, c.ChatType, c.To, c.SenderId, c.MessageThreadId]);
     const message = c.MessageSid || c.MessageSidFull;
     const time = now();
     compactCache(memory, time);
@@ -86,6 +86,7 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
         !(hasModel.test(text) && (topic.test(text) || productTopic.test(text)))) return;
     if (prior && (index >= 0 || contextual) && quoted && prior.message !== quoted)
       return notice("请针对最新卡片回复，或带上完整型号重新提问。");
+    if (contextual && prior.models.length && index < 0) return notice("请先回复卡片序号确定型号。");
     if (!/^om_[A-Za-z0-9_-]+$/.test(message || "")) return notice(fallback);
     seen.set(message, { until: time + ttl });
     if (pending.has(key)) return notice("上一张专家卡片正在生成，请稍后再问。");
@@ -104,7 +105,11 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
         if (selected) prompt = selectedQuestion(prior, selected);
         else if (contextual && prior.binding && !prior.models.length) {
           const models = prior.binding.models.join(" 和 ");
-          prompt = models + "，" + text;
+          const change = text.match(/^(?:那)?(?:只看|改看|换成)?(专业电商|平台电商)(?:呢|怎么样)?[？?。]?$/);
+          if (change) {
+            const base = prior.prompt.replace(/(?:只看|改看|换成)?(?:专业电商|平台电商)/g, "");
+            prompt = change[1] + "，" + base.replace(/^[，, ]+/, "");
+          } else prompt = models + "，" + text;
         } else if (contextual) prompt = "上次问题为「" + prior.prompt + "」。本次问题为「" + text + "」。沿用原型号重新查询。";
         result = await ask(socket, prompt, signal, selected ? continueWith(prior, selected) : undefined);
         if (result.clarification) return notice(result.clarification);
@@ -114,7 +119,7 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
           return notice("候选型号或数据版本已变化，请用完整型号重新查询。");
         if (selected) result.confirmed = [...(prior.confirmed ?? []), selected];
         if (contextual && result.version !== prior.version) return notice("图谱版本已更新，请重新指定型号查询。");
-        result.prompt = contextual && !result.models.length ? prior.prompt : prompt;
+        result.prompt = contextual && !result.binding && !result.models.length ? prior.prompt : prompt;
         card = managerCard(result);
       }
       signal.throwIfAborted();

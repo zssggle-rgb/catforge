@@ -33,13 +33,15 @@ export function accept(task, result) {
   check(exact.every(x => subjects.includes(x)) && new Set(subjects).size === subjects.length);
   const remaining = subjects.filter(s => !exact.includes(s));
   for (const model of task.models.filter(m => !exact.includes(m))) {
-    const capacity = model.match(/\d{2,4}/)?.[0];
-    const matches = remaining.filter(s => capacity && s.match(/^[A-Z]+-(\d+)/)?.[1] === capacity);
+    const [, brand, capacity] = model.toUpperCase().match(/^(.+?)\s*(\d{2,4})/) ?? [];
+    const matches = remaining.filter(s => capacity && s.match(/^[A-Z]+-(\d+)/)?.[1] === capacity &&
+      brief.report.toUpperCase().includes(brand + " " + s));
     check(matches.length === 1);
     remaining.splice(remaining.indexOf(matches[0]), 1);
   }
   if (task.question !== "CR-07" || task.models.length > 1) check(subjects.length === task.models.length);
   if (task.required.includes("成交")) check(["comparison", "transactions"].includes(brief.focus));
+  if (task.required.includes("选购")) check(["comparison", "selection"].includes(brief.focus));
   if (task.conditions.channels.length === 1 && (task.question === "CR-05" || task.required.includes("成交"))) {
     check(brief.report.includes(task.conditions.channels[0]));
   }
@@ -72,13 +74,20 @@ export async function dispatch(prompt, signal, { classify, read, pick }, resume)
   }
   signal.throwIfAborted();
   const bound = accept(task, data);
-  let draft = "";
+  let draft = "", presentationFailure;
   if (!bound.models.length) {
-    draft = await pick(task.skill, { prompt, report: bound.report, choices: data.selection_hint }, signal);
+    try {
+      draft = await pick(task.skill, { prompt, report: bound.report, choices: data.selection_hint }, signal);
+    } catch (error) {
+      // The study has passed all checks. A failed optional choice may use
+      // the existing default order, never substitute another study or text.
+      if (!error.stage) throw error;
+      presentationFailure = error.stage;
+    }
     signal.throwIfAborted();
   }
   const answer = renderAnswer(bound, draft);
-  return { ...answer, retried, binding: { id: task.id, models: task.models, via: task.via,
+  return { ...answer, retried, presentationFailure, binding: { id: task.id, models: task.models, via: task.via,
     tool: task.tool, skill: task.skill, required: task.required } };
 }
 
