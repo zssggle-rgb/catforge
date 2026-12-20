@@ -64,6 +64,16 @@ def test_relation_sdk_and_evidence(release):
     asyncio.run(run())
 
 
+def test_profiles_cannot_substitute_a_competitor_list_or_invert_a_demand_question():
+    data = models(sample())
+    args = dict(sku="A", compact=True, plan=True)
+    for kind in ("product_definition", "consumer_demand"):
+        with pytest.raises(RoutingError, match="competitor-relations"):
+            dispatch(data, CategoryProfile(**args, profile_type=kind, prompt="同一渠道有哪些对手，静音怎么选？"))
+    with pytest.raises(RoutingError, match="consumer_demand"):
+        dispatch(data, CategoryProfile(**args, prompt="它为老人解决了哪些操作难题？"))
+
+
 def test_planned_relations_keep_user_subjects_and_scope(release):
     snap = choices(release, pairs=("AX",), ranked=True)
     snapshots = {snap.scope.category_code: snap}

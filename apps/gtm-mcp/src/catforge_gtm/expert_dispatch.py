@@ -1,4 +1,6 @@
 """Shared SKU resolution for the existing four product entry points."""
+import re
+
 from pydantic import Field, model_validator
 
 from .categories import CategoryInput, RoutingError, select
@@ -77,6 +79,16 @@ def _research_question(q):
             q.trade_channel in ("专业电商", "平台电商") and q.trade_channel in q.prompt)):
         return "CR-05"
     if isinstance(q, CategoryProfile) and q.profile_type in ("product_definition", "consumer_demand"):
+        # A single-SKU profile cannot supply a list of competing products. Tell
+        # the agent what to reread, without picking a model or changing the scope.
+        current = q.prompt.rsplit("本次问题为「", 1)[-1]
+        if q.plan and re.search(r"(?:哪些|哪几款|哪个|哪款|什么)(?:直接|主要|其他|同类)?(?:竞品|竞争对手|对手)"
+                                r"|(?:跟谁|和谁|哪些产品|哪些型号)(?:争顾客|竞争|争夺)", current):
+            raise RoutingError("原问在找竞争对象。请读 catforge-competitor-relations，用 "
+                               "analyze_new_competitor_impact 的 both 视图保留原问、渠道和选购条件。")
+        if q.plan and q.profile_type == "product_definition" and re.search(
+                r"(?:回应|解决|满足).{0,14}(?:需求|难题)|(?:哪些|什么)(?:家庭|客群|人群)", current):
+            raise RoutingError("原问在查目标人群或需求。请读 catforge-consumer-demand，原问用 consumer_demand 重查。")
         return "PR-05" if q.profile_type == "product_definition" else "CI-04"
     raise RoutingError("当前视图不支持该研究简报。")
 
