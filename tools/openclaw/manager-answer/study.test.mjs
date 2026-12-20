@@ -46,7 +46,8 @@ test("only historical brand actions can disambiguate a price or selling point re
 test("declined mixed history and pricing questions never reach classification", async () => {
   const declined = one("CR-02", { match: () => 0 });
   const history = "乙牌冰箱近期有没有调整卖点";
-  for (const other of ["我们调价了吗", "我们也打算跟价", "怎么定价", "我方该如何定价"]) {
+  for (const other of ["我们调价了吗", "我们也打算跟价", "怎么定价", "我方该如何定价",
+    "我们也在考虑跟价", "我们准备跟价", "要不要跟价", "我方产品也调价了吗", "我们应该跟价吗"]) {
     await assert.rejects(route(history + "？" + other, declined), Clarify);
     await assert.rejects(route(other + "？" + history, declined), Clarify);
   }

@@ -205,7 +205,7 @@ const observed = new RegExp([
 function checkHistoryConflict(ctx) {
   if (!ctx.category || ctx.models.length) return;
   const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
-  const other = /(?:我们|我方|我品|我司|自家)(?:也|是否|要不要|该不该|需要|打算|计划|有|跟着)*(?:调价|跟价|定价|涨价|降价)|(?:怎么|如何)定价/gu;
+  const other = /(?:我们|我方|我品|我司|自家)[^，,。？?！!；;]{0,20}?(?:调价|跟价|定价|涨价|降价)|(?:怎么|如何)定价|跟价/gu;
   const rest = text.replace(other, " ");
   requireInput(rest === text || rest.search(observed) < 0,
     "请分开查询竞争品牌已发生的动作和我方价格问题。");
