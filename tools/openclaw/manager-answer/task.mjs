@@ -11,8 +11,12 @@ export const experts = {
   "CR-07": ["analyze_new_competitor_impact", "competitor-dynamics", "竞争压力"],
 };
 
+// Chinese keyboards often produce full-width parentheses in variant codes.
+// Keep the original question verbatim, but use one spelling for all SKU checks.
+const modelText = text => text.replace(/[！-～]/gu, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).toUpperCase();
+
 export function explicitModels(text) {
-  return text.toUpperCase().match(/[A-Z]{2,}-\d{2,}[0-9A-Z-]*(?:\([A-Z0-9]+\)[0-9A-Z-]*)?/gu) ?? [];
+  return modelText(text).match(/[A-Z]{2,}-\d{2,}[0-9A-Z-]*(?:\([A-Z0-9]+\)[0-9A-Z-]*)?/gu) ?? [];
 }
 
 const unique = items => [...new Set(items)];
@@ -73,7 +77,7 @@ function conditions(prompt) {
 // URL, model suffix, filter, grant or caller identity comes from generated text.
 async function identify(prompt, classify) {
   const exact = unique(explicitModels(prompt));
-  const rest = exact.reduce((s, model) => s.replaceAll(model, ""), prompt.toUpperCase())
+  const rest = exact.reduce((s, model) => s.replaceAll(model, ""), modelText(prompt))
     .replace(/(?:度|宽|深|厚|最多|超过|上限|仅|只有|≤|为)?\s*\d+(?:\.\d+)?\s*(?:CM|MM|厘米|毫米|元|台|周|天|年)/g, "");
   const uncertain = !exact.length || alias.test(rest);
   const fixed = intent(prompt, uncertain ? 0 : exact.length);
@@ -93,14 +97,15 @@ async function identify(prompt, classify) {
   // quotes the brand as well must not invalidate or replace those codes.
   const models = !uncertain ? exact : suggestion.models.map(x => {
     requireThat(typeof x === "string" && x.length <= 80 && prompt.includes(x));
-    if (exact.includes(x.toUpperCase())) return x.toUpperCase();
+    if (exact.includes(modelText(x))) return modelText(x);
     const end = prompt.indexOf(x) + x.length;
     requireThat(x.match(alias)?.[0] === x && rest.includes(x.toUpperCase()) &&
       !/[A-Z0-9]/i.test(prompt[end] ?? ""));
     return x;
   });
   requireThat(unique(models).length === models.length && exact.every(x => models.includes(x)));
-  models.sort((a, b) => prompt.toUpperCase().indexOf(a.toUpperCase()) - prompt.toUpperCase().indexOf(b.toUpperCase()));
+  const source = modelText(prompt);
+  models.sort((a, b) => source.indexOf(modelText(a)) - source.indexOf(modelText(b)));
   const unused = models.reduce((s, model) => s.replaceAll(model.toUpperCase(), ""), rest);
   requireThat(!alias.test(unused), "机型或数字条件还未确认，请使用完整型号。");
   requireThat(suggestion.question !== "CR-06" || models.length === 2, "请确认两款产品的完整型号。");
@@ -115,6 +120,8 @@ async function identify(prompt, classify) {
 /** @returns {Promise<Task>} */
 export async function plan(prompt, classify, resume) {
   requireThat(typeof prompt === "string" && prompt.trim() && prompt.length <= 1800);
+  requireThat(!/[A-Z]{2,}-\d{2,}[0-9A-Z-]*(?:\s+\([A-Z0-9]|\([A-Z0-9]+(?![A-Z0-9)]))/.test(modelText(prompt)),
+    "请确认完整型号及括号中的后缀。");
   const constraints = conditions(prompt);
   const identified = resume ? resumeChoice(prompt, resume) : await identify(prompt, classify);
   const { question, models } = identified;
@@ -175,7 +182,7 @@ function resumeChoice(prompt, previous) {
   const { models, question, version } = previous;
   requireThat(Object.hasOwn(experts, question) && typeof version === "string" && version &&
     typeof previous.id === "string" && /^[a-f0-9-]{36}$/i.test(previous.id) &&
-    Array.isArray(models) && models.every(x => typeof x === "string" && x && prompt.toUpperCase().includes(x.toUpperCase())) &&
+    Array.isArray(models) && models.every(x => typeof x === "string" && x && modelText(prompt).includes(modelText(x))) &&
     explicitModels(prompt).every(x => models.includes(x)));
   return { question, models, via: "selection" };
 }

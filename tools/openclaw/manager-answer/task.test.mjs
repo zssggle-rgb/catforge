@@ -63,6 +63,17 @@ test("when all codes are explicit the classifier can only supply intent", async 
   assert.deepEqual(pair.models, [a, b]);
 });
 
+test("a full-width suffix stays bound through routing, classification and selection", async () => {
+  const q = "样牌 XX-654QR（B）最近出了几台？";
+  const t = await plan(q, () => ({ question: "BA-05", cue: "出了几台", models: ["XX-654QR（B）"] }));
+  assert.equal(t.args.own, a);
+  assert.equal(t.prompt, q);
+  assert.equal((await route("ＸＸ－６５４ＱＲ（Ｂ）的核心卖点")).args.sku, a);
+  assert.equal((await plan(q, null, { ...t, version: "v2" })).args.own, a);
+  await assert.rejects(route("XX-654QR（B 最近销量"), Clarify);
+  await assert.rejects(route("XX-654QR (B) 最近销量"), Clarify);
+});
+
 test("a leading brand and capacity go to the graph without selecting a variant", async () => {
   const impact = await route("样牌620价格很低，对我们哪些产品有影响？销量受到冲击吗？");
   assert.equal(impact.question, "CR-07");
