@@ -75,9 +75,9 @@ function priceInput(text) {
   if (i < 0 || trial.test(clauses[i]) || action.test(clauses[i])) return text;
   const price = clauses[1 - i];
   if (!/(?:降价?|涨价?|上调|下调)\d+(?:\.\d+)?%/u.test(price) || !target.test(price)) return text;
-  const share = /((?:目标(?:销量)?份额|(?:销量)?份额目标)(?:为|是|按|设为|定为|:)?)(\d+(?:\.\d{1,4})?)%/u;
+  const share = /((?:目标(?:销量)?份额|(?:销量)?份额目标)(?:为|是|按|设为|定为|:)?|(?:销量)?份额(?:达到|做到|提升到|提高到|升至))(\d+(?:\.\d{1,4})?)%/u;
   const found = clauses[i].match(share);
-  if (!found || Number(found[2]) > 100 || /(?:销额|销售额|金额|成交额)的?目标份额/u.test(clauses[i])) return text;
+  if (!found || Number(found[2]) > 100 || /(?:销额|销售额|金额|成交额)的?(?:目标)?份额/u.test(clauses[i])) return text;
   clauses[i] = clauses[i].replace(share, "$1");
   return clauses.join("。");
 }
@@ -106,9 +106,36 @@ function step(text) {
   return String(Number(value));
 }
 
-const outlet = /店|门市|专柜|卖场|商场|商城|超市|分销商|经销商|分站|站点|分部|专区|分区|片区|大区|[东南西北][站区]|华[东南西北中]|地区|省份/u;
-const priceBand = /价格?带|价格?段|价位|价档|档位|价格(?:区间|范围)|[高低中](?:价|档|端)/u;
-const priceRange = /[\d百千万K](?:元|块)?(?:这?一?档|及?以[上下内]|左右|[~～—–至到-](?:低于)?[一二两三四五六七八九十\d])|(?:低于|高于|超过|不到)\d{3,}(?![\d台%])/u;
+// The price reader has no subset parameter. Account for the full request,
+// including joint questions, rather than maintaining a list of places or SKUs.
+const requestWords = new RegExp([
+  /冰箱|空调|彩电|电视|电热水器|油烟机|冰柜|洗衣机|REFRIGERATOR|AC|TV|ELECTRIC_WATER_HEATER|RANGE_HOOD|FREEZER|WASHER/,
+  /(?:只看|仅看|只算|仅限|限定|就看|单看|只要|限于)?(?:专业|平台)电商|成交渠道|整个渠道|渠道|完整业务周|完整周|最近|过去|当前|现在|目前|本期|近期|近/,
+  /同品牌款|同门|兄弟款|竞品|对手|我品|我方|我们|本品|主款|本款(?:升|L)?|这款|该款|这台|它|产品|型号|机型|单品|SKU|对比|比较|对照|参照|参考|以及|还有|同时|另外|分别/,
+  /试算|测算|估算|算一下|算算|算下|试一试|试试|试着|调价|试价|变价|调整|价格|原价|现价|成交|均价|维持|上调|下调|提价|调高|调低|调幅|涨幅|降幅|幅度|降价?|涨价?|常态|长期|常规|打|试|这一档|三档|档位对照|调|定/,
+  /标价|吊牌价|挂牌价|建议零售价|到手价为|[降涨调]至|\d+(?:\.\d+)?(?:元|块钱)/,
+  /(?:\d+(?:\.\d+)?|[一二两三四五六七八九十几]+)(?:%|个?点|台|周|折)|多卖|少卖|卖出|卖到|卖|销量|销售额|销额|收入|不变|不降|不掉|持平|保持住?|保住|保证|保额|保|额|门槛|至少|最多|最少|总共|一共|增加|新增|增量|增长|减少|上升|下降|下滑|掉量|这么多|多少|少|几台|台|才|现有|原来|原/,
+  /市场位置|市场|大盘|排名|位置|变化|变动|变|排第几|问题|自己|自身|原因|经营诊断|量额双降|走弱|回落|顾客|用户|消费者|可能|购买|入选|选中|备选|列入|放弃|下单|选择|买|理由|同一档|同档|目标|份额|占比|中位数|可争取|争取|空间|达到|做到|拿到|提升到|提高到|升至|设为|定为/,
+  /请问|请|麻烦|帮我|给我|想知道|告诉我|分析|判断|建议|核对|核算|一下|看看|要不要|该不该|能不能|值不值|应该|是否|如果|假如|假设|要是|考虑|打算|计划|准备|划算|有用|值得|合适|怎么|如何|为什么|什么|为啥|需要|还是|或者|可以|能否|可否|才能|才可/,
+  /若|我|想|要|能|可|需|得|还|会|该|才|按|在|为|因|是|有|到|先|再|就|也|只|看|查|问|给|把|与|和|跟|或|及|另|各|约|的|时|了|后|吗|呢|啊|吧|行|[,.!?、。:;()“”]/,
+].map(pattern => pattern.source).join("|"), "gu");
+
+function wholeChannel(text, prompt, models) {
+  if (text.includes("\0")) return false;
+  const coded = explicitModels(prompt).reduce((rest, code) => rest.replaceAll(code, "\0"), text);
+  const parts = models.reduce((rest, model) => rest.replaceAll(normalize(model), "本款"), coded).split("\0");
+  return parts.every((part, index) => {
+    if (!part.replace(requestWords, "")) return true;
+    if (index === parts.length - 1) return false;
+    // A brand immediately before a full code must also match the MCP receipt.
+    for (let size = 2; size <= Math.min(14, part.length); size++) {
+      const name = part.slice(-size);
+      if (/^(?:\p{Script=Han}{2,8}|[A-Z]{2,14})$/u.test(name) && !/省|市|区|县|店|仓|门$|限|仅|排除|价/u.test(name)
+        && !part.slice(0, -size).replace(requestWords, "")) return true;
+    }
+    return false;
+  });
+}
 
 function args({ models, prompt, channel, channels = [], dates = [], dimension }) {
   const text = normalize(prompt);
@@ -116,16 +143,13 @@ function args({ models, prompt, channel, channels = [], dates = [], dimension })
   requireInput(!already.test(text), "请先核实已发生调价的时间和对照条件，不能用试算判断效果。");
   requireInput(!/利润|毛利|保(?:住|持)?(?:销量|量)|预测|销量会|会多卖|弹性/u.test(text),
     "本题只能试算销额持平门槛。保利润需成本与毛利口径，销量预测需试行或弹性证据。");
-  // Keep unlabelled ranges visible even if a price resembles a capacity.
-  // A hyphen inside a full model code is never a price separator.
-  const scope = explicitModels(prompt).reduce((rest, code) => rest.replaceAll(code, "本款"), text);
-  requireInput(!outlet.test(scope.replace(/(?:专业|平台)电商/gu, " ")) && !priceBand.test(scope) && !priceRange.test(scope),
-    "试价只支持一个完整渠道，无法限定具体店铺、地区或自定价档。请确认是否按整个专业电商或平台电商试算。");
   requireInput(channel && channels.length === 1 && !/全渠道|线上|线下|直播|京东|天猫|自营|其他渠道/u.test(text),
     "请指定一个试价渠道，专业电商或平台电商。");
   requireInput(!dimension && dates.every(d => /^(?:最近|近|过去)(?:4|四)周$/u.test(d)) &&
     !/本周|上周|本月|上月|今年|去年|季度|月度|同期|前四周|前4周|上个|过去一个月|同比|环比|(?:[一二三五六七八九十]|\d+)周(?!后)/u.test(text.replace(/(?:最近|近|过去)?4周/gu, "")),
     "试价只用同渠道最近四个完整业务周，请确认这个口径。");
+  requireInput(wholeChannel(active, prompt, models),
+    "试价只支持一个完整渠道，无法限定店铺、地区、配置或自定价档。请确认是否按整个专业电商或平台电商试算。");
   const roles = participants(text, models);
   const masked = models.reduce((rest, model) => rest.replaceAll(normalize(model), "本款"), active);
   const rate = step(priceInput(masked));

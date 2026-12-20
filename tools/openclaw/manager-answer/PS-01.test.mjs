@@ -76,13 +76,42 @@ test("specific shops and custom price bands cannot become channel-wide trials", 
   }
 });
 
+test("unrecognized subsets before or after the trial stop before any channel read", async () => {
+  let reads = 0;
+  for (const limit of ["仅限北京市", "北京", "广东省", "南边区域", "只要两门的", "低价款", "自营仓",
+    "只看银色", "排除会员", "只算嵌入式", "小容量", "清仓批次", "指定网点", "新客"])
+    for (const model of ["容声505，", "样牌 XY-505B "])
+      for (const clause of [limit + "，降5%保销额", "降5%保销额，" + limit, "，" + limit + "，降5%要多卖多少台保住销额？"]) {
+        const prompt = "冰箱" + model + "在专业电商" + clause;
+        await assert.rejects(dispatch(prompt, new AbortController().signal, { read() { reads++; } }), Clarify, prompt);
+      }
+  assert.equal(reads, 0);
+  for (const cap of ["容声505", "容声 505 升", "容声505L"]) {
+    const task = await route("冰箱" + cap + "，专业电商我想试着降5%，多卖20台能保住销额吗？");
+    assert.equal(task.args.price_step_pct, "5");
+  }
+  for (const phrase of ["仅限专业电商，若降5%要多卖多少台才能保额？",
+    "在平台电商最近少卖这么多，是市场问题吗，降5%有用吗？",
+    "专业电商近四周销量下降，应该先查市场还是自己？降5%要多卖多少台才能保住销额？"]) {
+    const channel = phrase.includes("平台") ? "平台电商" : "专业电商";
+    const args = price.args({ prompt: "冰箱样牌 XY-505B " + phrase, models: ["XY-505B"],
+      channels: [channel], channel });
+    assert.equal(args.price_step_pct, "5");
+  }
+  for (const brand of ["美的", "西门子", "样牌"]) {
+    const task = await route("冰箱" + brand + " XY-505B 专业电商降5%保额");
+    assert.equal(task.args.own, "XY-505B");
+  }
+});
+
 test("a separate share target is not a second price step, in either order", async () => {
   const space = { match: () => 2, args: ctx => ({ sku: ctx.models[0], lookup: "model", channel: ctx.channel }) };
   const modules = new Map([["PS-01", price], ["MR-06", space]]);
   const combined = q => plan("冰箱容声505" + q, assert.fail, undefined, modules);
   const goal = "按目标份额15%，还有多少可争取空间？";
   const hold = "专业电商近四周降5%，要多卖多少台才能保住销额？";
-  for (const share of [goal, "按目标销量份额15.25％，还有多少可争取空间？", "如果拿到同档参考份额，还有多少可争取空间？"]) {
+  for (const share of [goal, "按目标销量份额15.25％，还有多少可争取空间？",
+    "如果销量份额达到15%，还有多少可争取空间？", "如果拿到同档参考份额，还有多少可争取空间？"]) {
     for (const clause of [share + hold, hold + share]) {
       const task = await combined(clause);
       const item = task.question === "PS-01" ? task : task.additional[0].task;
@@ -100,7 +129,7 @@ test("a separate share target is not a second price step, in either order", asyn
   }
   const two = hold.replace("降5%", "降8%后降5%");
   for (const clause of [two + goal, goal + two]) await assert.rejects(combined(clause), Clarify, clause);
-  for (const note of ["在城南店", "近两周", "上月", "高价带", "按标价"]) {
+  for (const note of ["在城南店", "近两周", "上月", "高价带", "按标价", "仅限城区", "，只要两门的"]) {
     const task = await combined(note + goal + hold);
     assert.ok(task.additional[0].missing, note);
   }
