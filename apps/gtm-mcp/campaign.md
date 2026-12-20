@@ -57,3 +57,4 @@
 - `channels[].task` 列责任人、物料要求、缺件、撤回项、演示限制、验收和交接。`option` 为备选，`blocked` 需补证，`prepare` 仅可准备，`trial` 有条件试投。须有主张、目标、声明可用的渠道、配套资源及 `campaign_brief.confirmed` 中的 `review` 产品审核、`budget` 预算、`calendar` 档期、`measurement` 观察窗及基线、停止门槛四项确认，才进入试投顺序。确认项只是业务输入，不代填金额、日期或观察结果。
 - 原答重读锁定 `version`、`analysis_id`、完整原参和问题。任务变化须重新读取。复用时按最新授权和声明调用 `review_asset(strategy, brief, channel, expected=原方案.delivery.binding)`。主张、引用、客群、条件或资源改变均拒绝旧交接。旧脚本入口不消费本次许可，脚本集成另验。
 - 无观察时仅列公式和停止条件。具备脱敏样本时，程序可调用 `measure_campaign(sample, baseline)` 检查同批去重、分子归属和基线可比性。该离线核算不接收身份信息或销售归因，不读取线上反馈。详见[交付记录](../../docs/expert-qa/delivery/CS-02.md)。
+- 样本来源须明确且不同，目标、渠道、客群、观察窗和有效样本定义须完整一致。去除标识首尾空白后去重。两边相同的占位符仍为缺失，匿名成员未知时整组待核。完成名单缺失不能视作零人，明确空名单且分母有效才计零。基线为零可报告百分点变化。

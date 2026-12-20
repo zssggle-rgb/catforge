@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_serializer, model_validator
 
-from .catalog import Digest, Material, Product, ProductScope, Record, Text, canonical_hash, require
+from .catalog import Digest, Material, Product, ProductScope, Record, Text, canonical_hash, known, require
 from .definition import SellingPoint
 from .message_strategy import INSTALL, ClaimReview, MessageFocus, MessageRoute, MessageStrategy, selected_claim
 
@@ -395,40 +395,55 @@ def review_asset(strategy: MessageStrategy, brief: CampaignBrief, channel: Chann
 
 class CampaignSample(Record):
     """An attributed, anonymous sample for a business-supplied measurement window."""
-    source_id: Text
+    source_id: str | None = None
     goal: Goal
     channel: Channel
-    cohort: Text
-    window: Text
-    definition: Text
-    eligible: tuple[Text, ...]
-    completed: tuple[Text, ...]
+    cohort: str | None = None
+    window: str | None = None
+    definition: str | None = None
+    eligible: tuple[str | None, ...] | None = None
+    completed: tuple[str | None, ...] | None = None
 
 
 class CampaignRate(Record):
     sources: tuple[Text, ...]
-    denominator: int
-    numerator: int
+    denominator: int | None = None
+    numerator: int | None = None
     rate: float | None = None
     change_pp: float | None = None
     gap: str | None = None
 
 
+def _sample_text(value: str | None) -> str | None:
+    if known(value) is None:
+        return None
+    value = value.strip()
+    return None if value.casefold() in {"—", "－", "未知", "暂无", "n/a", "null", "unknown"} else value
+
+
 def measure_campaign(sample: CampaignSample, baseline: CampaignSample | None = None) -> CampaignRate:
     """Do not infer exposure, attribution or sales from planning inputs."""
-    eligible, completed = set(sample.eligible), set(sample.completed)
-    sources = (sample.source_id,) if baseline is None else (sample.source_id, baseline.source_id)
+    rows = (sample,) if baseline is None else (sample, baseline)
+    sources = tuple(s for row in rows if (s := _sample_text(row.source_id)))
+    keys = ("goal", "channel", "cohort", "window", "definition")
+    scopes = [tuple(_sample_text(getattr(row, key)) for key in keys) for row in rows]
+    if len(sources) != len(rows) or any(None in scope for scope in scopes):
+        return CampaignRate(sources=sources, gap="来源、目标、渠道、客群、观察窗或有效样本定义缺失。")
+    if len(set(sources)) != len(rows) or len(set(scopes)) != 1:
+        return CampaignRate(sources=sources, gap="样本重复或目标、渠道、客群、观察窗及有效样本定义不一致。")
+    if sample.eligible is None or sample.completed is None:
+        return CampaignRate(sources=sources, gap="有效样本或完成记录缺失，不能按零人计算。")
+    eligible, completed = set(map(_sample_text, sample.eligible)), set(map(_sample_text, sample.completed))
+    if None in eligible or None in completed:
+        return CampaignRate(sources=sources, gap="匿名成员标识缺失，无法核实分母或完成者归属。")
     counts = dict(denominator=len(eligible), numerator=len(completed), sources=sources)
-    if not eligible or not completed <= eligible or "-" in eligible:
+    if not eligible or not completed <= eligible:
         return CampaignRate(**counts, gap="分母为零或完成者不在同批触达人群中。")
     rate = len(completed) / len(eligible)
     if baseline is None:
         return CampaignRate(**counts, rate=rate, gap="尚无可比基线。")
-    if (sample.source_id == baseline.source_id or any(getattr(sample, key) != getattr(baseline, key)
-            for key in ("goal", "channel", "cohort", "window", "definition"))):
-        return CampaignRate(**counts, gap="样本重复或目标、渠道、客群、观察窗及有效样本定义不一致。")
     control = measure_campaign(baseline)
     if control.rate is None:
-        return CampaignRate(**counts, gap="基线缺少同口径有效分母或归属。")
+        return CampaignRate(sources=sources, gap="基线缺少同口径有效分母或归属。")
     return CampaignRate(**counts, rate=rate, change_pp=(rate - control.rate) * 100,
                         gap="基线为零，不计算相对增幅。" if not control.rate else None)

@@ -44,6 +44,8 @@ function match({ prompt, models }) {
 
 const ambiguous = "请明确哪一个渠道或哪项素材被撤回或仍待确认。";
 const clauses = text => text.split(/[，,。！？；;\n]|但是?|不过|然而|可是|后来/).filter(Boolean);
+const collective = /以上|上述|前述|前面|此前|之前|这些|它们|这批|那批|这俩|那俩|两者|二者|双方|各项|[二两三四五六七八九\d]+(?:样|件|项|个|份)|全部|一概|统统|一律|均|都/;
+const uncertainUse = /不|未|无|没|否|待|停|撤|禁|取消|暂停|暂缓|暂时|暂且|暂缺|拒绝|限制|失效|到期|过期|收回|退回|作废|冻结|存疑|受限|再议|待定|另议|搁置|有变|另说|有问题|再确认|先等等|作罢|勿|别/;
 const coordinatedAssets = new RegExp("^(?:(?:和|及|与|、|以及)(?:" + assetName + "))*$");
 const ownerOnly = new RegExp("^(?:已有|有|没有|撤掉|撤下|的)?(?:" + assetName + ")");
 const currentPrefix = /^(?:目前|现在|仍然|仍|现|仅限|仅|只|也|还|已经|已){0,3}$/;
@@ -91,7 +93,7 @@ function readChannels(text) {
   const parts = clauses(text);
   const names = [...new Set([...text.matchAll(media)].map(hit => channelNames[hit[0]]))];
   for (const channel of names) rows.set(channel, { channel, availability: "unknown", resources: [] });
-  let current, previous = [];
+  let current, previous = [], priorApproval = false;
   for (const part of parts) {
     const mentions = [...part.matchAll(media)];
     const local = [...new Set(mentions.map(hit => channelNames[hit[0]]))];
@@ -137,6 +139,16 @@ function readChannels(text) {
         assets.push({ row, name, state });
       }
     }
+    // A collective or unnamed restriction can reach back beyond the last
+    // clause. Never treat an unassigned negative as continuing permission.
+    const implicitReview = priorApproval && /^(?:现|目前|现在)?(?:未|没|不)通过$/.test(part);
+    const unnamed = !assets.length && !local.length && !isApproval(part) && !implicitReview;
+    if ([...rows.values()].some(row => row.resources.length)) {
+      if (collective.test(part) && (unnamed || uncertainUse.test(part)))
+        requireInput(!uncertainUse.test(part) && /(?:都|均)(?:仍|已)?(?:可用|有效|获批|就绪)$/.test(part), ambiguous);
+      else if (unnamed && uncertainUse.test(part)) requireInput(afterDeny.test(part), ambiguous);
+    }
+    priorApproval = approvals.some(([, cue]) => cue.test(part));
     if (unresolvedChange.test(part) && !isApproval(part)) {
       requireInput(assets.some(a => a.state === "unavailable" || a.state === "unknown") ||
         local.some(key => rows.get(key).availability === "unavailable") || afterDeny.test(part), ambiguous);
@@ -172,7 +184,7 @@ function readApprovals(text) {
       // A bare later review or an omitted subject can cancel a confirmation.
       // It cannot establish a missing approval.
       if (isApproval(part)) accepted.delete("review");
-      else if (previous.length && /^(?:现|已|刚|被|又|还没|待|未|暂|不再|取消|撤)/.test(part) &&
+      else if (previous.length && /^(?:现|目前|已|刚|被|又|还没|没|待|未|暂|不|取消|撤)/.test(part) &&
           !resources.some(([, cue]) => cue.test(part)) && ![...part.matchAll(media)].length)
         for (const key of previous) accepted.delete(key);
       previous = [];
@@ -208,8 +220,8 @@ function requireSupportedUse(text) {
   // material licence must never override a restriction on its use.
   for (const part of clauses(text)) {
     const use = part.replace(/拍摄授权/g, "素材许可");
-    const limited = /不|没|未|无|禁|暂缓|暂停|停止|取消|撤|限制|待|难以|避免|别|勿|仅|只|拒绝|存疑|不能|无法|可否|是否|能否/;
-    requireInput(!(/拍|录制|出镜|演示|展示|展出|试用|示范|摄像|录像|上镜|出样|实操/.test(use) && limited.test(use)) &&
+    requireInput(!(/拍|录制|出镜|演示|展示|展出|试用|示范|摄像|录像|上镜|出样|实操/.test(use) &&
+      (uncertainUse.test(use) || /难以|避免|仅|只/.test(use))) &&
       !/(?:只|仅)(?:能|可|允许|准|限|用|做|给|有|支持|保留|提供|供).*(?:核对表|清单|文字|资料|图文|文案|图片|静态|纸质|说明书)/.test(use),
     "请先明确哪些物料获准使用、能否拍摄或现场演示。存在用途限制时请单列允许的物料再查询。");
   }

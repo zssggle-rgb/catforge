@@ -158,6 +158,28 @@ def test_independent_channel_gates_and_campaign_metrics(profiles):
         CampaignBrief(confirmed=("review", "review"))
 
 
+def test_missing_measurement_fields_are_not_shared_attribution():
+    fields = dict(goal="comparison", channel="product_page", cohort="A", window="7d", definition="v1",
+                  eligible=["p", "q", " p "], completed=["p", "p "])
+    current = CampaignSample(**fields, source_id="s1")
+    base = CampaignSample(**dict(fields, source_id="s2", completed=["p", "q"]))
+    result = measure_campaign(current, base)
+    assert (result.denominator, result.numerator, result.rate, result.change_pp) == (2, 1, 0.5, -50)
+    assert measure_campaign(current, base.model_copy(update={"source_id": " s1 "})).rate is None
+    assert measure_campaign(current, base.model_copy(update={"completed": ()})).change_pp == 50
+    for key in ("cohort", "window", "definition", "source_id", "eligible", "completed"):
+        for placeholder in (None, "", " ", "-", " - ", "未知", " N/A "):
+            value = ["p", placeholder] if key in ("eligible", "completed") else placeholder
+            left = CampaignSample(**dict(current.model_dump(), **{key: value}))
+            right = CampaignSample(**dict(base.model_dump(), **{key: value}))
+            for args in ((left,), (left, base), (current, right), (left, right)):
+                result = measure_campaign(*args)
+                assert result.gap and result.rate is None and result.change_pp is None, (key, value)
+                assert result.numerator is result.denominator is None
+    for key in ("eligible", "completed"):
+        assert measure_campaign(current.model_copy(update={key: None})).rate is None
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="Node required for the study adapter")
 @pytest.mark.parametrize("scenario", ["selected", "missing", "withdrawn", "expired", "unconfirmed", "documents"])
 def test_sdk_campaign_in_dispatch_and_original_follow_ups(profiles, scenario):
