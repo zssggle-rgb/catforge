@@ -516,7 +516,8 @@ if (existsSync(new URL("./studies/BA-01.mjs", import.meta.url))) {
           for (const extra of ["市场规模是多少？", "市场销量多少？", "市场份额呢？", "市场销量？",
             "市场份额是否上升？", "市场销量如何变化？", "市场销售额变了吗？", "大盘销量和销额？"])
             await assert.rejects(plan(text + extra), Clarify, text + extra);
-          for (const extra of ["市场增量有多少？", "大盘涨了多少？", "市场变化如何？", "市场均价是多少？"]) {
+          for (const extra of ["市场增量有多少？", "大盘涨了多少？", "市场变化如何？", "市场均价是多少？",
+            "大盘减少了多少？", "市场均价增减多少？", "市场有多少？", "大盘是多少？", "市场多少？"]) {
             await assert.rejects(plan(text + extra), Clarify, text + extra);
             await assert.rejects(plan(text.replace(tail, extra + tail)), Clarify, extra + text);
           }

@@ -239,7 +239,7 @@ function driverScope(matches, ctx, constraints) {
   const another = /(?:^|[?？。；;，,])(?:还有|另外|再看|再查|以及)?(?:(?:市场|大盘)的?)?(?:份额|占比|销量|销额|销售额|成交额|成交量|增长)(?:是否|有没有|[？?。；;]|$)/u;
   // 市场 and 大盘 can be the subject of their own question without a
   // metric (“大盘涨了多少”). A list such as “大盘、份额还是结构” is not one.
-  const movement = /(?:市场|大盘)的?(?:份额|占比|销量|销额|销售额|成交额|成交量|增长|均价|成交价|价格)?(?:是否|有没有|变|涨|跌|降|下|上|如何|怎样|怎么|了|呢)/u;
+  const movement = /(?:市场|大盘)的?(?:份额|占比|销量|销额|销售额|成交额|成交量|增长|均价|成交价|价格)?(?:是否|有没有|变|涨|跌|降|下|上|增减|增加|减少|如何|怎样|怎么|了|呢|(?:是|有|为)?多少)/u;
   const total = /(?:市场|大盘)的?(?:份额|占比|销量|销额|销售额|成交额|成交量|增长|均价|成交价|价格)(?:[和与及、]|是|有|为|多少|[？?。；;]|$)/u;
   requireInput(!metric.test(prompt) && !another.test(prompt) && !movement.test(prompt) && !total.test(prompt),
     "请明确要先了解品牌增长来源还是市场规模与份额。");
