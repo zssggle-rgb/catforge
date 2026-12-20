@@ -104,6 +104,26 @@ function date(value) {
     new Date(value).toISOString().startsWith(value);
 }
 
+// retail.monday accepts YYWww and 20YYWww. ISO week one contains January 4,
+// and each week's Thursday must still be in that ISO year (including W53).
+const day = 86400000;
+function monday(label) {
+  const parts = text(label) && label.match(/^(?:20)?(\d\d)W(\d\d)$/u);
+  check(parts);
+  const year = 2000 + Number(parts[1]);
+  const fourth = Date.UTC(year, 0, 4);
+  const start = fourth - ((new Date(fourth).getUTCDay() + 6) % 7) * day;
+  const value = start + (Number(parts[2]) - 1) * 7 * day;
+  check(new Date(value + 3 * day).getUTCFullYear() === year);
+  return value;
+}
+
+function fourWeeks(weeks) {
+  check(Array.isArray(weeks) && weeks.length === 4);
+  const first = monday(weeks[0]);
+  for (const [index, label] of weeks.entries()) check(monday(label) === first + index * 7 * day);
+}
+
 function priceItem(row, auth) {
   fields(row, ["role", "sku", "brand", "model", "channel", "basis_cny", "source", "valid_from",
     "valid_until", "can_stack", "candidate_cny", "discounts"]);
@@ -118,9 +138,8 @@ function priceItem(row, auth) {
     fields(source, ["kind", "analysis_id", "version", "weekly_version", "channel", "sku", "weeks"]);
     check(["PS-01", "PS-02"].includes(source.kind) && text(source.analysis_id) &&
       source.version === auth.version && source.weekly_version === auth.weekly_version &&
-      source.channel === row.channel && source.sku === row.sku && Array.isArray(source.weeks) &&
-      source.weeks.length === 4 && source.weeks.every(w => text(w) && /^(?:20)?\d\dW(?:0[1-9]|[1-4]\d|5[0-3])$/u.test(w)) &&
-      unique(source.weeks.map(w => w.slice(-5))));
+      source.channel === row.channel && source.sku === row.sku);
+    fourWeeks(source.weeks);
   }
   if ("candidate_cny" in row) {
     check(text(row.candidate_cny));
@@ -214,9 +233,14 @@ export function checkParticipants(question, args, ctx) {
   if (participants(question, args, ctx)) return true;
 }
 
+function checkPeriod(period, weeks) {
+  check(period?.expected_weeks === 4 && period.first_week === weeks[0] && period.last_week === weeks[3]);
+}
+
 function promotion(plan, args, picks) {
   if (args.promotion_selection) {
-    // Proposed selection report partitions own members into two disjoint sets.
+    // This only verifies partition consistency. Selection cannot authorize an
+    // offer: each SKU needs a separate trusted lookup before a brief is built.
     const { brand, objective } = args.promotion_selection;
     const { members, candidate_skus, excluded_skus } = plan;
     check(plan.brand === brand && plan.objective === objective && Array.isArray(members) &&
@@ -225,17 +249,26 @@ function promotion(plan, args, picks) {
       sameSet(members.map(m => m.sku), [...candidate_skus, ...excluded_skus]));
     return;
   }
+  const weeks = plan.portfolio_windows?.current;
+  fourWeeks(weeks);
+  check(Array.isArray(plan.weekly_edition.weeks) && equal(weeks, plan.weekly_edition.weeks.slice(-4)));
   const expected = brief(args.promotion_brief);
   check(equal(brief(plan.brief), expected) && Array.isArray(plan.items) && plan.items.length === expected.items.length);
   for (const [i, item] of plan.items.entries()) {
-    const row = expected.items[i], base = item.baseline;
-    check(equal(offer(item.offer), row) && item.portfolio_sku?.sku === row.sku &&
+    const row = expected.items[i], base = item?.baseline;
+    check(equal(offer(item?.offer), row) && item.portfolio_sku?.sku === row.sku &&
       base?.question_id === "PS-01" && base.channel === args.channel && base.version === plan.version &&
-      equal(base.scope, plan.scope) && base.weekly_edition?.version === plan.weekly_edition.version &&
+      equal(base.scope, plan.scope) && equal(base.weekly_edition, plan.weekly_edition) &&
       item.model === base.product?.model && base.competitor == null);
     product(picks.get(row.sku), base.product);
-    if (row.sibling === null) check(base.sibling == null);
-    else product(picks.get(row.sibling), base.sibling);
+    if (base.baseline == null) check(row.sibling === null && plan.status === "partial");
+    else checkPeriod(base.baseline, weeks);
+    if (base.observed_trend != null) check(equal(base.observed_trend.current, base.baseline));
+    if (row.sibling === null) check(base.sibling == null && base.sibling_baseline == null);
+    else {
+      product(picks.get(row.sibling), base.sibling);
+      checkPeriod(base.sibling_baseline, weeks);
+    }
   }
 }
 
@@ -269,15 +302,50 @@ function pricing(ladder, review, args, picks) {
     const requested = items.find(row => row.sku === echo.sku);
     check(equal(echo, requested) && cents(before_cny, true) === cents(requested.basis_cny, true));
     const after = cents(after_cny, true);
+    // For discount terms this checks the echo and amount shape only. The
+    // study must independently verify the resulting price before presentation.
     if ("candidate_cny" in requested) check(after === cents(requested.candidate_cny, true));
   }
+}
+
+// BA-04 orders contributions by change, PI-03 enumerates members. Join by
+// SKU and compare both originals in full, even when nobody was named.
+function portfolioRoles(plan, args) {
+  const { channels, members } = plan.business;
+  check(Array.isArray(channels) && channels.length === 1);
+  const [ledger] = channels;
+  check(ledger?.channel === args.channel && ledger.own?.channel === args.channel &&
+    ledger.market?.channel === args.channel && Array.isArray(ledger.products) &&
+    Array.isArray(members) && Array.isArray(plan.roles) &&
+    members.length === ledger.products.length && members.length === plan.roles.length);
+  const identities = new Map(members.map(row => [row?.sku, row]));
+  const contributions = new Map(ledger.products.map(row => [row?.sku, row]));
+  check(identities.size === members.length && contributions.size === members.length);
+  const roles = new Map();
+  for (const row of plan.roles) {
+    const sku = row?.identity?.sku;
+    const member = identities.get(sku), contribution = contributions.get(sku);
+    check(text(sku) && !roles.has(sku) && member && contribution && text(member.model) &&
+      equal(row.identity, member) && equal(row.contribution, contribution) &&
+      row.market_position?.sku === sku && row.market_position.model === member.model &&
+      row.market_position.role === "own" && (!args.brand || member.brand === args.brand) &&
+      (!args.market || (member.market === args.market && row.market_position.market === args.market)) &&
+      ["core_sales_candidate", "upgrade_candidate", "coverage_candidate", "verify"].includes(row.role));
+    const first = contribution.first_positive;
+    if (first != null) check(first.sku === sku && first.channel === args.channel);
+    roles.set(sku, row);
+  }
+  return roles;
 }
 
 function portfolio(plan, review, args, picks, auth) {
   const base = plan.business;
   check(base.question_id === "BA-04" && base.version === plan.version && equal(base.scope, plan.scope) &&
-    (base.brand ?? null) === (args.brand ?? null) && (base.selection.market ?? null) === (args.market ?? null) &&
+    (base.brand ?? null) === (args.brand ?? null) && base.selection &&
+    (base.selection.market ?? null) === (args.market ?? null) && Array.isArray(base.windows?.current) &&
     text(plan.layout_week) && plan.layout_week === base.windows.current.at(-1));
+  const roles = portfolioRoles(plan, args);
+  for (const [sku, pick] of picks) product(pick, roles.get(sku)?.identity);
   const removal = args.portfolio_trial?.remove_skus ?? auth?.remove_skus;
   if (review) {
     reviewHeader(review, plan, base.weekly_edition.version);
@@ -286,19 +354,6 @@ function portfolio(plan, review, args, picks, auth) {
         review.actions.every(row => row.removed == null || (Array.isArray(row.removed) && row.removed.length <= 1)));
     }
   }
-  const roles = new Map();
-  for (const [sku, pick] of picks) {
-    const members = base.members.filter(row => row.sku === sku);
-    const matches = plan.roles.filter(row => row.identity.sku === sku);
-    check(members.length === 1 && matches.length === 1);
-    const [row] = matches;
-    product(pick, members[0]);
-    product(pick, row.identity);
-    check(row.market_position.sku === sku && row.market_position.model === pick.model &&
-      row.market_position.role === "own" && row.contribution.sku === sku &&
-      ["core_sales_candidate", "upgrade_candidate", "coverage_candidate", "verify"].includes(row.role));
-    roles.set(sku, row.role);
-  }
   if (!removal) return;
   check(Array.isArray(review?.actions) && (!args.portfolio_trial || sameSet(removal, review.remove_skus)));
   const actions = review.actions.filter(row => Array.isArray(row.removed) &&
@@ -306,7 +361,7 @@ function portfolio(plan, review, args, picks, auth) {
   check(actions.length === 1);
   for (const member of actions[0].removed) {
     product(picks.get(member.sku), member);
-    check(member.role === roles.get(member.sku));
+    check(member.role === roles.get(member.sku).role);
   }
 }
 
@@ -317,7 +372,8 @@ export function verifyParticipants(task, data) {
   const ctx = task.study?.ctx;
   if (!Object.hasOwn(views, question)) {
     participants(question, args, ctx);
-    check(!("promotion_selection" in data) && !("pricing_review" in data) && !("coverage_review" in data));
+    check(!("promotion_selection" in data) && !("promotion_review" in data) &&
+      !("pricing_review" in data) && !("coverage_review" in data));
     return;
   }
   check(tool === "get_market_size" && equal(models, ctx?.models) && (!ctx?.args || equal(args, ctx.args)));
@@ -331,7 +387,7 @@ export function verifyParticipants(task, data) {
   const report = data[wrapper], auth = ctx.participants;
   check([...Object.values(views), "promotion_selection"].every(key => key === wrapper || !(key in data)) &&
     (question === "PS-03" || !("pricing_review" in data)) && (question === "PI-03" || !("coverage_review" in data)) &&
-    (wrapper === "promotion_plan" || !("promotion_review" in data)));
+    !("promotion_review" in data));
   const weekly = (question === "PI-03" ? report?.business : report)?.weekly_edition?.version;
   check(report?.question_id === question && text(data.version) && report.version === data.version &&
     (!args.version || args.version === data.version) && report.channel === args.channel &&

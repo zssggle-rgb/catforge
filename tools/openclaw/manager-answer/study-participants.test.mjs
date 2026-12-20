@@ -9,7 +9,8 @@ const category = "REFRIGERATOR", channel = "专业电商", compare_channel = "�
 const scope = { instance: "inventory", source_id: "input", project_id: "p", category_code: category,
   snapshot: "snapshot", fact_manifest_hash: "manifest" };
 const version = "catalog", weekly_version = "ledger", week = "26W50";
-const edition = { version, scope, weekly_edition: { version: weekly_version } };
+const current = ["26W47", "26W48", "26W49", week];
+const edition = { version, scope, weekly_edition: { version: weekly_version, weeks: ["26W46", ...current] } };
 const brand = "甲牌";
 const a = { sku: "code/A", brand, model: "XA-305Z(E)" };
 const b = { sku: "code/B", brand, model: "XB-400X" };
@@ -44,34 +45,39 @@ function accepts(f, products) {
   assert.deepEqual(f, original);
 }
 
+const inconsistent = error => error.constructor === Error && error.message === "inconsistent study participants";
+
 function rejects(f, ...changes) {
   for (const change of changes) {
     const { task, data } = structuredClone(f);
     change(data, task);
-    assert.throws(() => verifyParticipants(task, data), Error, change.toString());
+    assert.throws(() => verifyParticipants(task, data), inconsistent, change.toString());
   }
 }
 
 // Also change the preselected request for invalid shape cases: malformed input
 // must fail even if faithfully copied. Stale approval is tested separately.
-function invalid(f, ...changes) {
+function rejectsInput(expected, f, ...changes) {
   for (const change of changes) {
     const copy = structuredClone(f);
     const { args, study: { ctx } } = copy.task;
     change(args, ctx);
     if (ctx.participants) ctx.participants.request = structuredClone(args);
-    assert.throws(() => request(copy), Error, change.toString());
+    assert.throws(() => request(copy), expected, change.toString());
   }
 }
+
+const invalid = rejectsInput.bind(null, inconsistent);
+const clarifies = rejectsInput.bind(null, Clarify);
 
 test("ordinary top-level model and comparison paths stay with the original validator", () => {
   for (const [question, args] of [["PS-01", { view: "price_adjustment", own: a.model, sibling: b.model, lookup: "model" }],
     ["MR-04", { view: "size" }], ["BA-04", { view: "portfolio" }]]) {
     assert.equal(checkParticipants(question, args, {}), undefined);
     assert.equal(verifyParticipants({ question, args }, {}), undefined);
-    assert.throws(() => checkParticipants(question, { ...args, portfolio_trial: {} }, {}));
-    assert.throws(() => checkParticipants(question, { view: "pricing_ladder" }, {}));
-    assert.throws(() => verifyParticipants({ question, args }, { promotion_selection: {} }));
+    assert.throws(() => checkParticipants(question, { ...args, portfolio_trial: {} }, {}), inconsistent);
+    assert.throws(() => checkParticipants(question, { view: "pricing_ladder" }, {}), inconsistent);
+    assert.throws(() => verifyParticipants({ question, args }, { promotion_selection: {} }), inconsistent);
   }
 });
 
@@ -86,9 +92,9 @@ function selection() {
 test("proposed PS-02 selection needs authorized scope, no names, matched brand and partition", () => {
   const f = selection();
   accepts(f, []);
-  invalid(f, x => x.promotion_brief = { items: [] }, x => x.brand = brand,
-    x => delete x.promotion_selection.objective, (x, ctx) => ctx.models.push(a.model),
-    (x, ctx) => delete ctx.participants, x => x.promotion_selection.sku = a.sku);
+  invalid(f, x => x.promotion_brief = { items: [] }, x => x.brand = brand, x => x.promotion_selection.sku = a.sku);
+  clarifies(f, x => delete x.promotion_selection.objective, (x, ctx) => ctx.models.push(a.model),
+    (x, ctx) => delete ctx.participants);
   rejects(f, d => d.promotion_plan = {}, d => d.promotion_review = {},
     d => d.promotion_selection.brand = "乙牌", d => d.promotion_selection.objective = "traffic",
     d => d.promotion_selection.excluded_skus = [a.sku], d => d.promotion_selection.members[0].role = "competitor",
@@ -97,20 +103,26 @@ test("proposed PS-02 selection needs authorized scope, no names, matched brand a
     d => { d.promotion_plan = d.promotion_selection; delete d.promotion_selection; });
 });
 
-function promotion() {
+function promotion(sibling = true, weeks = current) {
   const items = [
     { sku: a.sku, sibling: b.sku, regular_hand_price_cny: "200.00", can_stack: false,
       discounts: [{ mechanism: "shop_coupon", amount_cny: 10, seller_cny: 0, condition: "单件" }] },
     { sku: b.sku, sibling: c.sku },
   ];
+  if (!sibling) delete items[1].sibling;
   const promotion_brief = { objective: "inventory", seller_budget_cny: "0", items };
+  const period = { first_week: weeks[0], last_week: weeks.at(-1), expected_weeks: 4, units: null, revenue: null };
+  const common = { ...edition, weekly_edition: { version: weekly_version, weeks: ["25W45", ...weeks] } };
   const rows = items.map((offer, i) => ({
     offer, model: [a, b][i].model, portfolio_sku: { sku: offer.sku },
-    baseline: { ...edition, channel, question_id: "PS-01", product: [a, b][i], sibling: [b, c][i], competitor: null },
+    baseline: { ...common, channel, question_id: "PS-01", product: [a, b][i], competitor: null,
+      baseline: period, observed_trend: { current: period }, sibling: offer.sibling ? [b, c][i] : null,
+      sibling_baseline: offer.sibling ? period : null },
   }));
   return fixture("PS-02", { view: "promotion_plan", promotion_brief },
-    [{ ...pick(a), requested: "甲牌305升" }, pick(b), pick(c)], {
-      promotion_plan: { ...edition, question_id: "PS-02", channel, brief: promotion_brief, items: rows },
+    [{ ...pick(a), requested: "甲牌305升" }, pick(b), ...(sibling ? [pick(c)] : [])], {
+      promotion_plan: { ...common, question_id: "PS-02", channel, brief: promotion_brief, items: rows,
+        portfolio_windows: { current: weeks, previous: [] } },
     });
 }
 
@@ -138,16 +150,45 @@ test("#249 PS-02 binds each offer, PS-01 and BA-04 row, including a participant 
     d => d.promotion_plan.scope.source_id = "other", (d, task) => task.tool = "get_product_value_map");
 });
 
+test("PS-02 requires the latest ordered four-week window, including a valid ISO year crossing", () => {
+  accepts(promotion(true, ["26W52", "26W53", "27W01", "27W02"]), [a, b, c]);
+  for (const weeks of [["25W52", "25W53", "26W01", "26W02"], ["26W46", "26W48", "26W49", "26W50"]]) {
+    const { task, data } = promotion(true, weeks);
+    assert.throws(() => verifyParticipants(task, data), inconsistent);
+  }
+  rejects(promotion(), d => d.promotion_plan.portfolio_windows.current.reverse(),
+    d => d.promotion_plan.portfolio_windows.current.splice(1, 1),
+    d => d.promotion_plan.portfolio_windows.current[2] = "26W48",
+    d => d.promotion_plan.weekly_edition.weeks.push("26W51"),
+    d => d.promotion_plan.items[0].baseline.baseline.last_week = "26W49",
+    d => d.promotion_plan.items[0].baseline.observed_trend.current.first_week = "26W46",
+    d => d.promotion_plan.items[0].baseline.sibling_baseline.first_week = "26W46",
+    d => d.promotion_plan.items[1].baseline.baseline.expected_weeks = 3,
+    d => d.promotion_plan.items[0].baseline.sibling_baseline = null,
+    d => d.promotion_plan.items[1].baseline.baseline = null);
+});
+
+test("PS-02 partial plan may lack a standalone baseline. Unbound supplemental reports are not consumed", () => {
+  const f = promotion(false);
+  f.data.promotion_plan.status = "partial";
+  f.data.promotion_plan.items[1].baseline.baseline = null;
+  f.data.promotion_plan.items[1].baseline.observed_trend = null;
+  accepts(f, [a, b]);
+  rejects(f, d => d.promotion_plan.items[1].baseline.sibling_baseline = d.promotion_plan.items[0].baseline.baseline,
+    d => d.promotion_review = { version: "other", channel: compare_channel, items: [] });
+});
+
 test("request binding rejects forged consent, changed pairs, missing names, aliases with suffix and invalid offers", () => {
   const f = promotion();
   const changed = structuredClone(f);
   changed.task.args.promotion_brief.items[0].sibling = c.sku;
-  assert.throws(() => request(changed));
+  assert.throws(() => request(changed), inconsistent);
   delete changed.task.study.ctx.participants;
   assert.throws(() => request(changed), Clarify);
+  clarifies(f, (x, ctx) => ctx.models.pop(), (x, ctx) => ctx.participants.members[0].role = "competitor",
+    (x, ctx) => ctx.participants.members[0].requested = ctx.models[0] = "甲牌305（E）");
   invalid(f, x => x.own = a.model, x => delete x.promotion_brief, x => x.view = "pricing_ladder",
-    (x, ctx) => ctx.tool = "other", (x, ctx) => ctx.models.pop(), (x, ctx) => ctx.participants.members[0].role = "competitor",
-    (x, ctx) => ctx.participants.members[0].requested = ctx.models[0] = "甲牌305（E）",
+    (x, ctx) => ctx.tool = "other",
     x => x.promotion_brief.items[0].sibling = a.sku, x => x.promotion_brief.items[1].sku = a.sku,
     x => x.promotion_brief.items[0].sku = a.model, x => x.promotion_brief.items[0].sibling = "other",
     x => x.promotion_brief.items[0].can_stack = 0, x => x.promotion_brief.items[0].discounts[0].seller_cny = 11,
@@ -193,7 +234,8 @@ test("#249 PS-03 observation binds only named members and preserves channel dire
   accepts(ladder(undefined, []), []);
   const f = ladder();
   accepts(f, [a, b]);
-  invalid(f, x => x.compare_channel = channel, x => x.weeks = 4, x => x.portfolio_trial = {});
+  clarifies(f, x => x.compare_channel = channel);
+  invalid(f, x => x.weeks = 4, x => x.portfolio_trial = {});
   rejects(f, d => d.pricing_ladder.members[a.sku].in_brand_scope = false,
     d => d.pricing_ladder.members[b.sku].role = "competitor", d => d.pricing_ladder.members[a.sku].sku = b.sku,
     d => d.pricing_ladder.members[a.sku].compare_transaction.channel = channel,
@@ -235,10 +277,12 @@ test("price terms retain denomination, funding condition, verified period and so
 
 function portfolio(named = [], remove = false) {
   const args = { view: "portfolio_plan", weeks: 4 };
-  const roles = [a, b, c].map(identity => ({ identity, role: "verify",
-    market_position: { sku: identity.sku, model: identity.model, role: "own" }, contribution: { sku: identity.sku } }));
+  const products = [a, b, c].map(({ sku }, i) => ({ sku, current: { units: String(i) },
+    evidence_ids: ["e" + i], first_positive: i ? { sku, channel, week } : null }));
+  const roles = [a, b, c].map((identity, i) => ({ identity, role: "verify",
+    market_position: { sku: identity.sku, model: identity.model, role: "own" }, contribution: products[i] }));
   const business = { ...edition, question_id: "BA-04", selection: { market: null }, members: [a, b, c],
-    windows: { current: ["26W47", "26W48", "26W49", week] } };
+    windows: { current }, channels: [{ channel, own: { channel }, market: { channel }, products }] };
   const data = { portfolio_plan: { question_id: "PI-03", version, scope, channel, business, layout_week: week, roles } };
   const local = {};
   if (remove) {
@@ -253,6 +297,27 @@ function portfolio(named = [], remove = false) {
   }
   return fixture("PI-03", args, named.map(pick), data, local);
 }
+
+test("PI-03 checks the whole BA-04 channel ledger even without named products and regardless of row order", () => {
+  for (const f of [portfolio(), portfolio([a]), portfolio([a, b], true)]) {
+    const channels = d => d.portfolio_plan.business.channels;
+    const products = d => channels(d)[0].products;
+    products(f.data).reverse();
+    accepts(f, f.task.study.ctx.participants?.members ?? []);
+    rejects(f, d => channels(d)[0].channel = compare_channel, d => channels(d).pop(),
+      d => channels(d).push(channels(d)[0]), d => delete d.portfolio_plan.business.channels,
+      d => channels(d)[0].own.channel = compare_channel, d => channels(d)[0].market.channel = compare_channel,
+      d => products(d).pop(), d => products(d).push(products(d)[0]),
+      d => products(d)[1].current.units = "100", d => d.portfolio_plan.roles[0].contribution.evidence_ids = [],
+      d => {
+        const [first, second] = products(d);
+        [first.sku, second.sku] = [second.sku, first.sku];
+      }, d => {
+        products(d)[1].first_positive.channel = compare_channel;
+        d.portfolio_plan.roles[1].contribution.first_positive.channel = compare_channel;
+      }, d => d.portfolio_plan.roles.pop(), d => d.portfolio_plan.business.members.pop());
+  }
+});
 
 test("#249 PI-03 ordinary roles stay readable. Single removal requires the selected row in coverage_review", () => {
   accepts(portfolio(), []);
