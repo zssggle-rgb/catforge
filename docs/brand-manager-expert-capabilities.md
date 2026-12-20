@@ -49,7 +49,7 @@
 | [BA-06](https://github.com/zssggle-rgb/catforge/issues/183) | 经营分析 · SKU | 单品经营诊断 | 第4批 | [冰箱单品复验](#ba-06) | [analyze_key_product_performance](../apps/gtm-mcp/product-diagnosis.md) · diagnosis | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [BA-07](https://github.com/zssggle-rgb/catforge/issues/184) | 经营分析 · SKU | 单品经营动作复盘表 | 待数据 | 待数据 | — | — |
 | [PI-01](https://github.com/zssggle-rgb/catforge/issues/185) | 产品创新 | 新品定义书 | 第5批 | [隔离验证记录](expert-qa/PI-01.md) | [get_product_value_map](../apps/gtm-mcp/new-product.md) · new_product | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
-| [PI-02](https://github.com/zssggle-rgb/catforge/issues/186) | 产品创新 | 产品迭代方案 | 第5批 | [隔离验证记录](expert-qa/PI-02.md) | [compare_products](../apps/gtm-mcp/iteration-plan.md) · iteration_plan | [catforge-competitive-comparison](../tools/openclaw/skills/catforge-competitive-comparison/SKILL.md) |
+| [PI-02](https://github.com/zssggle-rgb/catforge/issues/186) | 产品创新 | 产品迭代方案 | 第5批 | [分题交付](expert-qa/delivery/PI-02.md) | [compare_products](../apps/gtm-mcp/iteration-plan.md) · iteration_plan 1.1 | [双品迭代增补](../tools/openclaw/skills/catforge-competitive-comparison/studies/PI-02.md) |
 | [PI-03](https://github.com/zssggle-rgb/catforge/issues/187) | 产品创新 | 产品布局方案 | 第6批 | [隔离验证记录](expert-qa/PI-03.md) | [get_market_size](../apps/gtm-mcp/portfolio-plan.md) · portfolio_plan | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 第5批 | [冰箱单品复验](#ps-01) | [analyze_key_product_performance](../apps/gtm-mcp/price-adjustment.md) · price_adjustment | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第6批 | [冰箱隔离验收](#ps-02) | [get_market_size](../apps/gtm-mcp/promotion-plan.md) · promotion_plan | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
@@ -396,7 +396,8 @@
 **产品迭代方案**　[隔离回放](expert-qa/PI-02.md) · [调用说明](../apps/gtm-mcp/iteration-plan.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/iteration_plan.py)
 
 - **来源与方法**　取得同版 PR-06 的现款条件、CI-04 的购买问题和 CR-06 的双品对照后，列保留、补强、新增与精简候选、证据、约束和样机验收条件。业务周、渠道、竞品和产品条件随结果保留。
-- **调用与复用**　`compare_products` 传 `view=iteration_plan`，指定本品、竞品、已发布渠道和适用的安装条件。保存 `structuredContent.iteration_plan`，可用 IterationPlan 1.0 重读。共用双品对照 Skill。
+- **调用与复用**　`compare_products` 传 `view=iteration_plan`，指定本品、竞品、已发布渠道和适用的安装条件。按请求计算，保留 `structuredContent.iteration_plan` 1.1 和来源分析编号，兼容读取 1.0。共用双品对照 Skill 及[分题增补](../tools/openclaw/skills/catforge-competitive-comparison/studies/PI-02.md)。
+- **小奥交付**　[分题入口](../tools/openclaw/manager-answer/studies/PI-02.mjs) · [证据与验收](expert-qa/delivery/PI-02.md)。同版核对授权角色、原题和厂家引文、市场与同档证据。单独核指定对手，按明确失配、保留任务、补证、新增与精简试验排序。缺价格带表或本款未归档时不排改款顺序，明确指定的机身与取物条件只陈述单项。换款或换门槛需重算。
 - **验证边界**　仅冰箱隔离样本。正式产品取舍需核对使用体验、成本和可制造性，本次给出待验证的候选与验收要求。
 
 ## PI-03
