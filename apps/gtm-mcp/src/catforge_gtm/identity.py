@@ -69,6 +69,34 @@ def candidates(snapshots, field, value, lookup, category=None):
     return next((row for row in matches if row), [])
 
 
+def role_bound_models(snapshots, query, values):
+    """Resolve a model set only when every full name has one authorised role.
+
+    The agent may reverse the pair. Never expand a shortened name, infer a
+    category, or change the set of subjects to repair this type of error.
+    """
+    if not query.plan or not query.compact or query.lookup != "model":
+        return None
+    peers, own, codes = [], [], set()
+    for value in values:
+        if not value:
+            return None
+        choices = candidates(snapshots, "sku", value, "model", query.category_code)
+        if len(choices) != 1:
+            return None
+        match = choices[0]
+        if _clean(value) not in (_clean(match.model), _clean((match.brand or "") + match.model)):
+            return None
+        grant = snapshots[match.category_code].catalog.grant
+        if (match.sku in grant.own) == (match.sku in grant.competitors):
+            return None
+        codes.add(match.category_code)
+        (own if match.sku in grant.own else peers).append(value)
+    if len(codes) == 1 and len(peers) == 1 and own:
+        return peers[0], own
+    return None
+
+
 def resolve(snapshots, query):
     """Resolve each side independently. Only change lookup after resolving every side."""
     category = getattr(query, "category_code", None)

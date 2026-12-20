@@ -86,6 +86,16 @@ def test_competition(release):
     assert r.records[0].pairs[0].pressure == "watch"
     alias = CategoryImpact(competitor="样牌 BCD-405X", own="样牌 BCD-405A", focus="impact")
     assert dispatch(mapping, alias).analysis_id == r.analysis_id
+    swapped = CategoryImpact(competitor="样牌 BCD-405A", own_skus=["BCD-405X"], lookup="model",
+                             compact=True, plan=True, focus="impact", view="dynamics")
+    assert dispatch(mapping, swapped).analysis_id == r.analysis_id
+    prices = CategoryPerformance(own="BCD-405X", reference_model="BCD-405A", lookup="model",
+                                 compact=True, plan=True, focus="prices")
+    assert dispatch(mapping, prices).subjects == r.subjects
+    for args in ({"plan": False}, {"own_skus":["样牌405"]}, {"own_skus":["UNKNOWN"]},
+                 {"own_skus":["BCD-405X","BCD-405X"]}):
+        with pytest.raises(RoutingError):
+            dispatch(mapping, swapped.model_copy(update=args))
     assert joint_signal("unavailable", None).startswith("缺少")
     assert "不能据此确认" in r.manager_report and "BCD-4050B" not in r.text()
     assert dispatch(mapping, q.model_copy(update={"competitor": "样牌405"})).status == "choose_model"

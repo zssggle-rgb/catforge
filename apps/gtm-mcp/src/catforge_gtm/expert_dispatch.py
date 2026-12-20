@@ -3,7 +3,7 @@ from pydantic import Field, model_validator
 
 from .categories import CategoryInput, RoutingError, select
 from .competition_brief import competition_delivery, preview
-from .identity import Selection, resolve
+from .identity import Selection, resolve, role_bound_models
 from .impact_report import ImpactRequest, explain_impact
 from .manager_brief import delivery
 from .manager_decision import Focus, make_decision, unique
@@ -53,6 +53,16 @@ class CategoryProfile(ProfileRequest):
 
 
 def dispatch(snapshots, request):
+    if isinstance(request, CategoryImpact) and request.focus and request.competitor and request.own_skus:
+        group = role_bound_models(snapshots, request, [request.competitor, *request.own_skus])
+        if group:
+            peer, own = group
+            request = request.model_copy(update={"competitor": peer, "own_skus": own})
+    if isinstance(request, CategoryPerformance) and request.focus == "prices" and request.reference_model:
+        group = role_bound_models(snapshots, request, [request.reference_model, request.own, *request.other_own])
+        if group:
+            peer, own = group
+            request = request.model_copy(update={"reference_model": peer, "own": own[0], "other_own": tuple(own[1:])})
     query = resolve(snapshots, request)
     if isinstance(query, Selection):
         if request.follow_up:
