@@ -78,7 +78,7 @@ class TestReason(unittest.TestCase):
         graph, votes, stats = job.build(d, ["a", "b"], model, 2)
         self.assertGreater(stats["收窄"], 0)
         self.assertEqual(stats["main"], 1)
-        for edit in ("rank", "alias", "missing", "unsupported", "borrowed", "invented"):
+        for edit in ("rank", "alias", "missing", "unsupported", "borrowed", "invented", "silent"):
             copy = deepcopy(graph)
             product = copy["products"]["a"]
             row = product["reasons"]["h"]
@@ -92,6 +92,8 @@ class TestReason(unittest.TestCase):
                 row["trials"]["b"]["review"]["action"] = "保留"
             elif edit == "invented":
                 row["trials"]["b"]["prior"] = ["other"]
+            elif edit == "silent":
+                del row["trials"]["b"]["echoes"]
             else:
                 row["trials"]["b"]["challenge"] = ["other"]
             with self.assertRaises(ValueError):
@@ -120,3 +122,13 @@ class TestReason(unittest.TestCase):
         self.assertEqual(trial["review"]["excerpt"], "续航")
         self.assertEqual(trial["review"]["action"], "收窄")
         self.assertEqual(review.cues("面积1.25平方米")[1], review.cues("1.25㎡")[1])
+
+    def test_unverified_description_is_not_a_claim(self):
+        data = sample()
+        def inflated(stage, question, batch):
+            return dict(rows=[[i, "同", "长时续航", "长时续航随时随地充电", "使用条件"] for i, *_ in batch])
+        graph, _, _ = job.build(data, ["a"], inflated, 1)
+        result = graph["products"]["a"]["reasons"]["h"]["trials"]["b"]
+        self.assertNotIn("随时随地", str(result))
+        self.assertEqual(result["review"]["excerpt"], "长时续航")
+        self.assertTrue(any("20h" in z for _, _, z in result["echoes"]))

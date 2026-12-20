@@ -6,6 +6,7 @@ import re
 from unicodedata import normalize
 
 from intake import require
+from reason_comparison import terms
 from run import fingerprint
 
 # No category terms, identities, previous ranks, retrieval scores or expected answers in the task.
@@ -211,7 +212,32 @@ def adjudicate(products, index, cases, ask, pilot, limit):
         return sorted(v for group in executor.map(one, jobs) for v in group)
 
 
-def apply(products, graph, votes):
+def signals(entries):
+    output = defaultdict(list)
+    for ref, row in sorted(entries.items()):
+        phrases, measures = cues(row["text"])
+        for token in sorted(phrases | measures):
+            output[token].append(ref)
+    return output
+
+
+def crosscheck(products, index):
+    """Separate literal counterexamples from hypotheses, including unsampled alternatives."""
+    corpus = {s: signals(entries) for s, entries in index.items()}
+    for s, product in products.items():
+        for row in product["reasons"].values():
+            source = signals({k: index[s][k] for k in row["refs"]})
+            for t, trial in row["trials"].items():
+                pairs = defaultdict(set)
+                for key in sorted(source.keys() & corpus[t].keys()):
+                    # These are source pointers only. Never group evidence across opponents.
+                    pairs[source[key][0], corpus[t][key][0]].add(key)
+                if pairs:
+                    trial["echoes"] = [[l, r, sorted(keys)] for (l, r), keys in sorted(pairs.items())]
+
+
+def apply(products, graph, votes, index):
+    crosscheck(products, index)
     seen = set()
     for s, h, t, vote in votes:
         key = s, h, t
@@ -219,7 +245,18 @@ def apply(products, graph, votes):
         seen.add(key)
         trial = products[s]["reasons"][h]["trials"][t]
         conflicts = any(graph["products"][k]["conflicts"] for k in (s, t))
-        relation = vote["relation"]
-        # A registered conflict limits the precision of even a valid quoted comparison.
-        action = "收窄" if conflicts and relation == "同" else ACTIONS[relation]
-        trial["review"] = dict(vote, action=action, conflicts=conflicts)
+        claim = products[s]["reasons"][h]["hypothesis"]
+        excerpt = vote["excerpt"]
+        left = [index[s][r]["text"] for r in vote["left"]]
+        # A generated paraphrase can add an unsupported condition. Only publish the
+        # cited text and a question. Free-form model opinions remain in votes.json.
+        action = ACTIONS[vote["relation"]]
+        if action in ("保留", "收窄"):
+            overlap = terms(excerpt) & (terms(claim) | terms(vote["topic"])) & terms("｜".join(left))
+            literal = len(excerpt) >= 3 and any(excerpt in text for text in left)
+            if not literal and not overlap:
+                action = "待核"
+            elif not literal or conflicts:
+                action = "收窄"
+        trial["review"] = dict(action=action, excerpt=excerpt, left=vote["left"], right=vote["right"],
+                               conflicts=conflicts, check=vote["boundary"])

@@ -93,7 +93,7 @@ def build(data, skus, ask, limit, seed=None, accepted=None):
     cases = list(challenge.candidates(data, products, index))
     fresh = [x for x in cases if x[0][0] not in (seed or {})]
     votes = sorted((accepted or []) + challenge.adjudicate(products, index, fresh, ask, not seed, limit))
-    challenge.apply(products, data["graph"], votes)
+    challenge.apply(products, data["graph"], votes, index)
     require(all(products[s] == obj for s, obj in (seed or {}).items()), "小样结果漂移")
     return graph, votes, audit.verify(graph, data, skus, votes)
 

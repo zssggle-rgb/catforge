@@ -3,6 +3,8 @@ from collections import Counter
 from decimal import Decimal
 
 from intake_check import require
+from reason_challenge import cues
+from reason_comparison import terms
 
 
 def opponents(data, s):
@@ -55,6 +57,15 @@ def sources(data, sku):
             and slots[slot]["kind"] != "audience_text" and slots[slot].get("evidence_id")}
 
 
+def counter_index(data, sku, allowed):
+    pairs = {}
+    for ref in sorted(allowed):
+        phrases, measures = cues(data["docs"][sku]["passages"][ref][1])
+        for token in phrases | measures:
+            pairs.setdefault(token, ref)
+    return pairs
+
+
 def verify(graph, data, skus, votes):
     require(graph["schema"] == "reason-comparison-v1" and graph["scope"] == data["scope"]
             and graph["source"] == data["pin"] and graph["confidence"] == "claims_only"
@@ -64,6 +75,7 @@ def verify(graph, data, skus, votes):
     require(len(receipts) == len(votes), "重复判读")
     source = data["graph"]
     refs = {s: sources(data, s) for s in data["docs"]}
+    counter = {s: counter_index(data, s, keys) for s, keys in refs.items()}
     counts = Counter(products=len(skus))
     for s, product in graph["products"].items():
         item = source["products"][s]
@@ -86,13 +98,18 @@ def verify(graph, data, skus, votes):
             require(raw["role"] == row["role"] and row["hypothesis"] == raw["text"] and row["refs"] == expected
                     and row["trials"].keys() == pool.keys(), "购买理由或对照遗漏")
             tag = "core" if row["role"] == "核心" else "important"
+            local = counter_index(data, s, expected)
             counts[tag] += 1
             checked, supported, before, main_hit = False, False, False, False
             for t, trial in row["trials"].items():
                 slots, extra = trial["slots"], trial["challenge"]
                 require(len(slots) <= 2 and set(slots) <= set(refs[t].values()) and len(extra) <= 2
                         and set(extra) <= refs[t].keys() and trial["prior"] == sorted(paths[t].get(h, []))
-                        and set(trial) <= {"prior", "slots", "challenge", "review"}, "证据来源或旧路径不符")
+                        and set(trial) <= {"prior", "slots", "challenge", "review", "echoes"}, "证据来源或旧路径不符")
+                links = [(k, x, y) for x, y, tokens in trial.get("echoes", []) for k in tokens]
+                require(sorted(links) == sorted((k, local[k], counter[t][k]) for k in local.keys() & counter[t].keys()),
+                        "对照原文交集遗漏或串款")
+                counts["literal_leads"] += bool(links)
                 counts["trials"] += 1
                 main = pool[t]["rank"] is not None
                 if main:
@@ -105,8 +122,21 @@ def verify(graph, data, skus, votes):
                     counts["leads" if slots or extra else "unmatched"] += 1
                     continue
                 conflict = any(source["products"][i]["conflicts"] for i in (s, t))
-                action = {"同": "收窄" if conflict else "保留", "部": "收窄", "异": "撤回", "疑": "待核"}[vote["relation"]]
-                require(trial["review"] == dict(vote, action=action, conflicts=conflict)
+                excerpt = vote["excerpt"]
+                texts = [data["docs"][s]["passages"][r][1] for r in expected]
+                literal = len(excerpt) >= 3 and any(excerpt in text for text in texts)
+                shared = terms(excerpt) & terms("｜".join(texts))
+                basis = shared & (terms(raw["text"]) | terms(vote["topic"]))
+                if vote["relation"] == "异":
+                    action = "撤回"
+                elif vote["relation"] == "疑" or not (literal or basis):
+                    action = "待核"
+                elif literal and vote["relation"] == "同" and not conflict:
+                    action = "保留"
+                else:
+                    action = "收窄"
+                require(trial["review"] == dict(action=action, conflicts=conflict, excerpt=excerpt,
+                        left=vote["left"], right=vote["right"], check=vote["boundary"])
                         and vote["left"] and set(vote["left"]) <= set(expected) and vote["right"]
                         and all(r in refs[t] and (r in extra or refs[t][r] in slots) for r in vote["right"])
                         and len(vote["excerpt"]) >= 2 and all(vote["excerpt"] in data["docs"][t]["passages"][r][1]
