@@ -39,6 +39,7 @@ python ops/client.py --category REFRIGERATOR --consumer-map '{}' --report
 - 首组用 `group` 传已确认的 `task:编码` 或 `concern:编码`，也可改用 `group_name`。后者及 `compare_group` 优先精确匹配，再查至少两字的唯一片段。重名时读取 `insights.clarification` 核对依据和编码，重新提交。未点名时按最大 SKU 交集示例，保留所有并列对。
 - `path_filter` 可组合 `audience`、`scene`、`concern` 的通用编码或全名，以及 `value` 的产品利益原文。全部条件须落在同款同题，关注点和利益还须共用适用于该客群的标准。详情页仍列原组成员，筛选结果另见 `matching`、`filtered_market` 与 `filtered_union`。
 - `metric` 为 `both`、`units` 或 `revenue`，决定先读哪项。量额均保留实报格数。每个指标仅在本渠道品类分母为正且组内有记录时排名，缺报保留未知。并列各组扣除同一批高位组，合计另取并集。
+- 问“冰箱哪些客群的成交规模最大？”用 `{"category_code":"REFRIGERATOR","rank_dimension":"audience"}`，也可用 `scene` 或 `concern` 按场景或关注点看。单维排名覆盖全品类，不同时限定具体组或路径。此时 `market_examples` 和 `comparison` 按所选维度的通用编码定位 `dimensions`，`dimension_focus` 提供一个同题实例。即使该题缺少任务和关注点，已登记的客群、场景仍计入各自的单维范围。省略此参数时按需求组排序。
 
 `structuredContent.insights` 为 DemandInsights 1.1。以下结果在逐页剪裁同题明细之前生成。
 
@@ -46,7 +47,7 @@ python ops/client.py --category REFRIGERATOR --consumer-map '{}' --report
 | --- | --- |
 | `dimensions`、`dimension_markets` | 全品类客群、场景、任务、关注点和产品利益各自的关联题数、链接摘要及机型成交。用 `market_index` 查同一组成员，单维信息不可任意组合。不同款的本地利益编码不可通用。 |
 | `path_coverage` | 按组依次检查有通用客群、场景、任务、适用关注点、同标准产品利益的题数。查 `example` 的 SKU、题节点、标准及原文，`complete_market` 只统计有完整路径的机型。 |
-| `market_examples` | 分渠道及量额看 `order`、`unranked`。各组的 `additional_skus` 和 `current` 表示去掉所有更高组后新增关联的机型及其本期观察量额。并列层合计见 `tied_totals`。 |
+| `market_examples` | 分渠道及量额看 `order`、`unranked`。各组的 `additional_skus` 和 `current` 表示去掉所有更高组后新增关联的机型及其本期观察量额。并列层合计见 `tied_totals`。与 PR-03 对账时 `evidence_sha256` 和 `evidence_examples` 均沿用 MR-04 的整段查询周窗，包含存在的对照周。 |
 | `comparison` | `shared`、`left_only`、`right_only`、`union` 各自重取同渠道同周成交。共有机型中再列 `same_question_skus`。将右组加到左组时仅算右侧独有，不预测增销。 |
 
 总览页长 1 至 20。翻页可换页长，须传原版本，沿用其余条件，按 `next_offset` 顺序取至空。使用 `consumer_map_report.collect_consumer_members` 读取无筛选的完整报告序列，核对成员、周版、同题链接、五维目录与分页连续性。只取首页时只使用服务端全量汇总，不能把页面中的 `members` 当作全品类。详见[本轮交付记录](../../docs/expert-qa/delivery/CI-03.md)。

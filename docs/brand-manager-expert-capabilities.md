@@ -100,7 +100,7 @@
 
 - **来源与方法**　以 MR-04 当前授权周表与全品类成员为基准。复用 CI-04 同题的客群、场景、任务、关注点及本款产品回应。按通用任务或同题通用关注点分组，保留关联、交集与缺失状态。按渠道、周和 SKU 去重对账。
 - **调用与复用**　`get_consumer_map` 传 `{"category_code":"REFRIGERATOR"}`。保存 `structuredContent.consumer_map` 的同版完整页，或用 `read_consumer_map` 直接生成 ConsumerMap 1.0，供 PR-04、BA-03 和 PI-01 按成员与证据回查。
-- **小奥分题交付**　[分题入口](../tools/openclaw/manager-answer/studies/CI-03.mjs)按品类、周窗、指定组及同题条件调用 demand 视图。[研究程序](../apps/gtm-mcp/src/catforge_gtm/consumer_insights.py)在分页前生成 DemandInsights 1.1，保留五维目录、适用客群、同题例证、分渠道量额排序、重复及新增覆盖。与 PR-03 按同版 SKU、题节点及回应核对，交并成交使用 MR-04 同周事实。见[验证边界](expert-qa/delivery/CI-03.md)。
+- **小奥分题交付**　[分题入口](../tools/openclaw/manager-answer/studies/CI-03.mjs)按品类、周窗、指定组及同题条件调用 demand 视图。[研究程序](../apps/gtm-mcp/src/catforge_gtm/consumer_insights.py)在分页前生成 DemandInsights 1.1，保留五维目录、适用客群、同题例证、分渠道量额排序、重复及新增覆盖。需求组与指定的客群、场景、关注点单维排名分开。与 PR-03 按同版 SKU、题节点及回应核对，交并成交使用 MR-04 同周事实。见[验证边界](expert-qa/delivery/CI-03.md)。
 - **范围**　冰箱全品类隔离验证。分组覆盖对应的是关联机型及观察成交，实际偏好和购买动因需要消费者证据。
 
 ## BA-03
