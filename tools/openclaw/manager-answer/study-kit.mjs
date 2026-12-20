@@ -1,3 +1,5 @@
+import { marketName } from "./studies/market-scope.mjs";
+
 export class Clarify extends Error {}
 
 // Keep the original question verbatim. Normalize only the identifier we compare.
@@ -117,14 +119,16 @@ const channelWords = new RegExp([
   /\d+(?:\.\d+)?(?:%|台)|为什么|为何|为啥|怎么回事|怎么样|怎么|如何|多少|哪个|哪些|什么|是不是|是否|还有|还是|有没有|没有|能否|才|能|已|还|就|也|与|跟|比|和|及|在|的|是|有|吗|了|呢|嘛|么|它|台|[,.!?、。:;()]/,
 ].map(word => word.source).join("|"), "gu");
 
-export function confirmChannelRequest(prompt, { models, question, args }) {
-  const only = prompt.match(/只看\s*((?:平台|专业)电商)/u);
+export function confirmChannelRequest(prompt, { models, question, args, tool }) {
+  const outside = question === "MR-02" ? prompt.replace(marketName, " ") : prompt;
+  const only = outside.match(/只看\s*((?:平台|专业)电商)/u);
   if (!only) return;
-  // MR-01 validates the complete brand, market and period before returning
-  // its request. The SKU vocabulary cannot safely identify a brand.
-  if (question === "MR-01" && !models.length && args?.view === "size" &&
-      args.brand_landscape === true && typeof args.brand === "string" && args.brand.trim() &&
-      args.channel === only[1] && new Set(prompt.match(/(?:平台|专业)电商/gu)).size === 1) return;
+  // Both brand studies validate the entire scope with the MR-01 parser.
+  const landscape = question === "MR-01" && args?.view === "size" && args.brand_landscape === true;
+  const opportunity = question === "MR-02" && args?.view === "opportunity" && args.opportunity_review === true;
+  if ((landscape || opportunity) && tool === "get_market_size" && !models.length &&
+      typeof args.brand === "string" && args.brand.trim() && args.channel === only[1] &&
+      new Set(outside.match(/(?:平台|专业)电商/gu)).size === 1) return;
   // These studies consume the complete scope themselves, including
   // comparison roles, dimensions, explicit battlefields and price groups.
   if (["MR-05", "MR-06", "PR-06", "PI-02"].includes(question)) return;

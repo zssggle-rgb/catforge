@@ -17,6 +17,7 @@
 | [CI-01 品牌服务人群](#ci-01) | 按完整登记名查一个授权品类，区分无匹配和无归类 | [条件和反例](expert-qa/delivery/CI-01.md#品牌名和查询条件) |
 | [PR-01 品牌产品价值](#pr-01) | 保留指定品牌和价值范围，不能改读品类地图 | [共用错误处理](../tools/openclaw/manager-answer/runtime.mjs) |
 | [MR-01 品牌市场地位](#mr-01) | 限品牌地位查询，不改变分母或授权范围 | [固定提示测试](../tools/openclaw/manager-answer/CI-01.test.mjs) |
+| MR-02 品牌增长空间 (#160) | 明确增长筛选、原登记市场、指定主品牌与渠道，未命中请核对全名 | [分流测试](../tools/openclaw/manager-answer/study.test.mjs) |
 
 ## 调用索引
 
