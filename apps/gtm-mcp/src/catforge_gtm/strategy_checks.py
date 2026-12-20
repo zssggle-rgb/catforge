@@ -46,6 +46,7 @@ class Direction(Record):
 
 class MarketCheck(Record):
     fixed: Direction
+    fixed_current_amount: Decimal | None
     observed: Direction
     category: Direction
     category_skus: int
@@ -307,7 +308,7 @@ def _channel(snapshot, periods, ch, members, category, actions):
     groups = {g.market: g for g in ch.groups}
     result = []
     for j, name in enumerate(names):
-        matched, _ = _trajectory(parts, fixed, members, name)
+        matched, fixed_amounts = _trajectory(parts, fixed, members, name)
         if name in groups:
             group = groups[name]
             require(tuple(p.within_brand_revenue_pct for p in group.periods) == matched.shares
@@ -316,7 +317,8 @@ def _channel(snapshot, periods, ch, members, category, actions):
         control, amounts = _trajectory(category_parts, fixed_all, category, name)
         changes = sorted(item.sku for item in deleted if _directions(item.markets[j]) != _directions(matched))
         same = matched.shift in ("toward", "away") and _directions(control)[1] == _directions(matched)[1]
-        result.append(MarketCheck(fixed=matched, observed=all_rows, category=control, category_amounts=amounts,
+        result.append(MarketCheck(fixed=matched, fixed_current_amount=fixed_amounts[-1],
+                                  observed=all_rows, category=control, category_amounts=amounts,
                                   category_skus=sum(category[s] == name for s in fixed_all),
                                   market_in_step=same, sample_conflict=_contradict(all_rows, matched),
                                   action_skus=[s for s in actions.any_skus if members[s] == name], sensitive_skus=changes))
@@ -337,7 +339,10 @@ def strategy_checks(snapshot, study, profile, periods, channels, observed):
     require(labels and len(set(labels)) == len(labels) and set(labels) <= set(study.channels), "渠道与成交范围不符")
     actions = audit_action_overlap(observed, periods)
     checks = [_channel(snapshot, periods, ch, members, category, actions) for ch in channels]
-    valid = [m.fixed for ch in checks if not profile.market and len(ch.markets) > 1 for m in ch.markets
-             if m.fixed.shift != "unavailable"]
+    valid = []
+    for ch in checks:
+        comparable = [m.fixed for m in ch.markets if m.fixed.shift != "unavailable"]
+        if not profile.market and len(comparable) > 1:
+            valid.extend(comparable)
     return StrategyChecks(channels=checks, actions=actions, comparable=len(valid),
                           sustained=sum(d.shift in ("toward", "away") for d in valid))

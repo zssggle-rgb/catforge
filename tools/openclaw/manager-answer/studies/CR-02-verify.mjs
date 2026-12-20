@@ -178,7 +178,9 @@ function channel(c, movement, members, periods) {
   });
   for (const [i, name] of names.entries()) {
     const m = c.markets[i], group = movement.groups.find(g => g.market === name);
-    trajectory(m.fixed, name, portions(fixed, name));
+    const matched = portions(fixed, name);
+    trajectory(m.fixed, name, matched);
+    check(exact(m.fixed_current_amount) === matched.at(-1)[0]);
     trajectory(m.observed, name, portions(skus, name));
     trajectory(m.category, name, c.category_totals.map((v, j) => [exact(m.category_amounts[j]), exact(v)]));
     if (group) {
@@ -218,13 +220,16 @@ function actions(d, members) {
     check(m.role === "competitor" && r.model === m.market.model && r.market === m.market.market);
     const reg = r.registration_in_window;
     if (reg) {
-      check(reg.evidence.every(e => e.label === "online_week" && String(e.value).trim() === reg.label));
+      const label = /^(20\d{2})年(\d{1,2})周$/u.exec(reg.label);
+      check(label && weekStart(label[1] + "W" + label[2].padStart(2, "0")) === Date.parse(reg.week_start) &&
+        reg.evidence.every(e => e.kind === "parameter" && e.label === "online_week" && String(e.value).trim() === reg.label));
       add(r.sku, "registration", 0, reg.evidence.map(e => e.evidence_id), reg.week_start);
     }
     for (const [i, { previous: x, current: y }] of r.quote_changes.entries()) {
       const keys = ["platform", "platform_sku", "shop", "goods_promotion", "shop_discounts", "plat_discounts",
         "is_in_stock", "link_on_off"];
-      check(x.shop && keys.every(k => x[k] === y[k]) && (x.goods_id || "") === (y.goods_id || "") &&
+      const slot = o => o.hour || o.collected_at.split("T")[1];
+      check(x.shop && slot(x) === slot(y) && keys.every(k => x[k] === y[k]) && (x.goods_id || "") === (y.goods_id || "") &&
         Date.parse(y.day) - Date.parse(x.day) === dayMs && Number(x.low_hand_price_cny) !== Number(y.low_hand_price_cny));
       add(r.sku, "quote", i, [x.evidence_id, y.evidence_id], y.day, x.day);
     }
@@ -256,13 +261,14 @@ export function verify(d, { args }) {
   const expected = c.channels.map((_, i) => "/strategy_checks/channels/" + i);
   const action = ["/strategy_checks/actions", "/observed_actions"];
   check(items.length === n * 2 + 1 && same(paths(items[n]), action) &&
+    items[n].detail.endsWith(refs.get(items[n].evidence_refs[1]).excerpt) &&
     items.every(item => refs.get(item.evidence_refs[0]).excerpt === item.detail));
   for (const [i, ch] of c.channels.entries()) {
     channel(ch, d.channels[i], members, d.periods);
-    check(same(paths(items[i]), [expected[i]]) && same(paths(items[n + i + 1]), [expected[i] + "/windows"]) &&
+    check(same(paths(items[i]), [expected[i]]) && same(paths(items[n + i + 1]), [expected[i]]) &&
       items[i].label.startsWith(ch.channel + " · "));
   }
-  const valid = c.channels.filter(ch => !d.profile.market && ch.markets.length > 1)
+  const valid = c.channels.filter(ch => !d.profile.market && ch.markets.filter(m => m.fixed.shift !== "unavailable").length > 1)
     .flatMap(ch => ch.markets.filter(m => m.fixed.shift !== "unavailable"));
   check(c.comparable === valid.length && c.sustained === valid.filter(m => ["toward", "away"].includes(m.fixed.shift)).length);
   actions(d, members);

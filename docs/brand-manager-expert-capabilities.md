@@ -48,7 +48,7 @@
 | [CI-05](https://github.com/zssggle-rgb/catforge/issues/169) | 消费者洞察 · SKU | 单款消费者购买决策分析 | 第2批 | [原版验证](expert-qa/CI-05.md) · [本轮交付](expert-qa/delivery/CI-05.md) | [get_sku_profile](../apps/gtm-mcp/purchase-decision.md) · purchase_decision | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) · [分题指引](../tools/openclaw/skills/catforge-consumer-demand/studies/CI-05.md) |
 | [CI-06](https://github.com/zssggle-rgb/catforge/issues/170) | 消费者洞察 · SKU | 单款用户评价分析 | 待数据 | 待数据 | — | — |
 | [CR-01](https://github.com/zssggle-rgb/catforge/issues/171) | 竞争对手研究 · 品牌 | 竞争品牌画像 | 第4批 | [本轮交付与待验项](expert-qa/delivery/CR-01.md) | [get_market_size](../apps/gtm-mcp/competitor-profile.md) · competitor_profile | [catforge-competitor-profile](../tools/openclaw/skills/catforge-competitor-profile/studies/CR-01.md) |
-| [CR-02](https://github.com/zssggle-rgb/catforge/issues/172) | 竞争对手研究 · 品牌 | 竞争品牌动作与策略研判表 | 第5批 | [独立复核通过，已隔离合入](#cr-02) | [get_market_size](../apps/gtm-mcp/competitor-strategy.md) · competitor_strategy | [catforge-competitor-strategy](../tools/openclaw/skills/catforge-competitor-strategy/SKILL.md) |
+| [CR-02](https://github.com/zssggle-rgb/catforge/issues/172) | 竞争对手研究 · 品牌 | 竞争品牌动作与策略研判表 | 第5批 | [三窗与量价复核待独立验收](#cr-02) | [get_market_size](../apps/gtm-mcp/competitor-strategy.md) · competitor_strategy | [catforge-competitor-strategy](../tools/openclaw/skills/catforge-competitor-strategy/studies/CR-02.md) |
 | [CR-03](https://github.com/zssggle-rgb/catforge/issues/173) | 竞争对手研究 · 品类 | 品类竞争格局图 | 第3批 | [同版实图已核，入口待复验](#cr-03) | [get_market_size](../apps/gtm-mcp/market-competition.md) · competition | [catforge-market-competition](../tools/openclaw/skills/catforge-market-competition/studies/CR-03.md) |
 | [CR-04](https://github.com/zssggle-rgb/catforge/issues/174) | 竞争对手研究 · 品类 | 战场强弱与产品布局对照表 | 第4批 | [独立复核通过，已隔离合入](#cr-04) | [get_product_value_map](../apps/gtm-mcp/battlefield-strength.md) · battlefield_strength | [catforge-battlefield-strength](../tools/openclaw/skills/catforge-battlefield-strength/SKILL.md) |
 | [CR-05](https://github.com/zssggle-rgb/catforge/issues/175) | 竞争对手研究 · SKU | 双向竞品关系表 | 第1批 | [独立复核通过，已隔离合入](#cr-05) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [analyze_new_competitor_impact](../apps/gtm-mcp/competitor-relations.md) · own / competitor | [catforge-competitor-relations](../tools/openclaw/skills/catforge-competitor-relations/SKILL.md) · [经理简报 1.3](expert-qa/four-brief.md) · [任务分流](expert-qa/task-routing.md) |
@@ -175,8 +175,8 @@
 
 - **来源与时机**　用 CR-01 同版冰箱品牌画像选择市场和机型，CR-07 读取同条件采价与同源文案变化，另取已登记上线周。成交按同渠道比较三个窗口均报齐量额的同一组机型。
 - **调用与复用**　`get_market_size` 传 `{"category_code":"REFRIGERATOR","brand":"登记主品牌","view":"competitor_strategy","weeks":4}`。保存 `StrategyData 1.0` 和三个周窗、条件、动作证据及同成员分母。实际策略和配置历史作为待核项。
-- **交付**　冰箱品牌层只限授权品类，成交、报价、登记资料各保留来源与日期。业务验收待登记。
-- **独立复核**　[PR #236 · 8/10](https://github.com/zssggle-rgb/catforge/pull/236#issuecomment-7870377865)，隔离合入 `ef922bc5fb7d`。
+- **本轮交付**　[三窗复核](../apps/gtm-mcp/src/catforge_gtm/strategy_checks.py)按品牌、观察周及渠道生成 `strategy_checks 1.1`，保留全样本和同款、前期权重价格项、销量结构项、大盘方向、移除并列首款、动作去重与时间边界。[分题入口](../tools/openclaw/manager-answer/studies/CR-02.mjs)和[补充 Skill](../tools/openclaw/skills/catforge-competitor-strategy/studies/CR-02.md)固定反例与原答。
+- **验收**　[本轮记录](expert-qa/delivery/CR-02.md)区分合成样本和待验实图。登记、采价和文案不能确认策略意图、权益或配置改版。旧版 [PR #236 · 8/10](https://github.com/zssggle-rgb/catforge/pull/236#issuecomment-7870377865) 已隔离合入 `ef922bc5fb7d`。
 
 ## CR-01
 
