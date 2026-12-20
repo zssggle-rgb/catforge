@@ -3,9 +3,12 @@ import { monday, verify } from "./BA-04-verify.mjs";
 
 const portfolio = /组合|产品线|同门|新老款|新[品款].*老[品款]|老[品款].*新[品款]|各系列.*贡献/;
 const change = /贡献|拖累|增减|增量|减量|减额|增额|掉量|起量|放量|走弱|下降|下滑|跌|涨|增长|增加|减少|补回|抵消|对冲|少卖|多卖|拉动|带动|首见|首次有量|缺报|换档|跨档|迁移|经营表现|销量|销额|销售额|量额|替代|蚕食/;
-const adjacent = /价格体系|倒挂|降价|调价|试算|保住|促销|补位|去留|合并|保留|撤掉|下架|淘汰|布局|选购|顾客|竞品|对手|风险|增长靠|原因诊断|战场竞争|需求覆盖|产品定义|人群/;
+const adjacent = /价格体系|倒挂|降价|调价|试算|保住|促销|补位|去留|合并|保留|撤掉|下架|淘汰|布局|选购|顾客|竞品|对手|风险|增长靠|原因诊断|战场竞争|产品定义/;
+// Sales may describe the market served by a combination of needs or audiences.
+// Those groups have no implied own-product roster, even with explicit business weeks.
+const consumerGroup = /需求|消费群体|消费者|消费洞察|客群|人群|场景|关注点|用户任务|偏好|这组|两组|task:|concern:/iu;
 function match({ prompt, models }) {
-  if (models.length || adjacent.test(prompt) || !change.test(prompt)) return 0;
+  if (models.length || adjacent.test(prompt) || consumerGroup.test(prompt) || !change.test(prompt)) return 0;
   return portfolio.test(prompt) || /我品|本品|自家|我们/.test(prompt) &&
     /哪几款|哪些款|哪款|机型|各款|新款|老款|系列|价档/.test(prompt) ? 2 : 0;
 }

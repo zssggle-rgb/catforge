@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import test from "node:test";
 import { Clarify, plan } from "./task.mjs";
 import { dispatch } from "./dispatch.mjs";
@@ -7,6 +8,30 @@ const { default: study } = await import("./studies/BA-04.mjs");
 const original = "容声冰箱组合减量主要出在哪几款？";
 const base = { category_code: "REFRIGERATOR", view: "portfolio", portfolio_focus: "units_down", weeks: 4 };
 const route = prompt => plan(prompt, () => assert.fail("unexpected classifier"));
+
+test("a combination of needs, audiences or scenes is not a product portfolio", async () => {
+  const demand = { category_code: "REFRIGERATOR", view: "demand", weeks: 4, limit: 5 };
+  const installed = existsSync(new URL("./studies/CI-03.mjs", import.meta.url));
+  for (const [prompt, expected] of [
+    ["冰箱需求组合 26W50 对比 26W49 销量和销额", { ...demand, weeks: 1, week: "26W50", compare_week: "26W49" }],
+    ["冰箱需求组合近4周销量与销额", demand],
+    ["冰箱客群组合最近4周销量和销额", demand],
+    ["冰箱人群组合近4周销量和销额", demand],
+    ["冰箱场景组合近4周销量和销额", demand],
+    ["冰箱关注点组合近四周销量", { ...demand, metric: "units" }],
+  ]) {
+    assert.equal(study.match({ prompt, models: [] }), 0, prompt);
+    if (installed) {
+      const task = await route(prompt);
+      assert.equal(task.question, "CI-03", prompt);
+      assert.equal(task.tool, "get_consumer_map");
+      assert.deepEqual(task.args, expected);
+    }
+  }
+  const product = await route("近4周对比前4周，容声冰箱组合减量出在谁？");
+  assert.equal(product.question, "BA-04");
+  assert.deepEqual(product.args, { ...base, brand: "容声" });
+});
 
 test("BA-04 keeps the exact requested brand and both directions of spoken questions", async () => {
   for (const prompt of [original, "哪几款拖累了容声冰箱组合？", "近4周对比前4周，容声冰箱组合减量出在谁？",
