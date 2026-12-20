@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
+
 import { requireInput } from "../study-kit.mjs";
 
-const audience = /(?:面向|针对|瞄准|主攻|服务|主打|适合|卖给|给|为).{0,6}(?:谁|(?:哪[些类种几]|什么).{0,4}(?:人|家庭|用户|客户|客群|消费者))|谁在用|目标(?:人群|客群|用户|客户|顾客|受众)|(?:人群|客群|用户|受众)(?:画像|定位|有哪些|是谁|有谁|有何|有什么|的共同)|(?:哪[些类种几]|什么).{0,5}(?:人|家庭|用户|客户|客群).{0,4}(?:适合|用|考虑)/u;
+const audience = /(?:面向|针对|瞄准|主攻|服务|主打|适合|卖给|给|为).{0,6}(?:谁|(?:哪[些类种几]|什么).{0,4}(?:人|家庭|用户|客户|客群|消费者))|目标(?:人群|客群|用户|客户|顾客|受众)|(?:人群|客群|用户|受众)(?:画像|定位|有哪些|是谁|有谁|有何|有什么|的共同)|(?:哪[些类种几]|什么).{0,5}(?:人|家庭|用户|客户|客群).{0,4}(?:适合|用|考虑)|家庭.{0,28}家庭.{0,12}(?:共同|差异|区别|重叠|不同)/u;
 const adjacent = /洞察地图|市场空间|多大市场|成交规模|布局|竞争品牌|竞争对手|竞品|价值战场|卖点|脚本|促销|宣传|传播|文案|新品|迭代|买家|实际购买|购买者|为什么买|怎么选|品牌认知|评价|联想|满意度|这款|这台/u;
 const categoryWord = /电热水器|热水器|油烟机|烟机|洗衣机|冰箱|冰柜|冷柜|空调|彩电|电视机?|厨房电器/gu;
 const clean = text => text.normalize("NFKC").trim().toLowerCase();
@@ -22,82 +24,198 @@ function brandFrom(prompt) {
   return brand;
 }
 
+function requestedAudiences(prompt) {
+  const quoted = [...prompt.matchAll(/[“「"]([^”」"\n]{1,48})[”」"]/gu)].map(m => m[1]);
+  const pair = prompt.match(/(?:冰箱|电视|洗衣机|空调|冰柜|品类|[，。？,?])(?:的|中|里|比较|对比|面向|针对|看|想看|重点看)*([^，。？,?和与、]{1,20}家庭)[和与、]([^，。？,?和与、]{1,20}家庭)/u);
+  const names = quoted.length ? quoted : pair?.slice(1) ?? [];
+  requireInput(names.length <= 2 && names.length === new Set(names).size &&
+    (!/家庭.{0,16}家庭/u.test(prompt) || names.length === 2),
+  "请用引号注明要核对的一至两个不同客群的登记全名。");
+  return names;
+}
+
 function verify(ok) {
   if (!ok) throw new Error("品牌客群、范围或同题证据不一致，请复核品牌画像回执。");
 }
 
+// Compare the exact typed records that the server used, including off-page examples.
+// The checksum detects edits. The authorized MCP response remains the trust boundary.
+function canonical(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  const keys = Object.keys(value).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  return "{" + keys.map(key => JSON.stringify(key) + ":" + canonical(value[key])).join(",") + "}";
+}
+
+const same = (a, b) => canonical(a) === canonical(b);
+const unique = a => Array.isArray(a) && a.every(named) && new Set(a).size === a.length;
+const sameSet = (a, b) => unique(a) && a.length === b.length && b.every(s => a.includes(s));
+const localMatch = c => named(c.audience.local) && named(c.question_node) && named(c.factor) &&
+  c.criteria.every(k => !Object.keys(k.local_audiences).length || Object.hasOwn(k.local_audiences, c.audience.local));
+
 function verifyPage(data, args) {
   const p = data.brand_audience;
-  verify(p?.question_id === "CI-01" && p.method_version === "1.0" && p.source_methods?.["CI-04"] === "1.0" &&
+  verify(args.profile_type === "consumer_audience" && (!args.version || args.version === data.version) &&
+    p?.question_id === "CI-01" && p.method_version === "1.0" && p.source_methods?.["CI-04"] === "1.0" &&
     p.basis === "authorized_category_models" && p.buyer_profile_status === "unavailable" &&
     p.scope?.category_code === args.category_code && p.scope.snapshot === data.provenance.snapshot_id &&
     named(p.brand) && clean(p.brand) === clean(args.brand) && p.version === data.version &&
-    p.offset === 0 && Number.isSafeInteger(p.total_skus) && p.total_skus > 0);
-  const size = Math.min(args.limit, p.total_skus);
+    p.offset === (args.offset ?? 0) && (!p.offset || args.version) &&
+    Number.isSafeInteger(p.total_skus) && p.total_skus > p.offset);
+  const size = Math.min(args.limit ?? 5, p.total_skus - p.offset);
   const members = Object.entries(p.members);
-  verify(members.length === size && p.next_offset === (size < p.total_skus ? size : null));
+  verify(members.length === size && p.next_offset === (p.offset + size < p.total_skus ? p.offset + size : null));
   const missing = new Set(p.no_common_audience_skus);
   const counts = new Map();
   const groups = new Map();
   for (const g of p.audiences) {
     const code = g.audience.code;
-    verify(named(code) && !groups.has(code) && g.skus.length && new Set(g.skus).size === g.skus.length);
+    verify(named(code) && !groups.has(code) && g.skus.length && unique(g.skus));
     groups.set(code, g);
     for (const sku of g.skus) {
-      verify(named(sku) && !missing.has(sku));
+      verify(!missing.has(sku));
       counts.set(sku, (counts.get(sku) ?? 0) + 1);
     }
     verify(g.cases.every(c => Object.hasOwn(p.members, c.sku) && g.skus.includes(c.sku) &&
-      c.audience.tags.some(t => t.code === code) && named(c.question_node)));
+      c.audience.tags.some(t => same(t, g.audience)) && localMatch(c)));
+    verify(g.skus.every(s => !Object.hasOwn(p.members, s) || g.cases.some(c => c.sku === s)));
+    for (const entries of [g.tasks, g.concerns]) {
+      verify(unique(entries.map(t => t.target.code)) && entries.every(t =>
+        unique(t.skus) && t.skus.length && t.skus.every(s => g.skus.includes(s))));
+    }
   }
-  verify(missing.size === p.no_common_audience_skus.length && missing.size + counts.size === p.total_skus &&
-    p.no_question_skus.every(s => missing.has(s)) && new Set(p.no_question_skus).size === p.no_question_skus.length);
-  for (const [sku, {product}] of members) {
+  verify(unique(p.no_common_audience_skus) && missing.size + counts.size === p.total_skus &&
+    unique(p.no_question_skus) && p.no_question_skus.every(s => missing.has(s)));
+  for (const [sku, {product, role}] of members) {
     verify(product.sku === sku && clean(product.brand) === clean(p.brand) && named(product.model) &&
-      (counts.has(sku) || missing.has(sku)));
+      ["own", "competitor"].includes(role) && (counts.has(sku) || missing.has(sku)));
   }
   return { groups, counts };
 }
 
+function verifyExample(page, group, example) {
+  const {case: c, original, model, task_node: taskNode, task_tag: tag} = example;
+  verify(group.skus.includes(c.sku) && named(model) && localMatch(c) &&
+    c.audience.tags.some(t => same(t, group.audience)));
+  const task = c.tasks.find(t => t.node === taskNode);
+  verify(taskNode === null ? !c.tasks.length && tag === null : task &&
+    (tag === null ? !task.tags.length : task.tags.some(t => t.code === tag) &&
+      group.tasks.some(t => t.target.code === tag && t.skus.includes(c.sku))));
+  if (original !== null) {
+    verify(original.kind === "audience_text" && named(original.value) && original.value.trim() !== "-" &&
+      c.audience.source_ids.includes(original.evidence_id));
+  }
+  if (Object.hasOwn(page.members, c.sku)) {
+    const member = page.members[c.sku];
+    verify(member.product.model === model && group.cases.some(item => same(c, item)) &&
+      (!original || member.originals.some(item => same(item, original))));
+  }
+}
+
+function verifyComparison(data, args, groups, counts) {
+  const {brand_audience: page, coverage_comparison: table} = data;
+  const {members, ...header} = page;
+  const payload = [data.analysis_id, data.summary, header, table, data.report, data.gaps,
+    data.provenance, data.follow_ups];
+  verify(createHash("sha256").update(canonical(payload)).digest("hex") === data.presentation_digest);
+  verify(table.method_version === "1.1" && table.groups.length === groups.size &&
+    table.total === page.total_skus && table.classified === counts.size &&
+    table.unclassified === page.no_common_audience_skus.length &&
+    sameSet(table.roster, [...counts.keys(), ...page.no_common_audience_skus]) &&
+    sameSet(Object.keys(members), table.roster.slice(page.offset, page.offset + Object.keys(members).length)) &&
+    sameSet(Object.keys(table.missing_models), page.no_common_audience_skus));
+  for (const [sku, model] of Object.entries(table.missing_models)) {
+    verify(named(model) && (!Object.hasOwn(members, sku) || members[sku].product.model === model));
+  }
+  const buckets = Object.entries(table.tag_buckets);
+  verify(buckets.every(([n, skus]) => skus.length && skus.every(s => String(counts.get(s)) === n)) &&
+    sameSet(buckets.flatMap(([, skus]) => skus), [...counts.keys()]));
+  const leader = groups.get(table.groups[0]?.code);
+  verify(unique(table.groups.map(row => row.code)));
+  for (const [i, r] of table.groups.entries()) {
+    const group = groups.get(r.code);
+    const prev = table.groups[i - 1];
+    verify(group && page.audiences[r.group_index] === group && group.audience.name === r.name &&
+      group.skus.length === r.coverage && (!prev || prev.coverage >= r.coverage) &&
+      r.rank === (prev?.coverage === r.coverage ? prev.rank : i + 1) &&
+      r.remaining_support === r.coverage - 1 && r.remaining_total === table.total - 1 &&
+      r.breadth === (r.remaining_support >= 2 && 2 * r.remaining_support > r.remaining_total ?
+        "broad" : r.coverage === 1 ? "single" : "repeated") &&
+      sameSet(r.exclusive_skus, group.skus.filter(s => counts.get(s) === 1)) &&
+      sameSet(r.overlap_with_leader, group.skus.filter(s => leader.skus.includes(s))));
+    verifyExample(page, group, r.example);
+  }
+  const ceiling = (table.groups[1]?.coverage ?? 0) + table.unclassified;
+  verify(table.challenger_ceiling === (leader ? ceiling : null) &&
+    table.lead_at_risk === (leader ? ceiling >= leader.skus.length : null));
+  verify(unique(table.focus) && table.focus.length === Math.min(2, groups.size) &&
+    table.focus.every(code => groups.has(code)));
+  const names = args.audience_names ?? [];
+  for (const [i, name] of names.entries()) {
+    const matched = table.groups.filter(g => name === g.code || name === g.name);
+    verify(matched.length === 1 && matched[0].code === table.focus[i]);
+  }
+  if (!names.length) verify(table.focus[0] === table.groups[0]?.code);
+  const pair = table.pair;
+  if (groups.size < 2) return verify(pair === null);
+  verify(pair && same(table.focus, [pair.left, pair.right]));
+  const left = groups.get(pair.left), right = groups.get(pair.right);
+  verify(sameSet(pair.overlap_skus, left.skus.filter(s => right.skus.includes(s))) &&
+    unique(pair.same_question_skus) && pair.same_question_skus.every(s => pair.overlap_skus.includes(s)));
+  for (const field of ["tasks", "concerns"]) {
+    const a = left[field].map(t => t.target.code), b = right[field].map(t => t.target.code);
+    const choice = pair[field];
+    for (const [code, possible] of [[choice.shared, a.filter(t => b.includes(t))],
+      [choice.left_only, a.filter(t => !b.includes(t))], [choice.right_only, b.filter(t => !a.includes(t))]]) {
+      verify(possible.length ? possible.includes(code) : code === null);
+    }
+  }
+}
+
 function audienceRows(data, args) {
-  const { groups, counts } = verifyPage(data, args);
-  const { audience_focus: focus, brand_audience: page, report, provenance } = data;
+  const {groups, counts} = verifyPage(data, args);
+  const {coverage_comparison: table, brand_audience: page, report, provenance} = data;
   const paths = new Map(provenance.evidence.map(e => [e.evidence_id, e]));
-  function finding(index, label, path) {
-    const row = report.findings[index];
+  verify(paths.size === provenance.evidence.length);
+  let index = 0;
+  function finding(label, path) {
+    const row = report.findings[index++];
     const evidence = paths.get(row?.evidence_refs?.[0]);
     verify(row?.label === label && row.evidence_refs.length === 1 && evidence?.field_path === path &&
       named(row.detail) && evidence.excerpt === row.detail);
     return row;
   }
-  verify(report.findings.length === groups.size + 1);
-  if (focus === undefined) {
-    // Original 1.0 pages contain full SKU lists but no representative model outside the page.
-    const coverage = finding(0, "资料覆盖", "/brand_audience/no_common_audience_skus");
-    const ordered = page.audiences.map((g, i) => ({
-      n: g.skus.length, row: finding(i + 1, g.audience.name, "/brand_audience/audiences/" + i),
-    })).sort((a, b) => b.n - a.n);
-    return [coverage, ...ordered.map(g => g.row)];
+  if (table === undefined) {
+    // Only the released 1.0 contract has these paths. Never synthesize an off-page example.
+    verify(!args.audience_names?.length && !data.presentation_digest && !data.audience_focus &&
+      report.findings.length === groups.size + 1);
+    const coverage = finding("资料覆盖", "/brand_audience/no_common_audience_skus");
+    const rows = page.audiences.map((g, i) => {
+      const row = finding(g.audience.name, "/brand_audience/audiences/" + i);
+      verify(row.detail.startsWith("涉及 " + g.skus.length + " 款。"));
+      return {n: g.skus.length, row};
+    }).sort((a, b) => b.n - a.n).map(r => r.row);
+    return {primary: [coverage, ...rows.slice(0, 2)], optional: rows.slice(2, 4)};
   }
-  const overlap = [...counts].filter(([, n]) => n > 1).map(([s]) => s);
-  verify(focus.method_version === "1.1" && focus.groups.length === groups.size &&
-    overlap.length === focus.overlap_skus.length && overlap.every(s => focus.overlap_skus.includes(s)));
-  const coverage = finding(0, "资料覆盖", "/brand_audience");
-  const rows = focus.groups.map((r, i) => {
-    const g = groups.get(r.code);
-    verify(g && g.audience.name === r.name && g.skus.length === r.coverage &&
-      (!i || focus.groups[i - 1].coverage >= r.coverage) && g.skus.includes(r.sku) &&
-      named(r.model) && named(r.question_node) && named(r.factor));
-    groups.delete(r.code);
-    if (Object.hasOwn(page.members, r.sku)) {
-      verify(page.members[r.sku].product.model === r.model && g.cases.some(c =>
-        c.sku === r.sku && c.question_node === r.question_node && c.audience.local === r.local_audience &&
-        c.factor === r.factor && (r.task === null ? !c.tasks.length : c.tasks.some(t => t.name === r.task))));
-    }
-    return finding(i + 1, r.name, "/audience_focus/groups/" + i);
-  });
-  return [coverage, ...rows];
+  verifyComparison(data, args, groups, counts);
+  const primary = [finding("资料覆盖", "/coverage_comparison")];
+  const rows = new Map(table.groups.map((r, i) => {
+    const label = table.groups.some(g => g.name === r.name && g.code !== r.code) ? r.name + "（" + r.code + "）" : r.name;
+    return [r.code, finding(label, "/coverage_comparison/groups/" + i)];
+  }));
+  for (const code of table.focus) {
+    primary.push(rows.get(code));
+    rows.delete(code);
+  }
+  if (table.pair) primary.push(finding("两组需求", "/coverage_comparison/pair"));
+  const optional = [];
+  if (groups.size && table.unclassified) {
+    optional.push(finding("补齐会改判吗", "/coverage_comparison/challenger_ceiling"));
+  }
+  verify(report.findings.length === index);
+  return {primary, optional: [...optional, ...Array.from(rows.values()).slice(0, 2)]};
 }
+
 
 export default {
   match({prompt, models}) {
@@ -108,12 +226,19 @@ export default {
     requireInput(!channel && !channels.length && !dates.length && !dimension &&
       !/渠道|电商|线上|门店|价位|价带|系列|跨品类|各品类|多品类|最近|去年|今年|上半年|下半年|季度|只看|仅看|排除|剔除|[0-9０-９]+(?:元|升|[Ll]|款|周)|占比|比例|买家|实际购买|销量|成交/u.test(prompt),
     "品牌画像仅统计同版授权品类下的产品覆盖，无法按时间、渠道或部分机型筛选，也无法推算买家构成。");
-    return {category_code: category, brand: brandFrom(prompt), profile_type: "consumer_audience", limit: 5};
+    const names = requestedAudiences(prompt);
+    const text = names.length ? prompt.replace(/(?:比较|对比|分别)/gu, "") : prompt;
+    return {category_code: category, brand: brandFrom(text), profile_type: "consumer_audience", limit: 5,
+      ...(names.length ? {audience_names: names} : {})};
+  },
+  verify(data, {args}) {
+    audienceRows(data, args);
+    return true;
   },
   present(data, {args}) {
     const rows = audienceRows(data, args);
     return {
-      subjects: [], primary: rows.slice(0, 3), optional: rows.slice(3, 5),
+      subjects: [], ...rows,
       actions: [data.brand_audience.no_common_audience_skus.length
         ? "建议先补查未归类机型的选购问题和厂家人群原文，再核实覆盖顺序。"
         : "建议按代表机型回查同一选购问题中的目标人群、任务和选择标准。"],

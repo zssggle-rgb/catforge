@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 
 import study from "./studies/CI-01.mjs";
@@ -26,6 +27,7 @@ test("CI-01 binds a registered brand, including colloquial requests and category
 test("CI-01 leaves single products, buyer research, market maps, campaigns and rival strategy alone", () => {
   for (const prompt of ["这款冰箱适合谁", "美菱冰箱主要布局在哪些价带、面向谁？",
     "海尔冰箱用户怎么评价品牌？", "容声冰箱实际购买者有哪些人群？", "哪些冰箱需求组合已形成规模，谁在满足它们？",
+    "容声冰箱谁在用？", "顾客怎样看容声冰箱", "容声冰箱面向谁做文案？",
     "面向哪些家庭做容声冰箱的宣传方案", "容声冰箱主打哪些产品价值", "冰箱哪些价值战场竞争最集中？",
     "容声冰箱给哪些人做促销方案？", "冰箱里哪类人群有哪些需求，关联多大市场？"]) {
     assert.equal(study.match(context(prompt)), 0, prompt);
@@ -34,7 +36,7 @@ test("CI-01 leaves single products, buyer research, market maps, campaigns and r
 });
 
 test("CI-01 never drops requested restrictions or guesses a brand", () => {
-  for (const prompt of ["冰箱主要面向谁", "我们冰箱适合谁", "海尔和美菱冰箱的目标人群", "美的冰箱和空调面向哪些家庭",
+  for (const prompt of ["冰箱主要面向谁", "这个牌子的冰箱主要给谁用", "我们冰箱适合谁", "海尔和美菱冰箱的目标人群", "美的冰箱和空调面向哪些家庭",
     "容声冰箱线上用户画像", "海尔冰箱只看高端系列，卖给谁", "容声冰箱3000元以内主要面向谁", "容声冰箱主要面向哪些家庭，海尔呢"]) {
     assert.throws(() => study.args(context(prompt)), Clarify, prompt);
   }
@@ -44,58 +46,129 @@ test("CI-01 never drops requested restrictions or guesses a brand", () => {
   }
 });
 
-function receipt() {
-  const product = {brand: "容声", model: "型号甲", sku: "A"};
-  const group = {audience: {code: "H", name: "家庭"}, skus: ["A"], cases: [
-    {sku: "A", audience: {local: "L", tags: [{code: "H"}]}, question_node: "q", factor: "用电", tasks: []},
-  ]};
-  const signal = {code: "H", name: "家庭", sku: "A", model: "型号甲", coverage: 1, breadth: "single",
-    question_node: "q", factor: "用电", local_audience: "L", task: null};
-  const page = {brand: "容声", question_id: "CI-01", method_version: "1.0", source_methods: {"CI-04": "1.0"},
-    basis: "authorized_category_models", scope: {category_code: "REFRIGERATOR", snapshot: "s"},
-    buyer_profile_status: "unavailable", version: "v", offset: 0, next_offset: null, total_skus: 1, members: {A: {product}},
-    audiences: [group], no_common_audience_skus: [], no_question_skus: []};
-  return {version: "v", brand_audience: page, audience_focus: {method_version: "1.1", groups: [signal], overlap_skus: []},
-    report: {findings: [{label: "资料覆盖", detail: "覆盖", evidence_refs: ["a"]},
-      {label: "家庭", detail: "单款线索", evidence_refs: ["b"]}]},
-    provenance: {snapshot_id: "s", evidence: [{evidence_id: "a", field_path: "/brand_audience", excerpt: "覆盖"},
-      {evidence_id: "b", field_path: "/audience_focus/groups/0", excerpt: "单款线索"}]}};
-}
-
-test("CI-01 selects original findings only and accepts validated legacy receipts", () => {
-  const data = receipt();
-  const selected = study.present(data, {args});
-  assert.equal(selected.primary[0], data.report.findings[0]);
-  assert.equal(selected.primary[1], data.report.findings[1]);
-  assert.deepEqual(selected.subjects, []);
-  delete data.audience_focus;
-  data.provenance.evidence[0].field_path = "/brand_audience/no_common_audience_skus";
-  data.provenance.evidence[1].field_path = "/brand_audience/audiences/0";
-  assert.equal(study.present(data, {args}).primary[1], data.report.findings[1]);
+test("CI-01 keeps one or two explicit audience names without turning them into brands", () => {
+  for (const prompt of ["容声冰箱囤货家庭和保鲜家庭有哪些共同需求？", "容声冰箱的目标客群里，比较“囤货家庭”与“保鲜家庭”"]) {
+    assert.equal(study.match(context(prompt)), 2);
+    assert.deepEqual(study.args(context(prompt)), {...args, audience_names: ["囤货家庭", "保鲜家庭"]});
+  }
+  assert.deepEqual(study.args(context("容声冰箱的目标客群中重点看「囤货家庭」")).audience_names, ["囤货家庭"]);
+  assert.throws(() => study.args(context("容声冰箱的目标客群，比较“甲”“乙”“丙”")), Clarify);
 });
 
-test("CI-01 can summarize an unclassified range without inventing an audience", () => {
+// Independent JSON fixture. Re-seal selected mutations to exercise row checks
+// even when the changed content carries a consistent display checksum.
+function seal(data) {
+  const {members, ...header} = data.brand_audience;
+  const payload = [data.analysis_id, data.summary, header, data.coverage_comparison, data.report, data.gaps,
+    data.provenance, data.follow_ups];
+  const keys = new Set();
+  JSON.stringify(payload, (key, value) => { keys.add(key); return value; });
+  data.presentation_digest = createHash("sha256").update(JSON.stringify(payload, [...keys].sort())).digest("hex");
+  return data;
+}
+
+function receipt({empty = false, legacy = false} = {}) {
+  const original = {kind: "audience_text", evidence_id: "a1", value: "节能家庭"};
+  const member = (sku, model) => ({product: {brand: "容声", model, sku}, role: "own", originals: sku === "B" ? [original] : []});
+  const target = code => ({code, name: "家庭", node: "n" + code});
+  const example = {model: "型号乙", original, task_node: null, task_tag: null, case: {sku: "B",
+    audience: {local: "L", tags: [target("X"), target("Y")], source_ids: ["a1"]},
+    question_node: "q", factor: "用电", tasks: [], criteria: [{local_audiences: {L: "节能家庭"}}]}};
+  const codes = empty ? [] : ["X", "Y"];
+  const page = {brand: "容声", question_id: "CI-01", method_version: "1.0", source_methods: {"CI-04": "1.0"},
+    basis: "authorized_category_models", scope: {category_code: "REFRIGERATOR", snapshot: "s"},
+    buyer_profile_status: "unavailable", version: "v", offset: 0, next_offset: null, total_skus: 2,
+    members: {A: member("A", "型号甲"), B: member("B", "型号乙")},
+    audiences: codes.map(code => ({audience: target(code), skus: ["B"], cases: [structuredClone(example.case)],
+      tasks: [], concerns: []})), no_common_audience_skus: empty ? ["A", "B"] : ["A"], no_question_skus: ["A"]};
+  const contrast = {shared: null, left_only: null, right_only: null};
+  const comparison = {method_version: "1.1", total: 2, classified: empty ? 0 : 1, unclassified: empty ? 2 : 1,
+    roster: ["A", "B"], missing_models: empty ? {A: "型号甲", B: "型号乙"} : {A: "型号甲"}, tag_buckets: empty ? {} : {2: ["B"]},
+    focus: codes, challenger_ceiling: empty ? null : 2, lead_at_risk: empty ? null : true,
+    groups: codes.map((code, group_index) => ({code, name: "家庭", group_index, coverage: 1, rank: 1, breadth: "single",
+      remaining_support: 0, remaining_total: 1, example: structuredClone(example), overlap_with_leader: ["B"], exclusive_skus: []})),
+    pair: empty ? null : {left: "X", right: "Y", overlap_skus: ["B"], same_question_skus: ["B"], tasks: contrast, concerns: contrast}};
+  const data = {version: "v", analysis_id: "ID", summary: "仅作单款线索", brand_audience: page, report: {findings: []},
+    gaps: ["买家待查"], follow_ups: [{question: "重叠吗", answer: "一款", evidence_refs: ["E1"]}],
+    provenance: {snapshot_id: "s", evidence: []}};
+  function add(label, field_path, detail) {
+    const id = "E" + (data.provenance.evidence.length + 1);
+    data.provenance.evidence.push({evidence_id: id, field_path, excerpt: detail});
+    data.report.findings.push({label, detail, evidence_refs: [id]});
+  }
+  add("资料覆盖", legacy ? "/brand_audience/no_common_audience_skus" : "/coverage_comparison", "资料不足");
+  for (const [i, code] of codes.entries()) {
+    if (legacy) add("家庭", "/brand_audience/audiences/" + i, "涉及 1 款。");
+    else add("家庭（" + code + "）", "/coverage_comparison/groups/" + i, "单款线索");
+  }
+  if (legacy) return data;
+  if (!empty) {
+    add("两组需求", "/coverage_comparison/pair", "共标一款。");
+    add("补齐会改判吗", "/coverage_comparison/challenger_ceiling", "可能改判。");
+  }
+  return seal({...data, coverage_comparison: comparison});
+}
+
+test("CI-01 preserves the source findings and the obligatory overlap, accepts released legacy pages", () => {
   const data = receipt();
-  Object.assign(data.brand_audience, {no_common_audience_skus: ["A"], no_question_skus: ["A"], audiences: []});
-  data.audience_focus.groups = [];
-  data.report.findings.pop();
-  const result = study.present(data, {args});
-  assert.deepEqual(result.primary, data.report.findings);
+  assert.equal(study.verify(data, {args}), true);
+  const selected = study.present(data, {args});
+  assert.equal(selected.primary[0], data.report.findings[0]);
+  assert.equal(selected.primary[3], data.report.findings[3]);
+  assert.equal(selected.optional[0], data.report.findings[4]);
+  assert.deepEqual(selected.subjects, []);
+  const old = receipt({legacy: true});
+  assert.equal(study.present(old, {args}).primary[1], old.report.findings[1]);
+  assert.throws(() => study.verify(old, {args: {...args, audience_names: ["X"]}}));
+  const unknown = receipt({empty: true});
+  const result = study.present(unknown, {args});
+  assert.deepEqual(result.primary, unknown.report.findings);
   assert.match(result.actions[0], /未归类/);
 });
 
-test("CI-01 rejects swapped objects, incomplete totals, unsupported examples and misdirected citations", () => {
+test("CI-01 off-page examples keep their own local audience quote, paging and names are bound", () => {
+  const data = receipt();
+  data.brand_audience.next_offset = 1;
+  delete data.brand_audience.members.B;
+  for (const g of data.brand_audience.audiences) g.cases = [];
+  const request = {...args, limit: 1};
+  assert.equal(study.verify(seal(data), {args: request}), true);
+  assert.throws(() => study.verify(data, {args}));
+  assert.throws(() => study.verify(data, {args: {...request, audience_names: ["家庭"]}}));
+  assert.throws(() => study.verify(data, {args: {...request, audience_names: ["Y", "X"]}}));
+  data.coverage_comparison.groups[0].example.original.evidence_id = "a2";
+  assert.throws(() => study.verify(seal(data), {args: request}));
+});
+
+test("CI-01 rejects cross-question examples, bad denominators, wrong breadth, valid but swapped paths", () => {
   for (const corrupt of [
     d => d.brand_audience.brand = "海尔", d => d.brand_audience.scope.category_code = "TV",
     d => d.brand_audience.version = "old", d => d.brand_audience.offset = 5, d => d.brand_audience.total_skus = 9,
-    d => d.brand_audience.no_common_audience_skus.push("A"), d => d.brand_audience.audiences[0].skus.push("A"),
-    d => d.audience_focus.groups[0].model = "错款", d => d.audience_focus.groups[0].question_node = "q2",
-    d => d.audience_focus.groups[0].task = "跨题任务", d => d.audience_focus.groups[0].coverage = 9,
-    d => d.audience_focus.overlap_skus.push("A"), d => d.provenance.evidence[1].field_path = "/brand_audience",
-    d => d.report.findings[1].detail = "替换内容", d => d.report.findings[1].evidence_refs = ["a"],
+    d => d.brand_audience.no_common_audience_skus.push("B"), d => d.brand_audience.audiences[0].skus.push("B"),
+    d => d.brand_audience.audiences[0].cases[0].criteria[0].local_audiences = {K: "其他"},
+    d => d.coverage_comparison.groups[0].example.model = "错款",
+    d => d.coverage_comparison.groups[0].example.case.question_node = "q2",
+    d => d.coverage_comparison.groups[0].example.task_node = "跨题任务",
+    d => d.coverage_comparison.groups[0].example.original.value = "其他人群",
+    d => d.coverage_comparison.groups[0].coverage = 9, d => d.coverage_comparison.groups[0].breadth = "broad",
+    d => d.coverage_comparison.groups[0].group_index = 1, d => d.coverage_comparison.classified = 2,
+    d => d.coverage_comparison.lead_at_risk = false, d => d.coverage_comparison.pair.tasks.shared = "第三组",
+    d => d.coverage_comparison.tag_buckets[2].push("A"), d => d.coverage_comparison.pair.overlap_skus = [],
+    d => d.provenance.evidence[1].field_path = "/coverage_comparison/groups/1",
+    d => d.report.findings[1].detail = "替换内容", d => d.report.findings[1].evidence_refs = ["E3"],
   ]) {
     const data = receipt();
     corrupt(data);
-    assert.throws(() => study.present(data, {args}), /回执/, String(corrupt));
+    assert.throws(() => study.verify(seal(data), {args}), /回执/, String(corrupt));
+  }
+});
+
+test("CI-01 detects text, reply and original reference substitutions after computation", () => {
+  for (const mutate of [d => d.analysis_id = "other", d => d.gaps = [], d => d.summary = "已确认主打",
+    d => d.follow_ups[0].answer = "替换答案", d => d.follow_ups[0].evidence_refs = ["E2"],
+    d => d.report.findings[1].detail = d.provenance.evidence[1].excerpt = "无依据的结论"]) {
+    const data = receipt();
+    mutate(data);
+    assert.throws(() => study.present(data, {args}), /回执/);
   }
 });
