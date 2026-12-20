@@ -85,12 +85,13 @@ def business(p):
     return "\n".join(lines)
 
 
-def quote(p):
+def quote(p, *, single=True):
     listing = next((g for g in p.offers if g.low_cny is not None and g.low_runs), None)
     if not listing:
         return "缺少可核对的链接到手报价。"
     run = max(listing.low_runs, key=lambda r: r.observed_days)
-    return (f"最低采样到手报价{num(listing.low_cny)}元，{listing.platform}·{listing.shop or '店铺待核'}，"
+    label = "最低采样到手报价" if single else "本款链接采样到手报价"
+    return (f"{label}{num(listing.low_cny)}元，{listing.platform}·{listing.shop or '店铺待核'}，"
             f"链接{listing.goods_id or listing.platform_sku}，"
             f"{run.start}至{run.end}连续{run.observed_days}个采样日命中。"
             "权益、可购条件和持续性另核，不代表成交均价。")

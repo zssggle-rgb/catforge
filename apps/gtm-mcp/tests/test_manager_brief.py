@@ -118,6 +118,7 @@ def test_impact_aliases_and_pressure(release):
     options = dispatch(mapping, amb)
     assert isinstance(options, Selection) and "不能自行选款" in options.text()
     assert "共2款候选" in options.text() and "去重关联2款我品" in options.text()
+    assert "优先核查 电商" in options.text() and "不能排出哪款最低" in options.text()
     for which in ("both", "dynamics"):
         item = dispatch(mapping, CategoryImpact(competitor="样牌 BCD-405X", view=which, compact=True))
         brief = item.brief(item.original)

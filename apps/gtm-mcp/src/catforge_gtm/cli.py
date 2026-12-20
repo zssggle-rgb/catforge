@@ -85,7 +85,7 @@ PAIR = types.Tool(
 )
 PROFILE = types.Tool(
     name="get_sku_profile",
-    description="按我品或竞品编码、品牌加型号或冰箱简称读取单款画像。智能体传 compact=true。默认 product_definition 查厂家定位、价值、卖点与配置。"
+    description="必填 sku，接受我品或竞品编码、品牌加型号或冰箱简称。智能体传 compact=true。follow_up 限原机型和版本的推荐原题。默认 product_definition 查厂家定位、价值、卖点与配置。"
                 "为谁解决什么问题、客群、使用场景、任务、关注点、标准及本款回应请指定 profile_type=consumer_demand。"
                 "冰箱同档配置及安装条件对照请指定 profile_type=product_benchmark 和已发布渠道。"
                 "用 purchase_decision 查入选与比较假设、可核验的消费者自述及具名取舍记录。"
