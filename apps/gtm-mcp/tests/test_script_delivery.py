@@ -121,10 +121,18 @@ def test_channel_actions_and_withdrawal(profiles):
     assert "同款样机" in s.review.campaign_brief.channels[0].resources and "已撤下" in s.review.limits
     with pytest.raises(ValueError, match="已经变化"):
         build_content_script(docs[0], docs[1].model_copy(update={"channels": scripts[0].channels}), ScriptBrief())
-    for limit in ("限用", "仅供内部培训", "不准实拍", "图文授权仅供预审", "禁止外传"):
+    for limit in ("限用", "仅供内部培训", "不准实拍", "图文授权仅供预审", "禁止外传", "素材只允许内部审核",
+                  "仅用于内部评审", "仅供本店使用", "拍开门效果", "本店专用", "素材只允许经销商使用", "限在本店使用"):
         restricted = _plan(case, resources=("同款样机", "素材许可", limit))
         with pytest.raises(ValueError, match="使用范围"):
             build_content_script(*restricted, ScriptBrief())
+    with pytest.raises(ValueError, match="使用范围"):
+        build_content_script(*_plan(case, withdrawn=("此渠道的拍摄权",)), ScriptBrief())
+    unknown = _plan(case, resources=("试拍排期",))
+    preview = build_content_script(*unknown, ScriptBrief())
+    assert preview.review.mode == "preview" and preview.channels[0].resources == ("试拍排期",)
+    invited = _plan(case, goal="qualified_inquiry", resources=("同款样机", "素材许可", "同款安装图", "咨询入口"))
+    assert "向导购" in build_content_script(*invited, ScriptBrief()).sections[-1].wording
 
 
 def test_same_topic_selection_and_no_reuse_after_a_change(profiles):

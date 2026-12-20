@@ -3,11 +3,13 @@
 import re
 from typing import Literal
 
-from .campaign import CampaignMessage, Channel, ChannelPlan, Goal
+from .campaign import EQUIPMENT, REQUIRED, CampaignMessage, Channel, ChannelPlan, Goal
 from .catalog import Material, Record, Text, require
 from .message_strategy import INSTALL
 
 Mode = Literal["preview", "documents", "physical"]
+SCRIPT_RESOURCES = frozenset({"素材许可", "资料核对表", "同款安装图", "咨询入口"}).union(
+    EQUIPMENT.values(), *REQUIRED.values())
 QUALIFIER = re.compile(r"约|最低|最高|至少|至多|低至|高达|不超过|仅限|需在|仅在|测试条件|实验室|开启后|±")
 UNSAFE = re.compile(r"保证|一定能|百分之百|绝对|绝不|完全杜绝|永不|永久|无需留缝|所有厨房|完美适配|"
                     r"行业第一|全网第一|最强|最佳|100\s*[%％]|[。！？\n].+")
@@ -82,12 +84,13 @@ def bind_script_claims(message: CampaignMessage, sources: dict[str, Material], s
 
 def check_shot_resources(channel: ChannelPlan) -> Mode:
     task = channel.task
-    require(not any(re.search(r"仅供|只供|限定|[只仅]限|仅能|只能|只准|仅可|只可|只许|内部|内审|非商用|"
-                              r"禁止|不得|不准|未获|不许|禁拍|限用|另行授权", item) for item in channel.resources),
-            "请先核对本渠道的素材使用范围，单列已许可的资料与撤回项")
     if (channel.origin != "brief" or channel.availability != "available" or not task or task.missing
             or task.status not in ("prepare", "trial") or "素材许可" not in channel.resources):
         return "preview"
+    # A free-text resource or withdrawal can narrow an earlier grant. Only
+    # structured, understood names can qualify a script for production.
+    require(SCRIPT_RESOURCES.issuperset(channel.resources) and SCRIPT_RESOURCES.issuperset(task.withdrawn),
+            "请先核对本渠道的素材使用范围，单列已许可的资料与撤回项")
     return "physical" if task.demonstration else "documents"
 
 

@@ -56,6 +56,29 @@ test("CS-03 rejects conflicting scope and permission before calling the tool", a
     await assert.rejects(dispatch("容声505，" + suffix, signal, {read: () => assert.fail(suffix)}), Clarify, suffix);
 });
 
+test("CS-03 never treats a restricted licence or a request to film results as ordinary consent", async () => {
+  for (const [channel, assets] of [["短视频","同款样机"], ["门店","同款展机"],
+    ["直播","同款样机、直播间和主播"], ["详情页","页面位"]]) {
+    const base = "容声505，写" + channel + "脚本，完成比较，" + channel + "可用，有" + assets + "和素材许可";
+    const [declared] = (await ask(base)).args.campaign_brief.channels;
+    assert.equal(declared.availability, "available");
+    assert.ok(declared.resources.includes("素材许可"));
+    for (const tail of ["素材只允许内部审核","仅用于内部评审","仅供本店使用","拍开门效果",
+      "素材仅门店使用","只准给员工看","此素材专供经销商","本店专用","限在本周培训","使用范围是预审",
+      "开门效果帮我拍进去","拍一下开门","用一镜展示能取出抽屉","拍实物演示不串味","想看除味实验"]) {
+      const text = base + "，" + tail;
+      await assert.rejects(dispatch(text, signal, {read: () => assert.fail(text)}),
+        error => error instanceof Clarify && error.question === "CS-03", text);
+    }
+  }
+  assert.equal((await ask("容声505，只做短视频，写个脚本")).args.script_brief.channel, "short_video");
+  assert.equal((await ask("容声505，短视频脚本，只看Q1")).args.focus_need, "Q1");
+  assert.deepEqual((await ask("容声505，短视频脚本，只讲串味")).args.message_focus.topics, ["串味"]);
+  assert.deepEqual((await ask("容声505，短视频脚本，厨房空间有限")).args.message_focus.topics, ["小厨房"]);
+  const one = await ask("容声505，短视频脚本，只有同款样机");
+  assert.deepEqual(one.args.campaign_brief.channels[0].resources, ["同款样机"]);
+});
+
 test("CS-03 preserves the same media, asset state, focus and topic after model selection", async () => {
   const options = ["A","B"].map(s => ({sku: s, model: "BCD-505" + s, brand:"容声", version:"v1", category_code:"REFRIGERATOR"}));
   const sample = "短视频可用，有同款样机和素材许可";
