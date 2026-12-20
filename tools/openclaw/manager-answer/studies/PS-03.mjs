@@ -6,11 +6,11 @@ import { namedPrice, validateTrial, verify } from "./PS-03-verify.mjs";
 
 const normalize = s => modelText(s).replace(/\s+/gu, "");
 const week = /(?:20)?\d\dW\d\d/gu;
-const topic = /价格体系|价(?:格)?梯度|价序|价格(?:关系|结构|冲突)|(?:同门|同品牌|相邻|系列|渠道).{0,15}(?:倒挂|价差|价域|价带衔接|价格档位|价位重叠|价格重叠)|(?:常规价|日常价).{0,10}活动价|活动价.{0,10}(?:常规价|日常价)|(?:价格|促销|活动价)(?:会不会|是否|会|有没有)?倒挂/u;
+const topic = /价格体系|价(?:格)?梯度|价序|价格(?:关系|结构|冲突)|价带衔接|(?:同门|同品牌|相邻|系列|渠道).{0,15}(?:倒挂|价差|价域|价格档位|价(?:格|位|带)(?:区间)?.{0,6}(?:重叠|相接|重合|交叉))|(?:常规价|日常价).{0,10}活动价|活动价.{0,10}(?:常规价|日常价)|(?:价格|促销|活动价)(?:会不会|是否|会|有没有)?倒挂/u;
 function match({prompt}) {
   const text = normalize(prompt).replace(marketName, " ").replace(/价值(?:名称)?(?:为|是|:)?[「“"][^」”"]+[」”"]/gu, " ");
   if (/保额|保住销额|多卖|促销选款|谁承担|分摊|过去.{0,4}周.*价差|历史价差|价差走势/u.test(text)) return 0;
-  return topic.test(text) || /倒挂/u.test(text) && /冰箱|对照|专业电商|平台电商/u.test(text) ? 2 : 0;
+  return topic.test(text) || /倒挂|价格反转|活动价越档/u.test(text) && /冰箱|对照|专业电商|平台电商/u.test(text) ? 2 : 0;
 }
 
 function direction(text, channels) {
@@ -18,7 +18,8 @@ function direction(text, channels) {
   requireInput(channels.length && channels.length <= 2 && !/全渠道|各渠道|分渠道|所有渠道|除外|排除|不要|别看|不看/u.test(text), message);
   const bases = [...text.matchAll(/(?:以|按|用)?(专业电商|平台电商)(?:作为?|为|是|做|当作)(?:主渠道|基准|参照)|(?:主渠道|基准渠道|基准)(?:为|是|:)?(专业电商|平台电商)/gu)]
     .map(x => x[1] ?? x[2]);
-  const targets = [...text.matchAll(/(?:对照(?:渠道)?|对比渠道)(?:为|是|:)?(专业电商|平台电商)/gu)].map(x => x[1]);
+  const targets = [...text.matchAll(/(?:对照(?:渠道)?|对比渠道)(?:为|是|:)?(专业电商|平台电商)|(专业电商|平台电商)(?:作为?|为|是|做|当作)对照/gu)]
+    .map(x => x[1] ?? x[2]);
   if (channels.length === 1) {
     requireInput(!/两(?:个|条)?渠道|跨渠道|另一渠道|对照渠道|渠道之间/u.test(text) && !targets.length, message);
     return {channel: channels[0]};
@@ -53,19 +54,21 @@ const words = new RegExp([
   /专家分析|我想知道|想知道|请问|请|帮我|麻烦|看一下|看下|看看|查一下|查下|查询|对照|比较|对比|分析|核对|核查|核价|检查|梳理|告诉我|查|看|列出|评估|判断|先/,
   /冰箱|REFRIGERATOR|全品类|品类|整个|同周|最新|业务周|当周|本期|目前|最近一周|近一周|近1周|截至|专业电商|平台电商|两个渠道|两渠道|跨渠道|主渠道|基准|参照|渠道|作为|作|当作|以|为|用|按|之间|对/,
   /全体|全部|所有|授权|本品|我品|自家|我们|同门|同品牌|相邻|系列|机型|型号|同款|各款|两款|产品|品牌|各|不同|低档|高档|价格|价位|体系|档位|梯度|价序|价差|价域|价带|成交|均价|关系|结构|冲突|倒挂|反转|同价|重合|重叠|接近|合理|过近|收窄|拉开|缺档|空档|保留|风险|哪些|哪两|哪个|哪几|哪|款/,
-  /日常价|常规价|活动价|促销|衔接|定价|安排|区间|常规|活动|价值|功能|差异|对应|值得|多提供|才|多少|重排|划分|划|定|有没有|会不会|有无|没|有|是否|如何|怎么|怎样|什么|会|要|没有|存在|了|是|还|与|和|以及|及|跟|从|在|里|的|吗|呢|下|中|[ ,。!?、:;()]/,
+  /日常价|常规价|活动价|促销|衔接|定价|安排|区间|常规|活动|价值|功能|差异|对应|值得|留出|多提供|才|多少|重排|划分|划|定|有没有|会不会|有无|没|有|是否|如何|怎么|怎样|什么|会|要|没有|存在|了|是|还|与|和|以及|及|跟|从|在|里|的|吗|呢|下|中|[ ,。!?、:;()]/,
+  /两个系列|各个系列|相接|交叉|挤压|相互|档/,
 ].map(p => p.source).join("|"), "gu");
 
 function named(text, ctx) {
   const {models, participants: auth} = ctx;
   const trial = auth?.request?.pricing_trial;
-  const requested = /试算|代入|按已确认|假设|如果|候选|直减|优惠|叠加|用券|撤券|撤回|折扣|到手价|活动后|促销后|\d+(?:元|折|%)/u.test(text);
+  const action = /活动后|促销后|(?:活动价|促销).{0,15}(?:倒挂|反转|冲突|越档)/u.test(text);
+  const requested = action || /试算|代入|按已确认|假设|如果|候选|直减|优惠|叠加|用券|撤券|撤回|折扣|到手价|\d+(?:元|折|%)/u.test(text);
   requireInput(!models.length && !requested && !auth || models.length && auth?.members?.length &&
     auth.request?.version === auth.version && auth.request.category_code === ctx.category &&
     !!trial === requested && !hasUnresolvedVariant(ctx.prompt),
     "点名或代入活动前，请用本次授权本品名单确认完整型号、原价序、优惠和有效期。");
   if (!auth) return text;
-  requireInput(models.length <= 2 && (!trial || /试算|代入|按已确认|假设|活动后|促销后/u.test(text) &&
+  requireInput(models.length <= 2 && (!trial || (action || /试算|代入|按已确认|假设/u.test(text)) &&
     trial.items.length === models.length && !/不试|取消|撤销|放弃|作废|改用|换成/u.test(text)),
     "请确认是否仍代入这份活动方案。");
   if (trial) validateTrial(trial);

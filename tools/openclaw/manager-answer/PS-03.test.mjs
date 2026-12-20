@@ -23,6 +23,9 @@ test("PS-03 original, brand, direction, scope, and implied latest single week", 
     ["冰箱专业电商 26W50 价格梯度", {week: "26W50"}],
     ["冰箱专业电商品牌「样牌」价格体系如何？", {brand: "样牌"}],
     ["冰箱专业电商不同系列价格档位怎么划？", {}],
+    ["冰箱专业电商两个系列价格区间重叠吗？", {}],
+    ["冰箱专业电商，哪些系列价带相接？", {}],
+    ["冰箱专业电商价格体系中有哪几款值得留出价差？", {}],
     ["冰箱专业电商相邻型号价差值得保留吗？", {}],
   ]) {
     const task = await route(q);
@@ -38,6 +41,8 @@ test("PS-03 refuses unconfirmed terms or narrower requests before a business rea
     "冰箱专业电商多门价格体系", "冰箱专业电商上海价格体系", "冰箱专业电商5000元以上价格体系",
     "冰箱专业电商某旗舰店价格体系", "专业电商天猫旗舰店冰箱价格体系", "冰箱专业电商平台券试算价格体系",
     "冰箱专业电商 XY-505A 价格梯度", "冰箱专业电商容声 505 升价格体系", "彩电专业电商价格体系",
+    "专业电商冰箱，活动价是否倒挂？", "冰箱专业电商同门促销后价格反转了吗？",
+    "冰箱以专业电商为基准，专业电商为对照，平台电商的价格梯度",
     "专业电商冰箱价格体系，试算活动价能否叠加？", "专业电商冰箱价格体系，排除低档"]) {
     await assert.rejects(dispatch(q, new AbortController().signal, {read() {assert.fail(q);}}), Clarify, q);
   }
@@ -65,6 +70,7 @@ test("PS-03 keeps the independent confirmed trial and observes only with a match
   const ctx = context(), copy = structuredClone(ctx);
   const {version, ...args} = ctx.participants.request;
   assert.deepEqual(adapter.args(ctx), args);
+  assert.deepEqual(adapter.args({...ctx, prompt:"样牌冰箱专业电商 XY-505A 和 XY-600B 活动后价序会倒挂吗"}), args);
   assert.deepEqual(ctx, copy);
   const named = "样牌冰箱专业电商试算高档 XY-505A 原价3199元到手价2969元和低档 XY-600B 到手价2899元的价格梯度";
   assert.deepEqual(adapter.args({...ctx, prompt:named}), args);

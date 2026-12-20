@@ -128,7 +128,7 @@ def _vacancies(data):
 
 def _sort_key(row):
     risk = {"reversed": 0, "tied": 1, "narrowed": 2, "base_tie": 3, "unknown": 4, "unchanged": 5, "widened": 6}
-    return (risk[row.status] > 2, row.basis != "trial", risk[row.status],
+    return (risk[row.status] >= 2, risk[row.status] > 2, row.basis != "trial", risk[row.status],
             row.revenue_cny is None, -(row.revenue_cny or 0),
             row.lower_sku, row.upper_sku)
 

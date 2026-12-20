@@ -141,11 +141,17 @@ def _trial_findings(w, data, review):
     lines = []
     for item in review.items:
         lines.append(f"{item.model} 假设从 {item.before_cny:,.2f} 到 {item.after_cny:,.2f} 元。")
+        if item.discounts:
+            rule = {True: "按可叠加假设", False: "互斥，仅单项", None: "叠加待核，仅单项"}[item.can_stack]
+            lines.append(f"{rule}试算。")
     first = review.items[0]
     lines.append(f"适用期 {first.valid_from} 至 {first.valid_until}。")
     refs = ["/pricing_review/items", "/pricing_review/withdrawals", *(_member(i.sku) for i in review.items)]
     if review.withdrawals:
-        lead = next(row for row in review.comparisons if row.basis == "trial")
+        # Keep the named interaction visible if a third, unchanged model is the most urgent risk.
+        named = {i.sku for i in review.items}
+        lead = next(row for row in review.comparisons if row.basis == "trial" and
+                    named <= {row.lower_sku, row.upper_sku})
         lines.append(_order(data, lead))
         refs.append(f"/pricing_review/comparisons/{review.comparisons.index(lead)}")
         refs.extend(_member(k) for k in (lead.lower_sku, lead.upper_sku) if _member(k) not in refs)
@@ -154,8 +160,13 @@ def _trial_findings(w, data, review):
             if step.removed_sku not in (lead.lower_sku, lead.upper_sku):
                 continue
             changed = next(r for r in step.comparisons if (r.lower_sku, r.upper_sku) == (lead.lower_sku, lead.upper_sku))
-            term = item.discounts[step.removed_term].condition if step.removed_term is not None else "候选价"
-            lines.append(f"单撤 {item.model} 的{term}，该对价差 {_gap(changed.after_gap_cny)}。")
+            term = item.discounts[step.removed_term] if step.removed_term is not None else None
+            if term:
+                label = {"amount": "减免额", "discount": "应付比例", "reduction": "降幅"}[term.kind]
+                name = f"{term.condition}（{label} {term.value}{' 元' if term.kind == 'amount' else ''}）"
+            else:
+                name = "候选价"
+            lines.append(f"单撤 {item.model} 的{name}，该对价差 {_gap(changed.after_gap_cny)}，{_STATUS[changed.status]}。")
         lines.append("全部撤回则恢复假设基准。")
     else:
         lines.append("无可比档位，不判断撤回后价序。")
@@ -213,7 +224,15 @@ def pricing_ladder_report(data, query):
             _finding(w, "本品成交", body, _member(sku), confidence="coverage")
 
     def follow(question, row):
-        return answer(question, row.detail, *row.evidence_refs)
+        body = row.detail
+        if len(body) > 1200 and row is trial and review.withdrawals:
+            # Preserve whole statements and explicitly identify the abridged counterfactual.
+            first = review.withdrawals[0]
+            step = next(i for i in review.items if i.sku == first.removed_sku)
+            term = step.discounts[first.removed_term].condition if step.discounts else "候选价"
+            body = (f"仅列首项撤回。单撤 {step.model} 的{term}，其余条件不变，"
+                    f"该款到手价为 {first.prices_cny[step.sku]:,.2f} 元。完整逐项价序见撤回试算。")
+        return answer(question, body, *row.evidence_refs)
 
     questions = (follow("哪两款要先核？", orders[0] if orders else checks),
                  follow("价差对应什么价值？", value),

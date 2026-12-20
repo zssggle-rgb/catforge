@@ -18,6 +18,7 @@ from catforge_gtm.pricing_ladder import _ordered_pairs, _price_groups, _ranges, 
 from catforge_gtm.pricing_ladder_report import pricing_ladder_report
 from catforge_gtm.pricing_review import pricing_review, review_ranges
 from catforge_gtm.pricing_trial import PricingTrial
+from catforge_gtm.product_layout import LayoutCombination
 from test_position_comparison import rename
 from test_pricing_trial import item
 from test_product_layout import _maps, bundle, sized, snap, valued
@@ -108,6 +109,44 @@ def test_missing_is_never_a_vacancy_or_policy_finding(shop):
         assert result.vacancies and all(v.status == "no_reference" for v in result.vacancies)
     no_bands = ladder(replace(shop, market_bands=None))
     assert not no_bands.tiers and not no_bands.adjacent and not pricing_review(no_bands).comparisons
+
+
+def test_named_pair_survives_an_unrelated_higher_priority_reversal(shop):
+    data = prices(ladder(shop), dict(A=(3199, 3250, None), B=(2999, 3050, None), C=(3100, 3200, None)))
+    query = PricingInput(category_code="REFRIGERATOR", view="pricing_ladder", channel="电商",
+                         pricing_trial=dict(items=[item(), item("B", "2999", "2899", role="lower")]))
+    report = pricing_ladder_report(data, query)
+    assert "XY-A 对 XY-C" in report.follow_ups[0].answer
+    withdrawal = report.follow_ups[2].answer
+    assert "XY-A 对 XY-B" in withdrawal and "单撤 XY-B" in withdrawal and "-30.00" in withdrawal
+    other = prices(data, dict(A=(3199, 2890, None), B=(2999, 2990, None)))
+    report = pricing_ladder_report(other, query)
+    assert report.pricing_review.comparisons[0].basis == "channel"
+    assert "价序反转" in report.follow_ups[0].answer and "价差收窄" in report.follow_ups[2].answer
+
+
+def test_provisional_gaps_and_common_links_do_not_prove_an_upgrade(shop):
+    data = ladder(shop)
+    a, b = data.members["A"], data.members["B"]
+    shop.catalog.retail.pop("B")
+    shop.catalog.retail["X"] = tuple(t.model_copy(update={"amount": Decimal(200)})
+                                     if (t.week, t.channel) == ("26W03", "电商") else t
+                                     for t in shop.catalog.retail["X"])
+    result = pricing_review(ladder(shop))
+    assert result.vacancies[0].status == "check_unknown" and result.vacancies[0].unresolved == ("B",)
+    shop.catalog.products["B"] = shop.catalog.products["B"].model_copy(update={"brand": "另一牌"})
+    result = pricing_review(ladder(shop))
+    assert result.vacancies[0].status == "observed_gap"
+    one = LayoutCombination(value="v1", need="n", question_nodes=("q",))
+    two = LayoutCombination(value="v2", need="n", question_nodes=("q",))
+    query = PricingInput(category_code="REFRIGERATOR", view="pricing_ladder", channel="电商")
+    for links in ((one,), (two,)):
+        example = data.model_copy(update=dict(values={"v1": "节能", "v2": "保鲜"}, needs={"n": "保鲜要求"},
+            members={**data.members, "B": b.model_copy(update={"pairs": links}),
+                     "A": a.model_copy(update={"pairs": (one,)})}))
+        value = pricing_ladder_report(example, query).follow_ups[1].answer
+        assert "节能" in value and "不能据此认定溢价合理" in value
+        assert ("未核实共同" in value) == (links == (two,))
 
 
 def scenario(shop):

@@ -254,7 +254,7 @@ function risks(d, r, book) {
   let last = -1, revenue;
   for (const pair of r.comparisons) {
     const index = statuses.indexOf(pair.status);
-    const rank = (index > 2 ? 20 : 0) + (pair.basis === "trial" ? 0 : 10) + index;
+    const rank = (index > 2 ? 40 : index === 2 ? 20 : 0) + (pair.basis === "trial" ? 0 : 10) + index;
     check(index >= 0 && rank >= last && (rank !== last || fixed(pair.revenue_cny) <= revenue));
     last = rank;
     revenue = fixed(pair.revenue_cny);
@@ -301,7 +301,8 @@ function evidence(data, r) {
   const expected = [r.comparisons.length ? "优先核价" : "核价条件", "价值依据", r.items.length ? "撤回试算" : "核价条件"];
   check(data.follow_ups.length === expected.length && data.follow_ups.every((q, i) => {
     const row = labels.get(expected[i]);
-    return row.detail === q.answer && equal(row.evidence_refs, q.evidence_refs);
+    const short = row.label === "撤回试算" && [...row.detail].length > 1200 && q.answer.startsWith("仅列首项撤回。");
+    return (row.detail === q.answer || short) && equal(row.evidence_refs, q.evidence_refs);
   }));
 }
 
