@@ -331,7 +331,7 @@ test("a numbered reply keeps the price condition while a new scope cannot author
 test("a restricted weak-sales trial never falls back to an unfiltered performance report", async () => {
   for (const own of ["样牌618", model]) {
     for (const filter of ["只看促销", "不看促销", "只看发券", "不算同门", "排除对手", "竞品降价", "上次降价5%后"]) {
-      for (const phrase of ["卖得少，降价能解决吗？", "销量下滑，降5%有用吗？"]) {
+      for (const phrase of ["卖得少，降价能解决吗？", "销量下滑，降5%有用吗？", "销量为什么掉了，降价能解决吗？"]) {
         const text = own + "专业电商" + filter + "，" + phrase;
         let calls = 0;
         const unexpected = () => { calls++; throw Error("unexpected operation"); };

@@ -120,9 +120,14 @@ export async function plan(prompt, classify, resume, modules, pricing) {
   const store = /(?:京东|天猫|苏宁|拼多多|抖音|淘宝|快手|线下|自营店|旗舰店)/.test(prompt);
   const channelMessage = "当前简报只能区分平台电商和专业电商，无法将某个店铺或平台当作成交渠道。";
   const selection = resume && resumeChoice(prompt, resume);
+  // Neither an isolated diagnosis nor a generic recap can retain both goals.
+  // A missing channel is handled inside the pair as a pending trial.
+  const joint = weakSalesContext(prompt) !== undefined;
+  const clarifyCut = "请分开说明要核对的销量变化和拟议降价，保留渠道及活动条件。";
   if (!resume || Object.hasOwn(studyCatalog, resume.question)) {
     const study = planStudy(prompt, constraints, intent, resume, modules, pricing);
     if (study) {
+      requireThat(!joint || study.study.sequence.join(",") === "BA-06,PS-01", clarifyCut);
       requireThat(!store || ["CS-02", "CS-03"].includes(study.question), channelMessage);
       confirmChannelRequest(prompt, study);
       return study;
@@ -130,10 +135,7 @@ export async function plan(prompt, classify, resume, modules, pricing) {
     requireThat(!resume, "该项研究已变更，请重新提出完整问题。");
   }
   requireThat(!store, channelMessage);
-  // A restricted diagnosis and trial may be declined by both studies.
-  // A generic performance lookup would silently drop the requested scope.
-  requireThat(weakSalesContext(prompt) === undefined,
-    "请分开说明要核对的销量变化和拟议降价，保留渠道及活动条件。");
+  requireThat(!joint, clarifyCut);
   const identified = selection || await identify(prompt, classify);
   confirmChannelRequest(prompt, identified);
   const { question, models } = identified;
