@@ -58,7 +58,7 @@
 | [PI-03](https://github.com/zssggle-rgb/catforge/issues/187) | 产品创新 | 产品布局方案 | 第6批 | [隔离验证记录](expert-qa/PI-03.md) | [get_market_size](../apps/gtm-mcp/portfolio-plan.md) · portfolio_plan | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 第5批 | [冰箱单品复验](#ps-01) | [analyze_key_product_performance](../apps/gtm-mcp/price-adjustment.md) · price_adjustment | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第6批 | [冰箱隔离验收](#ps-02) | [get_market_size](../apps/gtm-mcp/promotion-plan.md) · promotion_plan | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
-| [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第6批 | [冰箱隔离验收](#ps-03) | [get_market_size](../apps/gtm-mcp/pricing-ladder.md) · pricing_ladder | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
+| [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第5批 | [冰箱价序与活动试算](#ps-03) | [get_market_size](../apps/gtm-mcp/pricing-ladder.md) · pricing_ladder | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/PS-03.md) |
 | [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | [原研究已隔离合入，小奥第6批待复核](#cs-01) | [get_sku_profile](../apps/gtm-mcp/message-strategy.md) · message_strategy | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) · [分题](../tools/openclaw/skills/catforge-product-definition/studies/CS-01.md) |
 | [CS-02](https://github.com/zssggle-rgb/catforge/issues/192) | 传播策略 | 宣传方案 | 第4批 | [本轮分题交付](#cs-02) | [get_sku_profile](../apps/gtm-mcp/campaign.md) · campaign_plan 1.0 / 1.1 | [宣传方案 Skill](../tools/openclaw/skills/catforge-product-definition/studies/CS-02.md) |
 | [CS-03](https://github.com/zssggle-rgb/catforge/issues/193) | 传播策略 | 分客群、分场景的内容脚本与文案 | 第5批 | [本轮分题交付](#cs-03) | [get_sku_profile](../apps/gtm-mcp/content-script.md) · content_script 1.1 | [脚本 Skill](../tools/openclaw/skills/catforge-product-definition/studies/CS-03.md) |
@@ -355,6 +355,7 @@
 
 - **来源与方法**　明确品类、品牌、成交周和渠道后，用 MR-04 的授权市场及交易、BA-04 的本品组合与 PR-04 的同题价值和需求。给出已发布价带、系列成交区间、相邻型号价差与同款同周跨渠道观察。保留机型全集及未知项。Skill 指导核对实际常规和活动价单、权利条件与成本。
 - **调用与复用**　用 `get_market_size` 传 `view=pricing_ladder`、`category_code=REFRIGERATOR` 和 `channel`。保存 `structuredContent.pricing_ladder`（`PricingLadder` 1.0）及中文审核稿。可加事实主品牌和对照渠道，保持整类市场参考。本品价格政策与促销权限须由品牌方核实。
+- **本轮交付**　[分题入口](../tools/openclaw/manager-answer/studies/PS-03.mjs)按原问锁定方向和范围。[核价程序](../apps/gtm-mcp/src/catforge_gtm/pricing_review.py)返回 `pricing_review` 1.0，按成交原量额区分反转、同价和收窄，核同题价值、区间交集及未分档反例。传已确认的 `pricing_trial` 和版本才代入假设并逐项撤回。[分题 Skill](../tools/openclaw/skills/catforge-market-map/studies/PS-03.md)仅选原发现与追问。缺整版分界时不判价序。[交付证据](expert-qa/delivery/PS-03.md)区分历史图、模拟周账、独立复核与实际经营验收。
 
 ## PS-01
 

@@ -57,8 +57,12 @@ def _order(data, row):
     low, high = (data.members[k] for k in (row.lower_sku, row.upper_sku))
     label = "活动假设" if row.basis == "trial" else data.compare_channel or "本渠道"
     price = f"基准差 {_gap(row.before_gap_cny)}"
+    if row.basis == "channel":
+        price = f"成交均价 {high.price_cny:,.2f} 对 {low.price_cny:,.2f} 元，{price}"
     if row.after_gap_cny is not None:
         price += f"，对照差 {_gap(row.after_gap_cny)}"
+    if row.basis == "channel" and not data.compare_channel and row.status == "unknown":
+        return f"{high.model} 对 {low.model}，{price}。只有本渠道观察，不能判断反转。"
     return f"{high.model} 对 {low.model}，{price}。{label}{_STATUS[row.status]}。"
 
 
@@ -78,7 +82,7 @@ def _risk_findings(w, data, review):
         if row.basis == "channel":
             pair = data.adjacent[row.adjacent_index]
             refs.append(f"/pricing_ladder/adjacent/{row.adjacent_index}")
-            detail += "确认同系列。" if pair.series else "同品牌同市场参考，系列待核。"
+            detail += f"确认同系列「{pair.series}」。" if pair.series else "同品牌同市场参考，系列待核。"
             if pair.promotion_reference:
                 p = pair.promotion_reference
                 detail += f"两价之间的分级参考为 {p.minimum_cny:,.2f} 至 {p.maximum_cny:,.2f} 元，不是核准底价。"
@@ -183,10 +187,10 @@ def pricing_ladder_report(data, query):
         coverage += "未给对照渠道，单渠道排序不能证明没有倒挂。"
     if risk:
         coverage += f"需核价涉及去重本品 {len(review.risk_skus)} 款，同周观察销额 {review.risk_revenue_cny:,.2f} 元。"
-    observed = _finding(w, "核价覆盖", coverage, "/pricing_ladder/members", "/pricing_ladder/unknown_band",
-                        "/pricing_review/comparisons", "/pricing_review/missing_price", "/pricing_review/risk_skus",
-                        "/pricing_review/risk_revenue_cny" if risk else "/pricing_ladder/own_unpaired_prices",
-                        confidence="coverage")
+    _finding(w, "核价覆盖", coverage, "/pricing_ladder/members", "/pricing_ladder/unknown_band",
+             "/pricing_review/comparisons", "/pricing_review/missing_price", "/pricing_review/risk_skus",
+             "/pricing_ladder/own_unpaired_prices", *(("/pricing_review/risk_revenue_cny",) if risk else ()),
+             confidence="coverage")
     if review.bands_available:
         _series_finding(w, data, review)
         gaps = [data.tiers[g.tier] for g in review.vacancies if g.status == "observed_gap"]
@@ -197,6 +201,16 @@ def pricing_ladder_report(data, query):
         _finding(w, "观察缺档", message, "/pricing_ladder/tiers", "/pricing_review/vacancies", confidence="coverage")
     checks = _finding(w, "核价条件", "".join(review.limitations), "/pricing_review/limitations",
                       "/pricing_ladder/normal_and_promotion_checks")
+    if not trial:
+        for sku, member in data.members.items():
+            if not member.in_brand_scope:
+                continue
+            price = f"{member.price_cny:,.2f} 元" if member.price_cny is not None else "待核"
+            body = f"{member.model}，{data.channel}均价{price}。"
+            if data.compare_channel:
+                other = member.compare_price_cny
+                body += f"{data.compare_channel}均价" + (f"{other:,.2f} 元。" if other is not None else "待核。")
+            _finding(w, "本品成交", body, _member(sku), confidence="coverage")
 
     def follow(question, row):
         return answer(question, row.detail, *row.evidence_refs)
@@ -205,6 +219,6 @@ def pricing_ladder_report(data, query):
                  follow("价差对应什么价值？", value),
                  follow("取消叠加后价序如何？" if trial else "哪些条件还不能核准？", trial or checks))
     result = PricingLadderData(summary=summary, pricing_ladder=data, pricing_review=review)
-    meta = w.finish(result, "冰箱品类 · 价格体系方案", "观察成交价按单渠道和完整机型对齐。",
+    meta = w.finish(result, "冰箱品类 · 价格体系方案", "观察成交价按单渠道和完整机型对齐。优先核价按所选本品全范围排序。",
                     "先核对同款权益与成本，再决定是否保留价差或撤销叠加。", questions, query)
     return PricingLadderReport(**result.model_dump(), version=data.version, **meta)

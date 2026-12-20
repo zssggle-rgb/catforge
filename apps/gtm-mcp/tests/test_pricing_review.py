@@ -1,8 +1,12 @@
 """Real service and deterministic ledgers, never a production price sheet."""
 
 import asyncio
+import json
+import shutil
+import subprocess
 from dataclasses import replace
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from jsonschema import validate
@@ -146,3 +150,107 @@ def test_trial_is_a_scoped_mcp_request_and_follows_original_evidence(shop):
             assert not result["pricing_review"]["comparisons"] and "无法核对价序" in result["summary"]
 
     asyncio.run(run())
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="cross-language verification requires Node")
+def test_sdk_receipts_authorized_from_an_independent_portfolio_and_checked_in_node(shop):
+    channels = {"电商": "专业电商", "另渠道": "平台电商"}
+    for sku, rows in shop.catalog.retail.items():
+        shop.catalog.retail[sku] = tuple(t.model_copy(update={"channel": channels[t.channel]}) for t in rows)
+    data = replace(shop, market_bands=shop.market_bands.model_copy(update={"channels": ("专业电商",)}))
+    trial = dict(scenario(data), channel="专业电商")
+    for term in trial["pricing_trial"]["items"]:
+        term["channel"] = trial["channel"]
+    plain = dict(category_code="REFRIGERATOR", view="pricing_ladder", weeks=1, channel="专业电商",
+                 compare_channel="平台电商")
+
+    async def run():
+        async with client(cli.application(data, "fixture")) as session:
+            proof = dict(category_code="REFRIGERATOR", view="portfolio", weeks=1, portfolio_focus="overview",
+                         channel="专业电商", version=data.version)
+            auth = await read(session, proof)
+            # Bind the original confirmed request and the BA-04 grant before any PS-03 result exists.
+            members = [dict(sku=m["sku"], model=m["model"], brand=m["brand"], requested=m["model"], role="own")
+                       for m in auth["roster"]]
+            grant = dict(question="PS-03", version=auth["version"], weekly_version=auth["weekly_edition"]["version"],
+                         scope=auth["scope"], members=members, request=trial)
+            observed = await read(session, plain)
+            simulated = await read(session, trial)
+            assert observed["pricing_ladder"]["market_observed"] == simulated["pricing_ladder"]["market_observed"]
+        async with client(cli.application(replace(data, market_bands=None), "fixture")) as session:
+            return grant, simulated, plain, observed, await read(session, plain), await read(session, trial), proof, auth
+
+    script = r"""
+        import assert from "node:assert/strict";
+        import { readFileSync } from "node:fs";
+        import { dispatch } from "./dispatch.mjs";
+        import { acceptStudy } from "./study-receipt.mjs";
+        import { captureReceipt } from "./follow-binding.mjs";
+        import { managerCard } from "../feishu-expert/card.mjs";
+        const {default: adapter} = await import("./studies/PS-03.mjs");
+        const [auth, data, plain, observed, missing, gap, proof, portfolio] = JSON.parse(readFileSync(0, "utf8"));
+        const prompt = "样牌冰箱在专业电商，按已确认方案试算同门 XY-505A 和 XY-600B 的价格梯度会不会倒挂？";
+        const ctx = {prompt, models:["XY-505A","XY-600B"], channel:"专业电商", channels:["专业电商"],
+          category:"REFRIGERATOR", question:"PS-03", participants:auth};
+        const args = {...adapter.args(ctx), version:auth.version};
+        assert.deepEqual(args, auth.request);
+        const task = {args, question:ctx.question, tool:"get_market_size", skill:"catforge-market-map", prompt,
+          models:ctx.models, study:{adapter,ctx:{...ctx,args}}};
+        for (const row of [data, gap]) {
+          const report = acceptStudy(task, captureReceipt(task.tool, args, row));
+          assert.ok(report.report.includes("XY-505A") && report.report.includes("XY-600B"));
+          assert.ok(report.report.includes(row===gap ? "无法核对价序" : "单撤"));
+          assert.equal(report.followUps.length,3);
+        }
+        assert.throws(() => adapter.verify(data, {args}));
+        // The independent authorization entry is installed by the common scheduler PR.
+        const {dispatchConfirmedPricing} = await import("./dispatch.mjs");
+        if (dispatchConfirmedPricing) {
+          const {question,scope,weekly_version,request} = auth;
+          const calls = [];
+          const report = await dispatchConfirmedPricing(prompt, new AbortController().signal, {
+            read(tool, query) {
+              calls.push(query);
+              return captureReceipt(tool, query, structuredClone(query.view === "portfolio" ? portfolio : data));
+            }, pick: () => "PICK 0 1 1",
+          }, {question,prompt,scope,weekly_version,request});
+          assert.deepEqual(calls,[proof,args]);
+          assert.ok(JSON.stringify(managerCard(report)).includes("单撤"));
+        }
+        for (const change of [
+          d => delete d.pricing_ladder.members.X,
+          d => d.pricing_ladder.members.A.transaction.week = "26W02",
+          d => d.pricing_ladder.tiers[0].market_members.pop(),
+          d => d.pricing_ladder.unknown_band.pop(),
+          d => d.pricing_ladder.scope.snapshot = "changed",
+          d => d.pricing_review.weekly_version = "changed",
+          d => d.pricing_review.items[0].after_cny = "2999",
+          d => d.pricing_review.items[0].discounts[0].condition = "改券",
+          d => d.pricing_review.items[0].role = "lower",
+          d => d.pricing_review.withdrawals[0].prices_cny.A = "3199",
+          d => d.pricing_review.comparisons[0].status = "tied",
+          d => d.pricing_review.risk_skus.pop(),
+          d => d.provenance.evidence[0].field_path = "/pricing_ladder/tiers",
+          d => d.report.findings[0].evidence_refs.reverse(),
+          d => d.follow_ups[2].answer = "可直接执行",
+        ]) {
+          const copy = structuredClone(data);
+          change(copy);
+          assert.throws(() => adapter.verify(copy, task.study.ctx));
+        }
+        for (const row of [observed, missing]) {
+          const answer = await dispatch("冰箱以专业电商为基准，对照平台电商，价序反转了吗？",
+            new AbortController().signal, {
+              read(tool, query) {
+                assert.deepEqual(query, plain);
+                return captureReceipt(tool, query, row);
+              }, pick: () => "invalid"
+            });
+          const card = JSON.stringify(managerCard(answer));
+          assert.ok(card.includes(row===observed ? "高不足一分" : "无法核对价序"), card);
+          assert.ok(card.includes("价格权限"));
+        }
+    """
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True,
+                   cwd=Path(__file__).resolve().parents[3] / "tools/openclaw/manager-answer",
+                   input=json.dumps(asyncio.run(run())), text=True)
