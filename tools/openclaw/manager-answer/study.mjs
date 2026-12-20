@@ -190,6 +190,32 @@ function battlefieldScope(choice, catalogMatch, ctx) {
   return catalogMatch.adapter.match(Object.freeze({ ...ctx, prompt })) === 0;
 }
 
+// A competitor's observed price or copy change can resemble a request
+// to change our own offer. Only suppress actions tied to an observation.
+const action = /上新|改款|换代|调价|调整卖点|卖点调整/u;
+const actionList = "(?:" + action.source + ")(?:[、和与及或](?:" + action.source + "))*";
+const observed = new RegExp([
+  "(?:有(?:没有)?|是否)" + actionList,
+  actionList + "(?:有何|有什么|有哪些)?(?:变化|变动|过|了)",
+  "卖点(?:有(?:没有)?|是否)调整",
+].join("|"), "gu");
+
+function historyScope(matches, ctx, constraints) {
+  const match = matches.find(m => m.id === "CR-02");
+  if (!match || matches.length < 2 || !ctx.category || ctx.models.length ||
+      matches.some(m => m.priority !== 2 || !["CR-02", "CS-01", "PS-01"].includes(m.id))) return;
+  const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
+  if (/怎么|如何|要不要|该不该|建议|打算|计划|试价|试算|假如|如果|应该|需要|将来|明天|下周|[%％]/u.test(text)) return;
+  const prompt = text.replace(observed, " ");
+  if (prompt === text) return;
+  const rest = Object.freeze({ ...ctx, prompt });
+  if (matches.some(m => m !== match && m.adapter.match(rest) !== 0)) return;
+  const task = prepare(match, ctx, constraints);
+  const { view, brand, weeks } = task.args;
+  if (view === "competitor_strategy" && typeof brand === "string" && brand.trim() && text.includes(brand) &&
+      Number.isInteger(weeks) && weeks >= 1 && weeks <= 13) return { match, task };
+}
+
 // A market growth screen can itself mention size and brand share. Check
 // whether a separate request survives before committing to the screen.
 function opportunityScope(matches, ctx) {
@@ -223,6 +249,8 @@ function opportunityScope(matches, ctx) {
 function uniqueScopeTask(matches, ctx, constraints) {
   const screen = opportunityScope(matches, ctx);
   if (screen) return screen;
+  const history = historyScope(matches, ctx, constraints);
+  if (history) return history;
   if (!ctx.category || ctx.models.length || matches.length !== 2 ||
       !scopePairs.some(pair => matches.every(m => m.priority === 2 && pair.includes(m.id)))) return;
   // Neither study can turn an exclusion or unassigned subset into a brand.

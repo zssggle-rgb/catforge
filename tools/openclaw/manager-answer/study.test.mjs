@@ -21,6 +21,61 @@ const planText = readFileSync(new URL("../../../docs/expert-qa/delivery-plan.md"
 const examples = [...planText.matchAll(/^### ([A-Z]{2}-\d\d) [^\n]+\n\n[^\n]+\n\n> (.+)$/gm)];
 const participantViews = { "PS-02": "promotion_plan", "PS-03": "pricing_ladder", "PI-03": "portfolio_plan" };
 
+test("only historical brand actions can disambiguate a price or selling point request", async () => {
+  const price = one("PS-01", { match: ({ prompt }) => /调价|试价/u.test(prompt) ? 2 : 0 });
+  const selling = one("CS-01", { match: ({ prompt }) => /卖点/u.test(prompt) ? 2 : 0 });
+  const scope = { view: "competitor_strategy", brand: "乙牌", channel: "专业电商", weeks: 4 };
+  const text = "专业电商，乙牌冰箱近期有没有调价和调整卖点？";
+  const history = patch => one("CR-02", { args: ctx => {
+    assert.equal(ctx.prompt, text);
+    return { ...scope, ...patch };
+  } });
+  for (const entries of [[...history(), ...price, ...selling], [...selling, ...price, ...history()]]) {
+    const task = await route(text, new Map(entries));
+    assert.equal(task.question, "CR-02");
+    assert.deepEqual(task.args, { ...scope, category_code: "REFRIGERATOR" });
+  }
+  for (const patch of [{ brand: "甲牌" }, { brand: "" }, { view: "portfolio" }, { weeks: 0 }, { weeks: 14 },
+    { channel: "平台电商" }]) {
+    await assert.rejects(route(text, new Map([...history(patch), ...price, ...selling])), Clarify);
+  }
+  await assert.rejects(route(text, new Map([...history(), ...one("PS-01")])), Clarify);
+  await assert.rejects(route(text, new Map([...history(), ...price, ...one("MR-04")])), Clarify);
+});
+
+if (existsSync(new URL("./studies/CR-02.mjs", import.meta.url))) {
+  test("installed CR-02 distinguishes changes already observed from a proposed SKU action", async () => {
+    const unavailable = () => assert.fail("unexpected read, classification or selection");
+    const reject = prompt => assert.rejects(dispatch(prompt, signal,
+      { read: unavailable, classify: unavailable, pick: unavailable }), Clarify, prompt);
+    for (const brand of ["美菱", "西门子", "TCL"]) {
+      for (const channel of ["专业电商", "平台电商", undefined]) {
+        const prefix = channel ? channel + "，" : "";
+        for (const question of ["最近上新、改款和调价有什么变化", "最近两周有调价吗",
+          "近期的卖点有调整吗", "有没有上新或调整卖点"]) {
+          const text = prefix + brand + "多门冰箱" + question;
+          const task = await plan(text, unavailable);
+          assert.equal(task.question, "CR-02");
+          assert.equal(task.prompt, text);
+          assert.deepEqual(task.args, { category_code: "REFRIGERATOR", view: "competitor_strategy",
+            brand, market: "多门冰箱", weeks: question.includes("两周") ? 2 : 4, ...(channel && { channel }) });
+          for (const limit of ["，只查华东", "，排除旗舰店", "，专业电商和平台电商", "，另外要不要调价"])
+            await reject(text + limit);
+        }
+      }
+    }
+    const quoted = await plan("美菱冰箱市场为「多门冰箱」最近两周有调价吗", unavailable);
+    assert.equal(quoted.args.market, "多门冰箱");
+    assert.equal(quoted.args.weeks, 2);
+    assert.equal((await plan("近期美菱冰箱有没有上新或调整卖点", unavailable)).question, "CR-02");
+    for (const prompt of ["冰箱近期的卖点有调整吗", "美菱和海尔冰箱最近两周有调价吗",
+      "美菱冰箱最近怎么调价？", "美菱冰箱最近要不要调整卖点", "美菱冰箱最近两周有调价吗？再试降5%"])
+      await reject(prompt);
+    assert.equal((await plan("样牌618专业电商降5%要多卖多少台保额？", unavailable)).question, "PS-01");
+    assert.equal((await plan("样牌618主卖点怎么调整？", unavailable)).question, "CS-01");
+  });
+}
+
 test("a market scope can qualify a layout question but never consumes a separate catalog question", async () => {
   const modules = new Map([
     ["MR-03", { ...fake, match: ({prompt}) => /哪些市场|市场地图|成员/u.test(prompt) ? 2 : 0 }],
