@@ -110,7 +110,8 @@ async function identify(prompt, classify) {
  *  conditions:ReturnType<typeof conditions>,args:object}} Task */
 
 /** @returns {Promise<Task>} */
-export async function plan(prompt, classify, resume, modules) {
+export async function plan(prompt, classify, resume, modules, pricing) {
+  requireThat(!pricing || !resume, "请单独确认试价条件，不能沿用选款回复。");
   requireThat(typeof prompt === "string" && prompt.trim() && prompt.length <= 1800);
   requireThat(!hasUnresolvedVariant(prompt), "款型信息还未确认，请提供包含后缀的完整型号。");
   const constraints = conditions(prompt);
@@ -118,7 +119,7 @@ export async function plan(prompt, classify, resume, modules) {
   const channelMessage = "当前简报只能区分平台电商和专业电商，无法将某个店铺或平台当作成交渠道。";
   const selection = resume && resumeChoice(prompt, resume);
   if (!resume || Object.hasOwn(studyCatalog, resume.question)) {
-    const study = planStudy(prompt, constraints, intent, resume, modules);
+    const study = planStudy(prompt, constraints, intent, resume, modules, pricing);
     if (study) {
       requireThat(!store || ["CS-02", "CS-03"].includes(study.question), channelMessage);
       return study;

@@ -371,6 +371,8 @@
 
 ## PS-03
 
+[内部试价授权](expert-qa/delivery-contract.md#选款的授权边界)按[实施前方案](https://github.com/zssggle-rgb/catforge/issues/190#issuecomment-7893736408)从 BA-04 独立核实点名款，只接受已确认的业务假设。普通聊天不开放试算。
+
 **冰箱价格体系方案**　[验收](expert-qa/PS-03.md) · [调用](../apps/gtm-mcp/pricing-ladder.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/pricing_ladder.py)
 
 - **来源与方法**　明确品类、品牌、成交周和渠道后，用 MR-04 的授权市场及交易、BA-04 的本品组合与 PR-04 的同题价值和需求。给出已发布价带、系列成交区间、相邻型号价差与同款同周跨渠道观察。保留机型全集及未知项。Skill 指导核对实际常规和活动价单、权利条件与成本。

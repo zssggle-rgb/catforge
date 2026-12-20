@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { capacityMentions, Clarify, explicitModels, modelText, requireInput, subjectPrefix } from "./study-kit.mjs";
 import { jointOrder } from "./joint-study.mjs";
 import { checkParticipants } from "./study-participants.mjs";
+import { consumePricingTicket } from "./confirmed-pricing.mjs";
 import { marketName } from "./studies/market-scope.mjs";
 
 // Only locally reviewed modules may supply intent, query and presentation code.
@@ -172,10 +173,13 @@ function uniqueScopeTask(matches, ctx, constraints) {
   if (tasks.length === 1) return tasks[0];
 }
 
-export function planStudy(prompt, constraints, originalIntent, resume, modules = available) {
-  if (!modules.size) return;
+export function planStudy(prompt, constraints, originalIntent, resume, modules = available, pricing) {
+  const participants = pricing && consumePricingTicket(pricing, prompt);
+  if (!modules.size && !participants) return;
   const { ctx, scope } = context(prompt, constraints);
   const matches = candidates(ctx, modules);
+  if (participants) requireInput(!resume && matches.length === 1 && matches[0].priority === 2 &&
+    matches[0].id === participants.question, "请单独确认价格体系试算，暂未执行。");
   if (!matches.length) return;
   if (!resume && matches[0].priority === 1 && originalIntent(prompt, ctx.models.length)) return;
   requireInput(scope.length <= 1, "一次只能研究一个品类，请明确需要分析的品类。");
@@ -190,7 +194,8 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
     sequence.every((id, i) => id === resume.studySequence[i]), "选款前后的研究问题发生变化，请重新查询。");
   let primary;
   try {
-    primary = scoped?.task ?? prepare(selected, ctx, constraints, resume);
+    const input = participants ? { ...ctx, participants } : ctx;
+    primary = scoped?.task ?? prepare(selected, input, constraints, resume);
   } catch (error) {
     // Only an unambiguous first request can offer a one-field correction.
     // The worker must re-plan each candidate before offering it to the user.
@@ -238,6 +243,9 @@ function prepare(selected, ctx, constraints, resume) {
   try {
     args = adapter.args(input);
     ensureScope(args, input);
+    // checkParticipants has compared all parameters. Use the frozen copy,
+    // so a later mutation of an adapter's nested terms cannot change the call.
+    if (input.participants) args = input.participants.request;
   } catch (error) {
     // Distinguish a correctly routed request awaiting missing business inputs
     // from a conflict between studies or a rejected adapter contract.
