@@ -6,7 +6,8 @@ import { verifyPlan } from "./PI-01-verify.mjs";
 
 const adjacent = /现款迭代|改款|升级|调整卖点|卖点.*(?:怎么|如何|调整|改写)|主卖点|宣传|脚本|文案|产品线|组合布局|组合规划|合并|撤款|淘汰|保留哪些|上市后|销量|销额|下架|放量|新品定价|调价|促销|怎么选|怎么挑|买哪|值得买/u;
 const buyer = /购买|买家|已购|下单|实际用户|真实用户|买单|谁(?:会|在|要|愿意)?买|为什么.{0,4}买|买.{0,4}(?:动机|原因|意愿)/u;
-const newItem = /下一?[款台代]|新产品|新品|新款|新冰箱|(?:新|另|单独)(?:开|做|开发|设计)一款/u;
+const newItem = /下一?[款台代]|新(?:产品|品|款|冰箱|电视|彩电|空调|洗衣机|电热水器|油烟机|冰柜)|(?:新|另|单独)(?:开|做|开发|设计)一款/u;
+const designAction = /定义|设计|开发|规划|立项|试制/u;
 const define = /定义|设计|开发|规划|要做|想做|该做|先做|再做|做[一哪什啥个]|做不做|怎么做|如何做|做成|单开|另开|优先上|要不要上|立项|试制|新品机会|新品方向|(?:核心|必备)规格|聚焦哪|(?:目标|服务)(?:客群|人群)|定哪个价位/u;
 const marketLabel = /(?:单门与两门|多门|三门|对开门)冰箱/gu;
 const simpleMarket = /(?:基础|细分)市场\s*[是为：:]?\s*([\p{Script=Han}]{1,16})(?=[，,。;；\s]|$)/gu;
@@ -32,10 +33,9 @@ const words = new RegExp([
 function match({ prompt, models }) {
   const text = prompt.replace(marketName, " ").replace(/\s/gu, "");
   if (adjacent.test(text)) return 0;
-  // Keep an explicit design brief with a buyer question for clarification.
-  // A buying question on its own belongs to consumer research.
-  if (buyer.test(text) && !/定义|设计|开发|规划|立项/u.test(text)) return 0;
-  if (models.length && !(/对标|参考/u.test(text) && /定义|开发/u.test(text))) return 0;
+  // An explicit new design plus a named model or buyer question needs
+  // clarification in args. Do not fall through to a profile of that SKU.
+  if ((models.length || buyer.test(text)) && !designAction.test(text)) return 0;
   return newItem.test(text) && define.test(text) ? 2 : 0;
 }
 

@@ -65,6 +65,22 @@ test("PI-01 separates a proposed audience from actual buyers before reading the 
     assert.equal(adapter.match({prompt, models:[]}),0,prompt);
 });
 
+test("PI-01 stops a named model in a design brief before classification or SKU lookup", async () => {
+  const stop = () => assert.fail("no classifier, read or pick");
+  for (const model of ["XA-305Z(E)","美菱502"])
+    for (const verb of ["定义","设计","规划","开发"])
+      for (const tail of ["目标客群是谁","目标人群是谁","服务谁","面向哪些人群","针对哪类人群","主要服务哪些人"]) {
+        const question = "新冰箱怎么" + verb + "，" + tail + "？";
+        for (const text of [question + model, model + "，" + question]) {
+          const prompt = "专业电商，基础市场「多门冰箱」，" + text;
+          await assert.rejects(dispatch(prompt,signal,{read:stop, classify:stop, pick:stop}),
+            e => e instanceof Clarify && e.question === "PI-01" && /不能指定单款/.test(e.message),prompt);
+        }
+      }
+  assert.equal((await ask("XA-305Z(E)目标客群是谁？")).question,"CI-04");
+  assert.equal((await ask("专业电商，跟 XA-305Z(E) 比，AB-505EX 下一代怎么改？")).question,"PI-02");
+});
+
 test("PI-01 rejects unrepresentable scopes and leaves redesign, pricing and selling points alone", async () => {
   for (const extra of ["最近四周","另一个市场「客厅」","华南地区","京东","平台电商","检查旗舰店",
     "高价带","要低于4000元","26W02和26W03","26W00","指定品牌","只看小厨房","战场M2",
