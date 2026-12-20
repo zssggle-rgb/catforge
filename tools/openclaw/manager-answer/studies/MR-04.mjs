@@ -70,16 +70,45 @@ const mapWords = new RegExp([
 // A named market may be the numerator. Filtering the denominator to this
 // same market before grouping would turn its share into a tautology.
 function namedShare(prompt, scope, dimension) {
-  return dimension === "market" && !scope.fields && !scope.coverage && share.test(prompt.replace(quoted, " "))
+  return dimension === "market" && !scope.fields && !scope.coverage && /份额|占/.test(prompt.replace(quoted, " "))
     ? scope.market : undefined;
+}
+
+function marketWithinChannel(prompt, channel, market) {
+  const text = prompt.replace(/\s/g, "");
+  const name = text.indexOf(market.replace(/\s/g, ""));
+  const place = text.indexOf(channel);
+  if (name < 0 || place < 0) return false;
+  // "多门冰箱在专业电商" and "多门冰箱中专业电商" reverse the two roles.
+  if (name < place) return text.slice(0, place).endsWith("在");
+  // "平台电商近四周多门冰箱" puts the scope first. "平台电商在多门冰箱中"
+  // or "平台电商占多门冰箱" asks for the channel itself.
+  return !/在|占|份额/.test(text.slice(place + channel.length, name));
+}
+
+function confirmDenominator(prompt, text, scope, grouping, channel, target) {
+  const plain = text.replace(/\s/g, "");
+  if (!/份额|占/.test(plain)) return;
+
+  // Every selected battlefield belongs to one market. Grouping the set
+  // by market cannot produce its share of the parent or of the category.
+  if (grouping === "market") {
+    requireInput(!scope.fields, "战场内只有一个基础市场。请指定在该集合内按品牌、机型或价带看份额，或单独查询集合规模。");
+    requireInput(!scope.coverage, "请说明要在这组机型内看哪种构成，或按整个品类查看基础市场份额。");
+  }
+  const within = grouping !== "market" || /哪块|(?:各|按|哪些|哪个)(?:基础|细分)?市场|基础市场|细分市场/.test(plain);
+  const byChannel = /(?:按|分|各|不同|每个)渠道|渠道的(?:销量|销额|销售额)?(?:份额|占比)/.test(plain);
+  const scaleAndShare = /(?:规模|市场容量|盘子|有多大|卖了多少).{0,6}[和及与、，,]|(?:占比|份额).{0,6}[和及与、，,](?:市场)?规模/.test(plain);
+  const channelAsPart = /(?:中|里|内)的?(?:平台|专业)电商的?(?:销量|销额|销售额|量额)?(?:占|份额)|(?:平台|专业)电商在.{0,10}(?:市场|品牌|品类|价带|机型)/.test(plain);
+  const answerable = !channel || (target ? marketWithinChannel(prompt, channel, target) : within || scaleAndShare);
+  requireInput((!byChannel || within) && answerable && !channelAsPart,
+    "请说明要在各渠道内看基础市场、品牌、机型还是价带的份额。渠道本身占整体的份额尚不可核算。");
 }
 
 function args({ category, prompt, models, channel, channels = [], dimension }) {
   requireInput(category && !models.length && !dimension, "请给出一个授权品类，单一品牌或型号请另查市场地位。");
   requireInput(channels.length <= 1 && !/全渠道|跨渠道|渠道(?:间|占比|份额|构成)|占.{0,5}渠道|两个渠道|合计渠道|各渠道各占/.test(prompt),
     "渠道是否可相加尚未确认，请指定一个渠道，或分渠道查看各自的市场份额。");
-  requireInput(!/(?:平台|专业)电商(?:在.{1,8}|的)?占(?:了|整个|市场|冰箱|比(?:多少|是|有))/.test(prompt),
-    "请确认要在该渠道内看哪种构成。渠道占整体的份额尚不可核算。");
   requireInput(!/排除|去掉|剔除|除外|除了|以外|非|不含|不看|不要|不限|不包括/.test(prompt),
     "暂不支持排除条件，请明确一个正向选择范围。");
   const scope = selection(prompt);
@@ -92,13 +121,7 @@ function args({ category, prompt, models, channel, channels = [], dimension }) {
     "请一次选择一种构成维度，按基础市场、品牌、机型或价带查看。");
   const grouping = selected[0]?.[0] ?? "market";
   const target = namedShare(prompt, scope, grouping);
-  const plain = rest.replace(/\s/g, "");
-  const channelBreakdown = /(?:按|分|各|不同|每个)渠道|渠道的(?:销量|销额|销售额)?(?:份额|占比)/.test(plain);
-  const within = selected.length || /各(?:基础|细分)?市场|哪些(?:基础|细分)?市场|(?:基础|细分)市场(?:的)?(?:销量|销额)?(?:份额|占比)/.test(plain);
-  requireInput(!(share.test(plain) && channelBreakdown && !within),
-    "请说明要在各渠道内看基础市场、品牌、机型还是价带的份额。渠道本身占整体的份额尚不可核算。");
-  requireInput(!(scope.coverage && grouping === "market" && share.test(plain)),
-    "请说明要在这组机型内看哪种构成，或按整个品类查看基础市场份额。");
+  confirmDenominator(prompt, rest, scope, grouping, channel, target);
   if (target) {
     requireInput(!/只看|仅看|只查|仅查|限定/.test(rest),
       "请明确是看该市场占品类的份额，还是只在该市场内查看品牌、机型或价带构成。");
