@@ -11,6 +11,7 @@ const ctx = prompt => ({ prompt, category: "REFRIGERATOR", models: [] });
 test("growth opportunities use one main brand and the requested market, channel and windows", async () => {
   for (const [prompt, extra] of [
     ["容声冰箱的增长空间主要在哪些市场？", {}],
+    ["容声冰箱增长空间，近四周对比上期？", { weeks: 4 }],
     ["最近4周容声冰箱，增长空间主要集中在哪些市场？", { weeks: 4 }],
     ["容声冰箱的增长机会主要分布在哪些细分市场？", {}],
     ["我想看看容声冰箱在哪些市场还有增长空间？", {}],
@@ -55,10 +56,11 @@ test("literal thresholds are bounded, decimal and retain the 80 percent sensitiv
 test("do not turn unavailable limits, roles, terms, or product counts into a whole brand request", async () => {
   for (const part of ["我的容声", "广东容声", "这台容声", "除开容声", "两款容声", "上季度容声", "自有容声",
     "容声和美的", "容声旗舰店", "我方", "容声冰箱和美菱", "今年容声", "未归属", "本台容声", "旗下容声", "容量大容声", "规模大容声",
+    "大型容声", "小型容声", "沪上容声", "重点美的", "主力容声", "主推美的", "副牌美的", "库存美的",
     "三门容声", "3000元以上容声"]) assert.throws(() => study.args(ctx(part + "冰箱的增长空间主要在哪些市场？")), Clarify);
   for (const part of ["覆盖门槛0%", "覆盖门槛101%", "覆盖率从70%放宽到60%", "覆盖率降至90%", "覆盖率至少70",
     "覆盖率60%和80%", "覆盖率60%，覆盖率50%", "快增门槛为2%，慢增门槛为3%", "市场规模至少0元",
-    "市场地位如何", "品牌排名", "同比增幅", "多门冰箱之外", "市场规模100元以上，规模至少60元",
+    "上期", "前一期对比本期", "市场地位如何", "品牌排名", "同比增幅", "多门冰箱之外", "市场规模100元以上，规模至少60元",
     "销量增长", "专业电商城南店", "只看平台电商高价带", "按市场“厨房”和市场“客厅”",
     "按专业电商和平台电商合计", "只看已准入", "渠道不可达", "线上", "不看多门冰箱", "只看战场M3", "上周"]) {
     const prompt = "容声冰箱的增长空间主要在哪些市场，" + part + "？";

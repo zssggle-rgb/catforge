@@ -61,8 +61,11 @@ function args(ctx) {
   const names = [...ctx.prompt.matchAll(marketName)].map(m => m[1].trim());
   const plain = ctx.prompt.replace(marketName, "").replace(/\s/gu, "").replaceAll("％", "%");
   const { text, rules } = thresholds(plain);
+  const period = text.replace(/(?:对比|相比|较|比)(?:上期|前一期|上一期)/gu, "");
+  requireInput(!/上期|前一期|上一期|同比|环比/u.test(period),
+    "请先给本期，再和上期对比。指定周窗请写完整业务周。");
   requireInput(names.length <= 1 && names.every(Boolean) &&
-    !/地位|市场位置|排名|排位|名次|第几|比重|同比|环比|上期|前一期|上一期/u.test(text) &&
+    !/地位|市场位置|排名|排位|名次|第几|比重/u.test(text) &&
     !/[%元]|战场|价带|价档|销量|量份额|同门|单品|本台|旗下|已准入|不能进入|不可达|剔除|排除|只算|仅限|不含|不看|不要|不考虑|未归属|冲突/u.test(text),
     "请给一个登记主品牌，可选单个市场和渠道。增长空间按销额看，不能限定战场、店铺、价档或自行指定准入。");
   // Reuse the same exact brand, channel, market and equal-week validation as MR-01.
@@ -73,6 +76,10 @@ function args(ctx) {
       t === "还有" ? "有" : t === "还在" ? "在" : "哪些")
     .replace(/(?:容量|规模)大[、，,]?增长快[、，,]?而?品牌份额(?:仍|还)?低|已?占优势但整体趋缓|优势低增长|优先核查|优先看|候选名单|入选|退出|新增|放宽后|有多大|有多少/gu, "");
   const scope = position.args({ ...ctx, prompt });
+  // Preserve the literal main brand. Do not turn a subset such as “重点美的”
+  // or an inventory qualifier into a different directory lookup.
+  requireInput(!/重点|沪上|[大中小](?:型|号)|主推|主力|主流|正式|TOP\d+|[a-z]款|[一二三四五]线|买的|库存|副牌/iu.test(scope.brand),
+    "请提供一个登记主品牌，不能按地区、尺寸、库存或指定部分机型筛选。");
   requireInput(!scope.brand_field && !scope.brand_band && !scope.brand_breakdown && !(names.length && scope.market),
     "请指定一个基础市场的全名。");
   return { category_code: scope.category_code, view: "opportunity", brand: scope.brand, opportunity_review: true,
