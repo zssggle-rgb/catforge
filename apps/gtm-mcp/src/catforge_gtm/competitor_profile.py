@@ -5,8 +5,10 @@ from typing import Literal
 
 from .brand_audience import read_brand_audience
 from .brief import Options, Presentation, Writer, answer
-from .catalog import Material, ProductScope, Record, Text, known
+from .catalog import Material, ProductScope, Record, Text, known, require
 from .categories import LABELS, RoutingError
+from .competitor_layout import LayoutComparison, rank_brand_layouts
+from .competitor_layout_brief import describe_layouts
 from .market_size import (ChannelSize, Component, MarketSlice, MarketStudy, SizingFilter, Windows, channel_sizes,
                           composition, market_members)
 from .product_value import ProductValueMember, read_product_value_map
@@ -14,6 +16,7 @@ from .portfolio import registered_series
 from .release import Snapshot
 from .retail import WeeklyEdition
 from .semantic import Edition
+from .value_brief import _literals
 
 
 class AudienceEvidence(Record):
@@ -68,8 +71,16 @@ class CompetitorProfile(Record):
     layouts: tuple[LayoutChannel, ...]
 
 
+class ProfileAnalysis(CompetitorProfile):
+    layout_version: Literal["1.1"] = "1.1"
+    layout_comparison: LayoutComparison
+    number_literals: dict[Text, Text] = {}
+
+
 class CompetitorProfileReport(CompetitorProfile, Presentation):
-    pass
+    layout_version: Literal["1.1"] | None = None
+    layout_comparison: LayoutComparison | None = None
+    number_literals: dict[Text, Text] = {}
 
 
 def read_competitor_profile(snapshot: Snapshot, study: MarketStudy, selection: SizingFilter, *, brand: str,
@@ -84,10 +95,22 @@ def read_competitor_profile(snapshot: Snapshot, study: MarketStudy, selection: S
         raise RoutingError("该品牌在所选市场没有授权机型。")
     value_map = read_product_value_map(snapshot, selection, version=study.market_map.version)
     value_members = tuple(m for m in value_map.members if m.market.sku in skus)
+    require(value_map.windows == study.windows and value_map.weekly_edition == study.weekly_edition
+            and tuple(m.market for m in value_members) == selected
+            and all(m.role == ("own" if m.market.sku in snapshot.catalog.grant.own else "competitor")
+                    for m in value_members), "授权角色、市场或同版周窗不一致")
     groups = [ValuePlacement(code=v.definition.code, name=v.definition.title,
                              skus=sorted(skus.intersection(v.skus))) for v in value_map.values if skus.intersection(v.skus)]
     groups.sort(key=lambda v: (-len(v.skus), v.code))
     audience = read_brand_audience(snapshot, brand, version=study.market_map.version)
+    scope_fields = set(ProductScope.model_fields)
+    shared_editions = audience.editions.keys() & value_map.editions.keys()
+    require(audience.scope.model_dump() == value_map.scope.model_dump(include=scope_fields)
+            and audience.version == value_map.version and {"battlefield", "parsed"} <= shared_editions
+            and all(audience.editions[k] == value_map.editions[k] for k in shared_editions)
+            and all(m.market.sku in audience.members and audience.members[m.market.sku].role == m.role
+                    and audience.members[m.market.sku].product.node == m.market.node for m in value_members),
+            "目标客群与品牌价值依据不是同一版产品")
     audience_groups = []
     for entry in audience.audiences:
         group_skus = tuple(s for s in entry.skus if s in skus)
@@ -102,6 +125,7 @@ def read_competitor_profile(snapshot: Snapshot, study: MarketStudy, selection: S
     layouts = tuple(LayoutChannel(totals=totals, market_mix=composition(study, selected, totals, "market"),
                                   price_mix=composition(study, selected, totals, "price_band"))
                     for totals in channel_sizes(study, selected) if channel is None or channel == totals.channel)
+    require(layouts, "未找到可核对的成交渠道")
     unknown = tuple(sku for sku in audience.no_common_audience_skus if sku in skus)
     mapped = sum(m.coverage == "mapped" for m in value_members)
     registered, unknown_series = defaultdict(dict), []
@@ -124,7 +148,16 @@ def read_competitor_profile(snapshot: Snapshot, study: MarketStudy, selection: S
                              series_unknown_skus=unknown_series)
 
 
-def competitor_profile_report(data: CompetitorProfile, query: Options) -> CompetitorProfileReport:
+def competitor_profile_report(data: CompetitorProfile, query: Options,
+                              study: MarketStudy | None = None) -> CompetitorProfileReport:
+    if study is not None:
+        comparison = rank_brand_layouts(data, study)
+        scope = f"基础市场「{data.market}」" if data.market else "全品类"
+        summary = f"{scope}，观察周{'、'.join(data.windows.current)}。" + data.summary
+        analysis = ProfileAnalysis(**data.model_dump(exclude={"summary"}), summary=summary, layout_comparison=comparison)
+        analysis = analysis.model_copy(update={"number_literals": dict(_literals(analysis.model_dump(mode="json")))})
+        return CompetitorProfileReport(**analysis.model_dump(), **describe_layouts(analysis, query))
+    # Old saved profiles have no weekly rows. Do not infer battlefield turnover from a market total.
     w = Writer()
     for index, value in enumerate(data.value_groups[:2]):
         w.add("产品价值", f"{value.name}有 {len(value.skus)} 款可回查厂家价值依据。",
