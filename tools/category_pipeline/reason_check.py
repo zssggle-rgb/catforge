@@ -4,7 +4,6 @@ from decimal import Decimal
 
 from intake_check import require
 from reason_challenge import cues
-from reason_comparison import terms
 
 
 def opponents(data, s):
@@ -123,15 +122,13 @@ def verify(graph, data, skus, votes):
                     continue
                 conflict = any(source["products"][i]["conflicts"] for i in (s, t))
                 excerpt = vote["excerpt"]
-                texts = [data["docs"][s]["passages"][r][1] for r in expected]
-                literal = len(excerpt) >= 3 and any(excerpt in text for text in texts)
-                shared = terms(excerpt) & terms("｜".join(texts))
-                basis = shared & (terms(raw["text"]) | terms(vote["topic"]))
-                if vote["relation"] == "异":
+                first, second = vote["relation"], vote["reverse"]
+                require(first in ("同", "部", "异", "疑") and second in ("同", "部", "异", "疑"), "判读无效")
+                if first == second == "异":
                     action = "撤回"
-                elif vote["relation"] == "疑" or not (literal or basis):
+                elif first not in ("同", "部") or second not in ("同", "部"):
                     action = "待核"
-                elif literal and vote["relation"] == "同" and not conflict:
+                elif first == second == "同" and not conflict:
                     action = "保留"
                 else:
                     action = "收窄"
