@@ -11,6 +11,7 @@ const args = { category_code: "REFRIGERATOR", view: "battlefield_strength", week
 test("CR-04 preserves the authorized field, the observation period and the channel", async () => {
   for (const prompt of [original, "冰箱，同一战场哪个价位我们吃亏", "冰箱的价值战场优势和短板",
     "冰箱战场有哪些竞争优势与薄弱点", "冰箱哪些位置缺少有力产品",
+    "冰箱按价带对照双方", "冰箱我们在哪些价位有优势",
     "冰箱在哪些价值、价位和产品组合上，我方或对手有明显优势？哪些位置缺少有力产品？"]) {
     const t = await route(prompt);
     assert.equal(t.question, "CR-04", prompt);
@@ -27,6 +28,20 @@ test("CR-04 preserves the authorized field, the observation period and the chann
   assert.deepEqual((await route("我们在哪些空调战场有优势")).args, { ...args, category_code: "AC" });
   assert.deepEqual((await route("冰箱市场为「竞争格局」的战场M1我们有哪些优势？")).args,
     { ...args, market: "竞争格局", field: "M1" });
+  assert.deepEqual((await route("冰箱市场为「高档位」的战场我品有哪些优势")).args, { ...args, market: "高档位" });
+});
+
+test("CR-04 rejects a selected price tier before reading or selecting", async () => {
+  let reads = 0;
+  for (const tier of ["高价位", "低价位", "中价位", "高价带", "低价带", "高档", "低档", "最高价位",
+    "最低价位", "低价格段", "低价段", "高价段", "最低档", "高档位", "低档位", "中档位", "中价格带",
+    "中高档", "低的价格带", "最 低 档", "价位最高", "价带最低"]) {
+    const prompt = "冰箱" + tier + "战场我们有哪些优势？";
+    await assert.rejects(dispatch(prompt, new AbortController().signal, {
+      read: () => { reads++; }, classify: () => assert.fail(prompt), pick: () => assert.fail(prompt),
+    }), Clarify, prompt);
+  }
+  assert.equal(reads, 0);
 });
 
 test("do not treat a single rival, a subset, a named band or a missing market as our whole portfolio", async () => {
@@ -55,6 +70,10 @@ test("CR-04 leaves competition, single products, brand positioning and market na
     assert.equal(adapter.match({ prompt: p, models: [] }), 0, p);
   }
   assert.equal(adapter.match({ prompt: original, models: ["BCD-123"] }), 0);
+  for (const term of ["同一价位", "同价带", "同价格带", "同一价带", "同一个价位", "同价位", "同一价格带", "同一档", "同档"]) {
+    const prompt = "专业电商容声冰箱和美菱冰箱在" + term + "产品上有什么优势和短板？";
+    assert.equal(adapter.match({ prompt, models: [] }), 0, prompt);
+  }
 });
 
 test("CR-04 keeps the scope when both structure and strength words appear", () => {

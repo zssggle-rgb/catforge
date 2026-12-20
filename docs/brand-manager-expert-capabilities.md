@@ -223,7 +223,7 @@
 
 - **来源与时机**　CR-03 提供战场成员与同渠道竞争基线，PR-03 给同版价值及原文方案，沿 MR-04 划分观察期成交价带。按发布的机型角色区分我品和竞品，方案需与同款战场题有直接联系。
 - **调用与复用**　`get_product_value_map` 传 `{"category_code":"REFRIGERATOR","view":"battlefield_strength"}`，按版本翻页或选战场及渠道。保存 `StrengthMap 1.0`，PI-01、PI-03 复用同场、同价带成员、价值覆盖及候选方案。
-- **本轮交付**　[全范围复核](../apps/gtm-mcp/src/catforge_gtm/strength_review.py)在筛选后、明细分页前生成 `position_review 1.1`。按渠道保留未分档分母、相邻反向、门槛变化、同一组我品和同题方案引文。[分题入口](../tools/openclaw/manager-answer/studies/CR-04.mjs)和[补充 Skill](../tools/openclaw/skills/catforge-battlefield-strength/studies/CR-04.md)保留基线、反例和原答。仅点名品牌的同档产品比较交 PR-02。无正式价带只报覆盖，缺同条件实测不能判性能领先。
+- **本轮交付**　[全范围复核](../apps/gtm-mcp/src/catforge_gtm/strength_review.py)在筛选后、明细分页前生成 `position_review 1.1`。按渠道保留未分档分母、相邻反向、门槛变化、同一组我品和同题方案引文。[分题入口](../tools/openclaw/manager-answer/studies/CR-04.mjs)和[补充 Skill](../tools/openclaw/skills/catforge-battlefield-strength/studies/CR-04.md)保留基线、反例和原答。指定档位先澄清，点名品牌的同档或同价带产品比较交 PR-02。无正式价带只报覆盖，缺同条件实测不能判性能领先。
 - **验收**　[本轮记录](expert-qa/delivery/CR-04.md)区分合成样本、待核实图与业务验收。旧版 [PR #225 · 9/10](https://github.com/zssggle-rgb/catforge/pull/225#issuecomment-7870172155) 已隔离合入 `04c327dbeb67`。
 
 ## CR-03
