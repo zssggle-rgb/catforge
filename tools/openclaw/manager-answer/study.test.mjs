@@ -449,7 +449,7 @@ test("only the requested battlefield and market can disambiguate a strength asse
 if (existsSync(new URL("./studies/CR-04.mjs", import.meta.url))) {
   test("installed strength analysis keeps market qualifiers but cannot take over brands or roster requests", async () => {
     for (const category of ["冰箱", "空调", "洗衣机"]) {
-      for (const goal of ["哪些战场我们强，哪些战场我们弱？", "战场强弱如何"]) {
+      for (const goal of ["哪些战场我们强，哪些战场我们弱？", "战场强弱如何", "有哪些战场我们强？", "有哪些战场更有优势？"]) {
         const t = await plan(category + goal);
         assert.equal(t.question, "CR-04");
         assert.equal(t.args.market, undefined);
@@ -462,7 +462,8 @@ if (existsSync(new URL("./studies/CR-04.mjs", import.meta.url))) {
     }
     for (const p of ["冰箱有哪些战场？哪些价位有优势？", "冰箱战场M4-01优势在哪", "容声冰箱战场强弱如何",
       "多门冰箱战场M4-01容声在哪个价位更占优", "冰箱战场M4-01有哪些机型，战场强弱如何？",
-      "冰箱哪些战场我们强，顺便列出成员", "冰箱战场强弱如何，仅看高端", "华东冰箱战场强弱如何"]) {
+      "冰箱哪些战场我们强，顺便列出成员", "冰箱战场强弱如何，仅看高端", "华东冰箱战场强弱如何",
+      "冰箱战场强弱如何，战场有哪些", "冰箱哪些战场？哪些价位更强？"]) {
       await assert.rejects(plan(p), Clarify, p);
     }
     assert.equal((await plan("多门冰箱战场M4-01有哪些机型")).question, "MR-03");

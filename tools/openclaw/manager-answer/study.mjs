@@ -258,7 +258,12 @@ function strengthScope(matches, ctx, constraints) {
   if (!match || ctx.models.length || matches.some(row => row.priority !== 2 ||
       !["CR-04", "MR-01", "MR-03"].includes(row.id))) return;
   const text = ctx.prompt.replace(marketName, " ");
-  requireInput(!/市场地图|成员|名单|清单|交集|归属|多少款|哪些(?:机型|型号|产品)|(?:列出|分成|有哪|有几|多少个).{0,5}(?:市场|战场)|(?:战场|市场)有哪些[？?，,；;。]/u.test(text),
+  // “有哪些战场更有优势” is one request. A question mark or the
+  // end of the sentence immediately after 战场 leaves a catalog goal.
+  const remainder = text.replace(/(?:哪些|哪几[个块]?)(?:价值)?战场(?=[^，,。？?；;]{0,12}(?:强|弱|优|劣|吃亏))/gu, " ");
+  const roster = /市场地图|成员|名单|清单|交集|归属|多少款|哪些(?:机型|型号|产品(?!组合))|(?:列出|分成|有几|多少个).{0,5}(?:市场|战场)/u;
+  const listing = /(?:(?:哪些|哪几[个块]?)(?:价值)?战场|(?:战场|市场)有哪些)\s*(?:[？?，,；;。]|$)/u;
+  requireInput(!roster.test(text) && !listing.test(remainder),
     "请明确要先查战场目录和成员，还是查看战场内的竞争强弱。");
   if (matches.length === 1 || !ctx.category) return;
   const task = prepare(match, ctx, constraints);
@@ -268,8 +273,7 @@ function strengthScope(matches, ctx, constraints) {
   const codes = text.match(/\bM\d+(?:-\d+)?\b/giu) ?? [];
   if (view !== "battlefield_strength" || names.length > 1 || market !== names[0] ||
       codes.length > 1 || field !== codes[0]?.toUpperCase() || (field && !market)) return;
-  const prompt = text.replace(/\bM\d+(?:-\d+)?\b/giu, " ")
-    .replace(/(?:哪些|哪几[个块]?)(?:价值)?战场(?=[^，,。？?；;]{0,12}(?:强|弱|优|劣|吃亏))/gu, " ")
+  const prompt = remainder.replace(/\bM\d+(?:-\d+)?\b/giu, " ")
     .replace(/强弱|强势/gu, " ");
   const rest = Object.freeze({ ...ctx, prompt });
   if (prompt !== text && matches.every(row => row === match || row.adapter.match(rest) === 0))
