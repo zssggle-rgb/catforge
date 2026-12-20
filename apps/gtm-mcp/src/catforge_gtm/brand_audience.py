@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 from .catalog import MAX_OWN, Material, Product, ProductScope, Record, Selector, Text, known, normalized, require
+from .categories import RoutingError
 from .demand import Audience, ContextItem, Criterion, Target, read_consumer_demands
 from .release import Snapshot, load_release
 from .semantic import Edition
@@ -108,7 +109,10 @@ def _matched_members(snapshot, brand):
             elif normalized(name.strip()) == normalized(brand):
                 selectors.append(Selector(role=role, value=sku))
                 roles[sku] = role
-    require(selectors, "所选品类的授权目录中没有该品牌，请核对品牌登记名称")
+    if not selectors:
+        # A missing name never reaches read_products and its release check.
+        snapshot.check_current()
+        raise RoutingError("所选品类的授权目录中没有该品牌，请核对品牌登记名称")
     return selectors, roles, unknown
 
 
@@ -284,6 +288,7 @@ def compare_audience_coverage(profile: BrandAudience, names: tuple[str, ...] = (
 def read_brand_audience(snapshot: Snapshot, brand: str, *, version: str | None = None) -> BrandAudience:
     if not snapshot.catalog.grant.evidence or not snapshot.catalog.grant.own:
         raise PermissionError
+    require(version in (None, snapshot.version), "数据版本已切换")
     brand = brand.strip()
     require(bool(known(brand)), "需要品牌登记名称")
     selectors, roles, unknown = _matched_members(snapshot, brand)
