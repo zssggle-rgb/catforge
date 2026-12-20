@@ -6,7 +6,7 @@ from typing import Literal
 from .brand_performance import BrandPerformanceChannel
 from .brand_risk import share_path
 from .business_performance import ChannelTrend
-from .catalog import Record, Text, canonical_hash, require
+from .catalog import Record, Text, canonical_hash, known, require
 from .market_size import MarketSlice, MarketStudy, comparable_skus, market_members, share
 from .product_position import ProductPosition
 

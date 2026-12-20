@@ -5,7 +5,9 @@ from jsonschema import FormatChecker, validate
 
 from catforge_gtm.catalog import OfferDetail
 from catforge_gtm.categories import RoutingError
-from catforge_gtm.diagnosis_context import benchmark
+from catforge_gtm.brand_performance import read_brand_performance
+from catforge_gtm.diagnosis_context import benchmark, brand_change
+from catforge_gtm.market_size import SizingFilter, read_market_study
 from catforge_gtm.product_diagnosis import read_diagnosis, review_window
 from catforge_gtm.products import PerformanceRequest, resolve_short_name
 from catforge_gtm.sample import sample
@@ -42,6 +44,22 @@ def test_fixed_members_and_missing_week(sized):
     missing = read_diagnosis(snapshot, OWN)
     assert not missing.investigate_channels and missing.channels[0].market is None
     assert missing.own.channel_trends["电商"].latest.units_growth_pct is None
+
+
+def test_brand_field_with_two_complete_products(sized):
+    snapshot = with_history(sized)
+    study = read_market_study(snapshot, SizingFilter(weeks=4))
+    position = read_diagnosis(snapshot, OWN).position
+    field = next(m for m in study.market_map.members if m.sku == "X").fields[0]
+    with_field = position.product.model_copy(update={"fields": (field,)})
+    members = [with_field if m.sku == "A" else m for m in study.market_map.members]
+    brand = read_brand_performance(snapshot, study, with_field.brand)
+    scoped = study.model_copy(update={"market_map": study.market_map.model_copy(update={"members": members})})
+    result = brand_change(scoped, position.model_copy(update={"product": with_field}),
+                          next(c for c in brand.channels if c.channel == "电商"))
+    assert result.fields[0].comparable_skus == 2
+    assert result.fields[0].role == field.role
+    assert result.product_decline_rank == 1
 
 
 def test_reverse_case_and_duplicate_week(sized):
