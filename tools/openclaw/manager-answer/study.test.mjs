@@ -121,6 +121,7 @@ test("all 32 business examples preserve exact model spans and explicit scope", a
       assert.deepEqual(ctx.models, expected, id);
       assert.equal(ctx.category, text.includes("冰箱") ? "REFRIGERATOR" : undefined);
       if (participantViews[id]) return {view: participantViews[id], channel: ctx.channel};
+      if (id === "BA-02") return {view: "brand_risk", brand: "容声", weeks: 4};
       return { lookup: "model", own: ctx.models[0], competitor: ctx.models[1], channel: ctx.channel };
     }}));
     // These three approved examples do not name a mandatory channel.
@@ -511,6 +512,72 @@ if (existsSync(new URL("./studies/BA-03.mjs", import.meta.url))) {
       "多门冰箱战场 M4-01 有哪些战场，", "多门冰箱战场 M4-01 成员有哪些，", "多门冰箱战场 M4-01 平台电商与"]) {
       await assert.rejects(direct(prefix + suffix), Clarify, prefix);
     }
+  });
+}
+
+test("brand risk may qualify growth and share together, never an additional market request", async () => {
+  const ask = "近三周样牌冰箱只看专业电商，增长是不是就靠一款？哪些市场持续失份额，哪些新增长点值得关注？";
+  const query = { view: "brand_risk", brand: "样牌", channel: "专业电商", weeks: 3 };
+  const risk = patch => one("BA-02", { args: ({ prompt }) => {
+    assert.ok(prompt.includes(ask));
+    return { ...query, ...patch };
+  } });
+  const others = [
+    ...one("BA-01", { match: ({prompt}) => /靠|来源/u.test(prompt) ? 2 : 0 }),
+    ...one("MR-01", { match: ({prompt}) => /份额|地位/u.test(prompt) ? 2 : 0 }),
+    ...one("MR-04", { match: ({prompt}) => /增长|份额|规模/u.test(prompt) ? 2 : 0 }),
+  ];
+  for (const entries of [[...risk(), ...others], [...others, ...risk()], [...risk()]]) {
+    const modules = new Map(entries);
+    const task = await route(ask, modules);
+    assert.equal(task.question, "BA-02");
+    assert.deepEqual(task.args, { ...query, category_code: "REFRIGERATOR" });
+    for (const extra of ["市场规模多少？", "市场有多大？", "大盘如何？", "份额呢？", "品牌地位如何？",
+      "增长来自哪里？", "增长来自大盘还是份额？", "哪些市场有增长空间？", "均价如何？", "谁拉动销量？"]) {
+      await assert.rejects(route(extra + ask, modules), Clarify);
+      await assert.rejects(route(ask + extra, modules), Clarify);
+    }
+  }
+  for (const patch of [{brand: ""}, {brand: "乙牌"}, {weeks: 0}, {weeks: 14}, {weeks: 2.5},
+    {view: "brand_performance"}, {channel: "平台电商"}]) {
+    await assert.rejects(route(ask, new Map([...others, ...risk(patch)])), Clarify);
+  }
+  await assert.rejects(route(ask, new Map([...risk(), ...one("MR-04")])), Clarify);
+  await assert.rejects(route(ask, new Map([...risk(), ...others, ...one("MR-02")])), Clarify);
+  const mixed = "样牌冰箱经营风险和机会有哪些？哪些市场有增长空间？";
+  const exclusive = one("BA-02", { match: ({prompt}) => /经营风险/u.test(prompt) && !/增长空间/u.test(prompt) ? 2 : 0 });
+  assert.equal(hasStudyIntent(mixed, exclusive), true);
+  await assert.rejects(route(mixed, exclusive), Clarify);
+  assert.equal(hasStudyIntent("样牌冰箱哪些市场有增长空间？", exclusive), false);
+});
+
+if (existsSync(new URL("./studies/BA-02.mjs", import.meta.url))) {
+  test("installed risk keeps literal markets, brand, channel and weeks, including shorthand", async () => {
+    for (const [subject, brand] of [["容声冰箱", "容声"], ["冰箱美的", "美的"], ["海尔洗衣机", "海尔"]]) {
+      for (const channel of ["平台电商", "专业电商"]) {
+        const head = "近三周" + subject + "只看" + channel + "，";
+        for (const tail of ["最值得先处理的风险和机会有哪些？", "增长是不是就靠一款？", "哪块一直掉份额？",
+          "哪些市场持续失份额？", "重点市场的销额份额持续下滑吗？", "哪些新增长点值得关注？", "爆款依赖有多大？",
+          "增长是否依赖少数品类、渠道或爆款？哪些重要市场持续失份额，哪些新增长点值得关注？"]) {
+          const task = await plan(head + tail);
+          assert.equal(task.question, "BA-02");
+          assert.equal(task.args.brand, brand);
+          assert.equal(task.args.view, "brand_risk");
+          assert.equal(task.args.channel, channel);
+          assert.equal(task.args.weeks, 3);
+          for (const extra of ["份额多少？", "市场规模有多大？", "增长来自大盘还是份额？",
+            "哪些市场有增长空间？", "品牌地位如何？", "经营表现如何？", "市场变了吗？"]) {
+            await assert.rejects(plan(head + tail + extra), Clarify);
+            await assert.rejects(plan(head + extra + tail), Clarify);
+          }
+        }
+      }
+    }
+    const task = await plan("容声冰箱市场为「平台电商增长空间」只看专业电商，哪些市场持续失份额？");
+    assert.equal(task.args.channel, "专业电商");
+    assert.equal(task.args.market, "平台电商增长空间");
+    for (const prefix of ["平台电商与专业电商", "只看专业电商的东区", "近十四周", "市场为「平台电商」"])
+      await assert.rejects(plan("容声冰箱" + prefix + "，增长是不是就靠一款？"), Clarify);
   });
 }
 
