@@ -349,7 +349,34 @@ test("only a verified battlefield scope can resolve an environment and catalog c
   }
 });
 
+test("an environment request must bind the only external channel and the full period", async () => {
+  const prompt = "最近四周冰箱市场、需求和竞争发生了什么变化？只看专业电商";
+  const modules = change => one("BA-03", {args: () => ({category_code: "REFRIGERATOR",
+    view: "environment", channel: "专业电商", weeks: 4, ...change})});
+  const task = await route(prompt, modules());
+  assert.equal(task.args.channel, "专业电商");
+  assert.equal(task.prompt, prompt);
+  for (const change of [{view: "size"}, {weeks: 0}, {weeks: 14}, {weeks: "4"}, {channel: "平台电商"}])
+    await assert.rejects(route(prompt, modules(change)), Clarify);
+  await assert.rejects(route(prompt + "和平台电商", modules()), Clarify);
+});
+
 if (existsSync(new URL("./studies/BA-03.mjs", import.meta.url))) {
+  test("installed environment study keeps exclusive channel wording without widening subsets", async () => {
+    const direct = text => plan(text, () => assert.fail("unexpected classifier"));
+    const q = "最近四周冰箱市场、需求和竞争发生了什么变化？";
+    for (const channel of ["专业电商", "平台电商"]) {
+      const only = "只看" + channel;
+      const expected = {category_code: "REFRIGERATOR", channel, weeks: 4, view: "environment"};
+      for (const prompt of [q + only, only + "，" + q, "仅看" + channel + "，" + q])
+        assert.deepEqual((await direct(prompt)).args, expected, prompt);
+      const prompt = only + "，冰箱市场「专业电商多门」战场 M4-01 最近四周市场、需求和竞争怎么变了？";
+      assert.deepEqual((await direct(prompt)).args, {...expected, market: "专业电商多门", fields: ["M4-01"]});
+      for (const tail of ["的本品", "的末周", "只看竞品", "，只看同款", "高价带", "城南店", "2000元以上"])
+        await assert.rejects(direct(q + only + tail), Clarify, tail);
+    }
+  });
+
   test("installed studies preserve a battlefield on changes and keep independent member requests separate", async () => {
     const direct = text => plan(text, () => assert.fail("unexpected classifier"));
     const suffix = "专业电商最近2周市场、需求和竞争发生了什么变化？";
