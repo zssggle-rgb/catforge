@@ -8,32 +8,52 @@ const categoryWord = /电热水器|热水器|油烟机|烟机|洗衣机|冰箱|�
 const clean = text => text.normalize("NFKC").trim().toLowerCase();
 const named = text => typeof text === "string" && !!text.trim();
 
-function brandFrom(prompt) {
+function brandQuery(prompt) {
   const text = prompt.replace(/\s+/gu, "")
-    .replace(/^(?:专家分析|麻烦|请问|请|帮我|给我|想知道|想了解|我想|分析一下|看一下|看看|说说|聊聊|讲讲|查下|查一下|换成|品牌[为是：:]?|[，,：:])+/u, "");
+    .replace(/^(?:专家分析|麻烦|请问|请|帮我|给我|我想知道|我想了解|想知道|想了解|我想|分析一下|看一下|看看|说说|聊聊|讲讲|查下|查一下|换成|品牌[为是：:]?|[，,：:])+/u, "");
   const parts = text.split(categoryWord);
   requireInput(parts.length === 2, "请一次指定一个品牌和一个品类。");
-  // Bind the entire name next to the category. Never infer ownership or aliases.
+  requireInput(!/限于|仅限|限[单两二三四五六多十]|对开门|[单双两二三四五六多十]门|款式|款型|高端款|入门款|旗舰款/u.test(text),
+    "本题按该品牌全部授权机型统计，不能只查指定款型。");
   const after = parts[1].replace(/^(?:这块|品类|市场|里|中|方面|品牌|[，,：:])+/u, "");
-  requireInput(!parts[0] || !/^(?:和|跟|与|还有|以及|或|及|、|\/)/u.test(after),
-    "请一次只核对一个品牌的授权机型。");
-  const candidate = parts[0] || after.split(/主要|到底|重点|面向|服务|针对|瞄准|适合|都?是给|主打|的?目标|人群|客群|[，,]/u)[0];
+  const candidate = parts[0] || after.split(/主要|到底|重点|面向|服务|针对|瞄准|适合|都?是给|主打|目标|人群|客群|[，,]/u)[0];
   const brand = candidate.replace(/(?:这个)?品牌$/u, "").replace(/^(.{2,})的$/u, "$1");
   requireInput(/^[\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z0-9-]{1,31}$/u.test(brand) &&
-    !/我们|我[方品家]|自家|本品|本品牌|这个|哪些|什么|所有|该品牌|各个|品牌|全体|大家|主要|[和与及跟或]|对比|比较|还有|以及|分别|这款|哪类/u.test(brand) &&
-    !/对比|比较|分别|、|以及|还是|另一个品牌|[和与跟].{1,10}(?:都|各自|分别|相比)|[，,？?].{2,8}呢[？?]?$/u.test(prompt),
+    !/我们|我[方品家]|自家|本品|本品牌|这个|这牌子|哪些|什么|所有|该品牌|各个|品牌|全体|大家|主要|[和与及跟或]|对比|比较|还有|以及|分别|这款|哪类/u.test(brand),
   "请明确一个登记品牌和品类，例如“容声冰箱重点面向哪些家庭”。");
-  return brand;
+  const body = parts[0] ? after : after.slice(candidate.length);
+  requireInput(!/^(?:和|跟|与|还有|以及|或|及|、|\/)/u.test(body), "请一次只核对一个品牌的授权机型。");
+  return {brand, names: requestedAudiences(body)};
 }
 
-function requestedAudiences(prompt) {
-  const quoted = [...prompt.matchAll(/[“「"]([^”」"\n]{1,48})[”」"]/gu)].map(m => m[1]);
-  const pair = prompt.match(/(?:冰箱|电视|洗衣机|空调|冰柜|品类|[，。？,?])(?:的|中|里|比较|对比|面向|针对|看|想看|重点看)*([^，。？,?和与、]{1,20}家庭)[和与、]([^，。？,?和与、]{1,20}家庭)/u);
-  const single = prompt.match(/(?:重点看|只关心|请看|聚焦|关注的是|想了解|特别是)([^，。？,?和与、]{1,20}家庭)/u);
-  const names = quoted.length ? quoted : pair?.slice(1) ?? single?.slice(1) ?? [];
-  requireInput(names.length <= 2 && names.length === new Set(names).size &&
-    (!/家庭.{0,16}家庭/u.test(prompt) || names.length === 2),
-  "请用引号注明要核对的一至两个不同客群的登记全名。");
+// Consume the whole question following the brand. An unrecognized modifier
+// must never broaden a subset or a second brand into a full-brand query.
+const questionWords = [
+  /^(?:[，,。！？!?：:、；;]|麻烦|请问|请|帮我|看一下|看看|说说|讲讲|分析一下|了解一下|重点看|想了解|特别是|只关心|聚焦|关注的是)/u,
+  /^(?:重点|主要|到底|究竟|面向|针对|瞄准|主攻|服务|主打|适合|卖给|准备|设计|代表机型|代表款|代表型号|产品|全系|品牌|目标|定位|画像|包括|包含|覆盖|涉及)/u,
+  /^(?:哪些|哪几类|哪几种|哪几|哪种|哪类|什么样|什么|何种|几类|几种|人群|客群|家庭|用户|消费者|客户|顾客|受众|住户)/u,
+  /^(?:比较|对比|大家|他们|这些|之间|各自|分别|相同|共同|共性|需求|任务|差异|区别|不同|重叠|交集|关注点|特点|特征|偏好|一样|适用|使用)/u,
+  /^(?:是否|是不是|有没有|以及|还有|还是|有何|有(?!孩|小孩|老|幼|宠|娃|宝)|[中里的了在跟和与及都也是用看呢吗呀啊给为谁人更最啥])/u,
+];
+const audienceHint = "请指定一个品牌和品类，范围为全部授权机型。点名客群时请用引号注明一至两个登记全名。";
+
+function requestedAudiences(body) {
+  const names = [];
+  while (body) {
+    const word = questionWords.find(pattern => pattern.test(body));
+    if (word) {
+      body = body.replace(word, "");
+      continue;
+    }
+    const quoted = body.match(/^(?:“([^”]{1,48})”|「([^」]{1,48})」|"([^"]{1,48})")/u);
+    const name = quoted ?? body.match(/^([^\p{P}和与跟及]{1,24}?(?:家庭|人群|用户|消费者|客群|住户))/u);
+    requireInput(name, audienceHint);
+    const value = name.slice(1).find(named);
+    requireInput(value && names.length < 2 && !names.includes(value) &&
+      (quoted || !/哪|什么|面向|目标|主打|重点|比较|适合|服务|包含|针对|品牌|门款|机型/u.test(value)), audienceHint);
+    names.push(value);
+    body = body.slice(name[0].length);
+  }
   return names;
 }
 
@@ -302,9 +322,8 @@ export default {
     requireInput(!channel && !channels.length && !dates.length && !dimension &&
       !/渠道|电商|线上|门店|价位|价带|系列|跨品类|各品类|多品类|最近|去年|今年|上半年|下半年|季度|只看|仅看|排除|剔除|[0-9０-９]+(?:元|升|[Ll]|款|周)|占比|比例|买家|实际购买|销量|成交/u.test(prompt),
     "品牌画像仅统计同版授权品类下的产品覆盖，无法按时间、渠道或部分机型筛选，也无法推算买家构成。");
-    const names = requestedAudiences(prompt);
-    const text = names.length ? prompt.replace(/(?:比较|对比|分别)/gu, "") : prompt;
-    return {category_code: category, brand: brandFrom(text), profile_type: "consumer_audience", limit: 5,
+    const {brand, names} = brandQuery(prompt);
+    return {category_code: category, brand, profile_type: "consumer_audience", limit: 5,
       ...(names.length ? {audience_names: names} : {})};
   },
   verify(data, {args}) {

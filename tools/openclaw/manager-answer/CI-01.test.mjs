@@ -16,6 +16,10 @@ test("CI-01 binds a registered brand, including colloquial requests and category
     ["冰箱这块，美菱瞄准谁？", "美菱"],
     ["说说卡萨帝冰箱的目标客群", "卡萨帝"],
     ["容声冰箱的人群画像，大家有什么共同需求？", "容声"],
+    ["冰箱这块，美的主要服务哪些人群，有什么共同需求和差异？", "美的"],
+    ["容声冰箱面向哪些家庭？他们之间有什么不同？", "容声"],
+    ["容声冰箱究竟是给什么样的家庭设计的？", "容声"],
+    ["容声冰箱主要服务谁，有哪些代表机型？", "容声"],
   ]) {
     assert.equal(study.match(context(prompt)), 2, prompt);
     assert.deepEqual(study.args(context(prompt)), {category_code: "REFRIGERATOR", brand,
@@ -38,6 +42,10 @@ test("CI-01 leaves single products, buyer research, market maps, campaigns and r
 test("CI-01 never drops requested restrictions or guesses a brand", () => {
   for (const prompt of ["冰箱主要面向谁", "这个牌子的冰箱主要给谁用", "我们冰箱适合谁", "海尔和美菱冰箱的目标人群", "美的冰箱和空调面向哪些家庭",
     "容声冰箱和海尔重点面向哪些家庭？", "容声冰箱线上用户画像", "海尔冰箱只看高端系列，卖给谁",
+    "容声冰箱人群画像，限三门款", "容声冰箱对开门款重点面向哪些家庭？", "容声三门款冰箱重点面向哪些家庭？",
+    "容声冰箱面向哪些家庭？美的也一样吗？", "容声冰箱目标客群，美的也说说", "容声冰箱面向谁，海尔也讲一下",
+    "容声冰箱人群画像，仅限能效一级", "容声冰箱对开门重点面向哪些家庭", "容声冰箱的目标客群包括囤货吗？",
+    "容声冰箱的目标客群，比较囤货家庭、保鲜家庭、嵌入家庭", "容声冰箱的目标客群，比较囤货家庭、美的",
     "容声冰箱3000元以内主要面向谁", "容声冰箱主要面向哪些家庭，海尔呢"]) {
     assert.throws(() => study.args(context(prompt)), Clarify, prompt);
   }
@@ -48,12 +56,17 @@ test("CI-01 never drops requested restrictions or guesses a brand", () => {
 });
 
 test("CI-01 keeps one or two explicit audience names without turning them into brands", () => {
-  for (const prompt of ["容声冰箱囤货家庭和保鲜家庭有哪些共同需求？", "容声冰箱的目标客群里，比较“囤货家庭”与“保鲜家庭”"]) {
+  for (const prompt of ["容声冰箱囤货家庭和保鲜家庭有哪些共同需求？", "容声冰箱的目标客群里，比较“囤货家庭”与“保鲜家庭”",
+    "容声冰箱的目标客群，请比较囤货家庭和保鲜家庭", "容声冰箱的目标客群，请比较囤货家庭、保鲜家庭",
+    "容声冰箱的目标客群是否包括囤货家庭与保鲜家庭？", "容声冰箱的目标客群，比较囤货家庭与「保鲜家庭」"]) {
     assert.equal(study.match(context(prompt)), 2);
     assert.deepEqual(study.args(context(prompt)), {...args, audience_names: ["囤货家庭", "保鲜家庭"]});
   }
   assert.deepEqual(study.args(context("容声冰箱的目标客群中重点看「囤货家庭」")).audience_names, ["囤货家庭"]);
   assert.deepEqual(study.args(context("容声冰箱的目标客群，重点看囤货家庭")).audience_names, ["囤货家庭"]);
+  assert.deepEqual(study.args(context("容声冰箱的目标客群包括囤货家庭吗？")).audience_names, ["囤货家庭"]);
+  assert.deepEqual(study.args(context("容声冰箱的目标客群，请比较有孩家庭与小户型家庭")).audience_names,
+    ["有孩家庭", "小户型家庭"]);
   assert.throws(() => study.args(context("容声冰箱的目标客群，比较“甲”“乙”“丙”")), Clarify);
 });
 
