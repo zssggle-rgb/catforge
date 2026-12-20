@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { plan, Clarify } from "./task.mjs";
-import { dispatch, dispatchConfirmedPricing, dispatchConfirmedPromotion } from "./dispatch.mjs";
+import { dispatch, dispatchConfirmedPortfolio, dispatchConfirmedPricing, dispatchConfirmedPromotion } from "./dispatch.mjs";
 import { captureReceipt } from "./follow-binding.mjs";
-import { pricingTicket, promotionTicket } from "./confirmed-pricing.mjs";
+import { portfolioTicket, pricingTicket, promotionTicket } from "./confirmed-pricing.mjs";
 import { verifyParticipants } from "./study-participants.mjs";
 
 const signal = new AbortController().signal;
@@ -181,6 +181,82 @@ const promoModules = (change = () => {}) => new Map([["PS-02", { match: () => 2,
   return request;
 } }]]);
 const rosterReader = rows => (tool, args) => captureReceipt(tool, args, portfolio(weeks, rows));
+
+const lineup = [...members, { ...members[0], sku: "third", model: "CC-901" },
+  { ...members[0], sku: "brand", model: "DD-902", brand: "乙牌" },
+  { ...members[0], sku: "market", model: "EE-903", market: "单门冰箱" }];
+const lineupQuery = { category_code, view: "portfolio_plan", weeks: 4, channel, brand: "甲牌", market: "多门冰箱" };
+function withdrawal(joint = false) {
+  const action = joint ? "一起撤下甲牌 XA-305Z(E) 和 XB-400X" : "撤下 XA-305Z(E)";
+  const input = { prompt: "甲牌多门冰箱专业电商，" + action + "，会丢掉哪些覆盖？",
+    question: "PI-03", scope: { ...scope }, weekly_version, request: { ...lineupQuery, version } };
+  if (joint) input.request.portfolio_trial = { remove_skus: ["sku-1", "sku-0"] };
+  else input.remove_skus = ["sku-0"];
+  return input;
+}
+const lineupModules = joint => new Map([["PI-03", { match: () => 2, args() {
+  return { ...lineupQuery, ...(joint && { portfolio_trial: { remove_skus: ["sku-1", "sku-0"] } }) };
+} }]]);
+const authorizeLineup = (input, rows = lineup) => portfolioTicket(input.prompt, signal, rosterReader(rows), input);
+
+test("only independent confirmation may select a single row or request one joint recomputation", async () => {
+  for (const joint of [false, true]) {
+    const input = withdrawal(joint), calls = [];
+    const ops = { modules: lineupModules(joint), pick: assert.fail, classify: assert.fail, read(tool, args) {
+      calls.push(args);
+      if (args.view === "portfolio") return rosterReader(lineup)(tool, args);
+      throw Error("reached confirmed PI-03");
+    } };
+    await assert.rejects(dispatch(input.prompt, signal, ops));
+    await assert.rejects(dispatchConfirmedPortfolio(input.prompt, signal, ops, undefined), Clarify);
+    assert.deepEqual(calls, []);
+    await assert.rejects(dispatchConfirmedPortfolio(input.prompt, signal, ops, input), /reached confirmed PI-03/);
+    assert.deepEqual(calls, [{ category_code, version, channel, view: "portfolio", portfolio_focus: "overview", weeks: 4 },
+      input.request]);
+    const pending = authorizeLineup(input);
+    (input.remove_skus ?? input.request.portfolio_trial.remove_skus)[0] = "third";
+    const ticket = await pending;
+    const task = await use(ticket, ops.modules, input.prompt);
+    const auth = task.study.ctx.participants;
+    assert.deepEqual(auth.members.map(m => m.sku), joint ? ["sku-0", "sku-1"] : ["sku-0"]);
+    assert.deepEqual(auth.roster.map(m => m.sku), ["sku-0", "sku-1", "third"]);
+    assert.deepEqual(auth.windows, { current: weeks, previous: [] });
+    assert.deepEqual(auth.remove_skus, joint ? undefined : ["sku-0"]);
+    assert.ok(Object.isFrozen(auth.roster[2]) && Object.isFrozen(auth.windows.current));
+    await assert.rejects(use(ticket, ops.modules, input.prompt), Clarify);
+    await assert.rejects(use(await authorizeLineup(withdrawal(joint)), lineupModules(!joint), input.prompt));
+  }
+});
+
+test("PI-03 rejects ambiguous models, changed filters, wrong editions and unconfirmed removal sets", async () => {
+  for (const change of [x => x.question = "PS-02", x => x.request.brand = "乙牌", x => x.request.market = "其他",
+    x => x.request.channel = "平台电商", x => x.weekly_version = "wrong", x => x.scope.snapshot = "old",
+    x => x.request.version = "old", x => x.request.week = "26W50", x => x.request.weeks = 3,
+    x => x.remove_skus = [], x => x.remove_skus = ["sku-1"], x => x.remove_skus.push("third"),
+    x => x.prompt = x.prompt.replace("XA-305Z(E)", "XA-305Z"), x => x.prompt += "和 XB-400X",
+    x => x.prompt = x.prompt.replace("撤下 ", "撤下乙牌 "), x => x.prompt += "和 XA-305Z(E)",
+    x => x.roster = lineup, x => x.request.sku = "sku-0", x => x.request.view = "portfolio",
+    x => x.prompt = x.prompt.replace("XA-305Z(E)", "XA-305Z(E)+"),
+    x => x.prompt = x.prompt.replace("XA-305Z(E)", "甲牌305")]) {
+    const input = withdrawal();
+    change(input);
+    await assert.rejects(authorizeLineup(input), change.toString());
+  }
+  for (const change of [x => x.remove_skus = ["sku-0"], x => x.request.portfolio_trial.extra = true,
+    x => x.request.portfolio_trial.remove_skus.pop(), x => x.request.portfolio_trial.remove_skus[0] = "sku-0",
+    x => x.request.portfolio_trial.remove_skus[0] = "third", x => x.request.portfolio_trial.remove_skus.push("third")]) {
+    const input = withdrawal(true);
+    change(input);
+    await assert.rejects(authorizeLineup(input), change.toString());
+  }
+  for (const row of [{ ...lineup[3], model: members[0].model },
+    { ...lineup[3], model: members[0].model, sku: "sku-0" },
+    { ...lineup[4], model: members[0].model, sku: "sku-0" }]) {
+    await assert.rejects(authorizeLineup(withdrawal(), row.sku === "sku-0" ? [row] : [...members, row]));
+  }
+  await assert.rejects(portfolioTicket(withdrawal().prompt + "？", signal, assert.fail, withdrawal()), Clarify);
+  await assert.rejects(portfolioTicket(withdrawal().prompt, signal, read, withdrawal()));
+});
 
 test("promotion selection independently verifies every authorized brand member including exclusions", async () => {
   const rows = [...members, { sku: "z", model: "OTHER-200", brand: "乙牌" }];
