@@ -192,10 +192,10 @@ function battlefieldScope(choice, catalogMatch, ctx) {
 
 // A competitor's observed price or copy change can resemble a request
 // to change our own offer. Only suppress actions tied to an observation.
-const action = /上新|改款|换代|调价|调整卖点|卖点调整/u;
+const action = /上新|改款|换代|调价|降价|涨价|提价|调整(?:卖点|文案|价格)|(?:卖点|文案|价格)调整|换卖点/u;
 const actionList = "(?:" + action.source + ")(?:[、和与及或](?:" + action.source + "))*";
 const observed = new RegExp([
-  "(?:有(?:没有)?|是否)" + actionList,
+  "(?:有(?:没有)?|是否)过?" + actionList,
   actionList + "(?:有何|有什么|有哪些)?(?:变化|变动|过|了)",
   "卖点(?:有(?:没有)?|是否)调整",
 ].join("|"), "gu");
@@ -207,7 +207,9 @@ function historyScope(matches, ctx, constraints) {
   const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
   if (/怎么|如何|要不要|该不该|建议|打算|计划|试价|试算|假如|如果|应该|需要|将来|明天|下周|[%％]/u.test(text)) return;
   const prompt = text.replace(observed, " ");
-  if (prompt === text) return;
+  // Price wording can suppress the copy matcher and vice versa. Check
+  // for another action even when its adapter was not among the leaders.
+  if (prompt === text || action.test(prompt)) return;
   const rest = Object.freeze({ ...ctx, prompt });
   if (matches.some(m => m !== match && m.adapter.match(rest) !== 0)) return;
   const task = prepare(match, ctx, constraints);

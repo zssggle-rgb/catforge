@@ -59,7 +59,8 @@ if (existsSync(new URL("./studies/CR-02.mjs", import.meta.url))) {
           assert.equal(task.prompt, text);
           assert.deepEqual(task.args, { category_code: "REFRIGERATOR", view: "competitor_strategy",
             brand, market: "多门冰箱", weeks: question.includes("两周") ? 2 : 4, ...(channel && { channel }) });
-          for (const limit of ["，只查华东", "，排除旗舰店", "，专业电商和平台电商", "，另外要不要调价"])
+          for (const limit of ["，只查华东", "，排除旗舰店", "，专业电商和平台电商", "，另外要不要调价",
+            "，调整卖点", "？降价", "，调整文案"])
             await reject(text + limit);
         }
       }
