@@ -7,6 +7,9 @@ import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
+import { followEvidence, resolveFollow } from "../manager-answer/follow-binding.mjs";
+import { managerCard } from "./card.mjs";
+import { cardDigest } from "./transport.mjs";
 const run = promisify(execFile);
 const ask = fileURLToPath(new URL("../manager-answer/ask.mjs", import.meta.url));
 
@@ -37,13 +40,89 @@ async function readOnce(prompt, signal, execute, retry = false) {
   } finally { rmSync(temp, { recursive: true, force: true }); }
 }
 
-export function createWorker(execute = (prompt, signal) => analyze(prompt, signal)) {
+const unavailable = { clarification: "原分析不可用，请重新查询原问题。" };
+const messageId = value => typeof value === "string" && /^om_[A-Za-z0-9_-]{1,256}$/.test(value);
+const fields = (obj, names) => obj && typeof obj === "object" && !Array.isArray(obj) &&
+  Object.keys(obj).every(key => names.includes(key));
+
+function validRequest(path, body) {
+  const { scope } = body ?? {};
+  if (scope !== undefined && (!fields(scope, ["session", "origin"]) ||
+      typeof scope.session !== "string" || !/^[a-f0-9]{64}$/.test(scope.session) || !messageId(scope.origin))) return false;
+  if (path === "/ask") return fields(body, ["prompt", "resume", "scope"]) &&
+    typeof body.prompt === "string" && body.prompt.trim() && body.prompt.length <= 1800;
+  if (!scope || !messageId(body.card)) return false;
+  if (path === "/bind") return fields(body, ["scope", "card", "digest"]) &&
+    typeof body.digest === "string" && /^[a-f0-9]{64}$/.test(body.digest);
+  return fields(body, ["scope", "card", "number", "question"]) &&
+    Number.isInteger(body.number) && body.number >= 1 && body.number <= 3 &&
+    typeof body.question === "string" && body.question.trim() && [...body.question].length <= 500;
+}
+
+// One outstanding or delivered primary per authenticated conversation member.
+// Nothing from this store is serialized. A restart or eviction fails closed.
+function recommendations(execute, now, limit) {
+  const sessions = new Map();
+  function current({ session, origin }) {
+    const entry = sessions.get(session);
+    if (entry?.until <= now()) sessions.delete(session);
+    else if (entry?.origin === origin) return entry;
+  }
+  return {
+    async ask({ prompt, resume, scope }, signal) {
+      if (scope) sessions.delete(scope.session);
+      const result = await execute(prompt, signal, resume);
+      signal.throwIfAborted();
+      if (result.clarification) return result;
+      // Preserve the old, unscoped analyze() contract. A routed study can
+      // never hand its raw recommendations to an old gateway for local reuse.
+      if (!scope) return result.binding ? { ...result, followUps: [] } : result;
+      const evidence = followEvidence(result);
+      const followUps = evidence ? result.followUps.map(({ question }) => ({ question })) : [];
+      const answer = { ...result, followUps };
+      if (evidence) {
+        const digest = cardDigest(managerCard(answer));
+        const time = now();
+        for (const [key, row] of sessions) if (row.until <= time) sessions.delete(key);
+        if (sessions.size >= limit) sessions.delete(sessions.keys().next().value);
+        sessions.set(scope.session, { origin: scope.origin, digest, evidence, until: time + 15 * 60_000 });
+      }
+      return answer;
+    },
+    bind({ scope, card, digest }) {
+      const entry = current(scope);
+      if (!entry || entry.card) return { bound: false };
+      if (entry.digest !== digest || [...sessions.values()].some(row => row.card === card)) {
+        sessions.delete(scope.session);
+        return { bound: false };
+      }
+      entry.card = card;
+      return { bound: true };
+    },
+    async follow({ scope, card, number, question }, signal) {
+      const entry = current(scope);
+      if (!entry || entry.card !== card) return unavailable;
+      const resolve = execute.follow ?? resolveFollow;
+      const item = await resolve(entry.evidence, { number, question }, signal);
+      signal.throwIfAborted();
+      if (current(scope) !== entry || item?.question !== question ||
+          typeof item.answer !== "string" || !item.answer.trim()) return unavailable;
+      return { question, answer: item.answer };
+    },
+  };
+}
+
+export function createWorker(execute = (prompt, signal) => analyze(prompt, signal),
+  { now = Date.now, limit = 512 } = {}) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 512) throw Error("invalid session limit");
+  const cache = recommendations(execute, now, limit);
   // Run one model at a time on A. Queue two independent requests instead
   // of rejecting a second user while the first answer is being prepared.
   let chain = Promise.resolve();
   let queued = 0;
   return createServer(async (req, res) => {
-    if (req.method !== "POST" || req.url !== "/ask") return res.writeHead(404).end();
+    if (req.method !== "POST" || !["/ask", "/bind", "/follow"].includes(req.url)) return res.writeHead(404).end();
+    const respond = answer => res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer));
     const controller = new AbortController();
     res.on("close", () => { if (!res.writableEnded) controller.abort(); });
     let release;
@@ -54,9 +133,10 @@ export function createWorker(execute = (prompt, signal) => analyze(prompt, signa
         raw += chunk;
         if (raw.length > 8192) return res.writeHead(413).end();
       }
-      const { prompt, resume } = JSON.parse(raw);
-      if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 1800)
-        return res.writeHead(400).end();
+      const body = JSON.parse(raw);
+      if (!validRequest(req.url, body)) return res.writeHead(400).end();
+      // Delivery acknowledgement is synchronous and never loads a graph.
+      if (req.url === "/bind") return respond(cache.bind(body));
       if (queued >= 3) return res.writeHead(503).end();
       const admitted = Date.now();
       const previous = chain;
@@ -64,8 +144,8 @@ export function createWorker(execute = (prompt, signal) => analyze(prompt, signa
       chain = new Promise(done => { release = done; });
       await previous;
       if (controller.signal.aborted || Date.now() - admitted > 60000) return res.writeHead(503).end();
-      const answer = await execute(prompt, controller.signal, resume);
-      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(answer));
+      const answer = await (req.url === "/follow" ? cache.follow : cache.ask)(body, controller.signal);
+      respond(answer);
     } catch {
       res.writeHead(502).end();
     } finally {
