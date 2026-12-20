@@ -71,6 +71,7 @@ class DiagnosisBrief(Presentation):
     question_id: Literal["BA-06"]
     method_version: Literal["1.1"]
     compact: Literal[True] = True
+    manager_report: Text
     version: Text
     scope: ProductScope
     identity: Product
@@ -78,15 +79,19 @@ class DiagnosisBrief(Presentation):
     investigate_channels: tuple[Text, ...]
     largest_unit_gaps: tuple[Text, ...]
 
+    def text(self) -> str:
+        return self.reply.answer if self.reply else self.manager_report
+
 
 def concise(report: DiagnosisReport) -> DiagnosisBrief:
-    values = {key: getattr(report, key) for key in DiagnosisBrief.model_fields if key not in {"identity", "compact"}}
+    values = {key: getattr(report, key) for key in DiagnosisBrief.model_fields
+              if key not in {"identity", "compact", "manager_report"}}
     # Preserve pointers to the full report inside source and use locally resolvable pointers here.
     refs = tuple(e.model_copy(update={"field_path": f"/report/findings/{i}/detail",
                                       "source": f"{e.source}（同版完整报告 {e.field_path}）"})
                  for i, e in enumerate(report.provenance.evidence))
     values["provenance"] = report.provenance.model_copy(update={"evidence": refs})
-    return DiagnosisBrief(identity=report.own.identity, **values)
+    return DiagnosisBrief(identity=report.own.identity, manager_report=_manager_report(report), **values)
 
 
 def _peers(snapshot, own_sku, channel):
@@ -221,7 +226,7 @@ def read_diagnosis(snapshot: Snapshot, own: Selector, sibling: Selector | None =
 _SIGNALS = {
     "investigate": "量额份额均降，末周至少一项仍低于原基线，先查在售、库存、到手价和权益",
     "rebound": "近四周有份额回落，末周量额份额均已回到基线或以上，复查能否持续",
-    "mixed": "份额信号分化，检查销量与销额的取舍及末周变化",
+    "mixed": "末周至少一项份额低于前四周，回查最近一周的供货、在售和活动变化",
     "resilient": "四周和末周量额份额均不低于原基线，核实增长能否持续",
     "unknown": "可比基数不足，暂不判断恢复程度",
 }
@@ -229,9 +234,12 @@ _SIGNALS = {
 
 def _summary(subject, channels, priority, volume):
     if priority:
-        focus = "兼顾份额恢复和销额，优先核查" + "、".join(priority) + "。"
+        focus = "量额份额双降且末周未完全恢复，按销额差距先查" + priority[0] + "。"
+        if len(priority) > 1:
+            focus += "随后核查" + "、".join(priority[1:]) + "。"
     elif any(c.market and c.market.signal == "mixed" for c in channels):
-        focus = "先核查量额分化及近期转向，分渠道验证。"
+        focus = "先查" + "、".join(c.channel for c in channels if c.market and c.market.signal == "mixed")
+        focus += "末周份额走弱的原因。"
     elif any(c.market and c.market.signal == "rebound" for c in channels):
         focus = "跟踪末周份额回升能否持续。"
     elif channels and all(c.market and c.market.signal == "resilient" for c in channels):
@@ -285,7 +293,7 @@ def _market_text(m):
     return "".join(parts) + _SIGNALS[m.signal] + "。"
 
 
-def _brand_text(brand):
+def _brand_text(brand, limit=2):
     if not brand:
         return ""
     body = (f"{brand.name}品类可比销额{_pct(brand.category_revenue_growth_pct)}，"
@@ -296,7 +304,7 @@ def _brand_text(brand):
     fields = [f for f in brand.fields if f.brand_revenue_delta_pp is not None and f.product_revenue_delta_pp is not None]
     if fields:
         for field in sorted(fields, key=lambda f: (f.role != "核心选购因素", f.role != "重点比较因素",
-                                                   f.brand_revenue_delta_pp, f.label))[:2]:
+                                                   f.brand_revenue_delta_pp, f.label))[:limit]:
             body += (f"{field.label}销额份额变动，品牌{_fmt(field.brand_revenue_delta_pp, '个百分点', True)}，"
                      f"本款{_fmt(field.product_revenue_delta_pp, '个百分点', True)}。")
         body += "战场有重叠。"
@@ -329,6 +337,74 @@ def review_window(week: str) -> tuple[str, ...]:
     end = monday(week)
     return tuple(f"{year % 100:02d}W{number:02d}" for year, number, _ in
                  ((end + timedelta(weeks=i)).isocalendar() for i in range(1, 5)))
+
+
+def _channel_lines(data, c):
+    t = data.own.channel_trends[c.channel]
+    r, w = t.recent, t.latest
+    if _deltas(r) is None:
+        return [f"**{c.channel}**　前四周→近四周，销量有记录{r.previous.reported_volume_weeks}/4"
+                f"→{r.current.reported_volume_weeks}/4周，销额有记录{r.previous.reported_revenue_weeks}/4"
+                f"→{r.current.reported_revenue_weeks}/4周。缺周不能按零成交处理，先查报送与在售状态。"]
+    m = c.market
+    lines = [
+        f"**{c.channel}**　{_SIGNALS[m.signal] if m else '市场可比样本不足，暂不判断份额'}。",
+        f"- 近13周较前13周销量{_pct(t.long_term.units_growth_pct)}。近4周较前4周销量"
+        f"{r.previous.units:,}→{r.current.units:,}台（{_pct(r.units_growth_pct)}），"
+        f"销额{_amount(r.previous.revenue)}→{_amount(r.current.revenue)}（{_pct(r.revenue_growth_pct)}），"
+        f"均价{_fmt(r.previous.average_cny)}→{_fmt(r.current.average_cny)}元。",
+        f"- {w.previous.last_week}→{w.current.last_week}销量{w.previous.units:,}→{w.current.units:,}台"
+        f"（{_pct(w.units_growth_pct)}），均价{_fmt(w.previous.average_cny)}→{_fmt(w.current.average_cny)}元，"
+        f"末周占近4周{_fmt(t.latest_units_weight_pct, '%')}。",
+    ]
+    if m:
+        name = data.position.product.market if data.position else None
+        lines.append(f"- {name or '同市场'}固定{m.comparable_other_skus + 1}款，其他款销量{_pct(m.units.other_growth_pct)}。"
+                     "份额依次为前4周、近4周、末周，差额按前4周份额折算。")
+        for label, metric, unit in (("销量", m.units, "台"), ("销额", m.revenue, "元")):
+            gap = metric.gap
+            if unit == "元" and gap is not None and abs(gap) >= 10000:
+                gap, unit = gap / 10000, "万元"
+            shares = "→".join(_fmt(v, "%") for v in
+                              (metric.previous_share_pct, metric.current_share_pct, metric.latest_share_pct))
+            state = {"below": "末周仍低于前4周", "restored": "末周已回到前4周水平或以上",
+                     "above_or_equal": "末周不低于前4周", "unknown": "基线待核"}[metric.recovery]
+            lines.append(f"- {label}份额{shares}，四周变化{_fmt(metric.delta_pp, '个百分点', True)}，"
+                         f"差额{_fmt(gap, unit, True)}，{state}。")
+    if c.brand:
+        lines.append("- " + _brand_text(c.brand, limit=1))
+    if c.sibling:
+        lines.append(f"- 同门{data.sibling.model}同期销量{_pct(c.sibling.units_growth_pct)}，"
+                     f"销额{_pct(c.sibling.revenue_growth_pct)}。")
+    for peer in data.peers:
+        change = peer.trends.get(c.channel)
+        if _deltas(change) is None:
+            continue
+        role = "原榜对照" if peer.relation == "published_rank" else "直接竞品"
+        note = {"counterexample": "量或额与本款反向，值得核查", "supports": "量额与本款同向",
+                "inconclusive": "有指标持平", "unknown": "方向待核"}[c.peer_alignment[peer.identity.sku].status]
+        lines.append(f"- {role}{peer.identity.brand or ''} {peer.identity.model}近4周销量"
+                     f"{_pct(change.units_growth_pct)}，均价{_fmt(change.previous.average_cny)}→"
+                     f"{_fmt(change.current.average_cny)}元，{note}。")
+    return lines
+
+
+def _manager_report(data: DiagnosisReport) -> str:
+    lines = [data.summary]
+    if data.channels:
+        r = data.channels[0].own
+        lines.append(f"前4周 {r.previous.first_week}–{r.previous.last_week}，近4周 "
+                     f"{r.current.first_week}–{r.current.last_week}。分渠道比较。")
+    for c in data.channels:
+        lines.append("\n".join(_channel_lines(data, c)))
+    if any(_deltas(c.own) is not None for c in data.channels):
+        lines.extend(data.gaps)
+        lines.append("现有成交不能单独支持调价。若量额份额均回到基线，转为跟踪。若仍落后，核对同渠道竞品权益。"
+                     + data.report.focus)
+    else:
+        lines.append("可比成交不足，暂停判断增减、市场影响及调价，补齐缺周后再比较。")
+    lines.append("你可能还想问\n" + "\n".join(f"{i}. {q.question}" for i, q in enumerate(data.follow_ups, 1)))
+    return "\n\n".join(lines)
 
 
 def diagnosis_report(data: Diagnosis, query: Options) -> DiagnosisReport:
@@ -369,5 +445,12 @@ def diagnosis_report(data: Diagnosis, query: Options) -> DiagnosisReport:
                rivals[0][1][:1200] if rivals else "需补同渠道竞品关系和周成交，不能据此排除竞争。", *refs),
         answer("下一周看什么，何时才考虑调价？", focus, *refs),
     )
+    if not any(_deltas(c.own) is not None for c in data.channels):
+        focus = "先逐渠道核对报送范围、缺周和在售状态，补齐后重算。"
+        questions = (
+            answer("哪些渠道的成交覆盖不全？", "、".join(c.channel for c in data.channels) or "暂无渠道记录。", *refs),
+            answer("缺少的记录能当成没有成交吗？", "不能。应核实是否有报送、是否在售以及是否明确记录零成交。", *refs),
+            answer("何时可以重新判断经营变化？", "前后各四周量额完整后再比较，同市场份额还需要同渠道可比机型。", *refs),
+        )
     return DiagnosisReport(**data.model_dump(), **writer.finish(
         data, data.own.identity.model + " 单品经营诊断", "按渠道独立比较。相邻等长窗口，未做同比。", focus, questions, query))

@@ -7,7 +7,7 @@ from jsonschema import validate
 from catforge_gtm.catalog import Selector, Weekly
 from catforge_gtm.cli import PERFORMANCE, application
 from catforge_gtm.brief import Options
-from catforge_gtm.product_diagnosis import diagnosis_report, read_diagnosis
+from catforge_gtm.product_diagnosis import concise, diagnosis_report, read_diagnosis
 from catforge_gtm.retail import WeeklyEdition
 from catforge_gtm.sample import sample
 from test_knowledge import bundle
@@ -64,6 +64,14 @@ def test_ranked_peer_pressure_and_missing_week():
         read_diagnosis(snapshot, OWN, OWN)
 
 
+def test_manager_report_stops_at_incomplete_observations(sized):
+    snapshot = with_history(sized)
+    snapshot.catalog.retail["A"] = snapshot.catalog.retail["A"][:-1]
+    report = concise(diagnosis_report(read_diagnosis(snapshot, OWN), Options()))
+    assert "4/4→3/4周" in report.text() and "暂停判断" in report.text()
+    assert "近4周较前4周销量" not in report.text() and "品牌内" not in report.text()
+
+
 def test_diagnosis_mcp_keeps_views_and_followups(sized):
     async def run():
         snapshot = with_history(sized)
@@ -80,6 +88,11 @@ def test_diagnosis_mcp_keeps_views_and_followups(sized):
             validate(short, tool.outputSchema)
             assert short["analysis_id"] == data["analysis_id"] and short["report"] == data["report"]
             assert "own" not in short and short["identity"]["sku"] == "A"
+            assert short["manager_report"] == brief.content[0].text
+            assert "近13周较前13周销量待核。近4周较前4周销量40→32台" in short["manager_report"]
+            assert "26W07→26W08销量8→8台" in short["manager_report"]
+            assert "末周仍低于前4周" in short["manager_report"]
+            assert all(q["question"] in short["manager_report"] for q in short["follow_ups"])
             assert "销额4,000.00元→3,520.00元" in brief.content[0].text
             assert "没有可展示的对照机型" in brief.content[0].text
             for item in short["provenance"]["evidence"]:
@@ -89,6 +102,9 @@ def test_diagnosis_mcp_keeps_views_and_followups(sized):
             follow = await session.call_tool(tool.name, dict(request, version=data["version"], follow_up=dict(
                 analysis_id=data["analysis_id"], question=q["question"])))
             assert follow.structuredContent["reply"] == q
+            brief_reply = await session.call_tool(tool.name, dict(request, compact=True, version=data["version"],
+                                                   follow_up=dict(analysis_id=data["analysis_id"], question=q["question"])))
+            assert brief_reply.content[0].text == q["answer"]
             overview = await session.call_tool(tool.name, {"own": "A", "sibling": "B"})
             assert overview.structuredContent["other"]["identity"]["sku"] == "B"
             missing = await session.call_tool(tool.name, dict(request, sibling="X"))
