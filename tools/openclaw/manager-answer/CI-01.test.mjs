@@ -75,21 +75,25 @@ function receipt({empty = false, legacy = false} = {}) {
   const target = code => ({code, name: "家庭", node: "n" + code});
   const example = {model: "型号乙", original, task_node: null, task_tag: null, case: {sku: "B",
     audience: {local: "L", tags: [target("X"), target("Y")], source_ids: ["a1"]},
-    question_node: "q", factor: "用电", tasks: [], criteria: [{local_audiences: {L: "节能家庭"}}]}};
+    question_node: "q", factor: "用电", tasks: [], criteria: [{local_audiences: {L: "节能家庭"},
+      responses: [{common: [target("C")]}]}]}};
   const codes = empty ? [] : ["X", "Y"];
   const page = {brand: "容声", question_id: "CI-01", method_version: "1.0", source_methods: {"CI-04": "1.0"},
     basis: "authorized_category_models", scope: {category_code: "REFRIGERATOR", snapshot: "s"},
     buyer_profile_status: "unavailable", version: "v", offset: 0, next_offset: null, total_skus: 2,
     members: {A: member("A", "型号甲"), B: member("B", "型号乙")}, local_audiences: [], total_local_audiences: 0,
+    shared_tasks: {}, shared_concerns: empty ? {} : {C: codes},
     audiences: codes.map(code => ({audience: target(code), skus: ["B"], cases: [structuredClone(example.case)],
-      tasks: [], concerns: []})), no_common_audience_skus: empty ? ["A", "B"] : ["A"], no_question_skus: ["A"]};
+      tasks: [], concerns: [{target: target("C"), skus: ["B"]}]})),
+    no_common_audience_skus: empty ? ["A", "B"] : ["A"], no_question_skus: ["A"]};
   const contrast = {shared: null, left_only: null, right_only: null};
   const comparison = {method_version: "1.1", total: 2, classified: empty ? 0 : 1, unclassified: empty ? 2 : 1,
     roster: ["A", "B"], missing_models: empty ? {A: "型号甲", B: "型号乙"} : {A: "型号甲"}, tag_buckets: empty ? {} : {2: ["B"]},
     focus: codes, challenger_ceiling: empty ? null : 2, lead_at_risk: empty ? null : true,
     groups: codes.map((code, group_index) => ({code, name: "家庭", group_index, coverage: 1, rank: 1, breadth: "single",
       remaining_support: 0, remaining_total: 1, example: structuredClone(example), overlap_with_leader: ["B"], exclusive_skus: []})),
-    pair: empty ? null : {left: "X", right: "Y", overlap_skus: ["B"], same_question_skus: ["B"], tasks: contrast, concerns: contrast}};
+    pair: empty ? null : {left: "X", right: "Y", overlap_skus: ["B"], same_question_skus: ["B"],
+      tasks: contrast, concerns: {...contrast, shared: "C"}}};
   const data = {version: "v", analysis_id: "ID", summary: "仅作单款线索", brand_audience: page, report: {findings: []},
     gaps: ["买家待查"], follow_ups: [{question: "重叠吗", answer: "一款", evidence_refs: ["E1"]}],
     provenance: {snapshot_id: "s", evidence: []}};
@@ -101,10 +105,21 @@ function receipt({empty = false, legacy = false} = {}) {
   add("资料覆盖", legacy ? "/brand_audience/no_common_audience_skus" : "/coverage_comparison",
     legacy ? "1 款缺通用客群依据，1 款缺选购问题。" : "资料不足");
   for (const [i, code] of codes.entries()) {
-    if (legacy) add("家庭", "/brand_audience/audiences/" + i, "涉及 1 款。");
+    if (legacy) add("家庭", "/brand_audience/audiences/" + i, "涉及 1 款。通用任务关系待补。共同关注点包括家庭。");
     else add("家庭（" + code + "）", "/coverage_comparison/groups/" + i, "单款线索");
   }
-  if (legacy) return {...data, summary: "容声在本品类有 2 款授权机型，1 款有通用客群依据。"};
+  if (legacy) {
+    data.provenance.evidence.push({evidence_id: "groups", field_path: "/brand_audience/audiences"},
+      {evidence_id: "buyer", field_path: "/brand_audience/buyer_profile_status"});
+    return {...data, summary: "容声在本品类有 2 款授权机型，1 款有通用客群依据。", follow_ups: [
+      {question: "哪些型号缺少可归类的客群依据？", evidence_refs: ["E1"],
+        answer: "1 款缺通用客群依据，1 款缺选购问题。可按页核对这些完整型号及已有原文。"},
+      {question: "能把各客群覆盖的机型数相加吗？", evidence_refs: ["groups"],
+        answer: "同一款可以关联多个人群。看合计时按授权机型去重。"},
+      {question: "这些客群可以代表实际买家吗？", evidence_refs: ["buyer"],
+        answer: "当前只有产品面向的人群资料，实际买家构成待独立调查。"},
+    ]};
+  }
   if (!empty) {
     add("两组需求", "/coverage_comparison/pair", "共标一款。");
     add("补齐会改判吗", "/coverage_comparison/challenger_ceiling", "可能改判。");
@@ -173,5 +188,18 @@ test("CI-01 detects text, reply and original reference substitutions after compu
     const data = receipt();
     mutate(data);
     assert.throws(() => study.present(data, {args}), /回执/);
+  }
+});
+
+test("CI-01 also checks released 1.0 evidence, answers and the local task links", () => {
+  for (const change of [
+    d => d.report.findings[1].detail = d.provenance.evidence[1].excerpt = "涉及 1 款。另有其他任务。",
+    d => d.follow_ups[0].answer = "其他答案", d => d.follow_ups[0].evidence_refs = ["groups"],
+    d => d.brand_audience.audiences[0].concerns = [],
+    d => d.brand_audience.audiences[0].cases[0].criteria[0].responses[0].common = [],
+  ]) {
+    const legacy = receipt({legacy: true});
+    change(legacy);
+    assert.throws(() => study.verify(legacy, {args}), /回执/);
   }
 });

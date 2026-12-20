@@ -56,6 +56,20 @@ const sameSet = (a, b) => unique(a) && a.length === b.length && b.every(s => a.i
 const localMatch = c => named(c.audience.local) && named(c.question_node) && named(c.factor) &&
   c.criteria.every(k => !Object.keys(k.local_audiences).length || Object.hasOwn(k.local_audiences, c.audience.local));
 
+// Only the current page carries full CI-04 cases. Check both directions there.
+function verifyLinks(group, members, field, targets) {
+  const entries = group[field];
+  const byCode = new Map(entries.map(t => [t.target.code, t]));
+  verify(unique(entries.map(t => t.target.code)) && entries.every(t =>
+    unique(t.skus) && t.skus.length && t.skus.every(s => group.skus.includes(s))));
+  for (const sku of Object.keys(members)) {
+    const links = group.cases.filter(c => c.sku === sku).flatMap(targets);
+    verify(links.every(t => same(byCode.get(t.code)?.target, t) && byCode.get(t.code).skus.includes(sku)));
+    const expected = new Set(links.map(t => t.code));
+    verify(entries.every(t => !t.skus.includes(sku) || expected.has(t.target.code)));
+  }
+}
+
 function verifyPage(data, args) {
   const p = data.brand_audience;
   verify(args.profile_type === "consumer_audience" && (!args.version || args.version === data.version) &&
@@ -82,10 +96,8 @@ function verifyPage(data, args) {
     verify(g.cases.every(c => Object.hasOwn(p.members, c.sku) && g.skus.includes(c.sku) &&
       c.audience.tags.some(t => same(t, g.audience)) && localMatch(c)));
     verify(g.skus.every(s => !Object.hasOwn(p.members, s) || g.cases.some(c => c.sku === s)));
-    for (const entries of [g.tasks, g.concerns]) {
-      verify(unique(entries.map(t => t.target.code)) && entries.every(t =>
-        unique(t.skus) && t.skus.length && t.skus.every(s => g.skus.includes(s))));
-    }
+    verifyLinks(g, p.members, "tasks", c => c.tasks.flatMap(t => t.tags));
+    verifyLinks(g, p.members, "concerns", c => c.criteria.flatMap(k => k.responses.flatMap(r => r.common)));
   }
   verify(unique(p.no_common_audience_skus) && missing.size + counts.size === p.total_skus &&
     unique(p.no_question_skus) && p.no_question_skus.every(s => missing.has(s)));
@@ -168,6 +180,11 @@ function verifyComparison(data, args, groups, counts) {
   const left = groups.get(pair.left), right = groups.get(pair.right);
   verify(sameSet(pair.overlap_skus, left.skus.filter(s => right.skus.includes(s))) &&
     unique(pair.same_question_skus) && pair.same_question_skus.every(s => pair.overlap_skus.includes(s)));
+  for (const sku of Object.keys(members)) {
+    const sameQuestion = left.cases.some(c => c.sku === sku &&
+      right.cases.some(d => d.sku === sku && c.question_node === d.question_node));
+    verify(pair.same_question_skus.includes(sku) === sameQuestion);
+  }
   for (const field of ["tasks", "concerns"]) {
     const a = left[field].map(t => t.target.code), b = right[field].map(t => t.target.code);
     const choice = pair[field];
@@ -175,6 +192,46 @@ function verifyComparison(data, args, groups, counts) {
       [choice.left_only, a.filter(t => !b.includes(t))], [choice.right_only, b.filter(t => !a.includes(t))]]) {
       verify(possible.length ? possible.includes(code) : code === null);
     }
+  }
+}
+
+// The released 1.0 report predates presentation_digest. Accept only its
+// exact rule sentences, grounded in the live group, rather than a matching prefix.
+function legacyDetail(page, group) {
+  let detail = "涉及 " + group.skus.length + " 款。";
+  for (const [field, common, uniquePrefix] of [
+    ["tasks", "与其他已归类人群共同涉及", "本次仅在此人群关联中记录"],
+    ["concerns", "共同关注点包括", "当前资料中单独关联"],
+  ]) {
+    const shared = [], distinct = [];
+    for (const {target} of group[field]) {
+      const owners = page.audiences.filter(g => g[field].some(t => t.target.code === target.code))
+        .map(g => g.audience.code);
+      const linked = page["shared_" + field][target.code];
+      verify(owners.length > 1 ? sameSet(linked, owners) : linked === undefined);
+      (linked ? shared : distinct).push(target.name);
+    }
+    if (shared.length) detail += common + shared.join("、") + "。";
+    if (distinct.length) detail += uniquePrefix + distinct.join("、") + "。";
+    if (field === "tasks" && !group.tasks.length) detail += "通用任务关系待补。";
+  }
+  return detail;
+}
+
+function legacyQuestions(data, paths, coverage) {
+  const expected = [
+    ["哪些型号缺少可归类的客群依据？", coverage.detail + "可按页核对这些完整型号及已有原文。",
+      "/brand_audience/no_common_audience_skus"],
+    ["能把各客群覆盖的机型数相加吗？", "同一款可以关联多个人群。看合计时按授权机型去重。",
+      "/brand_audience/audiences"],
+    ["这些客群可以代表实际买家吗？", "当前只有产品面向的人群资料，实际买家构成待独立调查。",
+      "/brand_audience/buyer_profile_status"],
+  ];
+  verify(data.follow_ups.length === expected.length);
+  for (const [i, [question, answer, path]] of expected.entries()) {
+    const row = data.follow_ups[i];
+    verify(row.question === question && row.answer === answer && row.evidence_refs.length === 1 &&
+      paths.get(row.evidence_refs[0])?.field_path === path);
   }
 }
 
@@ -200,9 +257,10 @@ function audienceRows(data, args) {
     verify(coverage.detail === missing + " 款缺通用客群依据，" + page.no_question_skus.length + " 款缺选购问题。" &&
       data.summary === page.brand + "在本品类有 " + page.total_skus + " 款授权机型，" +
         (page.total_skus - missing) + " 款有通用客群依据。");
+    legacyQuestions(data, paths, coverage);
     const rows = page.audiences.map((g, i) => {
       const row = finding(g.audience.name, "/brand_audience/audiences/" + i);
-      verify(row.detail.startsWith("涉及 " + g.skus.length + " 款。"));
+      verify(row.detail === legacyDetail(page, g));
       return {n: g.skus.length, row};
     }).sort((a, b) => b.n - a.n).map(r => r.row);
     return {primary: [coverage, ...rows.slice(0, 2)], optional: rows.slice(2, 4)};
