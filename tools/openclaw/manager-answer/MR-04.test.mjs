@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import study from "./studies/MR-04.mjs";
 import { Clarify, plan } from "./task.mjs";
 import { dispatch } from "./dispatch.mjs";
-import study from "./studies/MR-04.mjs";
 
 const original = "最近四周冰箱平台电商的规模和份额怎样变了？";
 const defaults = { category_code: "REFRIGERATOR", channel: "平台电商", weeks: 4, view: "size",
@@ -107,6 +107,21 @@ test("no read when qualifiers cannot be represented", async () => {
       classify: () => assert.fail("unexpected classification"),
     }), Clarify, prompt);
   }
+});
+
+test("a product value's sales are not a market's size, even without a value adapter", async () => {
+  for (const prompt of ["冰箱同一种价值有哪些技术和产品方案？各方案覆盖哪些机型、价位和成交规模？",
+    "冰箱哪些价值成交规模最大？", "冰箱产品价值的成交规模", "洗衣机各价值的规模",
+    "冰箱共同卖点对应多大成交规模？", "冰箱通用卖点有哪些，规模多大？", "冰箱价值「分区收纳」的成交规模"]) {
+    const category = prompt.includes("洗衣机") ? "WASHER" : "REFRIGERATOR";
+    assert.equal(study.match({ prompt, models: [], category }), 0, prompt);
+  }
+  const battlefield = "最近四周多门冰箱平台电商价值战场 M4-02 和 M4-01 交集的规模";
+  assert.deepEqual((await route(battlefield)).args, { ...defaults, fields: ["M4-02", "M4-01"],
+    operation: "intersection", market: "多门冰箱" });
+  assert.equal((await route("冰箱市场「高价值组合区」的规模")).args.market, "高价值组合区");
+  await assert.rejects(route("冰箱哪些价值战场的规模最大？"),
+    error => error instanceof Clarify && error.question === "MR-04" && /战场编码/.test(error.message));
 });
 
 test("adjacent single-product, market map, competition and business diagnosis stay distinct", () => {

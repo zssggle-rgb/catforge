@@ -147,6 +147,15 @@ test("installed studies do not divert adjacent single-product, comparison and op
       assert.equal(map.question, "MR-03");
       assert.equal(size.question, "MR-04");
       assert.deepEqual([size.args.dimension, size.args.channel, size.args.weeks], ["market", "平台电商", 4]);
+      if (existsSync(new URL("./studies/PR-03.mjs", import.meta.url))) {
+        for (const prompt of ["冰箱同一种价值有哪些技术和产品方案？各方案覆盖哪些机型、价位和成交规模？",
+          "冰箱哪些价值成交规模最大？"]) {
+          const value = await chatPlan(prompt, chat);
+          assert.equal(value.question, "PR-03");
+          assert.equal(value.tool, "get_product_value_map");
+          assert.equal(value.args.rank_by, "revenue");
+        }
+      }
     }
   }
 });
