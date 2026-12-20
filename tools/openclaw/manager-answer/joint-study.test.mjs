@@ -238,6 +238,71 @@ test("only an expected pre-read clarification can replace a receipt, in the orig
   }
 });
 
+function positionAndPurchase() {
+  const bundle = modules("CI-05", "MR-05");
+  bundle.get("CI-05").match = ({ prompt }) => /为什么选它|为什么买|购买理由/.test(prompt) ? 2 : 0;
+  bundle.get("MR-05").match = ({ prompt }) => /销量份额|排第几|市场排名|市场地位/.test(prompt) ? 2 : 0;
+  return bundle;
+}
+
+test("two separately recognized questions retain their order, original text and graph edition", async () => {
+  const bundle = positionAndPurchase();
+  for (const [position, purchase] of [["销量份额上升了吗", "消费者为什么买"],
+    ["销量份额下降了吗", "消费者为什么买"], ["销量份额涨了吗", "消费者为什么买"],
+    ["排第几", "用户为什么选它"], ["市场排名有变化吗", "购买理由是什么"]]) {
+    for (const first of ["MR-05", "CI-05"]) {
+      const questions = first === "MR-05" ? [position, purchase] : [purchase, position];
+      const text = "样牌 XY-618A " + questions.join("？") + "?";
+      const order = first === "MR-05" ? ["MR-05", "CI-05"] : ["CI-05", "MR-05"];
+      const calls = [];
+      const report = await dispatch(text, signal, { modules: bundle,
+        read: (tool, args) => {
+          calls.push([args.sku, args.version]);
+          return receipt(order[calls.length - 1]);
+        }, pick: (_, payload) => {
+          assert.equal(payload.prompt, text);
+          return "PICK 0 1 1";
+        } });
+      assert.deepEqual(calls, [[model, undefined], [model, "v1"]]);
+      assert.deepEqual(report.binding.studies.map(row => row.question), order);
+    }
+  }
+});
+
+test("an observation, ambiguous sentence or excluded objective is not an extra question", async () => {
+  const bundle = positionAndPurchase();
+  for (const tail of ["销量份额上升了。消费者为什么买？", "为什么选它，和销量份额有关吗？",
+    "销量份额上升了吗？不要问为什么选它。", "先不看市场地位如何？用户为什么选它？",
+    "如果销量份额上升呢？用户为什么选它？", "市场地位和销量份额有变化吗？为什么选它和销量份额有关？",
+    "别查销量份额上升了吗？用户为什么选它？", "销量份额上升了吗？为什么选它？降5%保销额呢？",
+    "先不谈排第几。用户为什么买？", "排第几？不必看购买理由。", "目标销量份额如何？为什么选它？",
+    "价格降了，销量份额涨了吗？为什么买？", "销量份额涨了5%？为什么买？", "降了5%排第几？为什么买？"]) {
+    await assert.rejects(plan("样牌 XY-618A " + tail, undefined, undefined, bundle), Clarify, tail);
+  }
+  const unclear = positionAndPurchase();
+  unclear.get("CI-05").match = () => 2;
+  await assert.rejects(plan("样牌 XY-618A 销量份额上升了吗？为什么选它？", undefined, undefined, unclear), Clarify);
+});
+
+test("a numbered reply keeps both questions and never drops a purchase restriction", async () => {
+  const text = "样牌618销量份额上升了吗？用户为什么选它？";
+  const bundle = positionAndPurchase();
+  const options = ["XY-618B", model].map((name, i) => ({ model: name, sku: i ? "A" : "B",
+    version: "v1", brand: "样牌", category_code: "REFRIGERATOR" }));
+  const picker = await dispatch(text, signal, { modules: bundle,
+    read: () => ({ status: "choose_model", field: "sku", options }) });
+  const resume = continueWith(picker, picker.models[1]);
+  const full = text.replace("样牌618", picker.models[1]);
+  const task = await plan(full, undefined, resume, bundle);
+  assert.deepEqual(task.study.sequence, ["MR-05", "CI-05"]);
+  assert.equal(task.additional[0].task.study.ctx.prompt, full);
+  assert.equal(task.additional[0].task.args.sku, model);
+  assert.equal(task.args.version, "v1");
+  bundle.get("CI-05").args = withPurchaseAndTrial().get("CI-05").args;
+  await assert.rejects(plan("样牌 XY-618A 专业电商用户为什么选它？销量份额上升了吗？",
+    undefined, undefined, bundle), error => error instanceof Clarify && error.question === "CI-05");
+});
+
 test("a separate sales break-even question does not price-filter the purchase study", async () => {
   const query = "样牌 XY-618A 的市场位置变了吗？消费者可能因为什么把它列入备选？降 5% 需要多卖多少才保住销额？";
   const modules = withPurchaseAndTrial("MR-05");
