@@ -50,6 +50,19 @@ test("model provides only source spans and allowlisted intent, never a fabricate
     await assert.rejects(plan(q, () => ({ ...suggest, ...invalid })), Clarify);
 });
 
+test("when all codes are explicit the classifier can only supply intent", async () => {
+  const q = "某牌 " + a + " 如果写一页介绍，最有底气讲哪一点？";
+  for (const models of [["某牌 " + a], [], [b]]) {
+    const t = await plan(q, () => ({ question: "PR-05", cue: "最有底气", models }));
+    assert.deepEqual(t.models, [a]);
+    assert.equal(t.args.sku, a);
+  }
+  await assert.rejects(plan(q, () => ({ question: "PR-05", cue: "捏造", models: [a] })), Clarify);
+  const pair = await plan(a + "和" + b + " 二选一？",
+    () => ({ question: "CR-06", cue: "二选一", models: [b] }));
+  assert.deepEqual(pair.models, [a, b]);
+});
+
 test("a leading brand and capacity go to the graph without selecting a variant", async () => {
   const impact = await route("样牌620价格很低，对我们哪些产品有影响？销量受到冲击吗？");
   assert.equal(impact.question, "CR-07");

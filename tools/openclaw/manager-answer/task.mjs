@@ -89,7 +89,9 @@ async function identify(prompt, classify) {
   requireThat(suggestion && Array.isArray(suggestion.models) && typeof suggestion.cue === "string" &&
     suggestion.cue.trim() && prompt.includes(suggestion.cue) && Object.hasOwn(experts, suggestion.question),
     "请说明要查产品本身、适用人群、竞品名单、两款取舍、经营表现还是竞争冲击。");
-  const models = suggestion.models.map(x => {
+  // Complete model codes are already bound to the input. A classifier that
+  // quotes the brand as well must not invalidate or replace those codes.
+  const models = !uncertain ? exact : suggestion.models.map(x => {
     requireThat(typeof x === "string" && x.length <= 80 && prompt.includes(x));
     if (exact.includes(x.toUpperCase())) return x.toUpperCase();
     const end = prompt.indexOf(x) + x.length;
