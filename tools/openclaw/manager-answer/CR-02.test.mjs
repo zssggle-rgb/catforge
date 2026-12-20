@@ -10,7 +10,8 @@ const base = { category_code: "REFRIGERATOR", brand: "美菱", weeks: 4, view: "
 test("CR-02 preserves the named brand, equal window length and specific channel", async () => {
   for (const p of ["美菱冰箱近期的产品和价格策略变了吗？", "冰箱美菱最近的经营重点转移了吗",
     "美菱冰箱最近均价变了吗", "美菱冰箱是不是一直在推高价款？", "美菱冰箱最近在涨价还是降价",
-    "近期美菱冰箱的产品策略有变化吗", "美菱冰箱最近卖点换了没有"]) {
+    "近期美菱冰箱的产品策略有变化吗", "美菱冰箱最近卖点换了没有",
+    "美菱冰箱最近的产品策略变化如何？", "美菱冰箱近期上新情况如何", "美菱冰箱近期价格策略怎么变了"]) {
     const t = await route(p);
     assert.equal(t.question, "CR-02", p);
     assert.equal(t.tool, "get_market_size");
@@ -49,6 +50,20 @@ test("CR-02 never infers a brand, expands a filter, or reads a rejected scope", 
     { read: () => { reads++; }, classify: () => null, pick: () => assert.fail() }), Clarify, p);
   assert.equal(reads, 0);
   assert.throws(() => adapter.verify({ question_id: "CR-01" }, { args: base }));
+});
+
+test("CR-02 does not read history for a proposed action even when it is the sole candidate", async () => {
+  for (const request of ["最近如何降价", "价格策略如何调整", "近期怎么涨价", "最近的产品策略怎么调整",
+    "最近怎么推高价款", "近期有没有上新，怎么调整价格策略", "产品策略变化如何调整", "最近如何改款"]) {
+    const prompt = "专业电商容声冰箱" + request;
+    assert.throws(() => adapter.args({ prompt, category: base.category_code, models: [],
+      channel: "专业电商", channels: ["专业电商"] }), Clarify);
+    let reads = 0;
+    await assert.rejects(dispatch(prompt, new AbortController().signal, {
+      read: () => { reads++; }, classify: () => assert.fail(prompt), pick: () => assert.fail(prompt),
+    }), Clarify, prompt);
+    assert.equal(reads, 0);
+  }
 });
 
 test("CR-02 leaves static layouts, single-product movements, pricing trials and market rank alone", async () => {

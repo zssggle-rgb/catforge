@@ -52,6 +52,12 @@ function subject(text) {
 
 function args({ prompt, category, models, channel, channels = [], dimension }) {
   const text = prompt.replace(marketName, " ");
+  // A request for instructions can match this study alone. Do not rely on a
+  // competing SKU action matcher to distinguish it from a retrospective.
+  const intent = text.replace(/\s+/gu, "").replace(
+    /(?:变化|变动|趋势|情况|动作)如何(?=$|[，,。！？?!])|(?:怎么|如何)(?:变化|变动|变了)/gu, " ");
+  requireInput(!/如何|怎么|要不要|该不该|试算|试价|打算|准备|建议|如果|假如|计划|下一步|下周|未来/u.test(intent),
+    "请明确是查该品牌已经发生的变化，还是询问下一步怎样调整。");
   const markets = [...prompt.matchAll(marketName)].map(m => m[1].trim()).concat(text.match(doors) ?? []);
   requireInput(category && !dimension && !models.length && !unsupported.test(text.normalize("NFKC")) &&
     markets.length <= 1 && !markets.includes("") && channels.length <= 1 && (!channel || text.includes(channel)),
