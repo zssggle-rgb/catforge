@@ -48,6 +48,94 @@ function receipt(extra = {}) {
 
 const map = () => receipt({ market_map: { question_id: "MR-03", scope: { ...scope }, version } });
 
+// Exercise the common receipt boundary with an independent selection. These
+// fixtures do not enable an unimplemented MCP request or create permission.
+const weekly_version = "ledger";
+function specialized(row) {
+  const result = receipt(row);
+  result.provenance.weekly_version = weekly_version;
+  return result;
+}
+
+function pin(query, members) {
+  query.study.ctx.participants = structuredClone({
+    question: query.question, request: query.args, version, weekly_version, scope, members,
+  });
+}
+
+test("a promotion shortlist is a different receipt from the confirmed offers", () => {
+  const selection = { brand: product.brand, objective: "volume" };
+  const query = task("PS-02", {channel, view: "promotion_plan", promotion_selection: selection});
+  pin(query, []);
+  const report = { question_id: "PS-02", channel, version, scope, weekly_edition: {version: weekly_version},
+    ...selection, candidate_skus: ["A"], excluded_skus: [], members: [{...product, sku: "A", role: "own"}] };
+  const data = specialized({promotion_selection: report});
+  assert.deepEqual(acceptStudy(query, data).subjects, []);
+  assert.throws(() => acceptStudy(query, specialized({promotion_plan: report})), /inconsistent/);
+  assert.throws(() => acceptStudy(query, {...data, promotion_plan: {}}), /inconsistent/);
+  assert.throws(() => acceptStudy(task("MR-03"), {...map(), promotion_selection: {}}), /inconsistent/);
+  query.args.promotion_selection.brand = "别牌";
+  report.brand = "别牌";
+  report.members[0].brand = "别牌";
+  assert.throws(() => acceptStudy(query, data), /inconsistent/);
+});
+
+test("only the confirmed promotion branch can present the selected model and sibling", () => {
+  const members = [product, peer].map((p, i) => ({ ...p, sku: ["A", "B"][i], role: "own", requested: p.model }));
+  const subjects = members.map(p => p.model);
+  const offer = {sku: "A", sibling: "B"};
+  const promotion_brief = {items: [offer]};
+  const query = task("PS-02", {channel, view: "promotion_plan", promotion_brief},
+    d => ({subjects, primary: d.report.findings}), subjects);
+  pin(query, members);
+  const weeks = ["26W47", "26W48", "26W49", "26W50"];
+  const period = {expected_weeks: 4, first_week: weeks[0], last_week: weeks.at(-1)};
+  const common = {version, scope, channel, weekly_edition: {version: weekly_version, weeks}};
+  const baseline = {...common, question_id: "PS-01", product: members[0], sibling: members[1],
+    baseline: period, sibling_baseline: period};
+  const plan = { ...common, question_id: "PS-02", brief: promotion_brief, portfolio_windows: {current: weeks},
+    items: [{offer, model: product.model, portfolio_sku: {sku: "A"}, baseline}] };
+  const data = specialized({promotion_plan: structuredClone(plan)});
+  assert.deepEqual(acceptStudy(query, data).subjects, subjects);
+  assert.throws(() => acceptStudy(query, {...data, promotion_selection: {}}), /inconsistent/);
+  data.promotion_plan.items[0].baseline.sibling.sku = "C";
+  assert.throws(() => acceptStudy(query, data), /inconsistent/);
+});
+
+test("a named ladder binds the independently selected SKU and original brand before presentation", () => {
+  const member = { ...product, sku: "A", role: "own", in_brand_scope: true };
+  let presentations = 0;
+  const query = task("PS-03", {channel, view: "pricing_ladder"}, d => {
+    presentations++;
+    return {subjects: [product.model], primary: d.report.findings};
+  }, [product.model]);
+  query.prompt = "品牌甲 AB-301X 的价格体系";
+  pin(query, [{...product, sku: "A", role: "own", requested: product.model}]);
+  const data = specialized({ pricing_ladder: { question_id: "PS-03", scope, version,
+    channel, week: "26W50", weekly_edition: {version: weekly_version}, members: {A: member} } });
+  assert.deepEqual(acceptStudy(query, data).subjects, [product.model]);
+  member.sku = "B";
+  assert.throws(() => acceptStudy(query, data), /inconsistent/);
+  member.sku = "A";
+  query.prompt = "品牌乙，型号是 AB-301X";
+  assert.throws(() => acceptStudy(query, data), /品牌与完整型号/);
+  delete query.study.ctx.participants;
+  assert.throws(() => acceptStudy(query, data), /inconsistent/);
+  assert.equal(presentations, 1);
+});
+
+test("a portfolio receipt cannot pass common checks using another channel's members", () => {
+  const query = task("PI-03", { channel, view: "portfolio_plan", weeks: 4 });
+  const business = { question_id: "BA-04", scope, version, selection: {}, weekly_edition: {version: weekly_version},
+    windows: { current: ["26W47", "26W48", "26W49", "26W50"] }, members: [],
+    channels: [{ channel, own: {channel}, market: {channel}, products: [] }] };
+  const data = specialized({ portfolio_plan: { question_id: "PI-03", channel, layout_week: "26W50",
+    version, scope, business, roles: [] } });
+  assert.deepEqual(acceptStudy(query, data).subjects, []);
+  business.channels[0].own.channel = "专业电商";
+  assert.throws(() => acceptStudy(query, data), /inconsistent/);
+});
+
 test("a valid pointer to the wrong market is rejected before presentation", () => {
   const data = map();
   data.market_map.markets = [{ name: "甲", count: 3 }, { name: "乙", count: 3 }];

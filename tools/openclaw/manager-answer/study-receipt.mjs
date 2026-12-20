@@ -1,6 +1,7 @@
 // Bind an MCP Presentation to one scheduled study before the agent may choose
 // an optional finding. Never send the adapter's own prose as a research result.
 import { studyCatalog as studies } from "./study.mjs";
+import { verifyParticipants } from "./study-participants.mjs";
 import { checkNamedBrands } from "./study-kit.mjs";
 
 const text = value => typeof value === "string" && !!value.trim();
@@ -21,14 +22,16 @@ const wrapper = {
   "CS-01": "strategy", "CS-02": "campaign", "CS-03": "content_script",
 };
 
-function verifyStudy({ question, tool, skill, args, study: { ctx } }, data) {
+function verifyStudy(task, data) {
+  const { question, tool, skill, args, study: { ctx } } = task;
   check(Object.hasOwn(studies, question) && tool === studies[question].tool && skill === studies[question].skill);
   check(record(data) && !data.reply && data.status !== "choose_model" && data.schema_version === "1.2" &&
     ["rules", "fallback"].includes(data.generation) && text(data.version) && text(data.analysis_id) &&
     (!args.version || args.version === data.version) && (!ctx.question || ctx.question === question));
-  const study = wrapper[question] ? data[wrapper[question]] : data;
+  const key = question === "PS-02" && args.promotion_selection ? "promotion_selection" : wrapper[question];
+  const study = key ? data[key] : data;
   check(record(study) && (!Object.hasOwn(data, "question_id") || data.question_id === question));
-  check(Object.values(wrapper).every(key => key === wrapper[question] || !data[key]?.question_id));
+  check(Object.values(wrapper).every(other => other === key || !data[other]?.question_id));
   // SizingData and PortfolioData omit question_id and share get_market_size.
   if (question === "MR-04") {
     check((args.view ?? "size") === "size" && !args.brand && data.dimension === (args.dimension ?? "market") &&
@@ -64,7 +67,7 @@ function verifyStudy({ question, tool, skill, args, study: { ctx } }, data) {
   if (question === "MR-03") check((study.weekly_version ?? null) === (data.provenance.weekly_version ?? null));
   if (data.compact) check(question === "BA-06" && data.compact === true && text(data.manager_report));
   verifyFilters(args, study, base);
-  return { study, base, scope };
+  return { study, base, scope, participants: verifyParticipants(task, data) };
 }
 
 // Check filters where the response echoes them. Domain-specific flags and
@@ -146,7 +149,9 @@ function matches(requested, item, category) {
   return suffix === full || (category === "REFRIGERATOR" && !!capacity && full.match(/^[A-Z]+-(\d+)/u)?.[1] === capacity);
 }
 
-function boundModels({ args, models }, { study, base, scope }) {
+function boundModels({ args, models }, { study, base, scope, participants }) {
+  // An empty map is still a checked, deliberately unnamed selection.
+  if (participants !== undefined) return participants;
   const roles = {
     sku: base.product ?? study.market ?? (args.sku ? study.members?.[0] : undefined),
     own: study.identity ?? study.own?.identity ?? base.own?.definition?.product ?? study.product,

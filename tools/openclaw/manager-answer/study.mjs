@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { capacityMentions, Clarify, explicitModels, modelText, requireInput } from "./study-kit.mjs";
 import { jointOrder } from "./joint-study.mjs";
+import { checkParticipants } from "./study-participants.mjs";
 
 // Only locally reviewed modules may supply intent, query and presentation code.
 // No part of the question, history or model output participates in file lookup.
@@ -80,11 +81,13 @@ function ensureScope(args, ctx) {
   if (!args || Object.getPrototypeOf(args) !== Object.prototype ||
       ["version", "token", "prompt", "url", "tool", "plan", "recipient", "follow_up", "analysis_id"].some(k => k in args) ||
       args.ai || args.category_code && args.category_code !== ctx.category) throw Error("invalid study parameters");
-  const models = ["sku", "own", "competitor", "sibling"].map(k => args[k]).filter(Boolean);
-  requireInput(models.length === ctx.models.length && models.every(x => ctx.models.includes(x)) &&
-    new Set(models).size === models.length && (!models.length || args.lookup === "model"),
-    "请核对该问题需要的机型数量和角色，并提供完整型号。");
-  requireInput(ctx.category || models.length, "请说明要分析的品类。");
+  if (!checkParticipants(ctx.question, args, ctx)) {
+    const models = ["sku", "own", "competitor", "sibling"].map(k => args[k]).filter(Boolean);
+    requireInput(models.length === ctx.models.length && models.every(x => ctx.models.includes(x)) &&
+      new Set(models).size === models.length && (!models.length || args.lookup === "model"),
+      "请核对该问题需要的机型数量和角色，并提供完整型号。");
+  }
+  requireInput(ctx.category || ctx.models.length, "请说明要分析的品类。");
   if (ctx.category) args.category_code = ctx.category;
   const channel = args.channel ?? args.trade_channel;
   requireInput(!ctx.channel || ctx.channel === channel, "此项研究不能忽略您指定的渠道，请确认该题支持的渠道范围。");
@@ -128,13 +131,13 @@ function prepare(selected, ctx, constraints, resume) {
   let args;
   try {
     args = adapter.args(input);
+    ensureScope(args, input);
   } catch (error) {
     // Distinguish a correctly routed request awaiting missing business inputs
     // from a conflict between studies or a rejected adapter contract.
     if (error instanceof Clarify) error.question = question;
     throw error;
   }
-  ensureScope(args, input);
   if (resume) args.version = resume.version;
   Object.freeze(args);
   return { question, models: ctx.models, via: resume ? "selection" : "rule", prompt, tool, skill,

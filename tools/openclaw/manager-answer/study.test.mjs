@@ -18,20 +18,49 @@ const route = (text, modules = market) => plan(text, () => assert.fail("unexpect
 // These examples belong to the reviewed plan. They never participate in matching.
 const planText = readFileSync(new URL("../../../docs/expert-qa/delivery-plan.md", import.meta.url), "utf8");
 const examples = [...planText.matchAll(/^### ([A-Z]{2}-\d\d) [^\n]+\n\n[^\n]+\n\n> (.+)$/gm)];
+const participantViews = { "PS-02": "promotion_plan", "PS-03": "pricing_ladder", "PI-03": "portfolio_plan" };
 
 test("all 32 business examples preserve exact model spans and explicit scope", async () => {
   assert.deepEqual(examples.map(m => m[1]).sort(), Object.keys(studyCatalog).sort());
   const single = new Set(["MR-05", "BA-06", "PR-06", "CI-05", "MR-06", "PS-01", "CS-01", "CS-02", "CS-03"]);
   for (const [, id, text] of examples) {
     const expected = single.has(id) ? ["容声505"] : id === "PI-02" ? ["容声505", "美菱502"] : [];
-    const task = await route(text, one(id, {args(ctx) {
+    const planned = route(text, one(id, {args(ctx) {
       assert.deepEqual(ctx.models, expected, id);
       assert.equal(ctx.category, text.includes("冰箱") ? "REFRIGERATOR" : undefined);
+      if (participantViews[id]) return {view: participantViews[id], channel: ctx.channel};
       return { lookup: "model", own: ctx.models[0], competitor: ctx.models[1], channel: ctx.channel };
     }}));
+    // These three approved examples do not name a mandatory channel.
+    if (participantViews[id]) {
+      await assert.rejects(planned, e => e instanceof Clarify && e.question === id && /渠道/u.test(e.message));
+      continue;
+    }
+    const task = await planned;
     assert.equal(task.tool, studyCatalog[id].tool);
     assert.equal(task.prompt, text);
   }
+});
+
+test("named and nested participants cannot bypass channel, selection or scope before reading", async () => {
+  const channel = "专业电商";
+  const query = (id, args, prompt = "冰箱专业电商") =>
+    route(prompt, one(id, {args: () => ({view: participantViews[id], channel, ...args})}));
+  const valid = await query("PS-03", {compare_channel: "平台电商"}, "冰箱专业电商与平台电商价序");
+  assert.equal(valid.args.category_code, "REFRIGERATOR");
+  assert.equal(valid.args.compare_channel, "平台电商");
+  assert.equal((await query("PI-03", {})).args.view, "portfolio_plan");
+  await assert.rejects(query("PS-03", {compare_channel: "平台电商"}), /渠道/);
+  await assert.rejects(query("PI-03", {}, "冰箱平台电商"), /渠道/);
+  await assert.rejects(query("PI-03", {}, "冰箱专业电商撤下 AB-301X"), /授权/);
+  await assert.rejects(query("PS-02", {promotion_selection: {brand: "甲牌", objective: "volume"}}), /授权/);
+  await assert.rejects(query("PS-02", {promotion_brief: {items: [{sku: "code"}]}}), /授权/);
+  await assert.rejects(query("PS-03", {pricing_trial: {items: []}}), /授权/);
+  await assert.rejects(query("PI-03", {participants: {members: []}}), /participants/);
+  await assert.rejects(query("PI-03", {view: "pricing_ladder"}), /participants/);
+  await assert.rejects(query("PS-03", {category_code: "TV"}), /parameters/);
+  await assert.rejects(query("PS-03", {version: "client"}), /parameters/);
+  await assert.rejects(query("MR-04", {view: "size", promotion_selection: {}}), /participants/);
 });
 
 // The initial utterance may omit information needed by the underlying view.
