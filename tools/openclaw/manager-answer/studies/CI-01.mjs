@@ -16,10 +16,24 @@ const audience = new RegExp([
 const compoundAudience = new RegExp(`^(?:家庭|住户)${groups}`, "u");
 const brandEnd = new RegExp(`主要|到底|究竟|重点|${directed}|都?是给|目标|(?:家庭|住户)?${groups}|[，,：:]`, "u");
 const buyerOrPerception = /买家|实际|真实|已购|购买者|购买群体|为什么买|品牌认知|品牌印象|品牌形象|评价|联想|满意度/u;
-const adjacent = /洞察地图|市场空间|多大市场|成交规模|布局|竞争品牌|竞争对手|竞品|价值战场|卖点|脚本|促销|宣传|传播|文案|新品|迭代|怎么选|这款|这台/u;
+const adjacent = /洞察地图|市场空间|多大市场|成交规模|布局|竞争品牌|竞争对手|竞品|价值战场|卖点|脚本|促销(?!期)|宣传|传播|文案|新品|迭代|怎么选|这款|这台/u;
 const categoryWord = /电热水器|热水器|油烟机|烟机|洗衣机|冰箱|冰柜|冷柜|空调|彩电|电视机?|厨房电器/gu;
 const clean = text => text.normalize("NFKC").trim().toLowerCase();
 const named = text => typeof text === "string" && !!text.trim();
+
+// Apply only to the extracted subject. An audience name can itself describe
+// a product range, and must not be reinterpreted as a filter on the roster.
+const subset = [
+  /部分|局部|某些|个别|少数|指定|限定|主力|重点|优先|整个|全部|其他|其它|其余|我司|本牌|该牌|单品|单款/u,
+  /只|仅|不(?:看|算|含|要|考虑|包括)|排掉|排除|除外|除开|除了|去[掉除]|未(?:归属|归类|分类|分配|识别)/u,
+  /最新|月底|年初|年底|以来|至今|同期|截至|过去|期间|春节|[今明昨前去本当上下一近这过半每][个几半一二三四五六七八九十两\d]*[年月周天季]|\d+[年月周]/u,
+  /[高中低]端|入门|旗舰|[高中低特]价|价档|价格|以上|以下|以内|高于|低于|[百千万](?:元|档)|元档/u,
+  /容量|能效|[一二三四五]级|公斤|开门|超薄|嵌入|风冷|直冷|除菌|[新旧老]款|新上市|进口|内销|出口|(?:带|有).+的|功能/u,
+  /线下|平台|京东|天猫|抖音|淘宝|拼多多|商超|超市|店|专柜|卖场|自营|直营|经销|零售|商城|分站|专卖/u,
+  /双十[一二]|百亿补贴|促销期|活动期|预售|热销|在售|在卖|下架|上架|现货/u,
+  /全国|地区|华[东南西北中]|[东南西北]区|[南北]方|长三角|京津冀|[省市区]内|全省|全市|省份|自治区|[省市县]$/u,
+];
+const locality = /北京|上海|天津|重庆|河北|山西|内蒙古|辽宁|吉林|黑龙江|江苏|浙江|安徽|福建|江西|山东|河南|湖北|湖南|广东|广西|海南|四川|贵州|云南|西藏|陕西|甘肃|青海|宁夏|新疆|香港|澳门|台湾|广州|深圳|杭州|南京|成都|武汉|苏州/u;
 
 function brandQuery(prompt) {
   const text = prompt.replace(/\s+/gu, "")
@@ -35,7 +49,10 @@ function brandQuery(prompt) {
   const before = parts[0] === "在" ? "" : parts[0];
   const after = parts[1].replace(/^(?:这块|(?:品类|市场)(?:上|里面|里|中)?|里面|里|[中上](?=的|[，,：:])|方面|品牌)?的?[，,：:]*/u, "");
   const candidate = before || after.split(brandEnd, 1)[0];
-  const brand = candidate.replace(/(?:这个)?品牌$/u, "").replace(/^(.{2,})的$/u, "$1");
+  // A place can be part of a registered name. Preserve the entire literal
+  // in a named slot and leave exact membership to the authorized directory.
+  const literal = before.match(/^「([^」]+)」$/u)?.[1];
+  const brand = literal ?? candidate.replace(/(?:这个)?品牌$/u, "").replace(/^(.{2,})的$/u, "$1");
   const body = before ? after : after.slice(candidate.length);
   if (!before) {
     // In 上美菱 and 市场中科美菱 both cuts leave possible brand names.
@@ -47,6 +64,10 @@ function brandQuery(prompt) {
     // Leftover text after a possessive may qualify the audience, e.g. 容声的年轻消费者.
     requireInput(!/^.{2,}的./u.test(brand), audienceHint);
   }
+  const namedSlot = Boolean(literal) || (!before && /^(?:市场|品类)上的/u.test(parts[1]));
+  // Inspect the untrimmed candidate so that 带…的 cannot lose its final 的.
+  requireInput(!subset.some(rule => rule.test(candidate)) && (namedSlot || !locality.test(brand)),
+    "品牌画像按完整品类的授权款统计，不能限定地区、时期、渠道或部分产品。若登记品牌名含地名，请用品牌「完整名称」加品类提问。");
   requireInput(/^[\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z0-9-]{1,31}$/u.test(brand) &&
     !/我们|我[方品家]|自家|本品|本品牌|这个|这牌子|哪些|什么|所有|该品牌|各个|品牌|全体|大家|主要|[和与及跟或]|对比|比较|还有|以及|分别|这款|哪类/u.test(brand),
   "请明确一个登记品牌和品类，例如“容声冰箱重点面向哪些家庭”。");

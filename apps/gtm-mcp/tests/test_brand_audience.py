@@ -278,12 +278,15 @@ def test_brand_mcp_reassembles_report_and_checks_scope(snap):
             assert chosen.structuredContent["coverage_comparison"]["focus"] == ["A11", "A10"]
             assert chosen.structuredContent["report"]["findings"][1]["label"] == "关注费用"
             assert chosen.structuredContent["analysis_id"] != first.structuredContent["analysis_id"]
-            for changes in ({"version": "old"}, {"brand": "未授权"}, {"offset": 1},
+            for changes in ({"version": "old"}, {"brand": "未授权"}, {"brand": "未授权", "version": "old"}, {"offset": 1},
                             {"audience_names": ["A10", "日常节能"]}, {"audience_names": ["无记录"]},
                             {**specific, "version": p1["version"], "follow_up": follow},
                             {"offset": 2, "version": p1["version"]}, {"category_code": "TV"}):
                 rejected = await session.call_tool(tool.name, {**args, **changes})
                 assert rejected.isError and not rejected.structuredContent
+                message = rejected.content[0].text
+                assert ("核对品牌登记名称" in message) == (changes == {"brand": "未授权"})
+                assert "未授权" not in message
 
         snaps = samples()
         snaps["REFRIGERATOR"] = snap

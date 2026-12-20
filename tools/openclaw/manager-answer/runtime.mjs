@@ -6,6 +6,20 @@ import { captureReceipt, resolveFollow } from "./follow-binding.mjs";
 import { Clarify, plan } from "./task.mjs";
 import { studyCatalog } from "./study.mjs";
 
+// Only recognize fixed routing messages for the tool and scope that sent
+// them. Never echo the server's text or retry a shorter version of the name.
+export function toolFailure(name, args, result) {
+  const detail = result.content?.find(x => x.type === "text")?.text ?? "";
+  if (args.brand && (
+    (name === "get_brand_profile" && detail.includes("所选品类的授权目录中没有该品牌，请核对品牌登记名称")) ||
+    (name === "get_product_value_map" && detail.includes("该品类的授权目录没有此主品牌，请核对登记名称。")) ||
+    (name === "get_market_size" && args.brand_landscape === true && detail.includes("未找到授权主品牌。"))
+  )) return new Clarify("在这个品类的授权范围内未能确认品牌。请用登记品牌全名和品类重问，将查询条件与品牌名分开。");
+  if (/完整型号|匹配授权|我品.*竞品角色|机型|型号对应/.test(detail))
+    return new Clarify("未能确定机型或双方角色，请注明我品和竞品的完整型号。");
+  return Error("unavailable expert data");
+}
+
 // Preflight is purely local. It cannot classify via a model or read from MCP.
 export async function clarificationReply(error, prompt) {
   const reply = { clarification: error.message };
@@ -101,12 +115,7 @@ export async function loadRuntime(configPath, token, root) {
     try {
       await client.connect(transport, { signal, timeout: 8000 });
       const result = await client.callTool({ name, arguments: args }, undefined, { signal, timeout: 30000 });
-      if (result.isError) {
-        const detail = result.content?.find(x => x.type === "text")?.text ?? "";
-        if (/完整型号|匹配授权|我品.*竞品角色|机型|型号对应/.test(detail))
-          throw new Clarify("未能确定机型或双方角色，请注明我品和竞品的完整型号。");
-        throw Error("unavailable expert data");
-      }
+      if (result.isError) throw toolFailure(name, args, result);
       if (!result.structuredContent) throw Error("missing expert data");
       return captureReceipt(name, args, result.structuredContent);
     } finally {

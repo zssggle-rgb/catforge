@@ -4,6 +4,8 @@ import test from "node:test";
 
 import study from "./studies/CI-01.mjs";
 import { Clarify } from "./task.mjs";
+import { dispatch } from "./dispatch.mjs";
+import { toolFailure } from "./runtime.mjs";
 
 const context = (prompt, fields) => ({prompt, category: "REFRIGERATOR", dates: [], models: [], channels: [], ...fields});
 const args = study.args(context("容声冰箱重点面向哪些家庭？"));
@@ -105,6 +107,56 @@ test("CI-01 never drops requested restrictions or guesses a brand", () => {
     {dimension: {axis: "宽"}}, {models: ["容声505"]}]) {
     assert.throws(() => study.args(context("容声冰箱面向谁", fields)), Clarify);
   }
+});
+
+test("CI-01 refuses restricted brand spans before reading the roster", async () => {
+  const never = () => assert.fail("a restricted brand must not reach a model or MCP");
+  for (const term of ["广东", "华东", "东北地区", "广州", "旗舰店", "直营", "自营", "线下", "进口",
+    "大容量", "三千元以上", "一级能效", "高端", "部分", "仅", "除开", "不看", "未归属",
+    "上月", "预售", "主力", "新款", "双十一", "百亿补贴", "促销期", "超市", "其他",
+    "国补期间", "京津冀", "限定", "不考虑", "不包括", "新上市", "带制冰的", "一级", "风冷", "除菌"]) {
+    for (const prompt of [term + "容声冰箱重点面向哪些家庭？", "冰箱里，" + term + "容声主要服务谁？",
+      "海尔" + term + "洗衣机的目标客群有哪些？"]) {
+      await assert.rejects(dispatch(prompt, new AbortController().signal, {
+        classify: never, read: never, pick: never,
+      }), Clarify, prompt);
+    }
+  }
+});
+
+test("CI-01 keeps an explicitly named brand intact and checks only its own span", () => {
+  const question = "品牌「上海双鹿」冰箱的目标客群，比较「大容量家庭」和「高端家庭」";
+  assert.deepEqual(study.args(context(question)), { ...args, brand: "上海双鹿", audience_names: ["大容量家庭", "高端家庭"] });
+  assert.deepEqual(study.args(context("品牌「甲乙」洗衣机面向谁？", { category: "WASHER" })),
+    { ...args, brand: "甲乙", category_code: "WASHER" });
+  assert.equal(study.match(context("容声冰箱促销方案主要面向哪些家庭？")), 0);
+  assert.equal(study.match(context("容声冰箱做促销选哪几款，补贴由谁承担？")), 0);
+  for (const prompt of ["广东容声冰箱面向谁？", "广东品牌「容声」冰箱面向谁？",
+    "品牌「容声」部分冰箱面向谁？", "品牌「海尔」和「美菱」冰箱面向谁？",
+    "品牌「高端容声」冰箱面向谁？", "品牌「容声」冰箱面向谁？只看广东"]) {
+    assert.throws(() => study.args(context(prompt)), Clarify, prompt);
+  }
+});
+
+test("only a scoped roster miss becomes a fixed brand clarification", () => {
+  const message = "所选品类的授权目录中没有该品牌，请核对品牌登记名称";
+  const result = detail => ({ isError: true, content: [{ type: "text", text: "tool error: " + detail }] });
+  for (const [tool, input, detail] of [
+    ["get_brand_profile", args, message],
+    ["get_product_value_map", { brand: "甲方" }, "该品类的授权目录没有此主品牌，请核对登记名称。"],
+    ["get_market_size", { brand: "甲方", brand_landscape: true }, "未找到授权主品牌。"],
+  ]) {
+    const failure = toolFailure(tool, input, result(detail + " private"));
+    assert.ok(failure instanceof Clarify);
+    assert.match(failure.message, /品牌全名/);
+    assert.doesNotMatch(failure.message, /private/);
+  }
+  for (const detail of ["请求超出授权范围", "数据版本已切换", "当前数据或参数不可用", "未找到授权主品牌。"]) {
+    assert.equal(toolFailure("get_brand_profile", args, result(detail)).message, "unavailable expert data");
+  }
+  assert.equal(toolFailure("get_market_size", args, result("未找到授权主品牌。")).message, "unavailable expert data");
+  assert.equal(toolFailure("get_brand_profile", {}, result(message)).message, "unavailable expert data");
+  assert.match(toolFailure("get_sku_profile", {}, result("需要完整型号")).message, /完整型号/);
 });
 
 test("CI-01 keeps one or two explicit audience names without turning them into brands", () => {
