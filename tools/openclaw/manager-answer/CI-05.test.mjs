@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -12,7 +13,8 @@ const present = (data, prompt = ctx.prompt, request = args) => study.present(dat
 
 test("recognize purchase motives without taking other studies", () => {
   for (const prompt of ["顾客为什么会把容声505列入备选？", "小美372为啥不买", "购买理由有哪些",
-    "买这款图啥", "消费者自己提到了什么购买理由", "什么差异可能左右最终选择", "这款入选门槛是什么"]) {
+    "买这款图啥", "消费者自己提到了什么购买理由", "什么差异可能左右最终选择", "这款入选门槛是什么",
+    "什么情况会放弃", "有没有买家原话", "买家选择记录", "凭啥买它"]) {
     assert.equal(study.match({ ...ctx, prompt }), 2, prompt);
   }
   assert.equal(study.match({ ...ctx, prompt: "客户看上它哪一点" }), 1);
@@ -33,16 +35,35 @@ test("use the full profile only, request clarification before dropping an explic
   }
 });
 
+// Independent synthetic Writer fixture. pytest also feeds the SDK output from a real in-memory session.
+function sign(data) {
+  const { version, scope, summary, status, purchase_decision, report, follow_ups, provenance } = data;
+  const body = ["suggestions-v1", "PurchaseDecisionData", { version, scope, summary, status, purchase_decision },
+    { sku: "a", category_code: category, displayed_summary: null, profile_type: "purchase_decision" },
+    report, follow_ups, provenance.evidence];
+  const json = JSON.stringify(body, (_, value) => value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1)) : value);
+  data.analysis_id = createHash("sha256").update(json).digest("hex");
+  return data;
+}
+
 function sample({ buyer = false, empty = false } = {}) {
   const scope = { project_id: "p", instance: "i", category_code: category, source_id: "s", snapshot: "snap",
     fact_manifest_hash: "a".repeat(64) };
-  const data = { version: "v", scope, status: empty ? "unavailable" : "partial", gaps: [],
+  const summary = buyer ? "有已核原评和具名记录。" : "暂无购买理由原评和具名选择记录。";
+  const data = { schema_version: "1.2", generation: "rules", version: "v", scope, summary,
+    status: empty ? "unavailable" : "partial", gaps: ["同版范围有限"], follow_ups: [],
     provenance: { snapshot_id: "snap", evidence: [] },
-    report: { title: "本款购买决策", focus: "建议核实选择方向。", findings: [] } };
-  function add(label, detail, path, confidence = "observed") {
-    const ref = "E" + data.provenance.evidence.length;
-    data.provenance.evidence.push({ evidence_id: ref, excerpt: detail, field_path: "/purchase_decision/" + path });
-    data.report.findings.unshift({ label, detail, confidence, evidence_refs: [ref] });
+    report: { title: "购买决策", focus: "建议核实选择方向。", findings: [] } };
+  function cite(excerpt, path, source) {
+    const id = "E" + (data.provenance.evidence.length + 1);
+    data.provenance.evidence.push({ evidence_id: id, excerpt, source, field_path: "/purchase_decision/" + path });
+    return id;
+  }
+  function add(label, detail, path, source, confidence = "observed") {
+    const refs = [cite(detail, path, source)];
+    data.report.findings.push({ label, detail, confidence, evidence_refs: refs });
+    return refs;
   }
   const point = { code: "p", name: "双系统", node: "P" };
   const response = { point, quotes: [{ evidence_id: "source", excerpt: "双系统" }] };
@@ -50,40 +71,60 @@ function sample({ buyer = false, empty = false } = {}) {
   function factor(stage, role, label, name, task, scene) {
     const i = factors.length;
     const need = { node: "n" + i, number: "q" + i, role, factor: name, tasks: [{ name: task }],
-      scenes: [{ name: scene }], audiences: [], criteria: [{ standard: name, responses: i === 2 ? [response] : [] }] };
+      scenes: [{ name: scene }], audiences: [], criteria: [{ position: 1, code: "C1", node: "C" + i,
+        standard: name, local_audiences: {}, responses: i === 2 ? [response] : [] }] };
     factors.push({ stage, confidence: "conditional", need });
-    add(label + " · " + name, task, "factors/" + i, "conditional");
+    const path = "factors/" + i;
+    const refs = add(label + " · " + name, task, path, "同题选购 · " + need.number, "conditional");
+    refs.push(cite(name, path + "/need/criteria/0", "本款选择标准"));
+    if (i === 2) refs.push(cite("双系统", path + "/need/criteria/0/responses/0/quotes/0", "同题厂家引文"));
   }
+  const points = {};
   if (!empty) {
     factor("shortlist", "核心选购因素", "可能影响入选", "安装", "嵌入橱柜", "小户型");
     factor("compare", "重点比较因素", "值得比较", "净化", "除菌", "在意串味");
-    factor("compare", "重点比较因素", "值得比较", "串味", "独立循环", "在意串味");
+    factor("compare", "重点比较因素", "值得比较", "串味", "双系统", "在意串味");
     factor("other", "配套因素", "其他选购关注", "耗电", "控制电费", "日常");
+    points.p = { ...point, quotes: structuredClone(response.quotes), specifications: [] };
   }
-  const reasons = [], choices = [];
+  const product = { node: "sku", sku: "a", brand: "小美", model };
+  const reasons = [], choices = [], participants = {};
+  const period = { start: "2026-01-01", end: "2026-12-31" };
   if (buyer) {
-    const source = { sku: "a", phase: "reason", topic: "安装", stance: "counter", evidence_id: "r",
-      confidence: "verified", quote: "不能装", excerpt: "🧊不能装", offset: 1 };
-    reasons.push({ sku: "a", phase: "reason", topic: "安装", topic_known: 1, counter: 1, sources: [source] });
-    add("消费者自述购买理由", source.topic + source.quote, "direct/reasons/0");
+    const source = { sku: "a", phase: "reason", event: "evt", day: "2026-02-01", source: "fixture",
+      topic: "安装", stance: "counter", evidence_id: "r", confidence: "verified", quote: "不能装", excerpt: "🧊不能装", offset: 1 };
+    reasons.push({ sku: "a", phase: "reason", topic: "安装", denominator: 1, topic_known: 1, support: 0,
+      unknown: 0, mixed: 0, counter: 1, sources: [source] });
+    add("消费者自述购买理由", "安装 r 不能装", "direct/reasons/0", "购买理由去重事件")
+      .push(cite(source.quote, "direct/reasons/0/sources/0", "已核购买原话"));
+    participants.a = { ...product, role: "own" };
+    participants.b = { node: "competitor", sku: "b", brand: "小冰", model: "AB-100", role: "competitor" };
     for (const chosen of ["a", "b"]) {
-      const quote = "选" + chosen;
-      choices.push({ own: "a", competitor: "b", quote, choice_quote: quote, chosen, evidence_id: chosen });
-      add("具名选择记录", (chosen === "a" ? "选择本款" : "选择记录中的另一款") + quote,
-        "direct/choices/" + (choices.length - 1));
+      const choice_quote = "选" + participants[chosen].model;
+      const quote = model + " 与 AB-100 对照，" + choice_quote;
+      choices.push({ own: "a", competitor: "b", quote, choice_quote, chosen, evidence_id: chosen,
+        day: "2026-05-01", event: "evt" + chosen, source: "fixture" });
+      const refs = add("具名选择记录", (chosen === "a" ? "选择本款" : "选择记录中的另一款") + quote,
+        "direct/choices/" + (choices.length - 1), "同次比较的选择原句");
+      for (const key of ["a", "b"]) refs.push(cite(participants[key].model, "direct/participants/" + key, "授权型号"));
     }
   } else if (!empty) {
-    add("实际购买动机待核", "缺少原评与具名记录", "direct", "coverage");
+    add("直接证据覆盖", summary, "direct", "授权原评及选择记录覆盖", "coverage");
+  }
+  if (!empty) for (const path of ["direct/reasons", "direct/choices", "direct"]) {
+    const question = path + "?";
+    data.follow_ups.push({ question, answer: summary, evidence_refs: [cite(summary, path, question)] });
   }
   data.purchase_decision = { question_id: "CI-05", method_version: "1.0", source_methods: { "CI-04": "1.0", "PR-05": "1.0" },
-    version: "v", scope: { ...scope }, status: data.status, product: { node: "sku", sku: "a", brand: "小美", model },
-    factors, points: { p: { ...point } }, direct: { reasons, choices }, gaps: [] };
-  return data;
+    version: "v", scope: { ...scope }, status: data.status, product, points, factors,
+    direct: { reasons, choices, participants, directions: [], review_window: period, selection_window: period },
+    gaps: [...data.gaps] };
+  return sign(data);
 }
 
-test("prioritize the same task over shared scene, retain stage and original findings", () => {
+test("prioritize same task over shared scene and exclusions, retain stage and original findings", () => {
   const data = sample();
-  const [missing, other, smell, clean, gate] = data.report.findings;
+  const [gate, clean, smell, other, missing] = data.report.findings;
   const result = present(data);
   assert.deepEqual(result.subjects, [model]);
   assert.deepEqual(result.primary, [gate, clean]);
@@ -91,26 +132,34 @@ test("prioritize the same task over shared scene, retain stage and original find
   assert.equal(present(data, "怕串味为什么买").primary[0], smell);
   assert.equal(present(data, "小厨房为什么买").primary[0], gate);
   assert.equal(present(data, "怕电费高，会为什么买").primary[0], other);
+  assert.equal(present(data, "不关心串味，只看净味").primary[0], clean);
   assert.equal(present(data, "除菌", { ...args, sku: "小美 xx-372a（s）" }).primary[0], clean);
   assert.throws(() => present(data, "要制冰，为什么会买"), Clarify);
   assert.throws(() => present(data, "必须省电又要嵌入，为什么买"), Clarify);
-  assert.deepEqual(present(data, "实际下单原因是什么").primary, [missing]);
+  for (const prompt of ["实际下单原因是什么", "有没有买家原话", "只看入选的消费者原话"]) {
+    const result = present(data, prompt);
+    assert.deepEqual(result.primary, [missing]);
+    assert.deepEqual(result.optional, []);
+    assert.equal(result.headline, data.summary);
+  }
   assert.deepEqual(present(sample({ empty: true })).primary, []);
 });
 
-test("buyer evidence remains separate, including selection of the alternative", () => {
+test("buyer records respect competitor, contrary choice and intent", () => {
   const data = sample({ buyer: true });
-  const [declined, accepted, review] = data.report.findings;
+  const [review, accepted, declined] = data.report.findings.slice(-3);
   const { primary, optional } = present(data, "消费者原话提到为什么放弃了吗");
   assert.deepEqual(primary, [declined, review]);
   assert.deepEqual(optional, [accepted]);
   assert.equal(present(data, "购买理由").primary[2], review);
   assert.deepEqual(present(data, "关于安装的买家原话").primary, [review]);
+  assert.deepEqual(present(data, "与小冰相比，买家原话").primary, [declined]);
+  assert.throws(() => present(data, "与大冰相比，买家原话"), Clarify);
   assert.throws(() => present(data, "关于省电的买家原话"), Clarify);
   assert.throws(() => present(data, "老年人为什么会买"), Clarify);
 });
 
-test("reject mismatched scope, factor, identity, citation and unverified buyer evidence", () => {
+test("reject mismatches including re-signed invalid business records", () => {
   for (const sku of ["小美37", "小美3720", "小王372", "XX-372A", "XX-372A(X)"]) {
     assert.throws(() => present(sample(), ctx.prompt, { ...args, sku }), /回执/);
   }
@@ -118,15 +167,39 @@ test("reject mismatched scope, factor, identity, citation and unverified buyer e
     d => { d.scope.project_id = "wrong"; }, d => { d.version = "different"; },
     d => { d.source_methods["CI-04"] = "2"; }, d => { d.status = "unavailable"; },
     d => { d.factors[1].stage = "shortlist"; }, d => { d.points.p.node = "other"; },
+    d => { d.points.p.quotes[0].evidence_id = "other"; },
     d => { d.direct.reasons[0].sources[0].confidence = "uncertain"; },
+    d => { d.direct.reasons[0].sources[0].day = "2025-12-31"; },
     d => { d.direct.reasons[0].sources[0].offset = 2; },
+    d => { d.direct.reasons[0].denominator = 2; },
+    d => { d.direct.reasons[0].counter = 2; },
     d => { d.direct.choices[0].chosen = "other"; },
     d => { d.direct.choices[0].chosen = "b"; },
+    d => { d.direct.choices[0].reason = "省电"; },
+    d => { d.direct.choices[0].event = d.direct.choices[1].event; },
+    d => { d.direct.participants.b.model = "AB-10"; },
     (_, data) => { data.report.findings[0].detail = "捏造引文"; },
     (_, data) => { data.provenance.evidence[0].field_path = "/purchase_decision/factors/1"; },
+    (_, data) => { data.follow_ups[0].evidence_refs = data.follow_ups[1].evidence_refs; },
   ]) {
     const data = sample({ buyer: true });
     corrupt(data.purchase_decision, data);
+    assert.throws(() => study.verify(sign(data), { args }), /回执/);
+  }
+});
+
+test("rebuild Writer analysis from original response, including question order, not only reachable pointers", () => {
+  for (const corrupt of [
+    data => { data.follow_ups[0].answer = "新答案"; },
+    data => { data.follow_ups.reverse(); },
+    data => { data.analysis_id = "another"; },
+    data => { data.report.focus = "新建议"; },
+    data => { data.purchase_decision.factors[1].need.tasks[0].name = "串味"; },
+    data => { data.provenance.evidence[0].excerpt = data.report.findings[0].detail = "新条件"; },
+  ]) {
+    const data = sample();
+    assert.equal(study.verify(data, { args }), true);
+    corrupt(data);
     assert.throws(() => present(data), /回执/);
   }
 });
