@@ -140,7 +140,7 @@ _NEGATIVE_AFTER = re.compile(r"^(?:安装|功能|场景|家庭)?(?:不(?:支持|
 # Mask only affirmative compounds. "未搭载无霜功能" must keep its outer predicate.
 _AFFIRMATIVE = re.compile(
     r"无(?:霜|缝|障碍|菌|异味|噪音|噪声|串味|串气)|(?:不能|没有|不会|不再|不)(?:串味|串气)"
-    r"|不(?:同|仅|锈钢|断)|非常|厨房(?:空间)?不大|(?<!没)有无"
+    r"|不(?:同|仅|锈钢|断|凸出|留缝)|互不干扰|非常|厨房(?:空间)?不大|(?<!没)有无"
 )
 _DENIED_CLAIM = re.compile(
     rf"(?:无|缺少|缺乏|欠缺)(?:{_OBJECT})?(?:功能|能力|模式|配置|模块|配件|组件|装置|系统|技术|设计|方案)"
@@ -148,10 +148,37 @@ _DENIED_CLAIM = re.compile(
     r"|未(?:提供|能|支持|配备|配置|搭载|安装|采用|包含|含|带|达到|实现|通过|满足|具备|达标)|无法|没法|没有|禁止"
 )
 _UNCLEAR_NEGATION = re.compile(r"不|未|没|无|非|否定|缺少|缺乏|欠缺|缺失|存疑|难以|不详")
+_FIT_DESIGN = re.compile(r"嵌入|平嵌|零嵌|前置散热|贴墙|占地")
+_ISOLATION = re.compile(r"独立制冷|独立循环|物理隔绝|双系统")
+_FIT_LIMIT = re.compile(
+    r"(?:实际|实测)?(?:安装条件|嵌入效果|嵌入缝隙(?:与橱柜条件)?|开门空间)待核"
+    r"|(?:厂家)?未给出与(?:常规|普通|其他)嵌入方案的实测对比")
+_ISOLATION_LIMIT = re.compile(r"缺少(?:实测)?温度波动数据|第三方(?:验证|检测)待核|缺第三方对比测量")
+
+
+def _review_support(route, point):
+    """Separate a verification-only limitation from the required design feature.
+
+    A buying check may use a documented design even when its installation or
+    field performance is unknown. Never strip a generic lack of proof.
+    """
+    support = route.upstream_support or ""
+    if INSTALL.search(route.concern):
+        feature, limit = _FIT_DESIGN, _FIT_LIMIT
+    elif "串味" in route.concern + route.standard + route.question:
+        feature, limit = _ISOLATION, _ISOLATION_LIMIT
+    else:
+        return support
+    clauses = re.split(r"[，。；,;]", support)
+    if not (clauses[0].startswith("需保持") and feature.search(clauses[0])
+            and feature.search(point.statement or point.name)
+            and any(feature.search(q.excerpt) for q in point.quotes)):
+        return support
+    return "；".join(clause for clause in clauses if not limit.fullmatch(clause.strip()))
 
 
 def _claim_texts(route, point):
-    return (route.concern, route.standard, route.upstream_support or "", point.name,
+    return (route.concern, route.standard, _review_support(route, point), point.name,
             point.statement or "", *(q.excerpt for q in point.quotes), *(b.benefit for b in route.benefits))
 
 
@@ -175,7 +202,7 @@ def _basis(route: MessageRoute, point: SellingPoint) -> Literal["available", "pe
 def _denies(text, pattern):
     """Check every occurrence. A positive label cannot override a negative standard."""
     for match in pattern.finditer(text):
-        prefix = text[:match.start()].replace("厨房不大", "小厨房").replace("厨房空间不大", "小厨房")
+        prefix = _AFFIRMATIVE.sub("正向描述", text[:match.start()])
         # A desired absence of odour transfer is a positive buying concern.
         if match.group() in ("串味", "串气"):
             prefix = re.sub(r"(?:不会|不再|不能|不想|不要|不)$", "", prefix)
@@ -271,6 +298,14 @@ def _route_order(route, focus):
             not any(group.section == "core" for group in route.benefits))
 
 
+def _footprint(route, point):
+    # One installation criterion may link both a body dimension and a distinct
+    # area measurement. A shared customer benefit does not make them the same fact.
+    return ("占地" in route.concern and not FIT.search(route.concern)
+            or "占地" in point.name and not FIT.search(point.name)
+            and any(re.search(r"占地.{0,12}(?:平米|平方米|m²|㎡)", q.excerpt) for q in point.quotes))
+
+
 def _rank(definition, routes, focus, contradicted):
     ranked = []
     product_points = {code for group in definition.groups if group.section != "endorsement"
@@ -290,7 +325,8 @@ def _rank(definition, routes, focus, contradicted):
         else:
             tier = 0 if paths[0].has_context else 1
         path_priority = _route_order(paths[0], focus) if paths else (True, True, len(NEED_ORDER), True)
-        priority = (tier, *path_priority, point.evidence_scope != "linked_parameters")
+        area = bool(focus and paths and INSTALL.search(paths[0].concern) and _footprint(paths[0], point))
+        priority = (tier, *path_priority, area, point.evidence_scope != "linked_parameters")
         ranked.append((priority, point, paths))
     return sorted(ranked, key=lambda item: item[0])
 
@@ -332,7 +368,8 @@ def _prioritize(messages, focus):
             yield message
             continue
         path = message.routes[0]
-        fact = (path.criterion_node, message.proposed_angle)
+        area = _footprint(path, message.point)
+        fact = (path.criterion_node, message.proposed_angle, area)
         if not path.has_context:
             yield message
             continue
@@ -347,6 +384,8 @@ def _prioritize(messages, focus):
             reason = (f"{path.need_number} 先排除放不下的风险，再说明占地和外观。"
                       if ("小厨房" in focus.topics or "嵌入" in focus.topics) and FIT.search(path.concern)
                       else f"{path.need_number} 的{path.need_role}，有同题的客群、场景与产品利益依据。")
+        elif area:
+            reason = "辅助核对占地面积及测量口径。面积不能替代柜位宽深和开门空间。"
         else:
             reason = f"辅助核对「{path.concern}」，先让顾客确认「{first.concern}」，再展开这一点。"
         yield message.model_copy(update={"reason": reason})
@@ -424,7 +463,7 @@ def build_message_strategy(definition: ProductDefinition, demand: ConsumerDemand
 def message_copy(message: Message) -> str:
     """A reviewable alternative to the original claim, under this route's conditions."""
     route = message.routes[0]
-    if "占地" in route.concern and not FIT.search(route.concern):
+    if _footprint(route, message.point):
         return "厨房空间紧？对照机身宽深和占地口径，再看安装后还要留多少空间。"
     if INSTALL.search(route.concern):
         return "家里能放下吗？先量预留位，再对照这款的安装图核对散热间隙和开门空间。"
@@ -444,6 +483,9 @@ def _limits(message):
         return tuple(limits)
     route = message.routes[0]
     limits = list(route.prerequisites)
+    if route.upstream_support:
+        conditions = re.sub(r"S\d+@T\d+的?", "", route.upstream_support)
+        limits.append(f"本款适用条件与待核项为「{conditions}」。只建议核对，不承诺实测表现。")
     if INSTALL.search(route.concern + route.standard):
         limits.append("机身宽度不等于开孔尺寸。保留原文的部位、单位和“低至”等限定，不能许诺无需留缝。"
                       "安装图及实机未核对前，不演示齐平、开门和取抽屉效果。")
@@ -489,7 +531,10 @@ def compose_claim_review(strategy: MessageStrategy, message: Message) -> ClaimRe
     # parameter values stay in their original typed record, never normalized by a JS consumer.
     row = message.model_dump(mode="json")
     row["point"]["specifications"] = [[s.material.evidence_id, s.caution] for s in point.specifications]
-    identity = [strategy.version, strategy.scope.model_dump(), strategy.product.model_dump(exclude={"facts"}),
+    # A live Scope may also carry period/algorithm. Only ProductScope fields
+    # survive the declared MCP result schema and can be verified by the client.
+    scope = strategy.scope.model_dump(mode="json", include=set(ProductScope.model_fields))
+    identity = [strategy.version, scope, strategy.product.model_dump(exclude={"facts"}),
                 strategy.focus_need, strategy.message_focus.model_dump(), strategy.selection, fields, row,
                 [strategy.sources[key].model_dump() for key in ids], review_message(message)]
     return ClaimReview(**fields, binding=canonical_hash(identity))

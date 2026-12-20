@@ -1,15 +1,20 @@
+import asyncio
+import json
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from catforge_gtm.catalog import Material, Product, ProductScope
+from catforge_gtm.catalog import Material, Product, ProductScope, Scope
+from catforge_gtm.cli import PROFILE
 from catforge_gtm.definition import CORE, Benefit, ProductDefinition, Quote, SellingPoint
 from catforge_gtm.demand import Audience, ConsumerDemand, ContextItem, Criterion, Need, Response, Target
-from catforge_gtm.message_strategy import (MessageFocus, MessageStrategy, build_message_strategy,
-                                             render_message_strategy, selected_claim)
+from catforge_gtm.message_strategy import (MessageFocus, MessageStrategy, build_message_strategy, compose_claim_review,
+                                          render_message_strategy, selected_claim)
 from catforge_gtm.profile import ProfileRequest, _describe_strategy
+from catforge_gtm.transport import create_app
+from test_transport import client
 
 
 @pytest.fixture
@@ -357,14 +362,96 @@ def test_withdrawn_quote_reselects_a_different_lead_without_reusing_material(pro
         selected_claim(result, expected=previous.binding)
 
 
+@pytest.mark.parametrize("topic,claim,criterion,condition,limit,check", [
+    ("小厨房", "三侧不留缝嵌入，正面不凸出", "嵌入尺寸与占地", "需保持平嵌安装条件", "实际安装条件待核", "预留位"),
+    ("串味", "双系统独立制冷，互不干扰", "串味控制", "需保持独立制冷开启", "缺少实测温度波动数据", "隔离方式"),
+])
+def test_only_documented_design_checks_survive_a_separate_field_test_gap(
+        profiles, topic, claim, criterion, condition, limit, check):
+    definition, demand = _install_case(profiles)
+    need, = demand.needs
+    _, base = need.criteria
+    response, = base.responses
+    raw = definition.points["S4"]
+    focus = MessageFocus(topics=(topic,))
+
+    def evaluate(support, excerpt=claim):
+        quote = raw.quotes[0].model_copy(update={"excerpt": excerpt})
+        sources = tuple(m.model_copy(update={"value": excerpt}) if m.evidence_id == quote.evidence_id else m
+                        for m in definition.originals)
+        point = raw.model_copy(update={"name": claim, "statement": claim, "quotes": (quote,)})
+        product = definition.model_copy(update={"points": dict(definition.points, S4=point), "originals": sources})
+        reply = response.model_copy(update={"statement": claim, "quotes": (quote,), "support": support})
+        row = base.model_copy(update={"name": criterion, "standard": criterion, "responses": (reply,)})
+        updated = demand.model_copy(update={"needs": (need.model_copy(update={"criteria": (row,)}),)})
+        return build_message_strategy(product, updated, message_focus=focus)
+
+    support = condition + "；" + limit
+    approved = selected_claim(evaluate(support))
+    assert approved and check in approved.suggestion and claim not in approved.suggestion
+    assert support in "".join(approved.limits) and limit in render_message_strategy(evaluate(support))
+    for plan in (evaluate(limit), evaluate(support, "外观设计"), evaluate(condition + "；证据不足"),
+                 evaluate(support + "，单位待核"), evaluate(support + "，不具备该功能")):
+        assert plan.selection == "missing" and selected_claim(plan) is None
+        with pytest.raises(ValueError, match="已撤下"):
+            selected_claim(plan, expected=approved.binding)
+
+
+def test_area_with_its_own_quote_complements_the_same_dimension_criterion(profiles):
+    definition, demand = _install_case(profiles)
+    need, = demand.needs
+    area, fit = need.criteria
+    point = definition.points["S1"]
+    text = "占地约0.5平方米"
+    quote = point.quotes[0].model_copy(update={"excerpt": text})
+    point = point.model_copy(update={"name": text, "statement": text, "quotes": (quote,)})
+    sources = tuple(m.model_copy(update={"value": text}) if m.evidence_id == quote.evidence_id else m
+                    for m in definition.originals)
+    definition = definition.model_copy(update={"points": dict(definition.points, S1=point), "originals": sources})
+    reply = area.responses[0].model_copy(update={"statement": text, "quotes": (quote,)})
+    fit = fit.model_copy(update={"name": "嵌入尺寸与占地", "responses": (reply, *fit.responses)})
+    demand = demand.model_copy(update={"needs": (need.model_copy(update={"criteria": (fit,)}),)})
+    plan = build_message_strategy(definition, demand, message_focus=MessageFocus(topics=("小厨房",)))
+    assert selected_claim(plan).point_node == "point-S4" and plan.messages[1].action == "support"
+    assert "占地口径" in plan.reviews[1].suggestion and "不能替代" in plan.messages[1].reason
+
+
+def _live_scope(case):
+    scope = Scope(**case[0].scope.model_dump(), period="P", algorithm="M")
+    return tuple(profile.model_copy(update={"scope": scope}) for profile in case)
+
+
+def test_scope_subclass_binds_only_the_declared_fields_and_rechecks_after_transport(profiles):
+    for case in (profiles, _live_scope(profiles)):
+        plan = build_message_strategy(*case, message_focus=MessageFocus())
+        original = selected_claim(plan)
+        assert original is not None
+        assert set(plan.model_dump()["scope"]) == set(ProductScope.model_fields)
+        restored = MessageStrategy.model_validate(plan.model_dump())
+        for value in (plan, restored, MessageStrategy.model_validate_json(plan.model_dump_json())):
+            assert selected_claim(value, expected=original.binding) == original
+            assert value.reviews == tuple(compose_claim_review(value, m) for m in value.messages)
+        changed = restored.scope.model_copy(update={"project_id": "unrelated"})
+        with pytest.raises(ValueError, match="原主张"):
+            selected_claim(restored.model_copy(update={"scope": changed}), expected=original.binding)
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="Node is required only for the adapter contract test")
 def test_python_findings_round_trip_through_the_actual_js_verifier(profiles):
     root = Path(__file__).resolve().parents[3]
     focus = MessageFocus(topics=("小厨房",), terms=("小厨房",))
     query = ProfileRequest(sku="冰箱样例-A", lookup="model", profile_type="message_strategy", message_focus=focus)
-    for case in (_install_case(profiles), profiles):
+    async def transmit(case):
         result = build_message_strategy(*case, message_focus=focus)
-        report = _describe_strategy(result, query)
+        workflow = (PROFILE, ProfileRequest, lambda request: _describe_strategy(result, request))
+        app = create_app("fixture", workflows={PROFILE.name: workflow}, check_current=lambda: None)
+        async with client(app) as session:
+            report = await session.call_tool(PROFILE.name, query.model_dump(mode="json", exclude_none=True))
+            assert not report.isError and report.structuredContent["strategy"] == result.model_dump(mode="json")
+            return report.structuredContent
+
+    for case in (_install_case(profiles), profiles):
+        data = asyncio.run(transmit(_live_scope(case)))
         subprocess.run(["node", "--input-type=module", "-e", """
             import assert from 'node:assert/strict';
             import {readFileSync} from 'node:fs';
@@ -372,8 +459,12 @@ def test_python_findings_round_trip_through_the_actual_js_verifier(profiles):
             const data = JSON.parse(readFileSync(0, 'utf8'));
             const input = {prompt: '小厨房，冰箱样例-A先讲什么？', models: ['冰箱样例-A']};
             const ctx = {...input, args: study.args(input)};
+            assert.ok(!('period' in data.scope) && !('algorithm' in data.strategy.scope));
             assert.equal(study.verify(data, ctx), true);
             assert.ok(study.present(data, ctx).primary.length);
+            const wrong = structuredClone(data);
+            wrong.scope.project_id = wrong.strategy.scope.project_id = 'unrelated';
+            assert.throws(() => study.verify(wrong, ctx));
             data.strategy.reviews[0].need_node = 'wrong';
             assert.throws(() => study.verify(data, ctx));
-        """], input=report.model_dump_json(), text=True, check=True, cwd=root, timeout=15)
+        """], input=json.dumps(data, ensure_ascii=False), text=True, check=True, cwd=root, timeout=15)
