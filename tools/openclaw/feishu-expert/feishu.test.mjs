@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { once } from "node:events";
+import { managerCard, followCard } from "./card.mjs";
+import plugin, { createHandler } from "./index.mjs";
+import { askWorker, replyCard } from "./transport.mjs";
+import { createWorker } from "./worker.mjs";
+
+function fixture(models = [], version = "current") {
+  const report = "末三周无持续信号。\n\n优先核查 A。去重关联2款我品。末三周（01–03）共4组。\n\n" +
+    (models.length ? models.map(x => x + "｜渠道数据。\n\n样品 X 销量 40→36。").join("\n\n")
+      : "品牌 502A｜平台电商。\n\n量差缩小，不能归因。");
+  const action = "建议复核同链接报价。";
+  return { report, text: report + "\n\n" + action, question: "CR-07", models, action,
+    followUps: models.length ? [] : [{ question: "怎样核对？", answer: "只对照同渠道的均价。" }],
+    source: models.length ? ["x", "y"] : "a", version };
+}
+const preview = () => fixture(["品牌 502A", "品牌 502B"]);
+const cfg = { agentId: "expert", socket: "/unused" };
+function setup(ask = async () => fixture(), send) {
+  const cards = [], warnings = [], requests = [];
+  let time = 0, n = 0;
+  const h = createHandler(cfg, { ask: async (_, text) => { requests.push(text); return ask(text); },
+    send: send ?? (async (_, id, card) => { cards.push(card); return "om_response_" + id; }),
+    now: () => time });
+  const call = (text, c = {}, e = {}) => h({
+    ctx: { Provider: "feishu", ChatType: "group", SenderId: "alice", To: "chat:qa",
+      SessionKey: "agent:expert:feishu:group:qa", CommandBody: text, MessageSid: "om_" + ++n, ...c },
+    sendPolicy: "allow", ...e,
+  }, { cfg: { channels: { feishu: {} } }, dispatcher: { sendFinalReply: p => warnings.push(p.text) },
+    markIdle() {}, recordProcessed() {} });
+  return { cards, warnings, requests, call, expire: () => { time = 910000; } };
+}
+const question = "品牌502价格这么低，有什么影响？";
+
+test("register only the reply hook", () => {
+  const names = [];
+  plugin.register({ pluginConfig: cfg, on: k => names.push(k) });
+  assert.deepEqual(names, ["reply_dispatch"]);
+});
+test("card preserves data as plain text and separates all model variants", () => {
+  const data = preview();
+  const card = managerCard(data);
+  assert.equal(card.schema, "2.0");
+  const panels = card.body.elements.filter(x => x.tag === "collapsible_panel");
+  assert.deepEqual(panels.slice(1).map(x => x.header.title.content), ["1. 品牌 502A", "2. 品牌 502B"]);
+  assert.ok(panels.every(x => x.header.icon?.token));
+  assert.ok(!card.body.elements.some(x => x.text?.content.includes("品牌 502A")));
+  assert.ok(panels.every(x => !x.expanded));
+  assert.ok(JSON.stringify(card).includes("40→36"));
+  assert.ok(JSON.stringify(card).includes("共4组"));
+  assert.match(JSON.stringify(followCard(fixture().followUps[0])), /同渠道/);
+  for (const q of ["CR-05", "BA-05", "CI-04", "PR-05", "CR-06"]) {
+    const version = managerCard({ ...fixture(), question: q, report: "<at id=all>test</at>\n" + "报告".repeat(1200) });
+    assert.ok(!JSON.stringify(version).includes('"tag":"markdown"'));
+  }
+  assert.throws(() => managerCard({ ...data, report: "测".repeat(12000) }), /too large/);
+  assert.throws(() => managerCard({ ...data, question: "unknown" }));
+});
+test("front of the card keeps the right period, model index, sales, share and unknowns", () => {
+  const data = preview();
+  const scope = "优先核查 甲渠道 我方 X 份额下降。共2款候选。去重关联2款我品。" +
+    "末三周（01–03）共4组。成交对比为甲期 → 乙期，份额依次为前四周、近四周、末周。";
+  const first = "品牌 502A｜报价。\n\n丙渠道 我方 Y对品牌 502A，品牌 502A缺完整四周对照。";
+  const second = "品牌 502B｜报价。\n\n甲渠道（选购关联）｜我品我方 X 销量1,000台→900台（-10.00%），" +
+    "均价待核。固定15款销量变化待核，我品量份额1%→0.9%→1%，额份额待核。三周未触发连续信号。";
+  const lead = "不能确认抢走销量。";
+  const front = (...parts) => managerCard({ ...data, report: [lead, scope, ...parts].join("\n\n") })
+    .body.elements.filter(x => x.tag === "div").map(x => x.text.content).join("\n");
+  const summary = front(first, second);
+  assert.match(summary, /甲期 → 乙期/);
+  assert.match(summary, /我方 X · 甲渠道 · 对照第2款\n销量1,000台→900台（-10.00%），量份额1%→0.9%→1%/);
+  assert.match(summary, /缺完整四周对照\n丙渠道 我方 Y · 对照第1款/);
+  assert.doesNotMatch(summary, /品牌 502|销量0台/);
+  assert.doesNotMatch(front(second, first), /对照第/);
+  assert.match(front(second, first), /1. 品牌 502A\n2. 品牌 502B/);
+  assert.doesNotMatch(front(first, second.replace("选购关联", "仅榜单")), /1,000台/);
+});
+
+test("native scope and deduplication", async () => {
+  const t = setup();
+  for (const c of [{ Provider: "other" }, { Surface: "webchat" }, { SessionKey: "agent:other:x" }])
+    assert.equal(await t.call(question, c), undefined);
+  for (const e of [{ sendPolicy: "deny" }, { suppressUserDelivery: true }, { isTailDispatch: true }])
+    assert.equal(await t.call(question, {}, e), undefined);
+  assert.equal(await t.call("天气怎样？"), undefined);
+  assert.equal(await t.call("/new"), undefined);
+  const c = { MessageSid: "om_same", ChatType: "direct" };
+  assert.equal((await t.call(question, c)).counts.final, 1);
+  assert.equal((await t.call(question, c)).counts.final, 0);
+  assert.equal(t.cards.length, 1);
+  assert.deepEqual(t.requests, [question]);
+});
+test("group replies never cross a sender, chat, thread, quote or expiry", async () => {
+  const t = setup();
+  await t.call(question);
+  for (const c of [{ SenderId: "bob" }, { To: "chat:other" }, { MessageThreadId: "other" }])
+    assert.equal(await t.call("1", c), undefined);
+  await t.call("1", { ReplyToId: "om_stale" });
+  assert.equal(t.warnings.length, 1);
+  await t.call("1");
+  await t.call("怎样核对？");
+  assert.equal(t.cards.length, 3);
+  assert.equal(t.requests.length, 1);
+  t.expire();
+  assert.equal(await t.call("1"), undefined);
+});
+test("candidate selection re-queries a full model, rejects changed versions or wrong suffix", async () => {
+  for (const answer of [fixture(), fixture([], "new"), preview()]) {
+    const t = setup(x => x === question ? preview() : answer);
+    await t.call(question);
+    await t.call("第1款");
+    assert.match(t.requests[1], /品牌 502A/);
+    if (t.cards.length === 2) assert.match(t.cards[1].header.subtitle.content, /品牌 502A/);
+    assert.equal(t.cards.length, answer.version === "current" && !answer.models.length ? 2 : 1);
+  }
+  const t = setup(x => x === question ? preview() : fixture());
+  await t.call(question);
+  await t.call("2");
+  assert.equal(t.cards.length, 1);
+});
+test("failure never delivers drafts or falls through to ordinary generation", async () => {
+  for (const bad of [() => ({ ...fixture(), text: "抢走销量" }), () => { throw Error("busy"); }]) {
+    const t = setup(bad);
+    assert.equal((await t.call(question)).handled, true);
+    assert.equal(t.cards.length, 0);
+    assert.equal(t.warnings.length, 1);
+    assert.equal(await t.call("1"), undefined);
+  }
+  const t = setup(undefined, () => { throw Error("card rejected 123"); });
+  await t.call(question);
+  assert.equal(t.warnings.length, 1);
+});
+test("Feishu reply uses only the host message, deterministic UUID and fixed API paths", async () => {
+  const config = { appId: "test", appSecret: "fixture" }, calls = [];
+  const send = async (path, data) => {
+    calls.push({ path, data });
+    return { code: 0, data: { message_id: "om_reply" }, tenant_access_token: "test" };
+  };
+  for (let i = 0; i < 2; i++)
+    assert.equal(await replyCard(config, "om_origin", managerCard(fixture()), true, undefined, send), "om_reply");
+  assert.equal(calls[1].path, "im/v1/messages/om_origin/reply");
+  assert.equal(calls[1].data.uuid, calls[3].data.uuid);
+  assert.equal(calls[1].data.msg_type, "interactive");
+  assert.equal(calls[1].data.reply_in_thread, true);
+  await assert.rejects(replyCard(config, "om_../../other", {}, false, undefined, send));
+  await assert.rejects(replyCard(config, "om_x", {}, false, undefined, async () => ({ code: 1 })));
+});
+test("local-only worker protocol rejects oversized input and propagates failure", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cf-test-"));
+  const socket = join(dir, "test.sock");
+  const server = createWorker(async prompt => {
+    if (prompt === "bad") throw Error("private error");
+    return fixture();
+  });
+  try {
+    server.listen(socket);
+    await once(server, "listening");
+    assert.deepEqual(await askWorker(socket, question), fixture());
+    await assert.rejects(askWorker(socket, "bad"), /unavailable/);
+    await assert.rejects(askWorker(socket, "x".repeat(8200)), /unavailable/);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

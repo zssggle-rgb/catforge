@@ -1,0 +1,31 @@
+# 小奥的飞书专家卡片
+
+面向 [#152](https://github.com/zssggle-rgb/catforge/issues/152) 的六个既有专家问题。复用[六个 Skill、四个 MCP 工具及其视图](../../../docs/expert-qa/wave1-business.md)。入口保留原飞书可见范围，私聊直接提问，群内按小奥现有规则 @ 机器人。群内结果对本群成员可见。
+
+## 用户操作
+
+- 问「美菱502价格这么低，对我们哪些产品有影响？这些产品的销量有没有受到冲击？」首屏看优先核查对象、按渠道的我品销量和资料缺口。点开编号型号看报价及完整明细，回复序号用完整型号重查。
+- 单款卡片的「你可能还想问」取自同一份 MCP 结果。回复数字或问题原文读取该版本的答案。群里每次都要按原规则 @ 小奥。卡片标题标明选的是型号还是问题。
+- 相同帐号、会话、发言人和话题的上下文有效期 15 分钟，仅放在网关进程内。新问题覆盖旧卡片。重启或超时后，重新带型号提问。文字追问会重新调研，未取得可信结果时返回提示。
+- 普通问题仍走小奥原有能力。带型号的经营问题自动识别，也可以用「专家分析 」前缀指定入口。此范围只交付已核对的经理简报，超出范围可能要求补全信息。
+
+## 处理与权限
+
+1. [飞书入口](index.mjs)使用 OpenClaw 的 [reply_dispatch](https://docs.openclaw.ai/plugins/hooks/messages)。飞书插件负责 WebSocket、原账号访问策略和消息解析。只接收配置的 agentId，检查发送权限，使用宿主提供的原消息 ID 调用飞书回复接口。禁止从提问或模型文字获取收件人。
+2. [独立工作进程](worker.mjs)使用 systemd 本机 Unix 套接字，每个问题调用一次受限的[单轮客户端](../manager-answer/ask.mjs)，无需给飞书机器人暴露 MCP 密钥。使用现有只读图包，限制单次分析并发，最多排队两项。模型无飞书发送能力。独立进程只传回该轮核对的正文、下一步、版号、分析标识或候选、追问选项，临时会话用后清理。
+3. [展示](card.mjs)沿用原竞品报告和卖点价值卡片 2.0 的标题与正文分区。程序原文用 plain_text 展示，按型号或渠道收起长段落。竞品动态只从报告原文摘取有选购关联的渠道量、份额和明确缺报，优先展示核查对象，各最多四行。型号标题和候选顺序完全一致时才合并为一组编号，格式变化则保留原文和独立选项。缺失或矛盾的回执不交付，体积超限时不截断发送。卡片由[消息适配器](transport.mjs)以原消息派生的固定 UUID 回复。发送异常仅向原会话给出简短提示。飞书会话以实际送达的卡片留档，未将卡片写入 OpenClaw WebChat。
+4. 插件只适用于已启用回复接管、已验证宿主字段的飞书部署。插件未加载时宿主仍可能按原小奥路径处理。上线前复核插件状态，使用实际私聊与群聊核对。不能以离线测试替代收到的卡片。
+
+## 奥维 A 运维
+
+被测宿主为小奥 OpenClaw 2026.6.9，分析进程为 2026.12.4。复用两边已装运行时。以下目录和用户为[本机部署单元](ops)的参数。
+
+- 将本版 `apps/gtm-mcp/src`、`tools/openclaw/{feishu-expert,manager-answer,skills}` 及 `workspace/skills/catforge-*` 以只读版本目录发布到 `/opt/catforge-feishu/releases`，通过 `current` 指向目标版本。仅复制本仓库专家 Skill 进工作区。
+- 在 root 专用目录 `/etc/catforge-feishu` 生成独立的 gtm-token，由两个服务使用 LoadCredential 读取。将 ops/worker.json 与奥维 A 现有模型配置合并，只继承 models 和 agents.defaults.model。禁止复制渠道、绑定、会话与其他工具配置。模型授权沿用现有服务环境文件。
+- 安装 ops 下三个 systemd 单元，启用 catforge-feishu-mcp、catforge-feishu-worker.socket 与 catforge-feishu-worker。只读 MCP 监听回环端口 46482，使用当前正式 release.json，随正式 MCP 重启重读。工作进程使用动态用户与私有临时目录，套接字 /run/catforge-feishu.sock 只允许宿主组访问。
+- 小奥配置中将本目录追加至 plugins.load.paths，启用 plugins.entries.catforge-feishu-expert，授权 hooks.allowConversationAccess，config.agentId 指向原小奥，config.socket 使用上述路径。保留原插件与绑定。先在候选配置执行 `openclaw plugins inspect catforge-feishu-expert --runtime --json` 核对 loaded 与 reply_dispatch。切换后检查网关和飞书长连接。
+- 回滚时移除本插件配置并重载网关，确认原飞书连接就绪后可停用三个专用单元。无需改动既有外部 MCP 或图包。
+
+## 验收
+
+从仓库根目录执行 `node --test tools/openclaw/manager-answer/*.test.mjs tools/openclaw/feishu-expert/*.test.mjs`。合成用例不访问外部服务。分别记录真实专家回放、模拟飞书入站、飞书卡片实体校验和真人收发结果。测试卡片可用合成数据调用 CardKit 创建未发送实体，避免将真实经营数据发到测试群。

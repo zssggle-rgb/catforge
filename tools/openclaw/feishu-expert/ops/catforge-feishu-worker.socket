@@ -1,0 +1,11 @@
+[Unit]
+Description=CatForge local OpenClaw expert requests
+
+[Socket]
+ListenStream=/run/catforge-feishu.sock
+SocketMode=0660
+SocketGroup=deploy
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

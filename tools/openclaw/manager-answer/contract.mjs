@@ -37,7 +37,13 @@ function fromMessage(message) {
     source = items.map(x => x.sku);
   } else if (data.compact !== true || !source) return;
   if (typeof version !== 'string' || !version.trim()) return;
-  return { question, source, version, report, choices };
+  // Only take follow-up text from the same structured result. No evidence payloads
+  // or model-authored questions are forwarded to the chat adapter.
+  const followUps = Array.isArray(data.follow_ups) ? data.follow_ups.slice(0, 3)
+    .filter(x => typeof x?.question === "string" && typeof x.answer === "string")
+    .map(({ question, answer }) => ({ question, answer })) : [];
+  const models = preview ? data.options.map(x => [x.brand, x.model].filter(Boolean).join(" ")) : [];
+  return { question, source, version, report, choices, followUps, models };
 }
 
 export function bindAnswer(event) {
@@ -60,7 +66,8 @@ export function renderAnswer(bound, draft) {
   const text = bound.report + "\n\n" + action;
   const clean = s => s.replace(/\s+/gu, "");
   return {
-    text, action, actionSource: selected ? "agent" : "default",
+    text, report: bound.report, followUps: bound.followUps, models: bound.models,
+    action, actionSource: selected ? "agent" : "default",
     exact: clean(text) === clean(draft),
     question: bound.question, source: bound.source, version: bound.version,
   };
