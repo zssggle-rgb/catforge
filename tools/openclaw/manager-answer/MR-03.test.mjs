@@ -30,6 +30,22 @@ test("distinguish a market map from position, size, competition and other studie
   assert.equal(study.match({ ...ctx, prompt: "冰箱分哪几类" }), 1);
 });
 
+test("accept introductory requests and market composition without dropping a filter", () => {
+  for (const text of ["给我看冰箱市场地图", "看下冰箱市场地图", "打开冰箱市场地图", "冰箱市场包含哪些细分市场？",
+    "请给我看看冰箱市场地图", "帮我看一下冰箱市场地图", "冰箱市场里都包括哪几个基础市场？",
+    "请打开冰箱市场地图", "冰箱市场含哪些细分市场？", "能不能给我看下冰箱市场地图", "我想看一看冰箱市场地图"]) {
+    assert.equal(study.match({ ...ctx, prompt: text }), 2, text);
+    assert.deepEqual(query(text), args, text);
+  }
+  assert.deepEqual(query("帮我看多门冰箱有哪些机型"), { ...args, market: "多门冰箱" });
+  for (const text of ["给我看容声冰箱市场地图", "看下冰箱市场地图，只看容声", "打开冰箱市场地图，限两门",
+    "冰箱市场包含哪些细分市场？不看多门冰箱", "冰箱市场地图只含美的", "冰箱市场地图不含三门冰箱",
+    "冰箱市场包含哪些细分市场？只看专业渠道", "冰箱市场地图包含容声", "看下十字对开门冰箱有哪些机型"]) {
+    assert.equal(study.match({ ...ctx, prompt: text }), 2, text);
+    assert.throws(() => query(text), Clarify, text);
+  }
+});
+
 test("send only explicit catalog filters and preserve left/right order", () => {
   assert.deepEqual(args, { category_code: "REFRIGERATOR", include_membership_summary: true });
   assert.deepEqual(query("彩电市场地图", { category: "TV" }), { ...args, category_code: "TV" });

@@ -66,10 +66,16 @@ const mapWords = new RegExp([
   /以及|或者|和|与|及|等|按|在|各|里|中|内|的|了|吗|呢|啊|场|[\s，,。.!！、？?：:；;（）()]/,
 ].map(r => r.source).join("|"), "gu");
 
+// Keep 看 and 含 meaningful in filters. Only a leading request and an
+// unambiguous question about the constituents of a market can be elided.
+const requestPrefix = /^\s*(?:(?:请你?|麻烦你?|帮我|给我|我想|能否|能不能|可以|再|先)\s*)*(?:打开|查看|看一下|看一看|看看|看下|看)\s*/u;
+const composition = /市场(?:里面|里|中|内)?(?:都)?(?:包含|包括|涵盖|含)(?=(?:哪些|哪几(?:个|类|种)?|多少个?|几个)(?:细分市场|基础市场|价值战场|战场|机型|成员))/gu;
+
 function confirmScope(prompt, selected, channel) {
   requireInput(!/排除|剔除|除去|除了|除外|去掉|不看|不要|不含|不包括|以外|之外|非/.test(prompt),
     "暂不支持排除市场，请指定要查看的基础市场全名。");
-  let rest = prompt.replace(quotedMarket, " ").replace(doorMarket, " ").replace(code, " ");
+  let rest = prompt.replace(requestPrefix, "").replace(quotedMarket, " ").replace(doorMarket, " ")
+    .replace(code, " ").replace(composition, "市场");
   if (channel) rest = rest.replaceAll(channel, " ");
   if (selected.band) rest = rest.replace(/(?:低于\d+|\d+至低于\d+|\d+及以上)\s*元?/, " ");
   if (selected.coverage) rest = rest.replace(gaps.find(([key]) => key === selected.coverage)[1], " ");
