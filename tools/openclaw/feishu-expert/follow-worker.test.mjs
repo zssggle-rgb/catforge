@@ -37,7 +37,7 @@ async function start(t, options = {}) {
   const dir = mkdtempSync(join(tmpdir(), "cf-follow-"));
   const socket = join(dir, "w.sock");
   const counts = { reads: 0, picks: 0, resolves: 0 };
-  const execute = async (text, abort) => {
+  const execute = async (text, abort, resume) => {
     const result = await dispatch(text, abort, {
       modules: options.modules,
       read: (tool, args) => {
@@ -45,7 +45,7 @@ async function start(t, options = {}) {
         return captureReceipt(tool, args, (options.receipt ?? receipt)(tool, args));
       },
       pick: (_, payload) => { counts.picks++; return options.pick?.(payload) ?? "PICK 0 1 2"; },
-    });
+    }, resume);
     return options.transform ? options.transform(result) : result;
   };
   execute.follow = (evidence, choice, abort) => {
@@ -205,7 +205,7 @@ test("a joint card keeps the first study's original answer after independent PIC
   const product = { model: "XY-618A", brand: "样牌", sku: "A" };
   const scope = { category_code: "REFRIGERATOR", instance: "i", source_id: "s", project_id: "p",
     snapshot: "snap", fact_manifest_hash: "hash" };
-  const trace = [];
+  const trace = [], prompts = [];
   const modules = new Map(["CI-05", "MR-05"].map(id => [id, {
     match: () => 2,
     args: ({ models }) => ({ lookup: "model", sku: models[0] }),
@@ -214,6 +214,11 @@ test("a joint card keeps the first study's original answer after independent PIC
   const { socket, counts } = await start(t, {
     modules,
     receipt(tool, args) {
+      if (args.sku === "样牌618") return { status: "choose_model", field: "sku",
+        options: [{ ...product, model: "XY-618B", sku: "B" }, product].map(row => ({
+          ...row, category_code: "REFRIGERATOR", version: "v1",
+        })) };
+      assert.equal(args.sku, product.model);
       const market = tool === "get_market_map";
       const id = market ? "MR-05" : "CI-05";
       trace.push([id, args.version]);
@@ -229,7 +234,10 @@ test("a joint card keeps the first study's original answer after independent PIC
         provenance: { snapshot_id: "snap", weekly_version: market ? "w1" : null,
           evidence: [{ evidence_id: "E1", source: "unit", field_path: "/report/findings/0", excerpt: detail }] } };
     },
-    pick: payload => payload.study === "MR-05" ? "PICK 0 1 3" : "PICK 0 1 2",
+    pick: payload => {
+      prompts.push(payload.prompt);
+      return payload.study === "MR-05" ? "PICK 0 1 3" : "PICK 0 1 2";
+    },
   });
   const { call, sent, notices } = gateway(socket);
   await call("样牌 XY-618A 市场位置变了吗？另外想了解购买理由。");
@@ -244,6 +252,19 @@ test("a joint card keeps the first study's original answer after independent PIC
   assert.doesNotMatch(JSON.stringify(sent[3]), /MR-05/);
   assert.deepEqual(trace, [["MR-05", undefined], ["CI-05", "v1"], ["CI-05", undefined], ["MR-05", "v1"]]);
   assert.deepEqual(counts, { reads: 4, picks: 4, resolves: 2 });
+  await call("样牌618 购买理由是什么？同时看看市场位置。");
+  assert.match(JSON.stringify(sent[4]), /XY-618B/);
+  assert.deepEqual(counts, { reads: 5, picks: 4, resolves: 2 });
+  await call("2", { ReplyToId: "om_5_card" });
+  assert.match(JSON.stringify(sent[5]), /购买理由结论/);
+  assert.match(JSON.stringify(sent[5]), /市场位置结论/);
+  assert.doesNotMatch(JSON.stringify(sent[5]), /CI-05 的理由|MR-05 的依据|studyPicks/);
+  assert.deepEqual(prompts.slice(-2), Array(2).fill("样牌 XY-618A 购买理由是什么？同时看看市场位置。"));
+  assert.deepEqual(trace.slice(-2), [["CI-05", "v1"], ["MR-05", "v1"]]);
+  await call("1", { ReplyToId: "om_6_card" });
+  assert.match(JSON.stringify(sent[6]), /CI-05 的理由/);
+  assert.doesNotMatch(JSON.stringify(sent[6]), /MR-05/);
+  assert.deepEqual(counts, { reads: 7, picks: 6, resolves: 3 });
   assert.deepEqual(notices, []);
 });
 

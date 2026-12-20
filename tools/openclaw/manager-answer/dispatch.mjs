@@ -132,8 +132,14 @@ export function continueWith(prior, selected) {
   if (!prior.binding) return;
   check(prior.models.includes(selected) && prior.binding.models.includes(prior.requested));
   const [model] = explicitModels(selected);
-  return { id: prior.binding.id, question: prior.question, version: prior.version,
+  const resume = { id: prior.binding.id, question: prior.question, version: prior.version,
     models: prior.binding.models.map(x => x === prior.requested ? model || selected : x) };
+  if (prior.binding.studyPicks) {
+    check(model && Array.isArray(prior.source) && prior.source.length === prior.models.length);
+    resume.studyPicks = [...prior.binding.studyPicks, { field: prior.field, model, label: selected,
+      sku: prior.source[prior.models.indexOf(selected)] }];
+  }
+  return resume;
 }
 
 // One immutable primary read per decision. A timeout, an invalid answer or a data
@@ -184,6 +190,7 @@ async function runOne(planned, signal, { read, pick }) {
   const answer = renderAnswer(bound, draft);
   const result = { ...answer, retried, presentationFailure, binding: { id: task.id, models: task.models, via: task.via,
     tool: task.tool, skill: task.skill, required: task.required } };
+  if (task.study && answer.models.length) result.binding.studyPicks = task.study.picks;
   return bindFollowUps(task, data, bound, result);
 }
 

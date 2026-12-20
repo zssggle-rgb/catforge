@@ -165,7 +165,7 @@ test("only intentional combinations are scheduled and a missing constraint never
 
 test("first selection defers the next tool until the original request is resolved; cancellation stops the sequence", async () => {
   const choices = [model, "XY-618B"].map((name, i) => ({
-    sku: String(i), version: "v1", brand: "样牌", category_code: "REFRIGERATOR", model: name,
+    sku: i ? "B" : "A", version: "v1", brand: "样牌", category_code: "REFRIGERATOR", model: name,
   }));
   let reads = 0;
   const first = await dispatch(prompt.replace("样牌 XY-618A", "样牌618"), signal, {
@@ -179,6 +179,16 @@ test("first selection defers the next tool until the original request is resolve
   }, pick: () => "PICK 0 1 1" }, resume);
   assert.equal(result.binding.id, first.binding.id);
   assert.equal(result.binding.studies.length, 2);
+  let rejectedReads = 0, rejectedPicks = 0;
+  await assert.rejects(dispatch(prompt, signal, { modules: pair, read: (_, args) => {
+    rejectedReads++;
+    const data = receipt(args.view === "diagnosis" ? "BA-06" : "PS-01");
+    // Same visible label, same edition, different inventory key.
+    (data.identity ?? data.price_adjustment.product).sku = "not-the-selected-sku";
+    return data;
+  }, pick: () => { rejectedPicks++; return "PICK 0 1 1"; } }, resume), /inconsistent/);
+  assert.equal(rejectedReads, 1);
+  assert.equal(rejectedPicks, 0);
   const controller = new AbortController();
   await assert.rejects(dispatch(prompt, controller.signal, { modules: pair, read: (_, args) => {
     if (args.view === "diagnosis") return receipt("BA-06");

@@ -262,6 +262,45 @@ test("ambiguous profile preserves requested brand, original study, task, suffix 
   await assert.rejects(preview({question_id:"CS-01"}), /inconsistent/);
 });
 
+test("two model selections keep both original SKU keys and roles through the last receipt", async () => {
+  const modules = one("PI-02", {
+    args: ({ models }) => ({ lookup: "model", own: models[0], competitor: models[1] }),
+    present: data => ({ subjects: ["XA-512B", "YB-526A"], primary: data.report.findings }),
+  });
+  const version = "version-1";
+  const options = (brand, prefix) => ["A", "B"].map(suffix => ({
+    category_code: "REFRIGERATOR", version, brand, model: prefix + suffix, sku: brand + suffix,
+  }));
+  const own = options("甲牌", "XA-512"), other = options("乙牌", "YB-526");
+  const first = await dispatch("甲牌512 对照 乙牌526 怎么迭代？", signal, { modules,
+    read: () => ({ status: "choose_model", field: "own", options: own }) });
+  const second = await dispatch("甲牌 XA-512B 对照 乙牌526 怎么迭代？", signal, { modules,
+    read: () => ({ status: "choose_model", field: "competitor", options: other }) },
+  continueWith(first, first.models[1]));
+  const resume = continueWith(second, second.models[0]);
+  const prompt = "甲牌 XA-512B 对照 乙牌 YB-526A 怎么迭代？";
+  const run = (left, right) => dispatch(prompt, signal, { modules, read: (_, args) => {
+    assert.deepEqual(args, { lookup: "model", own: "XA-512B", competitor: "YB-526A", version });
+    const data = receipt();
+    const { scope } = data.market_map;
+    delete data.market_map;
+    data.iteration_plan = { question_id: "PI-02", version, scope,
+      comparison: { question_id: "CR-06", version, scope,
+        own: { definition: { product: left } }, competitor: { definition: { product: right } } } };
+    return data;
+  }, pick: (_, payload) => {
+    assert.doesNotMatch(JSON.stringify(payload), /甲牌B|乙牌A/);
+    return "PICK 0 1 1";
+  } }, resume);
+  assert.equal((await run(own[1], other[0])).binding.id, first.binding.id);
+  await assert.rejects(run({ ...own[1], sku: own[0].sku }, other[0]), /inconsistent/);
+  await assert.rejects(run(own[1], { ...other[0], sku: other[1].sku }), /inconsistent/);
+  await assert.rejects(plan(prompt, undefined, { ...resume, studyPicks: [] }, modules), Clarify);
+  const swapped = structuredClone(resume);
+  swapped.studyPicks[0].field = "sibling";
+  await assert.rejects(plan(prompt, undefined, swapped, modules), Clarify);
+});
+
 test("only approved question and Skill pairs can load a supplement", () => {
   const reads = [];
   const load = url => { reads.push(url.pathname); return reads.length === 1 ? "name: catforge-market-map\n" : "本题内容"; };

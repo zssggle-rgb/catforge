@@ -152,7 +152,7 @@ function matches(requested, item, category) {
   return suffix === full || (category === "REFRIGERATOR" && !!capacity && full.match(/^[A-Z]+-(\d+)/u)?.[1] === capacity);
 }
 
-function boundModels({ args, models }, { study, base, scope, participants }) {
+function boundModels({ args, models, study: { picks = [] } }, { study, base, scope, participants }) {
   // An empty map is still a checked, deliberately unnamed selection.
   if (participants !== undefined) return participants;
   const roles = {
@@ -161,6 +161,13 @@ function boundModels({ args, models }, { study, base, scope, participants }) {
     sibling: study.sibling, competitor: base.competitor?.definition?.product ?? study.competitor,
   };
   const products = [];
+  // The capacity picker only issues refrigerator choices. A later result
+  // with the same display name must still match its original SKU and role.
+  for (const pick of picks) {
+    const item = roles[pick.field];
+    check(scope.category_code === "REFRIGERATOR" && item?.sku === pick.sku && text(item.brand) &&
+      text(item.model) && clean(item.brand + " " + item.model) === clean(pick.label));
+  }
   for (const [role, item] of Object.entries(roles)) {
     if (!args[role]) continue;
     check(matches(args[role], item, scope.category_code));

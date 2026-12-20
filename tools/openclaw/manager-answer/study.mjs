@@ -138,9 +138,21 @@ function prepare(selected, ctx, constraints, resume) {
     if (error instanceof Clarify) error.question = question;
     throw error;
   }
-  if (resume) args.version = resume.version;
+  // A selection can only narrow a model lookup. Keep the internal SKU
+  // separate from the MCP arguments and from the adapter's input.
+  const picks = resume?.studyPicks ?? [];
+  if (resume) {
+    requireInput(Array.isArray(picks) && picks.length > 0 && picks.length <= ctx.models.length &&
+      new Set(picks.map(p => p?.field)).size === picks.length &&
+      new Set(picks.map(p => p?.sku)).size === picks.length &&
+      picks.every(p => ["sku", "own", "competitor", "sibling"].includes(p?.field) &&
+        typeof p.sku === "string" && p.sku.trim() && typeof p.label === "string" &&
+        ctx.models.includes(p.model) && args[p.field] === p.model),
+      "选款的原始机型或角色已变化，请用完整型号重新查询。");
+    args.version = resume.version;
+  }
   Object.freeze(args);
   return { question, models: ctx.models, via: resume ? "selection" : "rule", prompt, tool, skill,
     id: resume?.id ?? randomUUID(), required: [title], conditions: constraints, args,
-    study: { adapter, ctx: Object.freeze({ ...input, args }) } };
+    study: { adapter, picks: structuredClone(picks), ctx: Object.freeze({ ...input, args }) } };
 }
