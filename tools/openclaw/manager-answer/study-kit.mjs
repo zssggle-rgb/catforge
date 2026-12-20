@@ -53,12 +53,81 @@ export function* capacityMentions(prompt) {
     if (match[1].endsWith("低于") || (/(?:价带|价位|价格|档位|电商|市场)$/u.test(match[1]) &&
         /^(?:至低于\d+|及以上)/u.test(text.slice(end)))) continue;
     const tail = afterModel(text.slice(end));
-    const unit = /^(?:[%元台款个名只件套年周月日天万千百折倍点°]|毫米|厘米|(?:MM|CM|KG)(?![A-Z0-9版])|\.\d)/u;
+    // 505只 is a count, while 505只看专业电商 scopes a product lookup.
+    const unit = /^(?:[%元台款个名件套年周月日天万千百折倍点°]|只(?!看\s*(?:专业|平台)电商)|毫米|厘米|(?:MM|CM|KG)(?![A-Z0-9版])|\.\d)/u;
     const range = /^[-~–—至]\s*\d+(?:\.\d+)?\s*(?:元|台|款|周|档|毫米|厘米|MM|CM)/u;
     if (unit.test(tail) || range.test(tail) ||
         (/^(?:\d{2}|20\d\d)$/u.test(match[2]) && /^W\d{1,2}(?!\d)/u.test(tail))) continue;
     yield { prefix: match[1], index: match.index, end, variant: unresolved(tail) };
   }
+}
+
+// A published channel does not authorize a claim about an individual shop
+// or a user-defined price segment. Preserve 同价位 and 同档 reference groups.
+export function checkChannelScope(prompt) {
+  const text = modelText(prompt).replace(/\s+/gu, "").replace(/(?:专业|平台)电商/gu, " ");
+  const outlet = /店|分站|站点|分部|商场|商城|专柜|卖场|专区|门市|分区|片区|大区|[东南西北]站|[东南西北]区|华[东南西北中]|地区|省份/u;
+  const tier = /[高中低]端|[高中低]价(?:位|带|档|段|区|产品|机型)|(?:价格|价)(?:区间|段)|[这那]档|(?<!同)一档|[一二两三四五六七八九十][百千万](?:元|到|至|档)|\d+元?(?:以上|以下|以内|档|价位)|\d{3,}元?(?:到|至|~|[-–—])\d{3,}/u;
+  requireInput(!outlet.test(text) && !tier.test(text),
+    "当前只能核对已发布的成交渠道，不能把指定店铺、地区或自定价格段当成整个渠道。");
+}
+
+// Check syntax on a copy only. A full code can follow a literal brand, which
+// checkNamedBrands must still verify against the receipt for that model.
+export function scopeText(prompt, models) {
+  let text = modelText(prompt).replace(/\s+/gu, "");
+  requireInput(!text.includes("\0"), "请核对提问中的型号。");
+  for (const name of [...models].sort((a, b) => b.length - a.length)) {
+    const key = modelText(name).replace(/\s+/gu, "");
+    text = text.replaceAll(key, /^[A-Z]{2,}-/u.test(key) ? "\0" : " ");
+  }
+  return text;
+}
+
+export function requireKnownScope(text, words) {
+  const understood = part => !part.replace(words, "").trim();
+  const parts = text.split("\0");
+  const known = parts.every((part, index) => {
+    if (understood(part)) return true;
+    if (index === parts.length - 1) return false;
+    // A brand can end in a grammatical particle (e.g. 美的). Check a
+    // contiguous suffix before the code instead of deleting particles first.
+    for (let size = 2; size <= Math.min(14, part.length); size++) {
+      const label = part.slice(-size);
+      if (/^(?:\p{Script=Han}{2,8}|[A-Z]{2,14})$/u.test(label) &&
+          !/省|市|区|县|仓|店|站|价|门|限|仅|只|排除/u.test(label) && understood(part.slice(0, -size))) return true;
+    }
+    return false;
+  });
+  requireInput(known, "请确认是否查整个成交渠道。店铺、地区、仓库、价档或商品筛选不能直接按全渠道回答。");
+}
+
+// Only an explicitly narrowed channel needs this extra check. Do not
+// interpret arbitrary text between the channel and the question as filler.
+const channelWords = new RegExp([
+  /请帮我|我想知道|帮我|麻烦|请问|想知道|想了解|能不能|查一下|看一下|看看|请|核查|判断|拆解|检查|复盘|解释|请教|原因|同比|环比/,
+  /专业电商|平台电商|成交渠道|渠道|冰箱|冰柜|空调|洗衣机|电视|彩电|油烟机|电热水器|型号|机型|SKU/,
+  /(?:最近|过去|近|前)?(?:[一二两三四五六七八九十]+|\d+)周|(?:20)?\d{2}W\d{2}|最近|近期|现在|当前|本期|末周|前期|最新|完整周|上期|截至/,
+  /销量|销售额|销额|量额|量价|成交量|成交额|成交价|均价|量份额|额份额|份额|占比|单价|价格|报价|表现|经营|诊断|原因|影响|变化|问题|市场|大盘|整体|自身|自己|本款|这款|这台|我品|本品|同门|竞品|对手|竞争|冲击|压力|威胁|抢走|抢量/,
+  /上涨|下跌|上升|下降|下滑|跌幅|降幅|变动|下调|上调|调价|降价|涨价|试算|保住|保持|保额|持平|恢复|反弹|增长|变差|掉量|掉额|少卖|多卖|增加|减少|放量|回升|走弱|回落|双降|持续|变|涨|跌|升|降|掉|保/,
+  /同(?:一)?(?:价位|价格带|档位|档)|参考份额|目标份额|中位数|可争取空间|拿到|达到|做到|优势|短板|排名|名次|位置|排第几|属于|所在|基础市场|细分市场|处在哪个|如果|假如|假设|要是|若|预计|需要|要|应该|先查|先看|建议|核对|分析|对比|相比|比较|对照/,
+  /\d+(?:\.\d+)?(?:%|台)|为什么|为何|为啥|怎么回事|怎么样|怎么|如何|多少|哪个|哪些|什么|是不是|是否|还有|还是|有没有|没有|能否|才|能|已|还|就|也|与|跟|比|和|及|在|的|是|有|吗|了|呢|嘛|么|它|台|[,.!?、。:;()]/,
+].map(word => word.source).join("|"), "gu");
+
+export function confirmChannelRequest(prompt, { models, question, args }) {
+  const only = prompt.match(/只看\s*((?:平台|专业)电商)/u);
+  if (!only) return;
+  // MR-01 validates the complete brand, market and period before returning
+  // its request. The SKU vocabulary cannot safely identify a brand.
+  if (question === "MR-01" && !models.length && args?.view === "size" &&
+      args.brand_landscape === true && typeof args.brand === "string" && args.brand.trim() &&
+      args.channel === only[1] && new Set(prompt.match(/(?:平台|专业)电商/gu)).size === 1) return;
+  // These studies consume the complete scope themselves, including
+  // comparison roles, dimensions, explicit battlefields and price groups.
+  if (["MR-05", "MR-06", "PR-06", "PI-02"].includes(question)) return;
+  const parts = scopeText(prompt, models).split(/只看(?:专业|平台)电商/u);
+  requireInput(parts.length === 2, "请确认一个完整成交渠道。");
+  requireKnownScope(parts.join(" "), channelWords);
 }
 
 // The gateway replaces the exact alias with the selected brand and code.

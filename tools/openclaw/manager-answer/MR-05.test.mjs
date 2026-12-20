@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Clarify, plan } from "./task.mjs";
+import { capacityMentions } from "./study-kit.mjs";
 import { continueWith, dispatch } from "./dispatch.mjs";
 import position from "./studies/MR-05.mjs";
 import purchase from "./studies/CI-05.mjs";
@@ -22,6 +23,65 @@ test("ask for missing category and full model together, then preserve original s
     assert.equal(task.tool, "get_market_map");
     assert.deepEqual(task.args, defaults, prompt);
   }
+});
+
+test("a channel immediately following a capacity alias keeps the SKU, not a count", async () => {
+  for (const channel of ["专业电商", "平台电商"]) {
+    for (const sku of ["容声505", "甲牌 ６１３"]) {
+      const original = "冰箱" + sku + "只看" + channel + "的市场位置是上升还是下降？";
+      const task = await route(original);
+      assert.equal(task.question, "MR-05");
+      assert.deepEqual(task.args, { ...defaults, sku, channel });
+      assert.equal(task.prompt, original);
+      await assert.rejects(route(original.replace("只看", "+Pro只看")), Clarify);
+    }
+  }
+  for (const prompt of ["累计售出505只冰箱", "售出505只，按渠道分列", "最近多卖505台", "价格降至505元"])
+    assert.deepEqual([...capacityMentions(prompt)], [], prompt);
+  await assert.rejects(route("冰箱容声505只看专业电商和平台电商的市场位置"), Clarify);
+  await assert.rejects(route("冰箱容声505只看专业电商某店的市场位置"), Clarify);
+  await assert.rejects(route("冰箱容声505只看专业电商5000元以上的市场位置"), Clarify);
+});
+
+test("a hypothetical share or a peer median is not the current share", () => {
+  const match = text => position.match({ prompt: "冰箱容声505" + text, models: ["容声505"] });
+  for (const question of ["如果销量份额达到15%，能多卖多少台？", "如果达到同档份额的中位数，还有多少空间？",
+    "假如拿到同档销量份额中位数，增量多少？", "按份额目标15%计算，还有多少可争取空间？"]) {
+    assert.equal(match(question), 0, question);
+    assert.equal(match("市场位置变了吗？" + question), 2, question);
+  }
+  for (const question of ["当前销量份额是多少？", "同款销量份额上升了吗？", "当前份额达到15%了吗？"])
+    assert.equal(match(question), 2, question);
+});
+
+test("an explicit channel cannot silently absorb an outlet or price filter", async () => {
+  const modules = new Map([["PS-01", { match: () => 2, args: ctx => ({
+    lookup: "model", own: ctx.models[0], channel: ctx.channel }) }]]);
+  for (const channel of ["专业电商", "平台电商"]) {
+    const start = "容声505只看" + channel;
+    for (const extra of ["城南店", "某站点", "中价位", "高价带", "三千到五千元", "3000至4000这一档", "华东区",
+      "的北京区域", "低价款", "广东省", "自营仓", "，只要两门的，", "，燕尾仓，", "，仅限海岛，", "白色款",
+      "的不同客群", "，降5%保销额，按白色款", "，只看某个组，"])
+      await assert.rejects(route(start + extra + "降5%保销额", undefined, modules), Clarify, extra);
+    for (const rest of ["降5%保销额", "近四周少卖20台", "如果拿到同档参考份额", "同一档参考份额", "同价位有优势吗？"])
+      assert.equal((await route(start + rest, undefined, modules)).args.channel, channel);
+  }
+});
+
+test("a scoped brand landscape must not be checked as a SKU or admit incomplete requests", async () => {
+  const query = "甲牌冰箱只看专业电商，市场位置变了吗？";
+  const make = overrides => new Map([["MR-01", { match: () => 2, args: ctx => ({
+    view: "size", brand: "甲牌", brand_landscape: true, channel: ctx.channel,
+    ...(ctx.models.length ? { lookup: "model", own: ctx.models[0] } : {}), ...overrides }) }]]);
+  const task = await route(query, undefined, make({}));
+  assert.equal(task.question, "MR-01");
+  assert.equal(task.args.brand, "甲牌");
+  assert.equal(task.args.channel, "专业电商");
+  for (const change of [{ brand: "" }, { view: "other" }, { brand_landscape: false }, { channel: undefined }])
+    await assert.rejects(route(query, undefined, make(change)), Clarify);
+  for (const change of ["城南店", "高价带", "和平台电商"])
+    await assert.rejects(route(query.replace("电商", "电商" + change), undefined, make({})), Clarify);
+  await assert.rejects(route("冰箱甲牌505只看专业电商广东省，市场位置变了吗？", undefined, make({})), Clarify);
 });
 
 test("recognize the product's existing market without accepting a new denominator", async () => {

@@ -30,6 +30,30 @@ test("PI-02 asks for channel and role before comparing any conditions", async ()
   assert.throws(() => study.verify({}, {}));
 });
 
+test("PI-02 cannot widen a named outlet, region or price tier to the entire channel", async () => {
+  for (const scope of ["城南店", "某站点", "华东区", "中价位", "三千至五千元", "3000到4000这一档"]) {
+    await assert.rejects(ask(full.replace("专业电商", "专业电商" + scope)), Clarify, scope);
+    await assert.rejects(ask("容声505只看平台电商" + scope + "，与美菱502相比，下次迭代怎么改？"), Clarify, scope);
+  }
+});
+
+test("PI-02 refuses unconsumed constraints before reading, with or without an explicit limit verb", async () => {
+  assert.equal((await ask("专业电商，美的 AB-505EX 与甲牌 XY-502WW 相比，下一代怎么改？")).args.own, "AB-505EX");
+  for (const label of ["广东省", "低价款", "自营仓"]) {
+    await assert.rejects(ask("专业电商" + label + " AB-505EX 与 XY-502WW 相比，下一代怎么改？"), Clarify);
+  }
+  for (const extra of ["北京区域", "低价款", "广东省", "自营仓", "，只要两门的", "，仅限岛内", "只分析银色款", "白色款",
+    "的样本区", "，东岗，", "，某个新的组别，"]) {
+    for (const prefix of ["只看平台电商", "在专业电商", "平台电商"]) {
+      for (const prompt of ["容声505" + prefix + extra + "，与美菱502相比，下次迭代怎么改？",
+        full.replace("专业电商", prefix) + extra]) {
+        await assert.rejects(dispatch(prompt, new AbortController().signal, {read: () => assert.fail(prompt)}),
+          Clarify, prompt);
+      }
+    }
+  }
+});
+
 test("PI-02 never replaces a cutout with a body dimension or drops extra restrictions", async () => {
   for (const [phrase, axis, unit] of [["机身宽度上限为600毫米", "body_width", "mm"],
     ["整机厚度≤600MM", "body_depth", "mm"], ["机身深600厘米以内", "body_depth", "cm"]]) {

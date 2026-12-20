@@ -1,4 +1,4 @@
-import { modelText, requireInput } from "../study-kit.mjs";
+import { checkChannelScope, modelText, requireInput, requireKnownScope, scopeText } from "../study-kit.mjs";
 import { verify } from "./PI-02-verify.mjs";
 
 const upgrade = /迭代|改款|下一代|下代|下款|下版|下次升级|换代|样机改|升级方案|产品升级/;
@@ -38,8 +38,19 @@ function roles(prompt, models) {
   return targetB ? { own: b, competitor: a } : { own: a, competitor: b };
 }
 
+// Once actual size and drawer requirements are parsed, every other word
+// must belong to the comparison or iteration question, not another filter.
+const iterationWords = new RegExp([
+  /(?:只看)?(?:专业|平台)电商|成交渠道|渠道|冰箱|型号|SKU|帮我|想知道|请问|请|分析|一下|这款|这台|该款|现款|本品|我品|我方|现有产品|产品|标杆|对标|对照|参考|参照|竞品|对手|机型|款/,
+  /用作|当作|作为|相比|对比|比较|比起|来比|拿|用|以|当|做|作|与|比|和|跟|及|把|将|为|也|在|是|的|要|都|均|VS/,
+  upgrade,
+  /下次|升级|方案|改造|改进|改|优先|先|最|应该|应|该|必须|需要|值得|可以|能否|如何|怎么|哪些|什么|哪项|哪里|哪个|哪|咋|补强|补齐|补上|补足|补|精简|删除|删减|删|减|砍掉|砍|保留|优势|短板|功能|配置|能力|问题|解决|差距|啥|吗|呢/,
+  /开门|抽屉|完整|整个|整只|全部|取出|抽出|拉出|拿出|时|能|要求|同时|[,.!?、。:;()]/,
+].map(word => word.source).join("|"), "gu");
+
 function conditions(ctx) {
-  const text = ctx.models.reduce((s, m) => s.replaceAll(normalize(m), ""), normalize(ctx.prompt));
+  const text = scopeText(ctx.prompt, ctx.models);
+  checkChannelScope(text);
   requireInput(!ctx.dates?.length && !/最近|本周|上周|本月|上月|去年|季度|今年|[0-9]+W|价带|价格带|预算|[0-9]+元|线下|门店|全渠道|全网|仅看品牌|只比品牌|排除|剔除|除外|不看|不含|换成|换对手/.test(text),
     "请只指定本版一个成交渠道和一款对标产品，不能另限时期、价格或改变参考组。");
   requireInput(!/橱柜|柜位|柜体|预留|开口|开孔|开槽|净宽|净深|安装空间|门板|门体|入户|把手|箱体|面板/.test(text),
@@ -70,6 +81,7 @@ function conditions(ctx) {
   }
   requireInput(!/\d|优先解决|仅限|限于|只看(?!专业电商|平台电商)|只改|只考虑|面向|针对|聚焦|噪声|噪音|静音|串味|保鲜|耗电|能耗|制冰|冷冻|能效|散热|温度/.test(rest),
     "当前可按共同任务和明确的机身或取物限制核对。其他指定指标或人群须先核同条件资料。");
+  requireKnownScope(rest, iterationWords);
   return result;
 }
 
@@ -79,8 +91,9 @@ function args(ctx) {
   requireInput(models.length === 2, "请提供要改的现款和一款对标竞品的完整型号。开门角度可写成 90°。");
   requireInput(channel && channels?.length === 1 && channels[0] === channel,
     "请确认要迭代的现款和对标款完整型号，选择专业电商或平台电商。若要解决装不下，请区分机身上限与柜位净宽。");
+  const pair = roles(prompt, models);
   const checks = conditions(ctx);
-  return { ...roles(prompt, models), lookup: "model", view: "iteration_plan", channel,
+  return { ...pair, lookup: "model", view: "iteration_plan", channel,
     ...(checks.length && { conditions: checks }) };
 }
 

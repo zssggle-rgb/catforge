@@ -4,7 +4,8 @@ import { bind, monday, weekMs } from "./MR-05-verify.mjs";
 const position = /市场(?:位置|地位|排位|排名)|处在哪个市场|在哪个市场|(?:属于|(?:参加|参与|进入)了?)(?:哪个|哪些)(?:基础|细分)?市场|(?:所属|所在)的?(?:基础|细分)?市场(?:是什么|是哪个|有哪些)|排(?:在)?第几|排名|排位|名次|位次|位置(?:变|升|降|上升|下降|前移|后移|如何)|(?:市场|销量|销额|销售额|量|额)?(?:份额|占比)|占了?多少/u;
 const adjacent = /直接竞品|竞品榜|竞争对手|竞品排名|品牌(?:的)?(?:排名|位置|地位|份额)|品牌市场|系列排名|集中度|竞争压力|替代关系/u;
 const pressure = /冲击|抢量|抢走|跟价|威胁|影响.{0,10}(?:产品|销量|我品|我们)|对手降价|低价.{0,16}影响/u;
-const scenarios = /参考份额|目标份额|争取空间|还能多卖|保住销额|试价|降价|涨价|经营诊断|先查自己/u;
+const scenarios = /参考份额|目标份额|份额目标|同档(?:销量)?份额的?中位数|争取空间|还能多卖|保住销额|试价|降价|涨价|经营诊断|先查自己/u;
+const assumedShare = /(?:如果|假如|假设|若).{0,12}(?:份额|占比)(?:达到|做到|拿到|提升到|升至)|(?:达到|做到|拿到|提升到|升至).{0,10}(?:份额|占比)的?中位数/u;
 const field = /M\d+-\d+/giu;
 const end = /(?:20)?\d{2}W\d{2}/giu;
 const length = /(最近|近|过去|前)?(\d+|[零一二两三四五六七八九十]+)周/gu;
@@ -16,7 +17,7 @@ function match({ prompt, models }) {
   if (adjacent.test(prompt) || (!models.length && !/(?:这款|本款|单款|机型|型号|\d{5,}W\d+).{0,30}市场位置/iu.test(prompt))) return 0;
   // A goal share in a scenario does not request the product's existing position.
   return prompt.split(/[。？?！!；;，,]|以及|另外|同时/u)
-    .some(part => position.test(part) && !scenarios.test(part)) ? 2 : 0;
+    .some(part => position.test(part) && !scenarios.test(part) && !assumedShare.test(part)) ? 2 : 0;
 }
 
 function timing(text) {
@@ -38,7 +39,7 @@ function timing(text) {
 // In a joint request the other goal may carry the shared product, channel or window.
 const terms = new RegExp([
   /请帮我|请问|麻烦|帮我|给我|我想知道|想了解|看看|查一下|看一下|看下|查下|请|查|分析|看|比较|对比|相比|对照|比起|截止到|截至|本期|上期|前期|末周|两期|最近|近期|当前|目前|现在/,
-  /冰箱|空调|彩电|电视|洗衣机|电热水器|油烟机|冰柜|REFRIGERATOR|专业电商|平台电商|分渠道|按渠道|各渠道|两个渠道|分别/,
+  /冰箱|空调|彩电|电视|洗衣机|电热水器|油烟机|冰柜|REFRIGERATOR|(?:只看\s*)?(?:专业|平台)电商|分渠道|按渠道|各渠道|两个渠道|分别/,
   /(?:所属|所在)的?(?:基础|细分)?市场|型号为|型号|机型|单款|单品|这款|本款|这个|产品|参加|参与|进入|属于|各自|容量|增速|同一批|同款|对手|各个|各|直接|价值战场|战场|基础市场|细分市场|市场|整体/,
   /销量|销售额|销额|量额|成交量|成交额|份额|占比|排名|排位|位次|名次|第几名|第几|排|名|位置|地位|观察|固定|可比|变化|变动|变/,
   /上升|下降|下滑|提升|提高|前移|后移|前进|后退|涨|跌|上去|下去|升|降|掉|进|退|少|多|大|小|高|低|好|差|持平|多少|占/,
