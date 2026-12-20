@@ -14,6 +14,7 @@ from .brand_report import BrandReport as BrandAudienceReport
 from .brand_report import BrandRequest, brand_profiles_available, get_brand_profile
 from .brand_risk_report import BrandRiskReport
 from .business_performance import BusinessReport
+from .manager_decision import ManagerDecision
 from .categories import MONITOR, MonitorRequest, MonitorResult, monitor
 from .competitive_comparison import CompetitiveReport
 from .competitor_dynamics import DynamicsReport
@@ -53,10 +54,10 @@ TOOL = types.Tool(
     name="analyze_new_competitor_impact",
     description="传 own 查询一款我品的竞品，或传 competitor 反查一款竞品涉及哪些我品。"
                 "可按双向选购关系、类型及购买条件查询，也可查品牌原榜。"
-                "竞品低价对谁有影响、销量是否受冲击用 view=dynamics, compact=true。直接传竞品品牌及型号或冰箱容量简称，多款分开返回。原样输出 manager_report，另起一段照录 next_checks 的一项，不作其他改写。",
+                "竞品冲击、是否抢量或跟价用 view=dynamics, compact=true, focus=impact（价差用prices）, plan=true。被问到的我品完整型号放在 own_skus 数组，不能填own。收到内部选项只回复PICK方案。",
     inputSchema=CategoryImpact.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        ChoiceReport | RankingReport | OwnCompetitorReport | DynamicsReport | ManagerBrief | Selection).json_schema(mode="serialization")},
+        ChoiceReport | RankingReport | OwnCompetitorReport | DynamicsReport | ManagerDecision | ManagerBrief | Selection).json_schema(mode="serialization")},
     annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
 )
 
@@ -65,12 +66,12 @@ PERFORMANCE = types.Tool(
     name="analyze_key_product_performance",
     description="复盘我品近期成交、渠道变化、卖点与同门差异。使用 own 指定我品，不接受 keyword。"
                 "指定 view=business_performance 及 compact=true 查单款近四周和近十三周量价、渠道及店铺报价。"
-                "问经营表现和要采取的措施，优先用 view=diagnosis、compact=true，返回多周期、固定样本份额、同门、竞品及行动依据。"
+                "经营、反弹、掉量、少卖多少、经验能否复制、价格位置用 view=business_performance,compact=true,focus 选 review/recovery/units/revenue/learning/prices，plan=true。收到内部选项只回复PICK方案。多款合看用other_own，指定竞品用reference_model。深度原因诊断用view=diagnosis。"
                 "冰箱可传 own=品牌加容量简称、lookup=model。多款时由用户选择。"
                 "view=price_adjustment 按指定渠道试算上调、维持、下调和恢复门槛。",
     inputSchema=CategoryPerformance.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        ProductReport | BusinessReport | DiagnosisReport | DiagnosisBrief | PriceReport | ManagerBrief | Selection).json_schema(mode="serialization")},
+        ProductReport | BusinessReport | DiagnosisReport | DiagnosisBrief | PriceReport | ManagerDecision | ManagerBrief | Selection).json_schema(mode="serialization")},
     annotations=TOOL.annotations,
 )
 PAIR = types.Tool(

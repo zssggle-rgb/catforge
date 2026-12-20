@@ -132,6 +132,22 @@ function dynamicsBody(groups, models) {
 export function managerCard(brief) {
   const { question, report, action, models } = brief;
   if (!Object.hasOwn(titles, question) || !report?.trim() || !action?.trim()) throw Error("invalid brief");
+  if (brief.sections) {
+    const items = brief.sections.map(s => s.label + "　" + s.body);
+    if ([brief.headline, ...items].join("\n\n") !== report) throw Error("inconsistent brief");
+    const elements = [label(brief.headline)];
+    for (const [i, item] of items.entries()) {
+      const rows = splitLong(item).map(x => line(x));
+      if (!i) elements.push(block(rows, "blue-50"));
+      else if (i < 4 || brief.sections[i].importance === "核查") elements.push(...rows);
+      else elements.push(panel(brief.sections[i].label, rows));
+    }
+    elements.push(block([label("下一步核查"), line(action)], "grey-50"));
+    const next = choices(brief);
+    if (next.length) elements.push(label("你可能还想问 · 回复序号继续"),
+      line(next.map((s, i) => (i + 1) + ". " + s).join("\n")));
+    return makeCard(titles[question], "小奥  ·  品牌经理研究", elements);
+  }
   const { lead, groups } = sections(report, models);
   const elements = [block(splitLong(lead).map(t => line(t, { text_size: "heading-3" })), "blue-50")];
   const next = block([label("下一步核查"), line(action)], "grey-50");

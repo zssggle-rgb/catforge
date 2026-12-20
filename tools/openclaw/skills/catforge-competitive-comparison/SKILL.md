@@ -1,9 +1,11 @@
 ---
 name: catforge-competitive-comparison
-description: 比较指定的我品和竞品，两款冰箱的选购条件、主张与产品回应、分渠道成交量价和份额。支持迭代方案。
+description: 综合比较指定两款的选购条件、主张与产品回应、成交及份额。支持迭代方案。单问谁更便宜选 catforge-business-performance，抢量及跟价选 catforge-competitor-dynamics。
 ---
 
 # 我品与竞品比较
+
+如果只问哪些渠道更便宜或价差，改读 catforge-business-performance 并使用 prices 与 reference_model。如果问抢量、竞争压力或跟价，改读 catforge-competitor-dynamics。
 
 ## 直接交付经理简报
 
