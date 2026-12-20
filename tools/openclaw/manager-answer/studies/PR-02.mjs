@@ -6,9 +6,17 @@ const adjacent = /市场地位|优势市场|薄弱市场|哪些市场|哪个市�
 const capability = /(?:产品|品牌|哪些|哪项|什么|什么样的|哪种|哪个|安装|同档|哪几项)能力|能力(?:更|相|强|弱|突出|领先|比较|对比|优势|短板)|优势|弱项|劣势|优劣|短板|强项|落后|突出|强在|弱在|谁强|更强|领先|更好|占优|达标|超限|旗舰|同档.+(?:比较|对比)|(?:机身|整机)[的宽深厚]|抽屉|配置覆盖/u;
 const attribute = /制冷方式|温控方式|制冰配置|嵌入类型|冷藏容量|能效等级|耗电量/u;
 const pair = /和|与|跟|相比|比起|对比|比较|[vV][sS]|同档|同类|比.+强|哪家/u;
+function portfolioQuestion(text) {
+  // CR-04 compares authorized roles across positions. “同价位” alone is
+  // also a valid reference for a named brand and must stay distinguishable.
+  if (/产品组合|价值组合|缺(?:少|乏)有力产品|竞争优势与薄弱点/u.test(text)) return true;
+  const positions = text.replace(/同(?:一个|一)?(?:价位|价格带|价带)/gu, "");
+  if (/我们|我方|我品|本品|自家/u.test(text) && /同档|同价|价带|价格带|价位|价格段|价段|价值/u.test(text)) return true;
+  return /对手|竞品|竞争优势|竞争劣势/u.test(text) && /价值|价位|价带|价格带|价格段|价段/u.test(positions);
+}
 function match({prompt, models}) {
   const text = prompt.replace(marketName, " ");
-  if (models.length || adjacent.test(text) || /这款|这台|该款|单款产品|这两款/u.test(text)) return 0;
+  if (models.length || adjacent.test(text) || portfolioQuestion(text) || /这款|这台|该款|单款产品|这两款/u.test(text)) return 0;
   if (!capability.test(text) && !(attribute.test(text) && pair.test(text)) &&
     !/哪家强|哪家好|谁更厉害|哪个品牌强|长处和不足|优缺点/.test(text)) return 0;
   if (!/冰箱|品牌|跨系列|多个系列|旗舰|两家|同类产品/u.test(text) && !pair.test(text)) return 0;

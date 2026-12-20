@@ -109,6 +109,22 @@ test("origin, rank or negation on either brand cannot become part of a name", as
   }
 });
 
+test("leave authorized portfolio comparisons to CR-04 without losing named same-tier questions", async () => {
+  for (const prompt of [
+    "冰箱在哪些价值、价位和产品组合上，我方或对手有明显优势？哪些位置缺少有力产品？",
+    "冰箱哪些价位上我们占优？","对手在哪些冰箱价值上有优势？","专业电商冰箱我方和竞品同档谁更强？",
+    "冰箱的竞争优势与薄弱点","我品在同价位冰箱有哪些优势？","冰箱哪些产品组合优势明显？"
+  ]) assert.equal(adapter.match({prompt,models:[]}),0,prompt);
+  for (const ref of ["同档","同价位"]) {
+    const prompt = "专业电商容声冰箱和对手在"+ref+"产品上有什么优势和短板？";
+    assert.equal(adapter.match({prompt,models:[]}),2);
+    await assert.rejects(route(prompt),Clarify);
+    assert.deepEqual((await route("专业电商容声冰箱和美菱冰箱在"+ref+"产品上有什么优势和短板？")).args,pair);
+    assert.deepEqual((await route("专业电商容声冰箱在"+ref+"有什么优势和短板？")).args,base);
+    await assert.rejects(route("容声冰箱和美菱冰箱在"+ref+"机身宽度最多600毫米谁占优？"),/渠道/u);
+  }
+});
+
 test("neighboring studies and a market label are not brand strength", () => {
   for (const prompt of ["容声冰箱的产品价值画像","容声冰箱主打什么产品价值？","冰箱有哪些价值需求我们没有合适的产品覆盖？",
     "容声冰箱的市场份额如何","容声冰箱在哪些市场最有优势，哪些市场偏弱？","冰箱市场：「产品能力」的规模",
