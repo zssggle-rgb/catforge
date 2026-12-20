@@ -15,7 +15,8 @@ const present = (data, prompt = ctx.prompt, request = args) => study.present(dat
 test("recognize purchase motives without taking other studies", () => {
   for (const prompt of ["顾客为什么会把容声505列入备选？", "小美372为啥不买", "购买理由有哪些",
     "买这款图啥", "消费者自己提到了什么购买理由", "什么差异可能左右最终选择", "这款入选门槛是什么",
-    "什么情况会放弃", "有没有买家原话", "买家选择记录", "凭啥买它"]) {
+    "什么情况会放弃", "有没有买家原话", "买家选择记录", "凭啥买它",
+    "为什么选小美372而不是小冰？", "为什么最终选择小美372？"]) {
     assert.equal(study.match({ ...ctx, prompt }), 2, prompt);
   }
   assert.equal(study.match({ ...ctx, prompt: "客户看上它哪一点" }), 1);
@@ -31,7 +32,7 @@ test("use the full profile only, request clarification before dropping an explic
   assert.equal(Object.hasOwn(study.args({ ...ctx, category: undefined }), "category_code"), false);
   for (const change of [{ models: [] }, { models: ["a", "b"] }, { channels: ["平台电商", "专业电商"] },
     { channel: "专业电商" }, { dates: ["近四周"] }, { dimension: { axis: "宽" } }, { prompt: "预算3000元" },
-    { prompt: "不看嵌入" }]) {
+    { prompt: "不看嵌入" }, { prompt: "为什么放弃小美372", models: ["放弃小美372"] }]) {
     assert.throws(() => study.args({ ...ctx, ...change }), Clarify);
   }
 });
@@ -138,6 +139,9 @@ test("prioritize same task over shared scene and exclusions, retain stage and or
   assert.equal(present(data, "怕电费高，会为什么买").primary[0], other);
   assert.equal(present(data, "不关心串味，只看净味").primary[0], clean);
   assert.equal(present(data, "哪些是入选和放弃条件？").primary[0], gate);
+  for (const prompt of ["为什么会放弃小美372？", "为什么放弃小美 XX-372A（S）？"]) {
+    assert.equal(present(data, prompt).primary[0], gate);
+  }
   assert.equal(present(data, "除菌", { ...args, sku: "小美 xx-372a（s）" }).primary[0], clean);
   assert.throws(() => present(data, "要制冰，为什么会买"), Clarify);
   assert.throws(() => present(data, "必须省电又要嵌入，为什么买"), Clarify);
@@ -160,6 +164,12 @@ test("buyer records respect competitor, contrary choice and intent", () => {
   assert.deepEqual(present(data, "关于安装的买家原话").primary, [review]);
   assert.deepEqual(present(data, "与小冰相比，买家原话").primary, [declined]);
   assert.deepEqual(present(data, "为什么买小美372而不是小冰冰箱？").primary, [declined]);
+  assert.deepEqual(present(data, "为什么选小美372而没选小冰？").primary, [declined]);
+  assert.deepEqual(present(data, "为什么选小美372，没选小冰？").primary, [declined]);
+  assert.deepEqual(present(data, "为什么放弃小美372而选择小冰？").primary, [declined]);
+  assert.throws(() => present(data, "为什么放弃小美372而选择别家？"), Clarify);
+  assert.throws(() => present(data, "为什么选小美372，没选小冰，也没选其他牌？"), Clarify);
+  assert.throws(() => present(data, "为什么选小美372，没选另一家冰箱？"), Clarify);
   assert.throws(() => present(data, "为什么买小美372而不是别家冰箱？"), Clarify);
   assert.throws(() => present(data, "与大冰相比，买家原话"), Clarify);
   assert.throws(() => present(data, "关于省电的买家原话"), Clarify);
@@ -222,6 +232,9 @@ test("route the original request, bind the card and reject unsupported PICK text
   const original = await plan("顾客为什么会把容声505列入备选？");
   assert.equal(original.question, "CI-05");
   assert.equal(original.args.sku, "容声505");
+  const compared = acceptStudy(await plan("为什么选小美372而不是小冰？"), sample({ buyer: true }));
+  assert.match(compared.report, /选择记录中的另一款/);
+  assert.doesNotMatch(compared.report, /不能装|嵌入橱柜/);
   const data = sample();
   const inferred = acceptStudy(await plan("顾客为什么会把小美372列入备选？"), data);
   const answer = renderAnswer(inferred, "PICK 9 9 9");

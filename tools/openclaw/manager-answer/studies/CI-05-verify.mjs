@@ -10,7 +10,7 @@ function check(ok) {
   if (!ok) throw new Error("购买决策的机型、选购关系、事件或引用不一致，请重新核对同版回执。");
 }
 
-function sameModel(value, product, category) {
+export function sameModel(value, product, category) {
   const key = clean(value), model = clean(product.model), brand = clean(product.brand ?? "");
   if (key === model || key === brand + model) return true;
   if (!brand || !key.startsWith(brand) || category !== "REFRIGERATOR") return false;

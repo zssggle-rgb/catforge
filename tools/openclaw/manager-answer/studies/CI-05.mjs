@@ -1,11 +1,11 @@
 import { requireInput } from "../study-kit.mjs";
-import { verifiedRows } from "./CI-05-verify.mjs";
+import { sameModel, verifiedRows } from "./CI-05-verify.mjs";
 
 const motive = /(?:购买|下单|放弃|入围|入选)(?:的)?(?:动机|原因|理由|决策|驱动)|入选(?:条件|依据|门槛|理由)|(?:哪些|什么).{0,8}(?:左右|影响|决定).{0,6}(?:入选|购买|下单|最终选择|买不买)/;
-const why = /(?:为什么|为啥|为何|凭什么|怎么会|凭啥|因为什么|啥原因).{0,20}(?:买|下单|入选|选中|挑中|选它|选这|选了|放弃|备选|候选|入围)|(?:顾客|客户|买家|消费者|用户|大家).{0,16}(?:为何|为啥|为什么).{0,8}(?:选|考虑)/;
+const why = /(?:为什么|为啥|为何|凭什么|怎么会|凭啥|因为什么|啥原因).{0,20}(?:买|下单|入选|选择|选中|挑中|选它|选这|选了|没选|未选|不选|选(?=.{1,32}(?:而不是|没选|未选|不选))|放弃|备选|候选|入围)|(?:顾客|客户|买家|消费者|用户|大家).{0,16}(?:为何|为啥|为什么).{0,8}(?:选|考虑)/;
 const intent = /(?:什么|哪些).{0,10}(?:打动|促使|劝退).{0,10}(?:买家|消费者|顾客|下单|购买)|(?:纳入|放进|列为|列入|进入|放入).{0,8}(?:备选|候选)|(?:何时|什么情况|什么条件).{0,8}放弃|(?:买|选).{0,16}(?:图什么|图啥|看中什么|看重什么|理由是什么)/;
 const direct = /(?:买家|顾客|消费者|客户)(?:自己|的)?(?:原话|原声|怎么说)|原话|自述|亲述|亲口|真实(?:的)?(?:购买|动机|理由|原因)|买家.{0,5}(?:说|提到)|消费者.{0,6}(?:说过|提到)|实际(?:的)?(?:下单|购买)原因|具名选择|选择记录|支付意愿/;
-const tradeoff = /放弃|劝退|最终选择|取舍|最后选|改选|没买|不买/;
+const tradeoff = /放弃|劝退|最终选择|取舍|最后选|改选|没买|不买|没选|未选|不选/;
 // Match the specific task before a shared scene. Synonyms locate existing
 // evidence only. An auxiliary concern never changes its graph role.
 const topics = [
@@ -21,7 +21,7 @@ const actualChoice = /具名(?:选择|取舍)|选择记录|实际选|最后选�
 const noInference = /(?:只|仅)(?:看|问|要|给|查|讲).{0,8}(?:买家|原话|原评|自述|取舍记录)|不要(?:推断|假设)/;
 const rawBuyer = /(?:买家|顾客|消费者|用户).{0,6}(?:原话|原评|自述|亲述|自己说)|(?:原话|原评).{0,5}(?:下单|购买|选择|放弃)/;
 const decision = /备选|候选|门槛|入选|入围|可能|图什么|图啥/;
-const competitor = /(?:与|跟|和)([\p{Script=Han}A-Za-z0-9()_-]{2,32}?)(?:之间|对比|相比|比较|二选一)|(?:对比|对手[为是]|对照款[为是]|而不是|而没选|改选了?|放弃了?)([\p{Script=Han}A-Za-z0-9()_-]{2,32}?)(?:时|后|而|这款|那款|的(?:原话|记录)|[，。？！、,!?\s]|$)/u;
+const competitor = /(?:与|跟|和)([\p{Script=Han}A-Za-z0-9()_-]{2,32}?)(?:之间|对比|相比|比较|二选一)|(?:对比|对手[为是]|对照款[为是]|而不是|没选|未选|不选|而选择?了?|改选了?|放弃了?)([\p{Script=Han}A-Za-z0-9()_-]{2,32}?)(?=时|后|而|这款|那款|的(?:原话|记录)|[，。？！、,!?\s]|$)/gu;
 const payment = /支付意愿|愿意多(?:花|付)|愿付|愿意加价/;
 
 function focus(factors, prompt, terms) {
@@ -52,12 +52,17 @@ function priority(a, b) {
   return first(a) - first(b) || a.need.number.localeCompare(b.need.number, "zh", { numeric: true });
 }
 
-function buyerRows({ selected, reviews }, prompt, terms, product) {
-  const match = competitor.exec(prompt);
-  const name = (match?.[1] ?? match?.[2])?.replace(/冰箱$/u, "");
-  const target = name && ![product.model, product.brand].includes(name) &&
-    !/^(?:本款|这款|它|另一款|对手|竞品|原因|理由|条件|原话|了吗|购买|什么|哪些|满足|记录|的是|的原因|的理由|的条件)/.test(name) &&
-    !terms.some(t => t.test(name)) ? name : null;
+function buyerRows({ selected, reviews }, prompt, terms, { product, scope }) {
+  const names = new Set();
+  for (const match of prompt.matchAll(competitor)) {
+    const name = (match[1] ?? match[2]).replace(/冰箱$/u, "");
+    if (!name || name === product.brand || sameModel(name, product, scope.category_code)) continue;
+    if (/^(?:本款|这款|它|另一款|对手|竞品|原因|理由|条件|原话|了吗|购买|什么|哪些|满足|记录|的是|的原因|的理由|的条件)/.test(name) ||
+        terms.some(t => t.test(name))) continue;
+    names.add(name);
+  }
+  requireInput(names.size <= 1, "一次只能核实一个对手与本款的同次取舍，请明确对照对象。");
+  const [target] = names;
   const relevant = x => terms.every(t => t.test(x.topic));
   const order = (a, b) => Number(b.counter) - Number(a.counter) ||
     (b.day ?? "").localeCompare(a.day ?? "") || (a.id ?? "").localeCompare(b.id ?? "");
@@ -74,7 +79,7 @@ function pickRows(data, rows, prompt) {
   const { factors, missing } = rows;
   const positive = prompt.replace(/(?:不关心|不考虑|不用管|不看|不问|忽略|不在意|排除)[^，,。；;！？]*?(?=只看|只问|只关心|[，,。；;！？]|$)/gu, "");
   const terms = topics.filter(t => t.test(positive));
-  const { target, groups: evidence } = buyerRows(rows, positive, terms, data.purchase_decision.product);
+  const { target, groups: evidence } = buyerRows(rows, positive, terms, data.purchase_decision);
   const directOnly = !!target || noInference.test(prompt) || actualChoice.test(prompt) || payment.test(prompt) ||
     (rawBuyer.test(prompt) && !/(?:以及|还想|同时|另外|再看|并列|也要)/.test(prompt)) ||
     ((direct.test(prompt) || rawBuyer.test(prompt)) && !decision.test(prompt));
@@ -117,6 +122,8 @@ export default {
 
   args({ models, prompt, category, channel, channels = [], dates = [], dimension }) {
     requireInput(models.length === 1, "购买决策按单款查同次选择记录。请先指定主查款的品牌和型号，两款条件比较请单独核对。");
+    requireInput(!/(?:放弃|没选|不选|未选)/.test(models[0]),
+      "未能分清主查款与选择方向，请把主查款的完整型号放在问句开头。");
     requireInput(!/(?:排除|不看|不考虑|剔除|不含|除外|不关心|不问|忽略|不在意)/.test(prompt) ||
       /(?:只看|只问|只关心)/.test(prompt), "请直接说明希望核对的选购任务，暂不支持单独排除条件。");
     requireInput(!channel && !channels.length && !dates.length && !dimension &&
