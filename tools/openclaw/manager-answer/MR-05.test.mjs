@@ -90,3 +90,45 @@ test("wave two keeps MR-05 as primary or additional and leaves the shared scope 
     assert.deepEqual(task.args, { ...defaults, weeks: 2, sku: "XY-505B" });
   }
 });
+
+
+test("standalone purchase questions preserve both orders, model selection and position filters", async () => {
+  const modules = new Map([["MR-05", position], ["CI-05", purchase]]);
+  const where = "市场位置变了吗？";
+  const { channel, ...both } = defaults;
+  for (const why of ["顾客为什么会下单？", "为什么顾客会放弃？", "为什么会购买？", "消费者为什么买？",
+    "顾客为什么会选择它？", "用户为何选中它？", "为什么会放弃这款？", "为什么会把它列入备选？"]) {
+    for (const prompt of ["冰箱容声505" + where + why, "冰箱容声505" + why + where]) {
+      const task = await route(prompt, undefined, modules);
+      const tasks = [task, task.additional[0].task];
+      assert.deepEqual(tasks.map(x => x.question), prompt.indexOf(where) < prompt.indexOf(why) ?
+        ["MR-05", "CI-05"] : ["CI-05", "MR-05"], prompt);
+      assert.deepEqual(tasks.find(x => x.question === "MR-05").args, both, prompt);
+    }
+  }
+  const reverse = await route("容声505冰箱为什么顾客会放弃？市场位置变了吗？", undefined, modules);
+  assert.deepEqual(reverse.additional[0].task.args, both);
+  const comma = await route("冰箱容声505市场位置变了吗，为什么顾客会放弃？", undefined, modules);
+  assert.deepEqual(comma.args, both);
+  assert.equal(comma.additional[0].task.question, "CI-05");
+  for (const why of ["用户为什么选它？", "为什么顾客会放弃？", "消费者为什么购买？"]) {
+    for (const prompt of ["冰箱 样牌 XY-505B 在专业电商截至26W50近两周排第几？" + why,
+      "冰箱 样牌 XY-505B " + why + "在专业电商截至26W50近两周排第几？"]) {
+      assert.deepEqual(position.args({ prompt, models: ["XY-505B"], category: "REFRIGERATOR",
+        channel, channels: [channel] }), { ...defaults, sku: "XY-505B", week: "26W50", weeks: 2 }, prompt);
+    }
+  }
+});
+
+test("a purchase condition, past price action or ambiguous qualifier is not a second standalone goal", () => {
+  for (const tail of ["市场位置如何？顾客为什么放弃京东渠道？", "为什么顾客放弃这个战场？市场位置呢？",
+    "市场位置怎么变？在京东为什么会购买？", "在低价款中为什么买？市场位置如何？",
+    "市场位置如何？降价5%后为什么会下单？", "市场位置如何？顾客为什么在降5%后放弃？",
+    "为什么顾客放弃专业电商？市场位置如何？", "为什么放弃M4-02？市场位置如何？",
+    "市场位置变了吗？为什么顾客会下单但只看门店？", "如果放弃购买，市场位置会提升吗？"]) {
+    const prompt = "冰箱容声505" + tail;
+    assert.throws(() => position.args({ prompt, models: ["容声505"], category: "REFRIGERATOR" }), Clarify, prompt);
+  }
+  for (const prompt of ["冰箱容声505为什么顾客会放弃？", "顾客为什么会下单冰箱容声505？"])
+    assert.equal(position.match({ prompt, models: ["容声505"] }), 0);
+});

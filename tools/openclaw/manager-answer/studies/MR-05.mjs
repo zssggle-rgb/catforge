@@ -42,6 +42,35 @@ const terms = new RegExp([
   /什么|哪个|哪些|哪|怎么样|怎样|怎么|如何|为什么|为何|有没有|还是|有|没有|没|了|呢|吗|嘛|能|到|处|在|中|里|内|的|是|与|和|及|对|比|VS|量|额|它|也|还|顺便|再|想|问|另外|同时|以及|[\s,.，。！？?!、:：；;（）()]/,
 ].map(x => x.source).join("|"), "gu");
 
+// Only a complete purchase question can be separated. Keep the product and
+// everything before it, and check conditions before stripping weeks or field codes.
+const buyer = "(?:顾客|消费者|用户|买家|客户|大家)";
+const reason = "(?:因为什么|为什么|为何|凭什么|为啥)";
+const action = "(?:购买|买|下单|放弃|选择|选中|选|入选)(?:它|这款|本款|这台|这款产品)?";
+const shortlist = "(?:(?:把|将)?(?:它|本款|这款)?(?:列入|放进|纳入|进入)(?:备选|候选))";
+const why = `(?:${buyer}?(?:可能)?${reason}|${reason}${buyer}?)`;
+const independentPurchase = new RegExp("^(?:请问|还有|再问一下)?(?:" +
+  `${why}(?:可能)?(?:会|愿意|决定|最终)?(?:${action}|${shortlist})|` +
+  `${buyer}?(?:的)?(?:购买|放弃)理由(?:是什么|有哪些)?)(?:呢|啊)?$`, "u");
+
+function positionClause(part) {
+  const at = part.indexOf(" 本款 ");
+  const start = at < 0 ? 0 : at + " 本款 ".length;
+  const suffix = part.slice(start).replace(/\s/gu, "");
+  if (independentPurchase.test(at < 0 ? suffix : suffix.replace(/^冰箱/u, ""))) return part.slice(0, start);
+  // Do not reinterpret an unrecognized purchase condition as a trial,
+  // diagnosis or scenario merely because it also mentions a price or share.
+  if (/下单|购买|买|选它|选择|选中|放弃|备选|入选/u.test(suffix)) {
+    // Keep every unrecognized fragment when a comma separates the two questions.
+    return part.includes(",") ? part.split(",").map(positionClause).join(",") : part;
+  }
+  const trial = /^(?:若|如果|假如|要是)?(?:在?(?:专业|平台)电商)?(?:试算|试)?(?:降价?|涨价?|下调|上调)\d+(?:\.\d+)?%[,，]?(?:需要|要|需)?多卖多少台?(?:才|才能|能)?保(?:住|持|持住)?(?:销额|销售额)$/u;
+  if (trial.test(suffix)) return part.slice(0, start);
+  if (/诊断|先查|掉量|少卖|目标份额|可争取空间|参考份额/u.test(suffix) &&
+      (!position.test(suffix) || scenarios.test(suffix))) return part.slice(0, start);
+  return part;
+}
+
 function args({ prompt, models, category, channel, channels = [], dimension }) {
   const text = modelText(prompt).replaceAll(modelText(models[0] ?? "本款"), " 本款 ");
   const time = timing(text);
@@ -55,10 +84,8 @@ function args({ prompt, models, category, channel, channels = [], dimension }) {
   const fields = text.match(field) ?? [];
   requireInput(fields.length <= 1 && (fields.length || !/(?:在|指定|这个|该|只看)战场/u.test(text)),
     "请指定一个直接参与的战场编码，或按基础市场查看。");
-  const parts = text.replace(length, " ").replace(end, " ").replace(field, " ")
-    .split(/[。？?！!；;]|以及|另外|同时/u);
-  const otherGoal = /备选|入选|购买理由|放弃理由|为何.{0,12}买|为什么.{0,12}买|降价?\s*\d+\s*%|调价试算|诊断|先查|掉量|少卖|目标份额|可争取空间|参考份额/u;
-  const scope = parts.filter(part => !otherGoal.test(part) || (position.test(part) && !scenarios.test(part)));
+  const scope = text.split(/[。？?！!；;]|以及|另外|同时/u)
+    .map(part => positionClause(part).replace(length, " ").replace(end, " ").replace(field, " "));
   requireInput(scope.some(part => position.test(part)) && scope.every(part => {
     const excess = part.replace(terms, "").trim();
     // The common receipt checks the exact brand immediately preceding a full model.
