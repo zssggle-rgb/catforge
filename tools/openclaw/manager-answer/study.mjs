@@ -153,9 +153,8 @@ function checkSelection(primary, resume) {
   }
 }
 
-// Each reviewed pair shares a tool and has complementary scope parsers.
-// Validate the untouched request with both before any data access.
-const scopePairs = [["PR-01", "PR-03"], ["MR-01", "MR-04"]];
+// Validate the untouched request with both reviewed scope parsers before any data access.
+const scopePairs = [["PR-01", "PR-03"], ["MR-01", "MR-04"], ["CR-01", "MR-03"], ["CR-01", "PR-04"]];
 function uniqueScopeTask(matches, ctx, constraints) {
   if (!ctx.category || ctx.models.length || matches.length !== 2 ||
       !scopePairs.some(pair => matches.every(m => m.priority === 2 && pair.includes(m.id)))) return;
@@ -169,7 +168,16 @@ function uniqueScopeTask(matches, ctx, constraints) {
       if (!(error instanceof Clarify)) throw error;
     }
   }
-  if (tasks.length === 1) return tasks[0];
+  if (tasks.length !== 1) return;
+  const [choice] = tasks;
+  if (matches.some(m => m.id === "CR-01")) {
+    // A rejected competitor filter must never widen the scope to our layout
+    // or the category map. A name inside a market label is not a brand request.
+    const { brand, view } = choice.task.args;
+    if (choice.match.id !== "CR-01" || view !== "competitor_profile" || ctx.channels.length > 1 || typeof brand !== "string" ||
+        !brand.trim() || !ctx.prompt.replace(marketName, " ").includes(brand)) return;
+  }
+  return choice;
 }
 
 export function planStudy(prompt, constraints, originalIntent, resume, modules = available) {

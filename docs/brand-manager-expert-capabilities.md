@@ -76,6 +76,14 @@
 | [MR-01 品牌市场地位](#mr-01) | 查看一个主品牌对整个品类的份额，保留所选渠道 | [品牌与品类分流](expert-qa/delivery-contract.md#品牌与品类分流) |
 | [MR-04 市场容量与份额](#mr-04) | 按品牌或细分市场查看构成，使用同一范围分母 | [品牌与市场对照](../tools/openclaw/manager-answer/study.test.mjs) |
 
+### 竞争品牌布局与品类范围
+
+| 共用入口 | 研究范围 | 验证方式 |
+| --- | --- | --- |
+| [CR-01 竞争品牌画像](#cr-01) | 仅在能够完整解释指定品牌的布局时保留原渠道与周期 | [分流规则](expert-qa/delivery-contract.md#竞争品牌布局与品类范围) |
+| [MR-03 市场地图](#mr-03) | 查品类战场与目录成员，登记市场名不作品牌请求 | [市场名称用例](../tools/openclaw/manager-answer/study.test.mjs) |
+| [PR-04 产品布局](#pr-04) | 我方覆盖需确认渠道，不接受被拒的竞争品牌条件 | [我方与对手对照](../tools/openclaw/manager-answer/study.test.mjs) |
+
 ## PR-05
 
 - **任务与交付**　[#248](https://github.com/zssggle-rgb/catforge/issues/248) · [PR #249](https://github.com/zssggle-rgb/catforge/pull/249) 复用[任务与选款程序](../tools/openclaw/manager-answer/task.mjs)和[分流 Skill](../tools/openclaw/skills/catforge-expert-routing/SKILL.md)。单款配置、价值与宣传边界。不能代替竞品清单和需求研究。沿用简报 1.3，[隔离验收](expert-qa/task-routing.md)与上线分开。
