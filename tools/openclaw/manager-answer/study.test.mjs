@@ -450,9 +450,14 @@ if (existsSync(new URL("./studies/MR-02.mjs", import.meta.url))) {
       assert.equal(task.args.channel, prefix ? prefix.slice(2, 6) : undefined);
     }
     for (const part of [opportunityPotential, opportunityFilter, "增长机会在哪些市场？"]) {
-      await assert.rejects(direct("容声冰箱" + part + "市场规模是多少？"), /先了解/);
-      await assert.rejects(direct("市场容量有多大？容声冰箱" + part), /先了解/);
+      for (const extra of ["市场容量有多大？", "市场规模是多少？", "市场销售额有多少？",
+        "市场有多大？", "市场份额多少？", "份额多少？", "市场规模？", "销额呢？"]) {
+        for (const prompt of ["近四周容声冰箱只看专业电商，" + part + extra, extra + "容声冰箱" + part])
+          await assert.rejects(direct(prompt), /先了解/, prompt);
+      }
     }
+    for (const single of ["增长空间有多大？", "在哪些市场有多少增长空间？", "增长潜力有多少？"])
+      assert.equal((await direct("容声冰箱" + single)).question, "MR-02");
     const screened = await direct("容声冰箱增长机会在哪些市场？市场规模10000元以上");
     assert.deepEqual(screened.args.rules, {min_market_revenue: "10000"});
     for (const [filter, rules] of [

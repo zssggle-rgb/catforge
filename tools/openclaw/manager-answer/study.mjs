@@ -181,17 +181,10 @@ function opportunityScope(matches, ctx) {
       matches.some(m => m.priority !== 2 || !["MR-01", "MR-02", "MR-04"].includes(m.id))) return;
   const match = matches.find(m => m.id === "MR-02");
   if (!match) return;
-  const text = ctx.prompt.replace(marketName, " ");
-  // MR-04 deliberately ignores "机会" and "优势" anywhere in the request.
-  // Preserve an explicit size question even if only MR-02 matched. Numeric
-  // screening thresholds (e.g. 市场规模10000元以上) still belong to MR-02.
-  requireInput(!/市场(?:规模|容量|销额|销售额)\s*(?:是?多少|有多大|怎么样|如何)/u.test(text),
-    "请明确要先了解品牌增长空间还是市场容量。");
-  if (matches.length === 1) return;
+  const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
   const screen = text.replace(/增长的?(?:空间|潜力|候选)|潜在增长/gu, " ")
     .replace(/(?:容量|规模)大[、，,]?增长快[、，,]?而?品牌份额(?:仍|还)?低/gu, " ")
     .replace(/已?占优势但整体趋缓/gu, " ");
-  if (text === screen) return;
   // Thresholds can cause a second incidental match on 规模 or 增速.
   // Only hide explicit numeric filters from the adjacent matcher. The
   // opportunity adapter parses the unmodified amounts, units and bounds.
@@ -199,6 +192,14 @@ function opportunityScope(matches, ctx) {
     .replace(/(?:市场)?(?:规模|容量|销额|销售额)(?:门槛|下限|阈值)?(?:至少|不低于|达到|设为|为|>=|≥|=|:|：)\d+(?:\.\d+)?万?元/gu, " ")
     .replace(/市场(?:规模|容量|销额|销售额)\d+(?:\.\d+)?万?元及?以上/gu, " ")
     .replace(/(?:同款)?(?:市场)?(?:销额)?增速(?:高于|超过|不高于|不超过|≤|<=|>)-?\d+(?:\.\d+)?[%％]/gu, " ");
+  // MR-04 suppresses its match on 机会 or 优势, even across sentences.
+  // Once filters are removed, a remaining metric is a separate request
+  // regardless of word order. Inspect bare 市场有多大 before masking so
+  // 市场增长空间有多大 cannot turn into a fictitious size question.
+  requireInput(!/规模|容量|销额|销售额|成交额|销量|成交量|份额|市占率|占比|增速/u.test(prompt) &&
+    !/市场(?:到底|究竟)?(?:是|有)?多大/u.test(text),
+    "请明确要先了解品牌增长空间还是市场容量、份额等指标。");
+  if (matches.length === 1 || text === screen) return;
   const rest = Object.freeze({ ...ctx, prompt });
   if (matches.every(m => m === match || m.adapter.match(rest) === 0)) return { match };
 }
