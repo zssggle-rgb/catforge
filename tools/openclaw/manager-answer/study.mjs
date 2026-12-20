@@ -51,6 +51,24 @@ function subjects(prompt) {
   return unique(found.sort((a, b) => a[0] - b[0]).map(pair => pair[1]));
 }
 
+// “哪些市场已有方案而我方缺位” asks about supply. Keep separate map
+// requests ambiguous. Only the tie-breaker sees the shortened clause.
+function layoutScope(ctx, leaders) {
+  if (leaders.length !== 2 || ctx.models.length || !ctx.prompt.includes("哪些市场")) return;
+  const layout = leaders.find(row => row.id === "PR-04");
+  const map = leaders.find(row => row.id === "MR-03");
+  if (!map || !layout || /机型|型号|几款|共同|战场|划分/u.test(ctx.prompt)) return;
+  for (const clause of ctx.prompt.split(/[，,。！？!?；;]/u)) {
+    if (!clause.includes("哪些市场")) continue;
+    const rest = Object.freeze({ ...ctx, prompt: clause.replace("哪些市场", "") });
+    if (rest.prompt.includes("哪些市场") || layout.adapter.match(rest) !== 2) return;
+  }
+  // Keep 市场 so the catalog adapter can still detect rosters and intersections.
+  // 产品定位重叠 concerns product positioning, not intersecting market members.
+  const prompt = ctx.prompt.replaceAll("哪些市场", "市场").replace(/定位(?:重叠|重合)/gu, "定位重复");
+  if (!map.adapter.match(Object.freeze({ ...ctx, prompt }))) return layout;
+}
+
 function candidates(ctx, modules) {
   const matches = [];
   for (const [id, adapter] of modules) {
@@ -59,7 +77,9 @@ function candidates(ctx, modules) {
     if (priority) matches.push({ id, adapter, priority });
   }
   const best = matches.some(x => x.priority === 2) ? 2 : 1;
-  return matches.filter(x => x.priority === best);
+  const leaders = matches.filter(x => x.priority === best);
+  const layout = best === 2 && layoutScope(ctx, leaders);
+  return layout ? [layout] : leaders;
 }
 
 function context(prompt, constraints) {
@@ -158,7 +178,8 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
       const count = ctx.models.length;
       if (selected.id === "MR-05" && count === 1 && !ctx.category)
         error.missing = { models: ctx.models, values: Object.keys(labels) };
-      if (!ctx.channels.length && ((selected.id === "PR-06" && count === 1) ||
+      if (!ctx.channels.length && ((selected.id === "PR-04" && ctx.category && count === 0) ||
+          (selected.id === "PR-06" && count === 1) ||
           (selected.id === "PI-02" && count === 2)))
         error.missing = { models: ctx.models, values: ["专业电商", "平台电商"] };
     }

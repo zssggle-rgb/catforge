@@ -150,3 +150,25 @@ test("adjacent single-product, market map, competition and business diagnosis st
   }
   assert.equal(study.match({ prompt: "容声505在冰箱市场的份额", models: ["容声505"] }), 0);
 });
+
+
+test("a battlefield share used to identify the leader is distinct from the sales mix", async () => {
+  for (const prompt of ["冰箱各战场品牌份额谁领先", "冰箱哪些战场谁领先份额最集中",
+    "冰箱哪些战场的销额份额一家独大", "多门冰箱 M4-01 品牌份额谁领跑"]) {
+    assert.equal(study.match({ prompt, models: [], category: "REFRIGERATOR" }), 0, prompt);
+  }
+  const t = await route("最近四周多门冰箱平台电商战场 M4-01 各品牌份额");
+  assert.equal(t.question, "MR-04");
+  assert.deepEqual(t.args, { ...defaults, dimension: "brand", market: "多门冰箱", fields: ["M4-01"] });
+  for (const name of ["一家独大", "HHI", "品牌份额谁领先", "战场份额最集中", "组合竞争格局"]) {
+    const request = await route("冰箱市场：「" + name + "」的规模");
+    assert.equal(request.question, "MR-04", name);
+    assert.equal(request.args.market, name);
+    const share = await route("冰箱市场「" + name + "」的份额");
+    assert.equal(share.question, "MR-04", name);
+    assert.equal(share.args.market, undefined);
+    assert.equal(share.args.limit, 30);
+    const marked = await route("冰箱市场为「" + name + "」的份额");
+    assert.deepEqual(marked.args, share.args);
+  }
+});

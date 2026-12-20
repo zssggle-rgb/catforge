@@ -7,7 +7,7 @@ from pydantic import Field, model_serializer, model_validator
 from .benchmark import InstallationCondition, read_benchmark_profile
 from .benchmark_report import BenchmarkData, describe_benchmark
 from .brief import Options, Presentation, Writer, answer
-from .campaign import CampaignBrief, build_campaign
+from .campaign import CampaignBrief, CampaignChannel, build_campaign
 from .campaign_report import CampaignData, describe_campaign
 from .catalog import ProductScope, Record, Selector, Text, known, require
 from .categories import CategoryInput, RoutingError
@@ -48,8 +48,8 @@ class ProfileRequest(CategoryInput, Options):
     def validate_focus(self):
         require(self.focus_need is None or self.profile_type in ("message_strategy", "campaign_plan", "content_script"),
                 "仅传播方案支持选购问题筛选")
-        require(self.message_focus is None or self.profile_type in ("message_strategy", "campaign_plan"),
-                "仅卖点调整和宣传方案支持同题场景限定")
+        require(self.message_focus is None or self.profile_type in ("message_strategy", "campaign_plan", "content_script"),
+                "仅卖点调整、宣传方案和内容脚本支持同题场景限定")
         require(self.campaign_brief is None or self.profile_type in ("campaign_plan", "content_script"),
                 "仅宣传方案与内容脚本支持目标与渠道资源")
         require(not self.campaign_brief or not self.campaign_brief.requires_review or self.message_focus is not None,
@@ -298,6 +298,13 @@ def get_sku_profile(
     d, = read_product_definitions(snap, [sel], version=query.version).values()
     if query.profile_type in ("message_strategy", "campaign_plan", "content_script"):
         demand, = read_consumer_demands(snap, [sel], version=d.version).values()
+        if query.profile_type == "content_script":
+            brief = query.campaign_brief or CampaignBrief()
+            task = query.script_brief or ScriptBrief()
+            if task.channel and not brief.channels:
+                brief = brief.model_copy(update={"channels": (CampaignChannel(channel=task.channel),)})
+            query = query.model_copy(update={"campaign_brief": brief, "script_brief": task,
+                                             "message_focus": query.message_focus or MessageFocus()})
         strategy = build_message_strategy(d, demand, focus_need=query.focus_need, message_focus=query.message_focus)
         if query.profile_type == "message_strategy":
             return _describe_strategy(strategy, query)

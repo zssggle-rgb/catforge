@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import test from "node:test";
 import { Clarify, plan } from "../manager-answer/task.mjs";
 import { dispatch } from "../manager-answer/dispatch.mjs";
@@ -57,6 +58,48 @@ for (const chat of ["direct", "group"]) {
         assert.equal(task.args.own, "容声505");
         assert.equal(task.args.competitor, "美菱502");
       } else assert.equal(task.args.sku, "容声505");
+    }
+  });
+}
+
+if (existsSync(new URL("../manager-answer/studies/PR-04.mjs", import.meta.url))) {
+  test("layout keeps the category, section and week after a channel reply, without requiring a SKU", async () => {
+    for (const chat of ["direct", "group"]) for (const channel of ["专业电商", "平台电商"]) {
+      for (const [question, section] of [
+        ["哪些市场已有方案而我方缺位？", "coverage"],
+        ["各系列、价位提供哪些价值组合？哪些产品定位重复？哪些市场已有方案而我方缺位？", "members"],
+        ["哪些市场的产品定位重复？", "overlaps"],
+        ["有哪些价值需求我们没有合适的产品覆盖？", "coverage"],
+      ]) {
+        const s = conversation(chat);
+        const prompt = "冰箱26W50 " + question;
+        await s.ask(prompt);
+        assert.ok(s.notices[0]?.includes(channel), prompt);
+        assert.equal(s.tasks.length, 0);
+        await s.ask(channel);
+        assert.equal(s.cards.length, 1);
+        assert.deepEqual(s.requests, [prompt, channel + "，" + prompt]);
+        const [task] = s.tasks;
+        assert.equal(task.question, "PR-04");
+        assert.equal(task.tool, "get_consumer_map");
+        assert.deepEqual(task.args, { category_code: "REFRIGERATOR", channel, section, week: "26W50",
+          view: "layout", layout_insights: true });
+      }
+    }
+  });
+
+  test("a channel cannot repair additional layout filters or an independent market question", async () => {
+    for (const prefix of ["华东区", "只看高端", "26W43和26W50", "有哪些市场？", "哪些市场有共同成员，",
+      "专业电商和平台电商", "不看平台电商", "冰柜和", "哪些市场有哪些机型？", "市场成员重叠吗？"]) {
+      const s = conversation();
+      await s.ask("冰箱" + prefix + "哪些市场已有方案而我方缺位？");
+      await s.ask("专业电商");
+      assert.equal(s.requests.length, 1, prefix);
+      assert.equal(s.tasks.length, 0, prefix);
+    }
+    for (const tail of ["还有哪些机型", "哪些选购问题有重叠", "哪些市场有几款本品覆盖"]) {
+      const text = "冰箱专业电商哪些市场已有方案而我方缺位？" + tail + "？";
+      await assert.rejects(plan(text), e => e instanceof Clarify && !e.missing, text);
     }
   });
 }

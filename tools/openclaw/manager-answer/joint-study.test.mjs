@@ -333,6 +333,44 @@ test("a separate sales break-even question does not price-filter the purchase st
   }
 });
 
+test("a separate four-week trial keeps the position window outside static purchase evidence", async () => {
+  const bundle = withPurchaseAndTrial("MR-05");
+  const ids = ["MR-05", "CI-05", "PS-01"];
+  bundle.set("MR-05", (await import("./studies/MR-05.mjs")).default);
+  bundle.set("CI-05", (await import("./studies/CI-05.mjs")).default);
+  for (const scope of ["最近四周专业电商", "近4周在专业电商", "专业电商过去四周", "最近四周，专业电商"]) {
+    const clauses = ["市场位置变了吗", "消费者可能因为什么把它列入备选", scope + "降5%需要多卖多少才保住销额"];
+    for (const order of ["012", "021", "102", "120", "201", "210"]) {
+      const text = "冰箱样牌618" + [...order].map(i => clauses[i]).join("？") + "？";
+      const task = await plan(text, undefined, undefined, bundle);
+      const tasks = [task, ...task.additional.map(item => item.task)];
+      assert.deepEqual(tasks.map(t => t?.question), [...order].map(i => ids[i]), text);
+      assert.ok(tasks.every(t => t.prompt === text && t.models[0] === "样牌618"));
+      const [position, purchase, trial] = ids.map(id => tasks.find(t => t.question === id));
+      assert.equal(position.args.weeks, 4);
+      assert.equal(position.args.channel, "专业电商");
+      assert.equal(trial.args.channel, "专业电商");
+      assert.equal(trial.study.ctx.prompt, text);
+      assert.equal(purchase.study.ctx.originalPrompt, text);
+      assert.deepEqual(purchase.study.ctx.dates, []);
+      assert.deepEqual(purchase.study.ctx.channels, []);
+      assert.doesNotMatch(purchase.study.ctx.prompt, /周|%|电商/);
+    }
+  }
+});
+
+test("explicit purchase filters and unsupported windows are never discarded with a trial", async () => {
+  const bundle = withPurchaseAndTrial();
+  const purchase = "样牌618购买理由是什么？";
+  const trial = "近四周专业电商降5%需要多卖多少才保住销额？";
+  for (const prefix of ["近四周", "上周", "近两周", "专业电商", "平台电商", "机身宽不超过60厘米"]) {
+    await assert.rejects(plan(prefix + purchase + trial, undefined, undefined, bundle), Clarify, prefix);
+  }
+  for (const prefix of ["最近三周", "上周", "过去八周", "26W48", "近四周近四周", "昨天", "按原价3000元"])
+    await assert.rejects(plan(purchase + trial.replace("近四周", prefix), undefined, undefined, bundle), Clarify, prefix);
+  await assert.rejects(plan(purchase.replace("？", "，") + trial, undefined, undefined, bundle), Clarify);
+});
+
 test("the same purchase and trial survive substitution of a long complete model", async () => {
   const modules = withPurchaseAndTrial();
   const text = "消费者为什么把样牌618列入备选？专业电商降5%要多卖多少才保住销额？";
