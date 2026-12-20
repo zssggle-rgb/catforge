@@ -18,6 +18,10 @@
 
 ## 读取与复用
 
+小奥 [PR-06 分题交付](../../docs/expert-qa/delivery/PR-06.md) 在原报告外层增加 `reference_scope`、`coverage`、`number_literals`。前两者供复核同市场完整分档与逐项票数，最后一项保留登记数值的原序列化形式以便跨语言核对分析编号。已有价带但目标未归档时，原 `same_market_without_band` 在基础市场明确时包含目标。
+
+若本版整张价带表未绑定，单款接口的 `benchmark` 改用独立缺口结果 `NoBandTable`，识别键为 `reason=no_band_table`。渠道只表示本次请求。无同档成员、周版或票数。未传具体条件只交代缺口，传了条件才按同版 PR-05 身份与 T2 原文另核 `checks`。已有表但渠道不支持、周窗错位、版本变化或授权不符仍拒绝。下游批量方法维持原有分档前提。
+
 | 内容 | 方法 |
 | --- | --- |
 | 本款选购问题与价值证据 | `market.fields` 使用 MR-03 直接战场关系。按 PR-05 的 `definition` 读本款定位、卖点、配置与原文证据 |

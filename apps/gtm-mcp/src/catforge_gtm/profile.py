@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import Field, model_serializer, model_validator
 
-from .benchmark import InstallationCondition, read_product_benchmarks
+from .benchmark import InstallationCondition, read_benchmark_profile
 from .benchmark_report import BenchmarkData, describe_benchmark
 from .brief import Options, Presentation, Writer, answer
 from .campaign import CampaignBrief, build_campaign
@@ -282,9 +282,9 @@ def get_sku_profile(
       | ContentScriptReport):
     snap, sel = _lookup(snapshots, query)
     if query.profile_type == "product_benchmark":
-        benchmark, = read_product_benchmarks(
-            snap, [sel], channel=query.channel, version=query.version, conditions=query.conditions).values()
-        return BenchmarkReport(**describe_benchmark(benchmark, query))
+        benchmark, reference = read_benchmark_profile(
+            snap, sel, channel=query.channel, version=query.version, conditions=query.conditions)
+        return BenchmarkReport(**describe_benchmark(benchmark, query, reference))
 
     if query.profile_type == "purchase_decision":
         decision = read_purchase_decision(snap, sel, version=query.version)
