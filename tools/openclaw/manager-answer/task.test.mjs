@@ -1,0 +1,51 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { plan, experts, Clarify } from "./task.mjs";
+
+const a = "XX-654QR(B)", b = "ZY-59000";
+const route = text => plan(text, () => assert.fail("unexpected model call"));
+
+test("same feature, four distinct outcomes, no SKU-specific router", async () => {
+  for (const [query, id] of [
+    [a + " 平台电商哪些对手也主打净化？", "CR-05"],
+    [a + "和" + b + "看净化怎么选？谁卖得好", "CR-06"],
+    [a + "的净化技术是什么", "PR-05"],
+    [a + "回应了哪些家庭的净化需求", "CI-04"],
+    [a + "在" + b + "的竞品榜排第几", "CR-05"],
+    [a + "专业电商最近销量反弹是否恢复？", "BA-05"],
+    [a + "降价是否冲击" + b, "CR-07"],
+  ]) {
+    const task = await route(query);
+    assert.equal(task.question, id);
+    assert.equal(task.prompt, query);
+    assert.ok(readFileSync(new URL("../skills/" + task.skill + "/SKILL.md", import.meta.url), "utf8")
+      .includes("name: " + task.skill));
+    assert.equal(task.tool, experts[id][0]);
+  }
+});
+
+test("retain axis, channel, quantity and date, no guessed third model", async () => {
+  const pair = await route(a + "和" + b + "机身宽度最多 745 mm 哪款符合？");
+  assert.deepEqual(pair.models, [a, b]);
+  assert.equal(pair.conditions.dimension.value, "745");
+  assert.equal(pair.conditions.dimension.axis, "宽");
+  assert.equal(pair.args.prompt, pair.prompt);
+  const week = await route(a + "平台电商近四周少卖多少台？");
+  assert.equal(week.args.channel, "平台电商");
+  assert.deepEqual(week.conditions.dates, ["近四周"]);
+  assert.equal(week.args.focus, "units");
+  assert.deepEqual((await route(a + "跟价？")).args.focus, "prices");
+  assert.equal((await route(a + "和" + b + "谁更便宜")).args.reference_model, b);
+  await assert.rejects(route(a + "和" + b + "机身宽最多75cm深最多64cm怎么选"), Clarify);
+});
+
+test("model provides only source spans and allowlisted intent, never a fabricated suffix", async () => {
+  const q = "样牌599，厨房小会喜欢吗";
+  const suggest = { cue: "厨房小", models: ["样牌599"], question: "CI-04" };
+  const t = await plan(q, () => ({ ...suggest, version: "override", tool: "anything" }));
+  assert.equal(t.args.sku, "样牌599");
+  assert.equal(t.args.version, undefined);
+  for (const invalid of [{ cue: "捏造" }, { question: "__proto__" }, { models: [a] }, { models: [] }])
+    await assert.rejects(plan(q, () => ({ ...suggest, ...invalid })), Clarify);
+});

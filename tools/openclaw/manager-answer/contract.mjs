@@ -1,19 +1,12 @@
 // Use the typed result of the actual tool invocation. Never parse chat text as a report.
 import { createHash } from "node:crypto";
 
-const tools = new Map([
-  ["CR-05", "analyze_new_competitor_impact"], ["CR-07", "analyze_new_competitor_impact"],
-  ["PR-05", "get_sku_profile"], ["CI-04", "get_sku_profile"],
-  ["BA-05", "analyze_key_product_performance"], ["CR-06", "compare_products"],
-]);
+import { experts, explicitModels } from "./task.mjs";
+export { explicitModels };
 
 const research = new Set(["CR-05", "CR-06", "PR-05", "CI-04"]);
 const fields = { "CR-05": ["own", "competitor"], "CR-06": ["own", "competitor"],
   "CI-04": ["sku"], "PR-05": ["sku"], "BA-05": ["own"], "CR-07": ["competitor"] };
-
-export function explicitModels(text) {
-  return text.toUpperCase().match(/[A-Z]{2,}-\d{2,}[0-9A-Z-]*(?:\([A-Z0-9]+\)[0-9A-Z-]*)?/gu) ?? [];
-}
 
 export function candidateKey(text) {
   return createHash("sha256").update(text.trim()).digest("hex");
@@ -28,10 +21,20 @@ function fromMessage(message) {
   const preview = data.status === "choose_model";
   const question = data.question_id ?? (preview && data.field === "competitor" ? "CR-07" : null);
   if (preview && !fields[question]?.includes(data.field)) return;
-  const tool = tools.get(question);
+  const tool = Object.hasOwn(experts, question) && experts[question][0];
   if (!tool || details.mcpTool !== tool) return;
   const expected = "catforge__" + tool;
   if (wrapped ? message.details?.tool?.id !== "mcp:catforge:" + expected : message.toolName !== expected) return;
+  return verifyBrief(tool, data);
+}
+
+// Both the native MCP plugin and the task runner must pass identical checks.
+export function verifyBrief(tool, data) {
+  if (!data || data.reply) return;
+  const preview = data.status === "choose_model";
+  const question = data.question_id ?? (preview && data.field === "competitor" ? "CR-07" : null);
+  if (!Object.hasOwn(experts, question) || experts[question][0] !== tool ||
+      (preview && !fields[question].includes(data.field))) return;
   const { manager_report: report, next_checks: choices } = data;
   if (typeof report !== "string" || !report.trim() || !Array.isArray(choices) || !choices.length ||
       !choices.every(s => typeof s === "string" && s.startsWith("建议") && !/[\r\n]/.test(s))) return;
