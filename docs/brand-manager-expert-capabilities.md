@@ -22,6 +22,10 @@ MR-05 为首问，附 CI-05，可带独立的 PS-01 保额试算。用户回复�
 | [PR-01 品牌产品价值](#pr-01) | 保留指定品牌和价值范围，不能改读品类地图 | [共用错误处理](../tools/openclaw/manager-answer/runtime.mjs) |
 | [MR-01 品牌市场地位](#mr-01) | 限品牌地位查询，不改变分母或授权范围 | [固定提示测试](../tools/openclaw/manager-answer/CI-01.test.mjs) |
 | MR-02 品牌增长空间 (#160) | 明确增长筛选、原登记市场、指定主品牌与渠道，未命中请核对全名 | [分流测试](../tools/openclaw/manager-answer/study.test.mjs) |
+| [BA-01 品牌经营表现](#ba-01) | 核对品类、主品牌全名及原市场，不改变增长分解口径 | [共用澄清](expert-qa/delivery-contract.md#品牌和市场未命中) |
+| [BA-02 品牌经营风险](#ba-02) | 核对原品牌和市场，查不到时不发布风险或机会 | [限定视图和错误](../tools/openclaw/manager-answer/brand-lookup.test.mjs) |
+| [CR-01 竞争品牌布局](#cr-01) | 区分竞品主品牌未核实、市场名不符和所选组合没有授权成员 | [共用澄清](expert-qa/delivery-contract.md#品牌和市场未命中) |
+| [CR-02 竞争品牌策略](#cr-02) | 保留品牌、渠道和周期，无授权成员不推断退出市场 | [单次读取测试](../tools/openclaw/manager-answer/brand-lookup.test.mjs) |
 
 ## 调用索引
 
