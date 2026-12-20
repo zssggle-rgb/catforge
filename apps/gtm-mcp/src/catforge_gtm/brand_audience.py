@@ -1,7 +1,7 @@
 """CI-01 brand audience coverage from authorized, category-scoped CI-04 profiles."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Literal
 
@@ -134,6 +134,151 @@ def _shared(groups, entries):
         for coverage in entries(group):
             support[coverage.target.code].append(group.audience.code)
     return {code: tuple(audiences) for code, audiences in sorted(support.items()) if len(audiences) > 1}
+
+
+class AudienceExample(Record):
+    model: Text
+    case: AudienceCase
+    original: Material | None
+    task_node: Text | None
+    task_tag: Text | None
+
+
+class AudienceSignal(Record):
+    group_index: int
+    code: Text
+    name: Text
+    rank: int
+    coverage: int
+    breadth: Literal["broad", "repeated", "single"]
+    remaining_support: int
+    remaining_total: int
+    overlap_with_leader: tuple[Text, ...]
+    exclusive_skus: tuple[Text, ...]
+    example: AudienceExample
+
+
+class Contrast(Record):
+    shared: Text | None
+    left_only: Text | None
+    right_only: Text | None
+
+
+class AudiencePair(Record):
+    left: Text
+    right: Text
+    overlap_skus: tuple[Text, ...]
+    same_question_skus: tuple[Text, ...]
+    tasks: Contrast
+    concerns: Contrast
+
+
+class CoverageComparison(Record):
+    method_version: Literal["1.1"] = "1.1"
+    total: int
+    classified: int
+    unclassified: int
+    # The order used for pagination is part of the case pointer.
+    roster: tuple[Text, ...]
+    missing_models: dict[Text, Text]
+    tag_buckets: dict[Text, tuple[Text, ...]]
+    groups: tuple[AudienceSignal, ...]
+    challenger_ceiling: int | None
+    lead_at_risk: bool | None
+    focus: tuple[Text, ...]
+    pair: AudiencePair | None
+
+
+def _representative(profile, group):
+    weights = {t.target.code: len(t.skus) for t in group.tasks}
+
+    def options():
+        for case in group.cases:
+            member = profile.members[case.sku]
+            originals = {m.evidence_id: m for m in member.originals if m.kind == "audience_text"
+                         and isinstance(m.value, str) and known(m.value)}
+            # A generally available quote for this model is not a source for this local audience.
+            original = next((originals[s] for s in sorted(case.audience.source_ids) if s in originals), None)
+            for task in case.tasks or (None,):
+                tag = min((t.code for t in task.tags), key=lambda c: (-weights[c], c), default=None) if task else None
+                key = (original is None, -weights.get(tag, 0), task is None, not case.criteria,
+                       case.sku, case.question_node, case.audience.local, task.node if task else "")
+                yield key, AudienceExample(model=member.product.model, case=case, original=original,
+                                           task_node=task.node if task else None, task_tag=tag)
+
+    return min(options(), key=lambda option: option[0])[1]
+
+
+def _contrast(left, right):
+    a = {t.target.code: len(t.skus) for t in left}
+    b = {t.target.code: len(t.skus) for t in right}
+    shared = min(a.keys() & b.keys(), key=lambda c: (-min(a[c], b[c]), -a[c] - b[c], c), default=None)
+    return Contrast(shared=shared,
+                    left_only=min(a.keys() - b.keys(), key=lambda c: (-a[c], c), default=None),
+                    right_only=min(b.keys() - a.keys(), key=lambda c: (-b[c], c), default=None))
+
+
+def _pair(left, right):
+    keys = {(c.sku, c.question_node) for c in left.cases}
+    joint = {c.sku for c in right.cases if (c.sku, c.question_node) in keys}
+    return AudiencePair(left=left.audience.code, right=right.audience.code,
+                        overlap_skus=sorted(set(left.skus).intersection(right.skus)),
+                        same_question_skus=sorted(joint), tasks=_contrast(left.tasks, right.tasks),
+                        concerns=_contrast(left.concerns, right.concerns))
+
+
+def _focus_groups(groups, names):
+    selected = []
+    for name in names:
+        matches = [g for g in groups if name in (g.audience.code, g.audience.name)]
+        require(len(matches) == 1 and matches[0] not in selected, "请指定不同且可唯一核对的客群名称或编码")
+        selected.append(matches[0])
+    if len(selected) == 2 or len(groups) < 2:
+        return selected or groups
+    first = selected[0] if selected else groups[0]
+    rest = [g for g in groups if g is not first]
+    tasks = {t.target.code for t in first.tasks}
+    second = next((g for g in rest if {t.target.code for t in g.tasks} != tasks), rest[0])
+    return [first, second]
+
+
+def compare_audience_coverage(profile: BrandAudience, names: tuple[str, ...] = ()) -> CoverageComparison:
+    """Evaluate product coverage before slicing cases. Missing models remain in the denominator."""
+    counts = Counter(sku for group in profile.audiences for sku in group.skus)
+    missing = set(profile.no_common_audience_skus)
+    total = len(profile.members)
+    require(len(missing) == len(profile.no_common_audience_skus) and not missing.intersection(counts)
+            and missing.union(counts) == set(profile.members) and set(profile.no_question_skus) <= missing
+            and len(set(profile.no_question_skus)) == len(profile.no_question_skus), "品牌客群覆盖名单不一致")
+    buckets = defaultdict(list)
+    for sku in sorted(counts):
+        buckets[str(counts[sku])].append(sku)
+    indices = {g.audience.code: i for i, g in enumerate(profile.audiences)}
+    require(len(indices) == len(profile.audiences), "客群编码重复")
+    groups = sorted(profile.audiences, key=lambda g: (-len(g.skus), g.audience.code))
+    rows = []
+    for group in groups:
+        require(group.cases and _group_audience(group.audience, group.cases) == group, "客群同题证据与覆盖不一致")
+        for case in group.cases:
+            require(group.audience in case.audience.tags and all(
+                not c.local_audiences or case.audience.local in c.local_audiences for c in case.criteria
+            ), "选择标准或客群不属于本题人群")
+        n = len(group.skus)
+        rank = rows[-1].rank if rows and rows[-1].coverage == n else len(rows) + 1
+        broad = n - 1 >= 2 and 2 * (n - 1) > total - 1
+        rows.append(AudienceSignal(
+            group_index=indices[group.audience.code], code=group.audience.code, name=group.audience.name,
+            rank=rank, coverage=n, breadth="broad" if broad else "single" if n == 1 else "repeated",
+            remaining_support=n - 1, remaining_total=total - 1,
+            overlap_with_leader=sorted(set(group.skus).intersection(groups[0].skus)),
+            exclusive_skus=[s for s in group.skus if counts[s] == 1], example=_representative(profile, group)))
+    focus = _focus_groups(groups, names)
+    ceiling = (rows[1].coverage if len(rows) > 1 else 0) + len(missing) if rows else None
+    return CoverageComparison(
+        total=total, classified=len(counts), unclassified=len(missing), roster=tuple(profile.members),
+        missing_models={s: profile.members[s].product.model for s in sorted(missing)}, tag_buckets=buckets,
+        groups=rows, challenger_ceiling=ceiling, lead_at_risk=ceiling >= rows[0].coverage if rows else None,
+        focus=[g.audience.code for g in focus], pair=_pair(*focus) if len(focus) == 2 else None)
 
 
 def read_brand_audience(snapshot: Snapshot, brand: str, *, version: str | None = None) -> BrandAudience:
