@@ -16,6 +16,7 @@ test("PS-01 routes the original revenue threshold and preserves the requested ra
   assert.deepEqual(task.args, { ...query, price_step_pct: "5" });
   for (const [prompt, rate] of [["若下调 5.25％，保住销售额得多卖几台？", "5.25"],
     ["想涨价10%，销量最多可少多少？", "10"], ["降五个点要多卖几台？", "5"],
+    ["降5%要多卖多少才能保证销额不降？", "5"], ["要不要降价5%保额？", "5"],
     ["降幅为0.01%保额", "0.01"], ["若按成交均价长期打九五折要多卖多少台保额？", "5"]]) {
     const result = await route("容声505专业电商" + prompt);
     assert.deepEqual(result.args, { ...query, price_step_pct: rate }, prompt);
@@ -38,7 +39,8 @@ test("PS-01 preserves complete role identities including suffixes and never trea
 test("price, period, channels, unsupported goals and conflicting conditions need clarification", async () => {
   for (const phrase of ["降0%保额", "降20.01%保额", "降5.001%保额", "降5%或10%保额", "下调5%又上调5%保额",
     "降200元能保住销额吗", "降到2999元保销额", "若降5%能保利润吗", "若降5%销量会增加多少",
-    "近两周降5%需要多卖多少台", "按标价降5%保额", "若打九五折能保销额吗", "和平台电商降5%保额"]) {
+    "近两周降5%需要多卖多少台", "按标价降5%保额", "若打九五折能保销额吗", "和平台电商降5%保额",
+    "要不要降价，若涨5%保额呢？"]) {
     await assert.rejects(route("容声505专业电商" + phrase), e => e instanceof Clarify && e.question === "PS-01", phrase);
   }
   await assert.rejects(route("容声505降5%保额"), e => e instanceof Clarify && /渠道/u.test(e.message));
@@ -88,4 +90,55 @@ test("picker retains the PS-01 rate and channel and pins the chosen SKU and vers
   assert.equal(next.study.picks[0].sku, "B");
   await assert.rejects(route(selected.replace("10%", "5%"), resume), Clarify);
   await assert.rejects(route(selected.replace("专业", "平台"), resume), Clarify);
+});
+
+test("a cancelled or negated direction never triggers a price read", async () => {
+  let reads = 0;
+  for (const clause of ["取消降5%的试算，改为维持原价", "不是降5%，是维持原价，如何保额？",
+    "不打算降5%，要保额怎么办？", "如果不降5%，要多卖多少台才能保住销额？", "撤回涨价5%的试算",
+    "不下调5%，只看原价保额", "不要按降5%试算", "降5%这档先取消，要保额怎么办？",
+    "不涨价，也不降价，维持原价", "不降5%，不涨5%，如何保额？", "取消之前降5%的试算",
+    "不建议降价5%，要保额怎么办", "不要给我试算降5%，要保额", "不是要降价5%，是要维持原价保额",
+    "取消了降5%的试算", "撤销掉涨价5%的试算"]) {
+    const prompt = "容声505专业电商" + clause;
+    await assert.rejects(dispatch(prompt, new AbortController().signal, { read() { reads++; } }),
+      e => e instanceof Clarify && e.question === "PS-01" && /维持原价/u.test(e.message), prompt);
+  }
+  assert.equal(reads, 0);
+});
+
+test("a clear replacement keeps only the active direction and rate, including in the optional choices", async () => {
+  const findings = ["上调试算", "下调试算", "维持对照", "计算锚点", "试行与撤回", "同门与竞品"]
+    .map(label => ({ label, detail: label + "原句" }));
+  const data = { price_adjustment: { product: { model: "XY-505B" } }, report: { findings } };
+  for (const [clause, side, rate] of [["不降价，若涨5%", "上调", "5"],
+    ["不是降5%，是涨3%保额", "上调", "3"], ["取消上调7%的试算，改为下调2.5%保额", "下调", "2.5"],
+    ["调整价格时不要降5%，改成涨3%试算", "上调", "3"]]) {
+    const task = await route("XY-505B专业电商" + clause);
+    assert.equal(task.args.price_step_pct, rate);
+    const result = price.present(data, task.study.ctx);
+    assert.equal(result.headline, side + "试算原句");
+    assert.deepEqual(result.optional, []);
+    assert.ok(result.primary.every(row => !row.label.includes("试算")));
+  }
+});
+
+test("role plus 的 binds an alias before selection and retains its SKU, rate and channel after selection", async () => {
+  const signal = new AbortController().signal;
+  for (const [word, field] of [["同门", "sibling"], ["同品牌款", "sibling"], ["兄弟款", "sibling"],
+    ["竞品", "competitor"], ["对手", "competitor"]]) {
+    const prompt = "容声505专业电商降5%保销额，比较" + word + "的甲牌600";
+    const pick = await dispatch(prompt, signal, { read(tool, args) {
+      assert.equal(tool, "analyze_key_product_performance");
+      assert.deepEqual(args, { ...query, price_step_pct: "5", [field]: "甲牌600" });
+      return { status: "choose_model", field, requested: "甲牌600", options: ["A", "B"].map(sku => ({
+        sku, model: "XY-600" + sku, brand: "甲牌", category_code: "REFRIGERATOR", version: "v1" })) };
+    } });
+    const resume = continueWith(pick, pick.models[1]);
+    const next = await route(prompt.replace("甲牌600", pick.models[1]), resume);
+    assert.deepEqual(next.args, { ...query, price_step_pct: "5", [field]: "XY-600B", version: "v1" });
+    assert.deepEqual(next.study.picks[0], { field, sku: "B", model: "XY-600B", label: "甲牌 XY-600B" });
+    await assert.rejects(route(prompt.replace("甲牌600", pick.models[1])
+      .replace(word, field === "sibling" ? "竞品" : "同门"), resume), Clarify);
+  }
 });

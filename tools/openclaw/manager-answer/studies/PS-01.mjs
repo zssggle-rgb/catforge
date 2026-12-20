@@ -8,13 +8,27 @@ const action = /调价|试价|调(?:整)?价格|价格.{0,6}(?:怎么调|调多�
 const trial = /(?:降价?|涨价?|上调|下调|提价|降幅|涨幅|调低|调高|降到|涨到|降至|涨至|调到|调至)(?:约|到|至|为)?(?:[+\-]?(?:\d+(?:\.\d+)?|[一二两三四五六七八九十几]+)(?:%|个?点|元|块)?|多少)|(?:九五|9\.?5)折/u;
 const pressure = /(?:竞品|对手)[^,，。?；;]{0,35}(?:降|涨|调价|提价)/u;
 const normalize = prompt => modelText(prompt).replace(/\s+/gu, "");
+// “要不要调价” is a question. “不要调价” withdraws the trial.
+const refusal = /(?:取消|撤[销消回]|放弃|停止|作废|并非|而非|(?<!要|能|需|该|可)不|别)(?:打算|考虑|准备|接受|计划|建议|同意|给我|帮我|试算|假设|把价格|之前|原来|原先|上次|可以|需要|是|要|能|会|按|再|试|做|看|想|算|必|用|的|了|掉){0,5}(?:降|涨|上调|下调|调高|调低|提价|试价|调价|变价|打折)/u;
+const withdrawal = /(?:降|涨|调价|下调|上调)[^,。?;]{0,12}(?:取消|撤回|作废|不算|不做|不考虑|不试)|(?:改为|改成|只看|只算|还是|决定|继续|保持|先|仍)(?:维持|保持|按)?(?:原价|现价|价格不变|不变价)/u;
+function cancelled(text) {
+  // “销额不降” names the goal, not a veto on lowering the price.
+  const intent = text.replace(/(?:销售额|销额|成交额|收入|销量|份额|业绩)(?:保持)?不(?:降|涨)(?!价|\d)/gu, "持平");
+  return refusal.test(intent) || withdrawal.test(intent);
+}
+
+// Only a complete negative clause followed by an explicit opposite trial can
+// be removed. Keep the original prompt, models, channel and dates unchanged.
+const correction = /(?:不是|不打算|不考虑|不再|不想|不做|不要|不|取消|撤回|放弃|先别)(降价?|涨价?|下调|上调|提价)(?:\d+(?:\.\d+)?(?:%|个点))?(?:的?试算)?[,。;](?:改为|改成|而是|是|只看|只算|考虑)?(?:若|如果|试算|试)?(?=(降价?|涨价?|上调|下调|提价)\d+(?:\.\d+)?(?:%|个点))/u;
 
 function match({ prompt }) {
   const text = normalize(prompt);
-  if (otherOwner.test(text) || already.test(text) || /为何降价|为什么(?:要)?降价|降价原因/u.test(text)) return 0;
+  if (otherOwner.test(text) || /为何降价|为什么(?:要)?降价|降价原因/u.test(text)) return 0;
   if (pressure.test(text) && !/(?:我品|本款|我们|本品|这款).{0,25}(?:降|涨|试价|调价)/u.test(text) &&
       !/(?:降|涨|试价|调价).{0,35}(?:竞品|对手)/u.test(text)) return 0;
   const intent = text.replace(/(?:销量|份额|排名|销额|销售额|成交量|成交额|均价|成交价|业绩)(?:下降|上涨|下滑|降|涨)\d+(?:\.\d+)?%/gu, "");
+  if (cancelled(intent) && (trial.test(intent) || /调价|试价|降价|涨价|下调|上调/u.test(intent))) return 2;
+  if (already.test(text)) return 0;
   if (action.test(intent) || (trial.test(intent) && (target.test(intent) || /如果|假如|打算|考虑|若|试降|试涨|试着|计划/u.test(intent)))) return 2;
   return /(?:降价|涨价|提价|下调|上调|降几个点|涨几个点).{0,14}(?:保额|保住销额|保销额|还得多卖|多卖几台)/u.test(intent) ? 2 : 0;
 }
@@ -25,7 +39,7 @@ function participants(prompt, models) {
   const roles = {};
   for (const model of models) {
     const token = normalize(model), prefix = prompt.slice(0, prompt.indexOf(token));
-    const flag = prefix.match(/(同门|同品牌款|兄弟款|竞品|对手|我品|本品|本款|主款|这款)(?:型号为?|是|为|:)?(?:[\p{Script=Han}]{2,6})?$/u)?.[1];
+    const flag = prefix.match(/(同门|同品牌款|兄弟款|竞品|对手|我品|本品|本款|主款|这款)(?:的|型号为?|是|为|:)?(?:[\p{Script=Han}]{2,6})?$/u)?.[1];
     const role = ["同门", "同品牌款", "兄弟款"].includes(flag) ? "sibling" :
       ["竞品", "对手"].includes(flag) ? "competitor" : "own";
     requireInput(!roles[role] && !/^(同门|兄弟款|对手|本款|本品)/u.test(token),
@@ -38,12 +52,17 @@ function participants(prompt, models) {
 }
 
 function direction(text) {
-  const clean = text.replace(/(?:销量|份额|排名|销额|销售额|成交量|成交额|业绩)(?:下降|上涨|下滑|降|涨)/gu, "");
+  const change = text.match(correction);
+  const switched = change && refusal.test(text) && /降|下调/u.test(change[1]) !== /降|下调/u.test(change[2]);
+  const active = switched ? text.replace(correction, "") : text;
+  requireInput(!cancelled(active),
+    "本次不代入已排除的调幅。若维持原价，请确认是否只核对原销量和销额。如要另试，请明确新的方向和幅度。");
+  const clean = active.replace(/(?:销量|份额|排名|销额|销售额|成交量|成交额|业绩)(?:下降|上涨|下滑|降|涨)/gu, "");
   const lower = /降价|降幅|降(?=[\d几一二两三四五六七八九十多])|下调|调低|九五折|9\.?5折/u.test(clean);
   const raise = /涨价|涨幅|涨(?=[\d几一二两三四五六七八九十多])|上调|提价|调高/u.test(clean);
   requireInput(!(lower && raise) || /分别|对比|比较|各|三档|还是|或/u.test(clean),
     "请明确要上调还是下调，或比较相同幅度的两个方向。");
-  return lower === raise ? "both" : lower ? "lower" : "raise";
+  return { side: lower === raise ? "both" : lower ? "lower" : "raise", active, switched };
 }
 
 function step(text) {
@@ -72,6 +91,7 @@ function step(text) {
 
 function args({ models, prompt, channel, channels = [], dates = [], dimension }) {
   const text = normalize(prompt);
+  const { active } = direction(text);
   requireInput(!already.test(text), "请先核实已发生调价的时间和对照条件，不能用试算判断效果。");
   requireInput(!/利润|毛利|保(?:住|持)?(?:销量|量)|预测|销量会|会多卖|弹性/u.test(text),
     "本题只能试算销额持平门槛。保利润需成本与毛利口径，销量预测需试行或弹性证据。");
@@ -81,22 +101,21 @@ function args({ models, prompt, channel, channels = [], dates = [], dimension })
     !/本周|上周|今年|去年|季度|月度|同期|前四周|前4周|上个|过去一个月|同比|环比|(?:[一二三五六七八九十]|\d+)周(?!后)/u.test(text.replace(/(?:最近|近|过去)?4周/gu, "")),
     "试价只用同渠道最近四个完整业务周，请确认这个口径。");
   const roles = participants(text, models);
-  direction(text);
-  const rate = step(models.reduce((rest, model) => rest.replaceAll(normalize(model), "本款"), text));
+  const rate = step(models.reduce((rest, model) => rest.replaceAll(normalize(model), "本款"), active));
   return { view: "price_adjustment", ...roles, lookup: "model", channel, ...(rate && { price_step_pct: rate }) };
 }
 
 function present(data, ctx) {
   const p = data.price_adjustment;
   const rows = new Map(data.report.findings.map(f => [f.label, f]));
-  const side = direction(normalize(ctx.prompt));
+  const { side, switched } = direction(normalize(ctx.prompt));
   const both = side === "both";
   const [requested, alternate] = side === "raise" ? ["上调试算", "下调试算"] : ["下调试算", "上调试算"];
   const anchor = rows.get("计算锚点") ?? rows.get("基线缺口");
   const primary = [anchor, rows.get("试行与撤回"), rows.get("同门与竞品")];
   const optional = [rows.get("本款市场位置")];
   if (both) primary.push(rows.get(requested), rows.get(alternate));
-  else optional.push(rows.get(alternate));
+  else if (!switched) optional.push(rows.get(alternate));
   primary.push(rows.get("维持对照"));
   return { subjects: [p.product, p.sibling, p.competitor].filter(Boolean).map(row => row.model),
     headline: (!both && rows.get(requested)?.detail) || rows.get("基线缺口")?.detail || data.summary,
