@@ -154,9 +154,8 @@ function checkSelection(primary, resume) {
   }
 }
 
-// Each reviewed pair shares a tool and has complementary scope parsers.
-// Validate the untouched request with both before any data access.
-const scopePairs = [["PR-01", "PR-03"], ["MR-01", "MR-04"]];
+// Validate the untouched request with both reviewed scope parsers before any data access.
+const scopePairs = [["PR-01", "PR-03"], ["MR-01", "MR-04"], ["CR-01", "MR-03"], ["CR-01", "PR-04"]];
 function uniqueScopeTask(matches, ctx, constraints) {
   if (!ctx.category || ctx.models.length || matches.length !== 2 ||
       !scopePairs.some(pair => matches.every(m => m.priority === 2 && pair.includes(m.id)))) return;
@@ -170,7 +169,17 @@ function uniqueScopeTask(matches, ctx, constraints) {
       if (!(error instanceof Clarify)) throw error;
     }
   }
-  if (tasks.length === 1) return tasks[0];
+  if (tasks.length !== 1) return;
+  const [choice] = tasks;
+  if (matches.some(m => m.id === "CR-01")) {
+    // A rejected competitor filter must never widen the scope to our layout
+    // or the category map. A name inside a market label is not a brand request.
+    const { brand, view } = choice.task.args;
+    if (choice.match.id !== "CR-01" || view !== "competitor_profile" ||
+        choice.task.conditions.channels.length > 1 || typeof brand !== "string" ||
+        !brand.trim() || !ctx.prompt.replace(marketName, " ").includes(brand)) return;
+  }
+  return choice;
 }
 
 export function planStudy(prompt, constraints, originalIntent, resume, modules = available, pricing) {
@@ -227,11 +236,14 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
 function prepare(selected, ctx, constraints, resume) {
   const { prompt } = ctx;
   const { id: question, adapter } = selected;
-  // Only these studies bind a literal market name. Do not strip anything
-  // from the request sent to their parsers or from another study's scope.
-  if ((question === "BA-04" || question === "MR-04") && ctx.channels.length) {
+  // Only studies binding a literal market may treat a channel as part of
+  // its label. Never edit the original prompt or another study's scope.
+  let quotedMarkets;
+  if (["BA-04", "MR-04", "MR-03", "MR-01", "CR-01", "CR-03"].includes(question) && ctx.channels.length) {
     const outside = prompt.replace(marketName, " ");
     const channels = Object.freeze(ctx.channels.filter(name => outside.includes(name)));
+    if (channels.length !== ctx.channels.length)
+      quotedMarkets = [...prompt.matchAll(marketName)].map(match => match[1].trim());
     ctx = { ...ctx, channels, channel: channels.length === 1 ? channels[0] : undefined };
     constraints = { ...constraints, channels };
   }
@@ -242,6 +254,11 @@ function prepare(selected, ctx, constraints, resume) {
   let args;
   try {
     args = adapter.args(input);
+    if (quotedMarkets) {
+      requireInput(quotedMarkets.length && quotedMarkets.every(name =>
+        name && !/^(?:平台|专业)电商$/u.test(name) && args?.market === name),
+      "请核对完整的登记市场名称，渠道请在市场名之外单独指定。");
+    }
     ensureScope(args, input);
     // checkParticipants has compared all parameters. Use the frozen copy,
     // so a later mutation of an adapter's nested terms cannot change the call.
