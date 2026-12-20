@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import study from "./studies/CS-03.mjs";
+const { plan, Clarify } = await import("./task.mjs");
+const { continueWith, dispatch } = await import("./dispatch.mjs");
+
+const ask = prompt => plan(prompt, () => { throw Error("unexpected classifier"); });
+const script = "给容声505写一份面向小厨房家庭的短视频脚本。";
+const signal = new AbortController().signal;
+
+test("CS-03 routes the original request and records unknown resources without manufacturing a goal", async () => {
+  const t = await ask(script);
+  assert.equal(t.question, "CS-03");
+  assert.deepEqual(t.args, {
+    sku: "容声505", lookup: "model", profile_type: "content_script",
+    message_focus: { terms: ["小厨房"], topics: ["小厨房"], audience: null },
+    campaign_brief: { goal: null, channels: [{channel:"short_video", availability:"unknown", resources:[]}] },
+    script_brief: { channel:"short_video", audience:null, scene:null },
+  });
+  assert.equal((await ask(script + "希望看完会量柜位")).args.campaign_brief.goal, "comparison");
+  assert.equal((await ask(script + "让人学会比较")).args.campaign_brief.goal, "comparison");
+  const assigned = await ask("容声505，按Q1给客群A2，场景U1写详情页文案");
+  assert.equal(assigned.args.focus_need, "Q1");
+  assert.deepEqual(assigned.args.script_brief, {channel:"product_page", audience:"A2", scene:"U1"});
+  for (const [phrase, channel] of [["门店导购怎么讲", "store"], ["写个给小厨房家庭的详情页", "product_page"],
+    ["怎么拍短视频", "short_video"], ["写一段直播讲解稿", "livestream"], ["帮我出个分镜", "short_video"],
+    ["写一份导购话术", "store"], ["给租房家庭写一份直播口播", "livestream"]]) {
+    const task = await ask("容声505，" + phrase);
+    assert.equal(task.question, "CS-03");
+    assert.equal(task.args.script_brief.channel, channel);
+    if (phrase.includes("租房")) assert.equal(task.args.message_focus.audience, "租房");
+  }
+  assert.equal((await ask("容声505主卖点怎么调？")).question, "CS-01");
+  assert.equal((await ask("容声505短视频宣传方案怎么做？")).question, "CS-02");
+  assert.equal((await ask("专业电商，跟美菱502比，容声505下一代怎么改？")).question, "PI-02");
+  for (const prompt of ["主卖点是什么", "主卖点怎么调整", "短视频主卖点怎么讲", "短视频投放后效果如何",
+    "怎么宣传", "宣传方案怎么做", "短视频和门店怎么配合", "怎么选", "下一代改款方案"])
+    assert.equal(study.match({prompt, models:["容声505"]}), 0, prompt);
+  assert.throws(() => study.verify({}, {args:{}}));
+});
+
+test("CS-03 rejects conflicting scope and permission before calling the tool", async () => {
+  const unsupported = ["写宣传册文案","写夜班护士专用的家庭短视频脚本","写给夜班护士的短视频脚本",
+    "按A2和U1写直播口播","写短视频和门店的脚本","做一份内容脚本","写一份短视频脚本，保证能装下",
+    "写一份短视频脚本，目标是提高销量","写一份短视频脚本，想记住卖点也要完成比较",
+    "写Q1和Q2的门店话术","短视频脚本，短视频可用，有同款样机和素材许可，但不允许实拍",
+    "短视频脚本，短视频可用，有同款样机和素材许可，后来两者都不能使用",
+    "请写短视频脚本，机身宽不超过600毫米","专业电商写短视频脚本","写一份短视频脚本，按最近四周销量",
+    "写一份短视频脚本，针对小厨房或大厨房"];
+  for (const suffix of unsupported)
+    await assert.rejects(dispatch("容声505，" + suffix, signal, {read: () => assert.fail(suffix)}), Clarify, suffix);
+});
+
+test("CS-03 preserves the same media, asset state, focus and topic after model selection", async () => {
+  const options = ["A","B"].map(s => ({sku: s, model: "BCD-505" + s, brand:"容声", version:"v1", category_code:"REFRIGERATOR"}));
+  const sample = "短视频可用，有同款样机和素材许可";
+  for (const [condition, usable, withdrawn] of [
+    [sample, ["同款样机","素材许可"], []],
+    [sample + "，样机已撤走", ["素材许可"], ["同款样机"]],
+    [sample + "，素材许可已过期", ["同款样机"], ["素材许可"]],
+    [sample + "，但样机待确认", ["素材许可"], []],
+    ["短视频可用，没有素材许可", [], ["素材许可"]],
+    ["短视频可用，有同款样机和素材许可，但样机被调走，仍有资料核对表", ["素材许可","资料核对表"], ["同款样机"]],
+  ]) {
+    const prompt = script + "Q1，学会比较，" + condition;
+    const before = await ask(prompt);
+    const [media] = before.args.campaign_brief.channels;
+    assert.deepEqual(media.resources, usable, prompt);
+    assert.deepEqual(media.withdrawn ?? [], withdrawn, prompt);
+    const selected = await dispatch(prompt, signal, {read:()=>({status:"choose_model", field:"sku", options})});
+    const next = prompt.replace(selected.requested, selected.models[1]);
+    const binding = continueWith(selected, selected.models[1]);
+    const after = await plan(next, undefined, binding);
+    assert.deepEqual(after.args, {...before.args, sku:"BCD-505B", version:"v1"});
+    assert.equal(after.study.picks[0].sku,"B");
+    await assert.rejects(plan(next.replace("学会比较","记住卖点"), undefined, binding), Clarify);
+  }
+});
