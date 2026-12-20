@@ -29,3 +29,15 @@
 `catforge_gtm.product_value.read_product_value_map(snapshot, selection, version=version)` 一次返回 ProductValueMap 1.0 全量结构。`ProductValueMap.model_validate_json()` 支持从授权保存结果重读。调用方按项目、实例、品类、来源、图和数据版本、业务窗口及授权范围归档。
 
 PR-01 读取品牌成员及价值、产品方案和证据。PR-04 将方案与本品授权角色、价带及 CI-03 需求图对照。具体选购问题及关联路径可按同版 SKU 和本款节点回查 CI-04。方案呈现的是厂家表达与标称能力，价值成交仅为伴随这些机型的观察规模，购买理由、价值带来的量额贡献和实际收益需独立证据。
+
+## 全图排序和交并
+
+在品类的 `solutions` 或 `members` 视图传 `rank_by` 启用 [分题研究](../../docs/expert-qa/delivery/PR-03.md)。按渠道观察销额用 `revenue`，销量用 `units`，供给广度用 `members`。不传时保留原目录、原字段和追问签名。单渠道、品牌或战场限制不能用于此视图。
+
+```json
+{"name":"get_product_value_map","arguments":{"category_code":"REFRIGERATOR","view":"solutions","rank_by":"revenue","weeks":4}}
+```
+
+- 按 `value_code` 或唯一 `value_title` 选定价值，排序对象改为该价值的方案。用 `compare_codes` 指定有序的两个价值编码，已选定价值时改用两个方案编号。省略时默认取共现机型最多的一对。
+- `analysis.groups` 保留全组索引与机型清单。`analysis.rankings[].rows` 为渠道排序，包含原渠道观察、同款、新增和反向信号。首两行、指定组、首个方向相反的组及当页组可核 `detail` 的价带与例款。`analysis.overlap` 给出共有、合并及左右独有四个范围的机型和成交依据。
+- 在同一授权会话，用 `collect_value_pages(first, query, fetch, limit=15)` 按实际页长复读。首件和 `fetch` 返回值均为 `ValueMapReport`，入参为 `ValueMapRequest`。逐页核对查询签名、版本、选中价值、机型和目录顺序。禁止以缺页结果宣称全图排名。

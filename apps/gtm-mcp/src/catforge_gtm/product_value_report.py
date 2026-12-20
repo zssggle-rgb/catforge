@@ -1,5 +1,6 @@
 """A complete directory with paged solution or member evidence."""
 
+from collections.abc import Callable
 from typing import Literal
 
 from pydantic import Field, model_serializer, model_validator
@@ -12,14 +13,17 @@ from .brand_capability_report import BrandCapabilityReport, describe_brand_capab
 from .brand_value import project_brand_product_value
 from .brand_value_report import BrandValueReport, describe_brand_value
 from .brief import Options, Presentation, Writer, answer
-from .catalog import ProductScope, Record, Text, require
+from .catalog import ProductScope, Record, Text, canonical_hash, normalized, require
 from .categories import RoutingError
 from .market_size import SizingFilter, Windows, read_market_study
 from .new_product import read_new_product_plan
 from .new_product_report import NewProductReport, describe_new_product
-from .product_value import ProductValueMember, ValueIntersection, ValueRetail, ValueSolution, read_product_value_map
+from .product_value import (ProductValueMember, ValueIntersection, ValueRetail, ValueSolution, read_product_value_map,
+                            read_value_study)
 from .retail import WeeklyEdition
 from .semantic import Definition, Edition
+from .value_brief import describe_values
+from .value_findings import Metric, ValueAnalysis, rank_values
 
 
 class ValueMapInput(Options, SizingFilter):
@@ -53,9 +57,18 @@ class ValueMapRequest(ValueMapInput):
     band: Text | None = Field(None, max_length=100)
     conditions: tuple[InstallationCondition, ...] = Field((), max_length=3)
     metric: Literal["body_width", "body_depth", "drawer_removal_90"] | None = None
+    rank_by: Metric | None = Field(None, description="按各渠道全图销额、销量或不同机型数核对覆盖与去重成交")
+    value_title: Text | None = Field(None, max_length=100, description="全图研究可传一个目录原名，不能代替编码猜测")
+    compare_codes: tuple[Text, ...] = Field((), max_length=2, description="指定两项价值编码，选定价值后为两项方案编号")
 
     @model_validator(mode="after")
     def view_selection(self):
+        require(not (self.value_title or self.compare_codes) or self.rank_by, "指定名称或交并需要选择排序口径")
+        require(not self.rank_by or (not self.brand and self.view in ("solutions", "members")),
+                "全图价值排序只用于品类价值和方案研究")
+        require(not (self.value_code and self.value_title), "请指定价值编码或唯一目录原名")
+        require(not self.compare_codes or (len(set(self.compare_codes)) == 2 and self.view == "solutions"),
+                "比较需要两个不同编码和方案视图")
         if self.view == "new_product":
             require(self.market and self.channel and not (self.brand or self.value_code or self.field or self.offset)
                     and self.weeks == 1, "新品定义需指定市场、渠道和单周，可进一步指定价带及需求")
@@ -77,6 +90,12 @@ class ValueMapRequest(ValueMapInput):
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         data = super().serialize(handler)
+        if not self.rank_by:
+            for key in ("rank_by", "value_title", "compare_codes"):
+                data.pop(key, None)
+        else:
+            for key in ("market", "channel", "field"):
+                data.pop(key, None)
         if self.view != "new_product":
             data.pop("need", None)
             data.pop("band", None)
@@ -119,10 +138,57 @@ class ValueMapPage(Record):
     members: tuple[ProductValueMember, ...]
     matches: int
     next_offset: int | None
+    analysis: ValueAnalysis | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.analysis is None:
+            data.pop("analysis", None)
+        return data
 
 
 class ValueMapReport(ValueMapPage, Presentation):
     pass
+
+
+def collect_value_pages(first: ValueMapReport, query: ValueMapRequest,
+                        fetch: Callable[[ValueMapRequest], ValueMapReport], *, limit: int = 15):
+    """Collect ranked directory, solution or member pages from one authorized session."""
+    require(query.rank_by and not query.offset and first.analysis and first.analysis.offset == 0
+            and query.version in (None, first.version) and 1 <= limit <= 15, "请从同版全图首页开始")
+    a = first.analysis
+    kind = "members" if a.view == "members" else "solutions" if first.selected else "values"
+    expected = a.parent_skus if kind == "members" else tuple(g.key for g in a.groups)
+    require(len(set(expected)) == len(expected) == first.matches, "全量成员重复或遗漏")
+    result, page = [], first
+    while True:
+        analysis = page.analysis
+        require(analysis and analysis.view == query.view and analysis.rank_by == query.rank_by
+                and analysis.offset == query.offset == len(result) and analysis.limit == query.limit
+                and page.version == first.version and page.scope == first.scope and page.editions == first.editions
+                and page.weekly_edition == first.weekly_edition and page.windows == first.windows
+                and page.band_basis == first.band_basis and page.price_period == first.price_period
+                and page.selected == first.selected and page.matches == first.matches and page.retail == first.retail
+                and analysis.groups == a.groups and analysis.authorized_skus == a.authorized_skus
+                and analysis.overlap == a.overlap and analysis.parent_skus == a.parent_skus,
+                "缺页或价值地图的版本、窗口、范围不一致")
+        raw = page.model_dump(mode="json")
+        signed = ["suggestions-v1", "ValueMapPage", {k: raw[k] for k in ValueMapPage.model_fields},
+                  query.model_dump(mode="json", exclude={"ai", "follow_up", "version"}),
+                  raw["report"], raw["follow_ups"], raw["provenance"]["evidence"]]
+        require(not page.reply and canonical_hash(signed) == page.analysis_id, "页面与原查询或证据不符")
+        entries = getattr(page, kind)
+        keys = tuple(e.market.sku if kind == "members" else e.solution_id if kind == "solutions"
+                     else e.definition.code for e in entries)
+        require(keys == expected[len(result):len(result) + query.limit], "页内成员重复、乱序或遗漏")
+        result.extend(entries)
+        offset = len(result) if len(result) < first.matches else None
+        require(page.next_offset == offset, "后续页缺失或重复")
+        if offset is None:
+            return tuple(result)
+        query = query.model_copy(update={"version": first.version, "offset": offset, "limit": limit})
+        page = fetch(query)
 
 
 def _summary(group):
@@ -177,6 +243,19 @@ def get_product_value_map(
                                        conditions=query.conditions)
         return describe_brand_capability(result, query)
     selection = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
+    if query.rank_by:
+        source, study = read_value_study(snapshot, selection, version=query.version)
+        target = query
+        if query.value_title:
+            matches = [g.definition.code for g in source.values
+                       if normalized(g.definition.title).strip() == normalized(query.value_title).strip()]
+            if len(matches) != 1:
+                options = "、".join(matches[:10]) or "请先查看目录"
+                raise RoutingError(f"未能定位唯一价值，请使用目录编码。{options}")
+            target = query.model_copy(update={"value_code": matches[0]})
+        page = _page(source, target)
+        analysis = rank_values(source, study, target)
+        return ValueMapReport(**describe_values(page.model_copy(update={"analysis": analysis}), query))
     source = read_product_value_map(snapshot, selection, version=query.version)
     if query.view == "new_product":
         plan = read_new_product_plan(snapshot, selection, market=query.market, channel=query.channel,

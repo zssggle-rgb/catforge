@@ -1,0 +1,56 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import study from "./studies/PR-03.mjs";
+import { weekStart } from "./studies/PR-03-verify.mjs";
+import { Clarify, plan } from "./task.mjs";
+import { dispatch } from "./dispatch.mjs";
+
+const modules = new Map([["PR-03", study]]);
+const route = s => plan(s, () => assert.fail("missed " + s), undefined, modules);
+const original = "冰箱产品现在主要在提供哪些价值？每种价值对应多大生意？";
+const defaults = { category_code: "REFRIGERATOR", rank_by: "revenue", weeks: 1, view: "solutions" };
+
+test("the original and category-level variants select the real value map", async () => {
+  for (const s of [original, "看看冰箱产品价值地图", "冰箱同一种价值有哪些技术和产品方案？各方案覆盖哪些机型、价位和成交规模？",
+    "冰箱的共同卖点对应多少成交额", "冰箱产品价值地图，分渠道看销售额和销量"]) {
+    const task = await route(s);
+    assert.equal(task.question, "PR-03");
+    assert.equal(task.tool, "get_product_value_map");
+    assert.deepEqual(task.args, defaults);
+  }
+  assert.deepEqual((await route("冰箱哪些价值覆盖机型数最多？")).args, { ...defaults, rank_by: "members" });
+  assert.deepEqual((await route("冰箱产品价值地图近四周对比前四周看销量变化")).args,
+    { ...defaults, rank_by: "units", weeks: 4 });
+  assert.deepEqual((await route("冰箱产品价值地图26W04对比26W02")).args,
+    { ...defaults, week: "26W04", compare_week: "26W02" });
+  assert.equal(weekStart("26W01"), weekStart("2026W01"));
+  assert.equal(weekStart("26W01") - weekStart("25W52"), 604800000);
+  assert.ok(Number.isNaN(weekStart("25W53")));
+});
+
+test("pin names and codes without guessing synonyms or ignoring an added filter", async () => {
+  assert.deepEqual((await route("冰箱价值「分区与灵活收纳」有哪些方案？")).args,
+    { ...defaults, value_title: "分区与灵活收纳" });
+  assert.deepEqual((await route("冰箱价值编码VALUE1查机型原文")).args,
+    { ...defaults, view: "members", value_code: "VALUE1" });
+  assert.deepEqual((await route("冰箱价值编码VALUE2和价值编码VALUE1重叠多少？")).args,
+    { ...defaults, compare_codes: ["VALUE2", "VALUE1"] });
+  for (const extra of ["只看海尔", "不含美的", "不要专业电商", "平台电商", "两渠道合计", "三千元以上",
+    "限多门冰箱", "上个月", "近14周", "最近四周对比前三周", "26W04对比26W05", "26W04至26W06",
+    "26W54", "价值编码VALUE1和价值编码VALUE1交集", "价值「甲」价值「乙」", "第2页", "只看保鲜"]) {
+    let calls = 0;
+    await assert.rejects(dispatch(original + extra, new AbortController().signal, {
+      modules, read: () => { calls++; },
+    }), Clarify, extra);
+    assert.equal(calls, 0);
+  }
+  await assert.rejects(route("产品价值地图"), /品类/);
+});
+
+test("leave adjacent buyer, single product, market and layout questions alone", () => {
+  for (const prompt of ["哪些人在买冰箱？谁在买", "冰箱消费者需求地图及对应市场空间", "冰箱价值战场有哪些",
+    "冰箱产品价值有哪些我方空缺", "冰箱各品牌的市场份额", "冰箱品牌产品价值画像", "冰箱各市场竞争压力",
+    "冰箱价值布局有什么薄弱点"]) assert.equal(study.match({ prompt, models: [] }), 0, prompt);
+  assert.equal(study.match({ prompt: "容声505产品价值是什么？", models: ["容声505"] }), 0);
+});

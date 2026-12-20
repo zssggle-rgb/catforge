@@ -9,7 +9,7 @@ from .categories import RoutingError
 from .definition import ProductDefinition, read_product_definitions
 from .knowledge import Knowledge, read_products
 from .market import MarketMember
-from .market_size import (ChannelSize, Component, SizingFilter, Windows, channel_sizes, composition,
+from .market_size import (ChannelSize, Component, MarketStudy, SizingFilter, Windows, channel_sizes, composition,
                           read_market_study, sizing_available)
 from .release import Snapshot
 from .retail import WeeklyEdition
@@ -124,6 +124,7 @@ def _solutions(claim, column, excerpt, by_fact):
 def _proofs(product, definition):
     claims = {d.node: d for d in product.definitions if d.kind == "common_selling_point"}
     materials = {m.evidence_id: m for m in product.materials}
+    require(all(materials[m.evidence_id] == m for m in product.materials), "同一原文编号存在不同材料")
     memberships, expresses = {}, defaultdict(dict)
     for edge in product.relations:
         if edge.domain != "claim":
@@ -135,6 +136,10 @@ def _proofs(product, definition):
         elif edge.name == "表达":
             require(edge.source in materials and edge.target in claims, "通用卖点缺少本款原文端点")
             excerpt = edge.evidence["quote"]
+            source = materials[edge.source]
+            require(isinstance(excerpt, str) and excerpt.strip() and
+                    any(isinstance(v, str) and excerpt in v for v in (source.label, source.value, source.tag)),
+                    "通用卖点引文与厂家原栏不符")
             expresses[edge.target][edge.source, excerpt] = True
     require(memberships.keys() == expresses.keys(), "通用卖点归属缺少对应原文")
     by_fact = _point_index(product, definition)
@@ -175,24 +180,51 @@ def value_map_available(snapshot: Snapshot) -> bool:
 def read_product_value_map(snapshot: Snapshot, selection: SizingFilter = SizingFilter(), *,
                            version: str | None = None) -> ProductValueMap:
     """Read the full map once for PR-01, PR-04 and other product range analyses."""
+    return read_value_study(snapshot, selection, version=version)[0]
+
+
+def read_value_study(snapshot: Snapshot, selection: SizingFilter = SizingFilter(), *,
+                     version: str | None = None) -> tuple[ProductValueMap, MarketStudy]:
+    """Project PR-05 and the channel comparisons from one unpaged, frozen MR-04 read."""
     if not value_map_available(snapshot):
         raise RoutingError("产品价值地图需要同版通用卖点、产品定义和正式周成交。")
     study = read_market_study(snapshot, selection, version=version)
     market = study.market_map
     own = snapshot.catalog.grant.own
+    authorized = (own | snapshot.catalog.grant.competitors) & snapshot.catalog.products.keys()
+    require(market.matches == market.authorized == len(market.members) == len(authorized)
+            and {m.sku for m in market.members} == authorized and market.version == snapshot.version
+            and market.scope == snapshot.scope and market.edition == snapshot.knowledge.versions["battlefield"]
+            and market.weekly_version == study.weekly_edition.version and study.weekly_edition == snapshot.weekly_edition,
+            "价值地图需要同版完整授权成员及周表")
+    require(all(r.sku in authorized and r.channel in study.channels
+                and r.week in study.windows.current + study.windows.previous for r in study.observations)
+            and len({(r.sku, r.week, r.channel) for r in study.observations}) == len(study.observations),
+            "成交单元重复或超出授权窗口")
     selectors = [Selector(value=m.sku, role="own" if m.sku in own else "competitor") for m in market.members]
     products, definitions = {}, {}
     for offset in range(0, len(selectors), MAX_OWN):
         batch = selectors[offset:offset + MAX_OWN]
-        products.update(read_products(snapshot, batch, version=market.version).products)
+        sources = read_products(snapshot, batch, version=market.version)
+        require(sources.scope == market.scope and sources.version == market.version
+                and sources.editions == snapshot.knowledge.versions, "产品原文与市场图版本不一致")
+        products.update(sources.products)
         definitions.update(read_product_definitions(snapshot, batch, version=market.version))
+    require(products.keys() == definitions.keys() == authorized, "产品定义未覆盖完整授权成员")
 
     registry, mapped, schemes, unknown = {}, defaultdict(dict), defaultdict(lambda: defaultdict(dict)), defaultdict(set)
     members, overlaps = [], defaultdict(int)
     for row in market.members:
         product = products[row.sku]
+        definition = definitions[row.sku]
+        identity = product.identity
+        require(definition.version == market.version and definition.scope == market.scope
+                and definition.product == identity and (identity.sku, identity.model, identity.brand, identity.node)
+                == (row.sku, row.model, row.brand, row.node)
+                and all(definition.editions.get(k) == snapshot.knowledge.versions[k] for k in ("parsed", "battlefield")),
+                "产品定义与同版成员不一致")
         proofs = {}
-        for claim, evidence in _proofs(product, definitions[row.sku]):
+        for claim, evidence in _proofs(product, definition):
             code = claim.code
             require(registry.setdefault(code, claim) == claim, "通用卖点代码冲突")
             proofs[code] = evidence
@@ -225,4 +257,4 @@ def read_product_value_map(snapshot: Snapshot, selection: SizingFilter = SizingF
                        for a, b in combinations(sorted(mapped), 2)],
     )
     snapshot.check_current()
-    return result
+    return result, study
