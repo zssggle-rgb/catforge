@@ -266,6 +266,149 @@ if (existsSync(new URL("./studies/PR-01.mjs", import.meta.url)) &&
   });
 }
 
+test("a rival layout collision may resolve to a named rival but never to a broader query", async () => {
+  const prompt = "甲牌冰箱产品布局如何";
+  const reject = { args() { throw new Clarify("范围不符"); } };
+  const rival = (brand, view = "competitor_profile") => one("CR-01", { args: () => ({ brand, view }) });
+  for (const id of ["MR-03", "PR-04"]) {
+    const valid = [...one(id, reject), ...rival("甲牌")];
+    for (const entries of [valid, valid.toReversed()]) {
+      const task = await route(prompt, new Map(entries));
+      assert.deepEqual(task.study.sequence, ["CR-01"]);
+      assert.equal(task.args.brand, "甲牌");
+    }
+    for (const entries of [[...one(id), ...one("CR-01", reject)], [...one(id), ...rival("甲牌")],
+      [...valid, ...one("CI-03", reject)], [...one(id, reject), ...one("CR-01", reject)],
+      ...[rival(""), rival(undefined), rival("乙牌"), rival("甲牌", "layout")].map(r => [...one(id, reject), ...r])]) {
+      await assert.rejects(route(prompt, new Map(entries)), /先了解/);
+    }
+    for (const text of ["排除" + prompt, "平台电商" + prompt, "平台电商和专业电商" + prompt, "冰箱市场「甲牌」产品布局如何"]) {
+      await assert.rejects(route(text, new Map(valid)), /先了解/);
+    }
+  }
+});
+
+if (["CR-01", "MR-03", "PR-04"].every(id => existsSync(new URL("./studies/" + id + ".mjs", import.meta.url)))) {
+  test("installed studies distinguish a named competitor's layout from our coverage and the market map", async () => {
+    const direct = text => plan(text, () => assert.fail("unexpected classifier"));
+    for (const [prompt, brand, scope] of [
+      ["美菱冰箱主要铺在哪个价位，哪些战场", "美菱", {}],
+      ["美菱冰箱主要铺在哪个价位，哪些战场，截至26W50近四周", "美菱", { week: "26W50", weeks: 4 }],
+      ["美菱冰箱产品布局如何", "美菱", {}],
+      ["平台电商甲牌冰箱产品布局如何", "甲牌", { channel: "平台电商" }],
+      ["冰箱美菱产品布局如何", "美菱", {}],
+      ["美菱多门冰箱产品布局如何", "美菱", { market: "多门冰箱" }],
+      ["美菱冰箱产品布局如何，专业电商近四周", "美菱", { channel: "专业电商", weeks: 4 }],
+    ]) {
+      const task = await direct(prompt);
+      assert.equal(task.question, "CR-01", prompt);
+      assert.deepEqual(task.args, { category_code: "REFRIGERATOR", view: "competitor_profile", brand, weeks: 1, ...scope });
+    }
+    for (const prompt of ["冰箱产品布局如何", "我方冰箱产品布局如何"]) {
+      await assert.rejects(direct(prompt), error => error.question === "PR-04" &&
+        error.missing?.values.join("/") === "专业电商/平台电商");
+    }
+    assert.equal((await direct("平台电商冰箱产品布局如何")).question, "PR-04");
+    assert.equal((await direct("冰箱有哪些战场")).question, "MR-03");
+    const market = await direct("冰箱市场为「美菱冰箱产品布局」有哪些战场");
+    assert.equal(market.question, "MR-03");
+    assert.equal(market.args.market, "美菱冰箱产品布局");
+    for (const prompt of ["美菱和甲牌冰箱产品布局如何", "美菱冰箱产品布局如何，专业电商和平台电商",
+      "平台电商美菱和甲牌冰箱产品布局如何", "平台电商排除美菱冰箱产品布局如何", "美菱冰箱产品布局如何，近十四周",
+      "排除美菱冰箱产品布局如何", "美菱冰箱产品布局如何，只看3000元以上", "美菱冰箱主攻哪些战场，排除专业电商"]) {
+      await assert.rejects(direct(prompt), Clarify, prompt);
+    }
+  });
+}
+
+test("only a verified battlefield scope can resolve an environment and catalog collision", async () => {
+  const prompt = "多门冰箱战场 M4-01 专业电商最近2周市场、需求和竞争发生了什么变化？";
+  const args = { view: "environment", market: "多门冰箱", fields: ["M4-01"], channel: "专业电商", weeks: 2 };
+  const changes = patch => one("BA-03", { args: ctx => {
+    assert.equal(ctx.prompt, prompt);
+    return { ...args, ...patch };
+  } });
+  const reject = { args() { throw new Clarify("范围不符"); } };
+  const catalog = one("MR-03", { ...reject, match: ({ prompt }) => prompt.includes("M4-01") ? 2 : 0 });
+  const pair = [...changes(), ...catalog];
+  for (const entries of [pair, pair.toReversed()]) {
+    const task = await route(prompt, new Map(entries));
+    assert.deepEqual(task.study.sequence, ["BA-03"]);
+    assert.deepEqual(task.args, { ...args, category_code: "REFRIGERATOR" });
+    assert.equal(task.prompt, prompt);
+  }
+  const accepted = one("MR-03", { args: () => ({ channel: "专业电商" }) });
+  for (const entries of [[...accepted, ...changes()], [...accepted, ...one("BA-03", reject)],
+    [...catalog, ...one("BA-03", reject)], [...pair, ...one("CR-03", reject)],
+    [...one("MR-03", reject), ...changes()]]) {
+    await assert.rejects(route(prompt, new Map(entries)), /先了解/);
+  }
+  for (const patch of [{ view: "size" }, { market: "三门冰箱" }, { market: "" }, { channel: undefined },
+    { fields: undefined }, { fields: ["M4-02"] }, { fields: ["M4-01", "M4-02"] }]) {
+    await assert.rejects(route(prompt, new Map([...catalog, ...changes(patch)])), /先了解/);
+  }
+});
+
+if (existsSync(new URL("./studies/BA-03.mjs", import.meta.url))) {
+  test("installed studies preserve a battlefield on changes and keep independent member requests separate", async () => {
+    const direct = text => plan(text, () => assert.fail("unexpected classifier"));
+    const suffix = "专业电商最近2周市场、需求和竞争发生了什么变化？";
+    for (const [market, name] of [["多门冰箱", "多门冰箱"], ["冰箱市场「多门冰箱」", "多门冰箱"],
+      ["冰箱市场为「平台电商产品布局」", "平台电商产品布局"], ["冰箱市场「M1-02 厨房」", "M1-02 厨房"]]) {
+      const text = market + "战场 m4-01 " + suffix;
+      const task = await direct(text);
+      assert.equal(task.question, "BA-03");
+      assert.equal(task.prompt, text);
+      assert.deepEqual(task.args, { category_code: "REFRIGERATOR", view: "environment", market: name,
+        fields: ["M4-01"], channel: "专业电商", weeks: 2 });
+    }
+    assert.equal((await direct("多门冰箱战场 M4-01 有哪些机型")).question, "MR-03");
+    assert.equal((await direct("多门冰箱战场 M4-01 谁领先")).question, "CR-03");
+    for (const prefix of ["多门冰箱战场 M4-01 只看末周", "冰箱战场 M4-01 ", "多门冰箱战场 M4-01 和 M4-02 ",
+      "多门冰箱战场 M4-01 有哪些战场，", "多门冰箱战场 M4-01 成员有哪些，", "多门冰箱战场 M4-01 平台电商与"]) {
+      await assert.rejects(direct(prefix + suffix), Clarify, prefix);
+    }
+  });
+}
+
+test("a channel in a catalog name remains part of the name rather than a transaction filter", async () => {
+  const label = "平台电商产品布局", market = "市场为「" + label + "」";
+  for (const [id, query] of [
+    ["CR-01", "美菱冰箱在" + market + "的产品布局如何"],
+    ["CR-01", "美菱冰箱在" + market + "主要铺在哪个价位，哪些战场"],
+    ["MR-01", "容声冰箱" + market + "市场份额多少"],
+    ["MR-03", "冰箱" + market + "有哪些战场"],
+    ["CR-03", "冰箱" + market + "战场M4-01谁领先"],
+    ["MR-04", "冰箱" + market + "的销量"],
+    ["BA-04", "冰箱" + market + "组合销量下降"],
+  ]) {
+    if (!existsSync(new URL("./studies/" + id + ".mjs", import.meta.url))) continue;
+    const direct = prefix => plan(prefix + query, () => assert.fail("unexpected classifier"));
+    for (const channel of ["", "专业电商", "平台电商"]) {
+      const task = await direct(channel);
+      assert.equal(task.question, id);
+      assert.equal(task.prompt, channel + query);
+      assert.equal(task.args.market, label);
+      assert.equal(task.args.channel, channel || undefined);
+      assert.deepEqual(task.conditions.channels, channel ? [channel] : []);
+    }
+    for (const prefix of ["平台电商和专业电商", "不看专业电商", "排除平台电商"]) {
+      await assert.rejects(direct(prefix), Clarify, prefix + query);
+    }
+  }
+});
+
+test("ignoring a quoted channel requires a study that actually binds the complete market name", async () => {
+  const prompt = "冰箱市场「专业电商目录」有哪些战场";
+  for (const id of ["MR-03", "CR-01", "BA-04", "MR-04", "CR-03", "MR-01"]) {
+    await assert.rejects(route("冰箱市场「平台电商」有哪些战场", one(id, { args: () => ({ market: "平台电商" }) })), Clarify);
+    for (const market of [undefined, "不同市场"]) {
+      await assert.rejects(route(prompt, one(id, { args: () => ({ market }) })), Clarify, id);
+    }
+  }
+  await assert.rejects(route(prompt, one("PR-04")), /渠道/);
+});
+
 test("only reviewed brand/category pairs can resolve overlapping strong matches", async () => {
   const prompt = "甲牌冰箱市场份额多少";
   const reject = { args: () => { throw new Clarify("范围不符"); } };
