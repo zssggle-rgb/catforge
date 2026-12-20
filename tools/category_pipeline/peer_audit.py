@@ -120,13 +120,21 @@ def _expect(data, ledger, nodes, s, k):
         return "budget"
     if not same and (not selected or (waived and len(selected) < 2)):
         return "weak_boundary"
+    if left["capacity_band"] != right["capacity_band"] and (waived or missing or not fields):
+        return "different_scale"
     own = a["own"] is b["own"] is True or bool(a["brand"] and a["brand"] == b["brand"])
     labels = ["internal"] if own else []
-    if weeks:
+    signal = "none"
+    if pressure or (weeks and not same):
         labels.append("price")
+        signal = "observe"
+    channels = {r["channel"] for r in rows if r["week"] == markets["periods"]["recent"][-1]}
+    if (pressure and set(pressure) == channels and not own and selected and fields and not missing
+            and not waived and a["own"] is not None and b["own"] is not None):
+        signal = "alert"
     if regular:
         drop = all(a["conditions"][q] and joint.isdisjoint(a["conditions"][q]) for q in waived)
-        labels.append("direct" if same and drop and not missing else "functional")
+        labels.append("direct" if drop and not missing else "functional")
     pairs = _pairs(group, selected, nodes, s, k) if same else []
     tier = "compare" if regular else "watch"
     if missing or any(not x["brand"] or x["own"] is None for x in (a, b)):
@@ -139,7 +147,27 @@ def _expect(data, ledger, nodes, s, k):
     return dict(sku=k, kinds=labels, shared=sorted(joint), independent=pairs, relax=sorted(waived),
                 unknown=sorted(missing), recheck=sorted(set(a["lead"]) - joint),
                 alternatives=sorted(set(b["lead"]) - joint), observed=rows, close_weeks=weeks,
-                pressure=pressure, priority=tier)
+                pressure=pressure, price_signal=signal, priority=tier, displaced_by=[])
+
+
+def _shortlist(expected, nodes):
+    eligible = {k: e for k, e in expected.items() if e["priority"] in {"key", "repeated"}}
+    cohorts = defaultdict(dict)
+    for k, e in eligible.items():
+        if nodes[k]["units"] is not None:
+            cohorts[tuple(e["relax"])][k] = (nodes[k]["units"], len(e["close_weeks"]))
+    for pool in cohorts.values():
+        for k, point in pool.items():
+            eligible[k]["displaced_by"] = [z for z, other in pool.items()
+                                           if point != other and all(a <= b for a, b in zip(point, other))]
+    retained = {k: set(v["relax"]) for k, v in eligible.items()
+                if v["priority"] == "repeated" and not v["displaced_by"]}
+    for v in eligible.values():
+        if v["priority"] == "repeated":
+            v["displaced_by"] = sorted(v["displaced_by"] + [k for k, q in retained.items()
+                                                           if q < set(v["relax"])])
+        if v["displaced_by"]:
+            v["priority"] = "compare"
 
 
 def verify(result, data, ledger):
@@ -164,12 +192,11 @@ def verify(result, data, ledger):
             else:
                 expected[k] = item
                 inverse[k].append(s)
-        tradeoffs = [set(x["relax"]) for x in expected.values() if x["priority"] == "repeated"]
+        _shortlist(expected, result["nodes"])
         for item in expected.values():
-            if item["priority"] == "repeated" and any(r < set(item["relax"]) for r in tradeoffs):
-                item["priority"] = "compare"
             counts.update(item["kinds"] + [item["priority"]])
             counts["pressure"] += bool(item["pressure"])
+            counts["alert"] += item["price_signal"] == "alert"
         require(result["peers"][s] == list(expected.values()) and result["pending"][s] == pending,
                 f"遗漏、误升或双端依据、价差与条件错误 {s}")
         counts["pending"] += len(pending)

@@ -66,6 +66,7 @@ class PurposeTests(TestCase):
         pairs = lookup(result)
         self.assertEqual(result["unplaced"], ["h"])
         self.assertEqual(pairs["b"]["priority"], "key")
+        self.assertNotIn("price", pairs["b"]["kinds"])
         self.assertEqual(pairs["c"]["priority"], "repeated")
         self.assertIn("functional", pairs["c"]["kinds"])
         self.assertEqual(pairs["d"]["relax"], ["P.route"])
@@ -89,6 +90,26 @@ class PurposeTests(TestCase):
         d["weekly"].append(d["weekly"][0])
         with self.assertRaises(ValueError):
             compare(d)
+
+    def test_equal_options_then_market_traction(self):
+        d = fixture()
+        d["roster"]["g"]["own"] = False
+        self.assertEqual(lookup(compare(d))["g"]["priority"], "key")
+        d["markets"]["members"]["b"]["recent"]["units"] = 4
+        pairs = lookup(compare(d))
+        self.assertEqual(pairs["g"]["displaced_by"], ["b"])
+        self.assertEqual(pairs["g"]["priority"], "compare")
+        self.assertEqual(pairs["c"]["priority"], "repeated")
+
+    def test_channel_crossing(self):
+        d = fixture()
+        for row in d["weekly"]:
+            if row["model_code"] == "b":
+                row["amount_cny"] = 105 if row["period_label"] == "1" else 95
+        self.assertEqual(lookup(compare(d))["b"]["price_signal"], "alert")
+        d["weekly"].extend([dict(model_code=k, period_label="2", channel="other", quantity_units=1,
+                                 amount_cny=100) for k in "ab"])
+        self.assertEqual(lookup(compare(d))["b"]["price_signal"], "observe")
 
     def test_shared_source_nested_and_universal(self):
         d = fixture()

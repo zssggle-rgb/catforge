@@ -38,6 +38,8 @@ class Relation(TypedDict):
     observed: list[dict]
     pressure: list[str]
     close_weeks: list[str]
+    price_signal: str
+    displaced_by: list[str]
     priority: str
 
 
@@ -114,8 +116,10 @@ def _compare(data, nodes, prices, limits, s, k):
                        for o in observed))
     if not regular and not gaps:
         return "budget"
-    if not same and (not specific or (not peers and relax and len(specific) == 1)):
+    if not same and (not specific or (relax and len(specific) == 1)):
         return "weak_boundary"
+    if left["capacity_band"] != right["capacity_band"] and (relax or unknown or not a["conditions"]):
+        return "different_scale"
     close = [o for o in observed if o["eligible"]]
     last = market["periods"]["recent"][-1]
     pressure = [o["channel"] for o in close if o["week"] == last and Decimal(o["delta"]) < 0
@@ -124,12 +128,19 @@ def _compare(data, nodes, prices, limits, s, k):
     weeks = sorted({o["week"] for o in close})
     internal = (a["own"] is True and b["own"] is True) or (a["brand"] and a["brand"] == b["brand"])
     kinds = ["internal"] if internal else []
-    if close:
+    # Price proximity alone does not describe a change in competitive pressure.
+    signal = "none"
+    if pressure or (close and not same):
         kinds.append("price")
+        signal = "observe"
+    latest = [o for o in observed if o["week"] == last]
+    if (pressure and len(pressure) == len(latest) and not internal and specific and not relax
+            and not unknown and a["conditions"] and None not in (a["own"], b["own"])):
+        signal = "alert"
     if regular:
         # Different implementation of the same promise vs. dropping a separate requirement.
         substitute = any(not a["conditions"][q] or set(a["conditions"][q]) & set(both) for q in relax)
-        kinds.append("functional" if substitute or not same or unknown else "direct")
+        kinds.append("functional" if substitute or unknown else "direct")
     priority = "compare" if regular else "watch"
     if unknown or None in (a["own"], b["own"]) or not a["brand"] or not b["brand"]:
         priority = "review"
@@ -142,14 +153,30 @@ def _compare(data, nodes, prices, limits, s, k):
     return Relation(sku=k, kinds=kinds, shared=both, independent=peers, relax=relax, unknown=unknown,
                     recheck=sorted(a["lead"].keys() - b["lead"].keys()),
                     alternatives=sorted(b["lead"].keys() - a["lead"].keys()),
-                    observed=observed, close_weeks=weeks, pressure=pressure, priority=priority)
+                    observed=observed, close_weeks=weeks, pressure=pressure, price_signal=signal,
+                    priority=priority, displaced_by=[])
 
 
-def _prioritize(edges):
-    # Prefer fewer concessions among recurring competitors. Preserve incomparable tradeoffs.
-    repeated = [e for e in edges if e["priority"] == "repeated"]
-    for edge in repeated:
-        if any(set(other["relax"]) < set(edge["relax"]) for other in repeated):
+def _prioritize(edges, nodes):
+    # Qualify first. Only compare traction within the same substitution scenario.
+    def traction(e):
+        return len(e["close_weeks"]), nodes[e["sku"]]["units"]
+
+    contenders = [e for e in edges if e["priority"] in ("key", "repeated")]
+    for edge in contenders:
+        weeks, units = traction(edge)
+        for other in contenders:
+            w, u = traction(other)
+            if (other["relax"] == edge["relax"] and None not in (u, units)
+                    and w >= weeks and u >= units and (w > weeks or u > units)):
+                edge["displaced_by"].append(other["sku"])
+    survivors = [e for e in contenders if not e["displaced_by"] and e["priority"] == "repeated"]
+    for edge in contenders:
+        if edge["priority"] == "repeated":
+            edge["displaced_by"].extend(other["sku"] for other in survivors
+                                       if set(other["relax"]) < set(edge["relax"]))
+        if edge["displaced_by"]:
+            edge["displaced_by"].sort()
             edge["priority"] = "compare"
 
 
@@ -188,7 +215,7 @@ def generate(data, prices, limits):
             else:
                 peers[s].append(outcome)
                 reverse[k].append(s)
-        _prioritize(peers[s])
+        _prioritize(peers[s], nodes)
     return dict(schema="category-purpose-peers-v2", scope=data["scope"], source=data["pin"],
                 review_status="candidate", confidence="按厂家资料和成交窗口推演。单方主张待核，不推定缺失、调价或销售转移。",
                 nodes=nodes, peers=peers, pending=pending, reverse=reverse,
