@@ -24,6 +24,32 @@ test("ask for missing category and full model together, then preserve original s
   }
 });
 
+test("recognize the product's existing market without accepting a new denominator", async () => {
+  const { channel, ...both } = defaults;
+  for (const ask of ["参加了哪些市场", "参加哪些市场", "参与了哪些细分市场", "进入了哪个基础市场",
+    "属于哪个市场", "目前在哪个市场"]) {
+    const prompt = "冰箱容声505" + ask + "？";
+    const task = await route(prompt);
+    assert.equal(task.question, "MR-05", prompt);
+    assert.deepEqual(task.args, both);
+    for (const clause of [ask + "？消费者为什么买？", "消费者为什么买？" + ask + "？"]) {
+      const combined = "冰箱容声505" + clause;
+      assert.equal(position.match({ prompt: combined, models: ["容声505"] }), 2, combined);
+      assert.deepEqual(position.args({ prompt: combined, category: "REFRIGERATOR", models: ["容声505"] }), both);
+    }
+  }
+  for (const ask of ["所属市场的销量份额变化如何", "目前在所属市场的销量份额怎么样",
+    "在所属的基础市场销量排名如何", "在所在细分市场的销量份额升了吗", "现在在所属市场的量份额变了吗"]) {
+    const task = await route("冰箱容声505" + ask + "？");
+    assert.deepEqual(task.args, { ...both, position_metric: "units" }, ask);
+  }
+  for (const restriction of ["其他市场", "多门冰箱", "三门冰箱市场", "多门所属市场", "指定市场",
+    "京东市场", "海外市场", "任意前缀所属市场", "品牌所在市场", "所属市场之外", "只看高端市场"]) {
+    const prompt = "冰箱容声505目前在" + restriction + "的销量份额怎么样？";
+    await assert.rejects(route(prompt), Clarify, prompt);
+  }
+});
+
 test("explicit field, equal non-overlapping ISO windows and per-channel scope", async () => {
   const { channel, ...both } = defaults;
   assert.deepEqual((await route("冰箱容声505参加哪些市场和价值战场？各自的容量、增速、本款排名和份额如何？")).args, both);
