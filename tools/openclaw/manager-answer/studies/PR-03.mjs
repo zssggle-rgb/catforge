@@ -6,14 +6,17 @@ const value = /(?:产品|提供|主要|主打|对应|共同|不同|哪些|什么
 const intent = /地图|图谱|目录|哪些|什么|多少|多大|最多|最大|最广|规模|覆盖|量额|销量|销额|销售额|成交|生意|变化|增长|增速|增量|增幅|技术|方案|做法|机型|原文|证据|重合|重叠|交集|并集|独有|合起来|去重|新增|比较|对比/;
 const code = /(?:价值|方案)(?:编码|代码|编号)\s*(?:为|是|:)?\s*([a-z0-9][a-z0-9._-]{0,99})/giu;
 const title = /价值(?:名称)?\s*(?:为|是|:)?\s*(?:「([^」]+)」|“([^”]+)”|"([^"]+)")/gu;
+const marketName = /(?:基础市场|细分市场|市场)\s*[是为]?\s*[「“"][^」”"]+[」”"]/gu;
 const week = /(?:20)?\d{2}W\d{2}/giu;
 const duration = /(最近|近|过去|前)?(\d+|[零一二两三四五六七八九十]+)周/gu;
 const numbers = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二", "十三"];
 const count = n => /^\d+$/.test(n) ? Number(n) : numbers.indexOf(n.replace("两", "二"));
 
 function match({ prompt, models }) {
-  if (models.length || adjacent.test(prompt)) return 0;
-  return value.test(prompt) && intent.test(prompt) ? 2 : 0;
+  // Match outside MR-04's quoted names. Keep the original scope for args.
+  const topic = prompt.replace(marketName, " ");
+  if (models.length || adjacent.test(topic)) return 0;
+  return value.test(topic) && intent.test(topic) ? 2 : 0;
 }
 
 function period(text) {
