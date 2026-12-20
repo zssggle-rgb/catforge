@@ -6,6 +6,18 @@ export class Clarify extends Error {}
 export const modelText = text => text.replace(/[！-～]/gu, c =>
   String.fromCharCode(c.charCodeAt(0) - 0xfee0)).toUpperCase();
 
+// Treat an observed shortfall and an immediately following proposed remedy
+// as two goals. No sales decline or price change is assumed to be factual.
+const weakSales = /(?:卖得(?:少|差)|卖不动|掉量|销量(?:为什么|为何|为啥)?(?:下降|下滑|掉|跌))了?$/u;
+const proposedCut = /^(?:如果|若|试)?(?:降价|(?:降价?|下调)\d+(?:\.\d+)?%)(?:能解决(?:问题)?吗|能改善吗|有用吗)$/u;
+
+export function asksIfCutHelps(prompt) {
+  const text = modelText(prompt).replace(/\s+/gu, "").replace(/[?。!]$/u, "");
+  const clauses = text.split(/[,?;。]/u);
+  if (clauses.length < 2 || !proposedCut.test(clauses.pop()) || !weakSales.test(clauses.at(-1))) return false;
+  return !/未|没|不(?!动)|无需|别|已降|降价|涨价|调价|试价|竞品|对手|促销|优惠|发券|同门|%/u.test(clauses.join(","));
+}
+
 // Keep hyphenated identifiers intact. A signed price percentage and a week
 // in parentheses are query conditions rather than part of the SKU.
 const codeTail = String.raw`(?:[0-9A-Z]|-(?!\d+(?:\.\d+)?\s*%))*`;
@@ -50,6 +62,9 @@ export function* capacityMentions(prompt) {
   const spans = /(\p{Script=Han}{2,30})\s*([1-9]\d{1,3})(?!\d)(?:L|升(?!级))?/gu;
   for (const match of text.matchAll(spans)) {
     const end = match.index + match[0].length;
+    // Only an explicit door angle is equivalent to °. A capacity label
+    // (e.g. 对开门505升) and a separate brand + number remain candidates.
+    if (match[1].endsWith("开门") && match[0].endsWith(match[2]) && /^\s*度/u.test(text.slice(end))) continue;
     // Catalog bands may omit 元. Leave the exact label for the market
     // adapter and skip only its endpoints, never a separate SKU in the text.
     if (match[1].endsWith("低于") || (/(?:价带|价位|价格|档位|电商|市场)$/u.test(match[1]) &&
@@ -64,10 +79,26 @@ export function* capacityMentions(prompt) {
   }
 }
 
+// The market total in “市场规模10000元以上” is not a unit price. Only a
+// confirmed MR-02 lower bound can account for it. Keep decimal precision,
+// and leave every other amount, outlet and region for the ordinary checks.
+function channelText(text, study) {
+  const args = study?.args;
+  if (study?.question !== "MR-02" || study.tool !== "get_market_size" || study.models?.length !== 0 ||
+      args?.view !== "opportunity" || args.opportunity_review !== true ||
+      typeof args.brand !== "string" || !args.brand.trim() ||
+      !args.channel || args.channel !== text.match(/只看((?:专业|平台)电商)/u)?.[1]) return text;
+  return text.replace(/市场(?:规模|容量|销额|销售额)(\d+(?:\.\d+)?)元以上/u, (phrase, value) => {
+    const [whole, fraction = ""] = value.split(".");
+    const amount = [whole.replace(/^0+(?=\d)/u, ""), fraction.replace(/0+$/u, "")].filter(Boolean).join(".");
+    return amount !== "0" && amount === args.rules?.min_market_revenue ? " " : phrase;
+  });
+}
+
 // A published channel does not authorize a claim about an individual shop
 // or a user-defined price segment. Preserve 同价位 and 同档 reference groups.
-export function checkChannelScope(prompt) {
-  const text = modelText(prompt).replace(/\s+/gu, "").replace(/(?:专业|平台)电商/gu, " ");
+export function checkChannelScope(prompt, study) {
+  const text = channelText(modelText(prompt).replace(/\s+/gu, ""), study).replace(/(?:专业|平台)电商/gu, " ");
   const outlet = /店|分站|站点|分部|商场|商城|专柜|卖场|专区|门市|分区|片区|大区|[东南西北]站|[东南西北]区|华[东南西北中]|地区|省份/u;
   const tier = /[高中低]端|[高中低]价(?:位|带|档|段|区|产品|机型)|(?:价格|价)(?:区间|段)|[这那]档|(?<!同)一档|[一二两三四五六七八九十][百千万](?:元|到|至|档)|\d+元?(?:以上|以下|以内|档|价位)|\d{3,}元?(?:到|至|~|[-–—])\d{3,}/u;
   requireInput(!outlet.test(text) && !tier.test(text),

@@ -80,6 +80,12 @@ def _screen(position: BrandRow, floor: Decimal | None, horizon: int, rules: Oppo
 def read_brand_opportunity(study: MarketStudy, brand: str, rules: OpportunityRules = OpportunityRules(), *,
                            market: str | None = None, channel: str | None = None) -> BrandOpportunity:
     position = read_brand_position(study, brand, channel=channel)
+    return _assess_positions(study, position, rules, market)
+
+
+def _assess_positions(study: MarketStudy, position: BrandPosition, rules: OpportunityRules,
+                      market: str | None) -> BrandOpportunity:
+    """Screen the complete same-channel table before filtering to the requested market."""
     market_rows = [line for line in position.rows if line.market and not line.band]
     if market:
         market_members(study, MarketSlice(market=market))

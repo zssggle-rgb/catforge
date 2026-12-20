@@ -46,6 +46,21 @@ test("price, period, channels, unsupported goals and conflicting conditions need
   await assert.rejects(route("容声505降5%保额"), e => e instanceof Clarify && /渠道/u.test(e.message));
 });
 
+test("the previous cut cannot supply a rate for a later trial", async () => {
+  for (const first of ["降价3%后卖得少", "降价5%后卖得差", "降价3%了，卖得少", "下调２％后掉量", "降3%后掉量", "降价3%，掉量了"]) {
+    for (const next of ["若降价能解决吗？", "若降价能改善吗？", "若降价有用吗？", "若再降5%有用吗？"]) {
+      const prompt = "样牌618专业电商" + first + "，" + next;
+      await assert.rejects(dispatch(prompt, new AbortController().signal, {
+        read: () => assert.fail("unexpected read: " + prompt),
+        classify: () => assert.fail("unexpected classification: " + prompt),
+      }), Clarify, prompt);
+    }
+  }
+  const result = await route("样牌618专业电商销量下降了，若降价能解决吗？");
+  assert.deepEqual(result.study.sequence, ["BA-06", "PS-01"]);
+  assert.deepEqual(result.additional[0].task.args, { ...query, own: "样牌618" });
+});
+
 test("ordinary sales, past price changes, rival pressure, coupons and ladder questions stay separate", async () => {
   for (const prompt of ["已降价5%，是否有效", "已经降了5%，多卖了多少", "降价后为什么会下单",
     "上周降价5%，效果怎么样？", "对手降价5%，要不要跟价？", "竞品降价造成多少冲击",

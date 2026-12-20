@@ -23,7 +23,9 @@
 
 | 共用入口 | 分流与补问 | 验证方式 |
 | --- | --- | --- |
+| [MR-02 品牌增长空间](#mr-02) | 指定成交渠道后的市场销额门槛，需与增长筛选的实际金额一致 | [渠道与规模验证](../tools/openclaw/manager-answer/MR-05.test.mjs) |
 | [MR-03 市场地图](#mr-03) | 查市场划分、成员与交集，另问产品缺位时先澄清 | [范围对照](expert-qa/delivery-contract.md#市场范围与产品布局) |
+| [PR-02 品牌产品优势与短板](#pr-02) | 补渠道后保留品牌顺序、同档对照与限宽、开门取屉条件。开门角度不计入机型数 | [模拟私聊与群聊](../tools/openclaw/feishu-expert/clarification.test.mjs) |
 | [PR-04 产品布局](#pr-04) | “哪些市场已有方案而我方缺位”查产品布局，单独补渠道后沿用原问的周和视图 | [模拟私聊与群聊](../tools/openclaw/feishu-expert/clarification.test.mjs) |
 
 工作台通过已有凭据访问 `/mcp/gtm`，以 `tools/list` 实际返回的工具为准。OpenClaw 可加载对应 Skill 了解何时调用和怎样表达。内部研究程序直接复用同版结构化成果。仅有已有工具的行表示发现了可复用入口，仍按原题验收。
@@ -31,13 +33,13 @@
 | 编号与 Issue | 领域与层次 | 研究成果 | 批次 | 交付进度 | MCP 工具及类型 | Skill |
 | --- | --- | --- | --- | --- | --- | --- |
 | [PR-01](https://github.com/zssggle-rgb/catforge/issues/153) | 产品研究 · 品牌 | 品牌价值与产品依据对照表 | 第4批 | [分题开发与待验项](expert-qa/delivery/PR-01.md) | [get_product_value_map](../apps/gtm-mcp/brand-product-value.md) · brand | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/PR-01.md) |
-| [PR-02](https://github.com/zssggle-rgb/catforge/issues/154) | 产品研究 · 品牌 | 品牌产品能力对比表 | 第5批 | [冰箱隔离验证](#pr-02) | [get_product_value_map](../apps/gtm-mcp/brand-capability.md) · capabilities | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md#品牌产品优势与短板) |
+| [PR-02](https://github.com/zssggle-rgb/catforge/issues/154) | 产品研究 · 品牌 | 品牌产品优势与短板 | 第4批 | [具名双方与同档全体](#pr-02) | [get_product_value_map](../apps/gtm-mcp/brand-capability.md) · capabilities | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/studies/PR-02.md) |
 | [PR-03](https://github.com/zssggle-rgb/catforge/issues/155) | 产品研究 · 品类 | 产品价值地图与去重成交 | 第3批 | [全图及交并核对](#pr-03) | [get_product_value_map](../apps/gtm-mcp/product-value-map.md) | [catforge-market-map 分题](../tools/openclaw/skills/catforge-market-map/studies/PR-03.md) |
 | [PR-04](https://github.com/zssggle-rgb/catforge/issues/156) | 产品研究 · 品类 | 产品布局、价值覆盖与空缺 | 第3批 | [分题研究与验收](#pr-04) | [get_consumer_map](../apps/gtm-mcp/product-layout.md) · view=layout | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/PR-04.md) |
 | [PR-05](https://github.com/zssggle-rgb/catforge/issues/157) | 产品研究 · SKU | 单款产品定义画像 | 第1批 | [已隔离验证](#pr-05) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [get_sku_profile](../apps/gtm-mcp/product-definition.md) · product_definition | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) · [经理简报 1.3](expert-qa/four-brief.md) · [任务分流](expert-qa/task-routing.md) |
 | [PR-06](https://github.com/zssggle-rgb/catforge/issues/158) | 产品研究 · SKU | 单款能力与同档基准对照表 | 第2批 · 小奥第2批 | [分题开发回放](#pr-06) | [get_sku_profile](../apps/gtm-mcp/product-benchmark.md) · product_benchmark | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md#单款同档能力对照) · [分题](../tools/openclaw/skills/catforge-product-definition/studies/PR-06.md) |
 | [MR-01](https://github.com/zssggle-rgb/catforge/issues/159) | 市场研究 · 品牌 | 品牌市场地位图 | 本轮第4批 | [全图比较开发，待独立复核](#mr-01) | [get_market_size](../apps/gtm-mcp/market-size.md#mr-01-品牌市场地位) · 传 `brand`，默认 `view=size` | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
-| [MR-02](https://github.com/zssggle-rgb/catforge/issues/160) | 市场研究 · 品牌 | 品牌增长空间分布表 | 第5批 | [独立复核通过，已隔离合入](#mr-02) | [get_market_size](../apps/gtm-mcp/market-size.md#mr-02-品牌增长空间) · opportunity | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
+| [MR-02](https://github.com/zssggle-rgb/catforge/issues/160) | 市场研究 · 品牌 | 品牌增长空间分布表 | 第5批 | [本轮开发与证据](#mr-02) | [get_market_size](../apps/gtm-mcp/market-size.md#同款销额分解与筛选对照) · opportunity | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/MR-02.md) |
 | [MR-03](https://github.com/zssggle-rgb/catforge/issues/161) | 市场研究 · 品类 | 品类市场地图 | 第1批 · 小奥第2批 | [分题开发回放](#mr-03) · [成交占比分流](expert-qa/delivery/MR-04.md#点名市场及渠道分母) · [战场分流](expert-qa/delivery/MR-03.md#战场目录与竞争) | [get_market_map](../apps/gtm-mcp/market-map.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) · [分题](../tools/openclaw/skills/catforge-market-map/studies/MR-03.md) |
 | [MR-04](https://github.com/zssggle-rgb/catforge/issues/162) | 市场研究 · 品类 | 市场规模、结构与份额表 | 第2批 | [两期实图已核，入口修订待复核](#mr-04) · [战场分流](expert-qa/delivery/MR-04.md#战场份额与竞争) | [get_market_size](../apps/gtm-mcp/market-size.md) | [catforge-market-map · MR-04](../tools/openclaw/skills/catforge-market-map/studies/MR-04.md) |
 | [MR-05](https://github.com/zssggle-rgb/catforge/issues/163) | 市场研究 · SKU | 单款市场位置表 | 本轮第2批 | [两期比较已隔离复核，简称限定渠道另验](#mr-05) | [get_market_map](../apps/gtm-mcp/market-map.md#mr-05-单款市场位置) · position | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
@@ -51,7 +53,7 @@
 | [CR-01](https://github.com/zssggle-rgb/catforge/issues/171) | 竞争对手研究 · 品牌 | 竞争品牌画像 | 第4批 | [本轮交付与待验项](expert-qa/delivery/CR-01.md) | [get_market_size](../apps/gtm-mcp/competitor-profile.md) · competitor_profile | [catforge-competitor-profile](../tools/openclaw/skills/catforge-competitor-profile/studies/CR-01.md) |
 | [CR-02](https://github.com/zssggle-rgb/catforge/issues/172) | 竞争对手研究 · 品牌 | 竞争品牌动作与策略研判表 | 第5批 | [独立复核通过，已隔离合入](#cr-02) | [get_market_size](../apps/gtm-mcp/competitor-strategy.md) · competitor_strategy | [catforge-competitor-strategy](../tools/openclaw/skills/catforge-competitor-strategy/SKILL.md) |
 | [CR-03](https://github.com/zssggle-rgb/catforge/issues/173) | 竞争对手研究 · 品类 | 品类竞争格局图 | 第3批 | [同版实图已核，入口待复验](#cr-03) | [get_market_size](../apps/gtm-mcp/market-competition.md) · competition | [catforge-market-competition](../tools/openclaw/skills/catforge-market-competition/studies/CR-03.md) |
-| [CR-04](https://github.com/zssggle-rgb/catforge/issues/174) | 竞争对手研究 · 品类 | 战场强弱与产品布局对照表 | 第4批 | [独立复核通过，已隔离合入](#cr-04) | [get_product_value_map](../apps/gtm-mcp/battlefield-strength.md) · battlefield_strength | [catforge-battlefield-strength](../tools/openclaw/skills/catforge-battlefield-strength/SKILL.md) |
+| [CR-04](https://github.com/zssggle-rgb/catforge/issues/174) | 竞争对手研究 · 品类 | 战场强弱与产品布局对照表 | 第4批 | [全范围对照待独立复核](#cr-04) | [get_product_value_map](../apps/gtm-mcp/battlefield-strength.md) · battlefield_strength | [catforge-battlefield-strength](../tools/openclaw/skills/catforge-battlefield-strength/studies/CR-04.md) |
 | [CR-05](https://github.com/zssggle-rgb/catforge/issues/175) | 竞争对手研究 · SKU | 双向竞品关系表 | 第1批 | [独立复核通过，已隔离合入](#cr-05) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [analyze_new_competitor_impact](../apps/gtm-mcp/competitor-relations.md) · own / competitor | [catforge-competitor-relations](../tools/openclaw/skills/catforge-competitor-relations/SKILL.md) · [经理简报 1.3](expert-qa/four-brief.md) · [任务分流](expert-qa/task-routing.md) |
 | [CR-06](https://github.com/zssggle-rgb/catforge/issues/176) | 竞争对手研究 · SKU | 双品比较报告 | 第2批 | [独立复核通过，已隔离合入](#cr-06) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [compare_products](../apps/gtm-mcp/competitive-comparison.md) · competitive_comparison | [catforge-competitive-comparison](../tools/openclaw/skills/catforge-competitive-comparison/SKILL.md) · [经理简报 1.3](expert-qa/four-brief.md) · [任务分流](expert-qa/task-routing.md) |
 | [CR-07](https://github.com/zssggle-rgb/catforge/issues/177) | 竞争对手研究 · SKU | 竞品动态与影响清单 | 第3批 | [独立复核通过，已隔离合入](#cr-07) · [经营简报1.3](expert-qa/operating-brief.md) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [analyze_new_competitor_impact](../apps/gtm-mcp/competitor-dynamics.md) · dynamics | [catforge-competitor-dynamics](../tools/openclaw/skills/catforge-competitor-dynamics/SKILL.md) · [任务分流](expert-qa/task-routing.md) |
@@ -66,7 +68,7 @@
 | [PI-02](https://github.com/zssggle-rgb/catforge/issues/186) | 产品创新 | 产品迭代方案 | 第5批 | [迭代与成交渠道范围](expert-qa/delivery/PI-02.md) | [compare_products](../apps/gtm-mcp/iteration-plan.md) · iteration_plan 1.1 | [双品迭代增补](../tools/openclaw/skills/catforge-competitive-comparison/studies/PI-02.md) |
 | [PI-03](https://github.com/zssggle-rgb/catforge/issues/187) | 产品创新 | 产品布局方案 | 第6批 | [隔离验证记录](expert-qa/PI-03.md) | [get_market_size](../apps/gtm-mcp/portfolio-plan.md) · portfolio_plan | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 本轮第2批 | [保额门槛与撤回条件，待独立复核](#ps-01) | [analyze_key_product_performance](../apps/gtm-mcp/price-adjustment.md) · price_adjustment | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/PS-01.md) |
-| [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第6批 | [冰箱隔离验收](#ps-02) | [get_market_size](../apps/gtm-mcp/promotion-plan.md) · promotion_plan | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
+| [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第5批 | [授权选款与试算](#ps-02) | [get_market_size](../apps/gtm-mcp/promotion-plan.md) · promotion_plan | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第5批 | [冰箱价序与活动试算](#ps-03) | [get_market_size](../apps/gtm-mcp/pricing-ladder.md) · pricing_ladder | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/PS-03.md) |
 | [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | [原研究已隔离合入，小奥第6批待复核](#cs-01) | [get_sku_profile](../apps/gtm-mcp/message-strategy.md) · message_strategy | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) · [分题](../tools/openclaw/skills/catforge-product-definition/studies/CS-01.md) |
 | [CS-02](https://github.com/zssggle-rgb/catforge/issues/192) | 传播策略 | 宣传方案 | 第4批 | [本轮分题交付](#cs-02) | [get_sku_profile](../apps/gtm-mcp/campaign.md) · campaign_plan 1.0 / 1.1 | [宣传方案 Skill](../tools/openclaw/skills/catforge-product-definition/studies/CS-02.md) |
@@ -231,8 +233,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 - **来源与时机**　CR-03 提供战场成员与同渠道竞争基线，PR-03 给同版价值及原文方案，沿 MR-04 划分观察期成交价带。按发布的机型角色区分我品和竞品，方案需与同款战场题有直接联系。
 - **调用与复用**　`get_product_value_map` 传 `{"category_code":"REFRIGERATOR","view":"battlefield_strength"}`，按版本翻页或选战场及渠道。保存 `StrengthMap 1.0`，PI-01、PI-03 复用同场、同价带成员、价值覆盖及候选方案。
-- **交付**　冰箱全品类回放中保留小样本、无价带观察、价值审阅未知和重叠覆盖。业务验收待登记。
-- **独立复核**　[PR #225 · 9/10](https://github.com/zssggle-rgb/catforge/pull/225#issuecomment-7870172155)，隔离合入 `04c327dbeb67`。
+- **本轮交付**　[全范围复核](../apps/gtm-mcp/src/catforge_gtm/strength_review.py)在筛选后、明细分页前生成 `position_review 1.1`。按渠道保留未分档分母、相邻反向、门槛变化、同一组我品和同题方案引文。[分题入口](../tools/openclaw/manager-answer/studies/CR-04.mjs)和[补充 Skill](../tools/openclaw/skills/catforge-battlefield-strength/studies/CR-04.md)保留基线、反例和原答。指定档位先澄清，点名品牌的同档或同价带产品比较交 PR-02。无正式价带只报覆盖，缺同条件实测不能判性能领先。
+- **验收**　[本轮记录](expert-qa/delivery/CR-04.md)区分合成样本、待核实图与业务验收。旧版 [PR #225 · 9/10](https://github.com/zssggle-rgb/catforge/pull/225#issuecomment-7870172155) 已隔离合入 `04c327dbeb67`。
 
 ## CR-03
 
@@ -289,11 +291,11 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 ## PR-02
 
-**品牌产品能力对比表**　[原问题](https://github.com/zssggle-rgb/catforge/issues/154) · [程序与调用](../apps/gtm-mcp/brand-capability.md) · [冰箱隔离验收](expert-qa/PR-02.md)
+**品牌产品优势与短板**　[原问题](https://github.com/zssggle-rgb/catforge/issues/154) · [程序与调用](../apps/gtm-mcp/brand-capability.md) · [旧版记录](expert-qa/PR-02.md) · [本轮交付](expert-qa/delivery/PR-02.md)
 
-- **来源与方法**　固定同一品类、渠道、业务周和安装条件，按 PR-01 品牌范围逐款取 PR-06 同档结果。按确认系列显示实例、证据覆盖和无法比较的分母，明确使用限制与相对短板分别依据。缺明示旗舰归属时保留待核。
-- **调用与复用**　`read_brand_capability` 或对应 CLI 返回 BrandCapability 1.0。MCP 复用 `get_product_value_map` 的 `view=capabilities` 查看汇总与分页，`get_sku_profile` 的同档画像回查详细原文。授权程序可保存并按同版 PR-01/PR-06 结构重读。
-- **交付边界**　冰箱品类隔离验证。单款明确超限支持验证动作，系列或旗舰优势随授权资料覆盖变化。独立评审、部署、实机及业务验收分别跟踪。
+- **来源与方法**　查询时按同版 PR-01 主品牌和确认系列取授权冰箱，核 PR-06 本款原文及同档全体其他款等级。指定对手另在同渠道、业务周、基础市场和共同档逐项计算双方已知数、未知项影响范围、单款依赖及反向档。系列样例和旗舰归属分别判断。
+- **调用与复用**　原 `read_brand_capability`、CLI 和 MCP 单品牌 1.0 保留。`get_product_value_map` 的 `view=capabilities` 启用 `capability_insights` 返回 [CapabilityReview 1.1](../apps/gtm-mcp/src/catforge_gtm/capability_comparison_report.py)。可选 `compare_brand` 锁定对手。按授权、数据版本、品牌顺序、渠道、条件和页保存与重读。[小奥分题](../tools/openclaw/manager-answer/studies/PR-02.mjs)核验后由分题 Skill 选择补充、行动建议与原答次序。
+- **交付边界**　整版缺价带时保留登记成员与可证使用限制，撤回比较分母和相对判断。配置只描述登记。系列、旗舰、安装表现和业务验收须分别取得依据。
 
 ## PR-04
 
@@ -323,6 +325,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 ## BA-06
 
+与 PS-01 [联合判断弱销与降价](expert-qa/delivery-contract.md#范围选款和联合问题)时，先核对弱销和恢复，再交付同款同渠道试算。缺渠道保留诊断。
+
 **单品经营诊断**　[问题与 PR](https://github.com/zssggle-rgb/catforge/issues/183) · [调用说明](../apps/gtm-mcp/product-diagnosis.md) · [结构化计算](../apps/gtm-mcp/src/catforge_gtm/product_diagnosis.py) · [冰箱回放](expert-qa/BA-06.md)
 
 - **程序与时机**　BA-05 成交、MR-05 市场位置与 CR-07 竞品动态同版可用后，逐渠道比较本款与大盘其他可比成员、具名同门及主要竞品。给出支持、反例和缺证，并可回查选购关系、份额分母和各自的周成交与采价时间。
@@ -348,12 +352,12 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 ## MR-02
 
-**品牌增长空间分布表**　[冰箱验收](expert-qa/MR-02.md) · [调用说明](../apps/gtm-mcp/market-size.md#mr-02-品牌增长空间)
+**品牌增长空间分布表**　[本轮交付](expert-qa/delivery/MR-02.md) · [历史冰箱验收](expert-qa/MR-02.md) · [调用说明](../apps/gtm-mcp/market-size.md#mr-02-品牌增长空间)
 
-- **程序与时机**　MR-04 的容量及 MR-01 同窗口主品牌地位可用后，运行 [read_brand_opportunity](../apps/gtm-mcp/src/catforge_gtm/brand_opportunity.py)。按逐渠道市场规模、覆盖、同成员增速和相对份额分类，候选范围按机型并集核查。
-- **调用与复用**　`get_market_size` 传 `view=opportunity`、`brand` 和品类。可提供明确筛选阈值，读取 `BrandOpportunity` 1.0 或同版分页回执。
-- **验证边界**　仅冰箱授权观察样本。筛选条件及反例随结果保存，真实产品可达性、连续趋缓和收益待验证。
-- **独立复核**　[PR #222 · 9/10](https://github.com/zssggle-rgb/catforge/pull/222#issuecomment-7870733835)，隔离合入 `7826a32b4ef8`。
+- **程序与时机**　同版 MR-04 成员、周成交与 MR-01 主品牌地位齐备后，[全表筛选](../apps/gtm-mcp/src/catforge_gtm/opportunity_review.py)按渠道核规模、可比覆盖、同款增速和相对品类份额。再分解同款品牌销额差、核对低基数和覆盖敏感性。每渠道对候选成员取并集。
+- **调用与复用**　`get_market_size` 传 `view=opportunity`、`brand` 和品类。显式 `opportunity_review=true` 在 BrandOpportunity 1.0 上增加 OpportunityReview 1.0。[分题程序](../tools/openclaw/manager-answer/studies/MR-02.mjs)核全量、原页和原追问，[Skill](../tools/openclaw/skills/catforge-market-map/studies/MR-02.md)保留反例，可选并集容量。
+- **验证边界**　本轮开发用合成数据，授权冰箱由独立会话串行复核。历史版本不补本版价带。准入、在售和供货均待核，单次低增长不能证明持续趋缓，历史分解不预测收益。
+- **历史独立复核**　[PR #222 · 9/10](https://github.com/zssggle-rgb/catforge/pull/222#issuecomment-7870733835)，隔离合入 `7826a32b4ef8`。
 
 ## MR-01
 [共用分流](expert-qa/delivery-contract.md#品牌与品类分流)保留单品牌的查询范围和原渠道，不改读全部品牌构成。
@@ -409,6 +413,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 ## PS-01
 
+跟随 BA-06 的条件试算沿用原始幅度和渠道。未指定幅度时标明默认情景。[选款、原条件及反例](../tools/openclaw/manager-answer/joint-study.test.mjs)。
+
 - **#183 联动**　试算条件与调价结论分开。按渠道列明保持销额所需销量及相对基线台数，条件不足时提示补证。冰箱隔离复验，未上线。
 
 **单品调价建议书**　[本轮交付](expert-qa/delivery/PS-01.md) · [历史验收](expert-qa/PS-01.md) · [调用说明](../apps/gtm-mcp/price-adjustment.md) · [分析程序](../apps/gtm-mcp/src/catforge_gtm/price_adjustment.py)
@@ -424,6 +430,7 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 - **来源与方法**　选定本品、渠道和优惠后，用 BA-04 同版组合与 PS-01 单品成交基线，试算活动到手价、销额持平销量、预算用量及同门价序。分别保留标价、常规及活动到手价与观察成交。Skill 指导核对叠加规则、资源和停止条件。
 - **调用与复用**　`get_market_size` 传 `view=promotion_plan` 和 `promotion_brief`，回传 `structuredContent.promotion_plan`（`PromotionPlan` 1.0）与中文稿。保存同渠道、同版本及参与机型。实际费用、渠道权益和销量效果另行核实。
+- **本轮交付**　[分题入口](../tools/openclaw/manager-answer/studies/PS-02.mjs)先核目标、渠道和本次独立授权。未定款用互斥参数 `promotion_selection` 调 [select_candidates](../apps/gtm-mcp/src/catforge_gtm/promotion_selection.py)，得 PromotionSelection 1.0 的全量成员、冲量候选、排除理由和两期证据。已确认简报再读同版 BA-04 和 PS-01，另附 [PromotionReview 1.0](../apps/gtm-mcp/src/catforge_gtm/promotion_review.py) 的逐券承担、整台门槛、同场价序与整单预算。[分题 Skill](../tools/openclaw/skills/catforge-business-performance/studies/PS-02.md)只选已核原文。普通聊天无授权先澄清。[本轮记录](expert-qa/delivery/PS-02.md)区分模拟试算、实图与业务确认。
 
 ## MR-05
 

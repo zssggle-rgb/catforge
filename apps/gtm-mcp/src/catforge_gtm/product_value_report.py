@@ -9,7 +9,9 @@ from .battlefield_strength import read_battlefield_strength
 from .battlefield_strength_report import StrengthReport, strength_report
 from .benchmark import InstallationCondition
 from .brand_capability import read_brand_capability
-from .brand_capability_report import BrandCapabilityReport, describe_brand_capability
+from .brand_capability_comparison import read_comparison
+from .brand_capability_report import BrandCapabilityReport as LegacyCapabilityReport, describe_brand_capability
+from .capability_comparison_report import CapabilityReviewReport, describe_comparison
 from .brand_value import project_brand_product_value
 from .brand_value_report import BrandValueReport, describe_brand_value
 from .brief import Options, Presentation, Writer, answer
@@ -24,6 +26,9 @@ from .retail import WeeklyEdition
 from .semantic import Definition, Edition
 from .value_brief import describe_values
 from .value_findings import Metric, ValueAnalysis, rank_values
+
+
+BrandCapabilityReport = LegacyCapabilityReport | CapabilityReviewReport
 
 
 class ValueMapInput(Options, SizingFilter):
@@ -56,6 +61,10 @@ class ValueMapRequest(ValueMapInput):
     need: Text | None = Field(None, max_length=100)
     band: Text | None = Field(None, max_length=100)
     conditions: tuple[InstallationCondition, ...] = Field((), max_length=3)
+    capability_insights: bool = Field(False, strict=True, description="品牌能力的同档分母、缺失差界和逐款移除")
+    compare_brand: Text | None = Field(None, max_length=100, description="指定另一个授权主品牌，按共同档核对")
+    configuration: Literal["refrigerator_type", "refrigeration", "tem_control", "ice_maker",
+                           "energy_level", "power_consumption", "refrigerating_capacity"] | None = None
     metric: Literal["body_width", "body_depth", "drawer_removal_90"] | None = None
     rank_by: Metric | None = Field(None, description="按各渠道全图销额、销量或不同机型数核对覆盖与去重成交")
     value_title: Text | None = Field(None, max_length=100, description="全图研究可传一个目录原名，不能代替编码猜测")
@@ -63,6 +72,14 @@ class ValueMapRequest(ValueMapInput):
 
     @model_validator(mode="after")
     def view_selection(self):
+        require(not self.capability_insights or self.view == "capabilities", "品牌能力研究需使用 capabilities")
+        require(not (self.compare_brand or self.configuration) or self.capability_insights, "请启用品牌能力研究")
+        if self.capability_insights:
+            require(self.brand and (not self.compare_brand or
+                    normalized(self.brand.strip()) != normalized(self.compare_brand.strip())), "请核对两个不同的主品牌")
+            conditions = {c.metric for c in self.conditions}
+            require(len(conditions) == len(self.conditions) and
+                    (not self.metric or self.metric in (conditions or {"drawer_removal_90"})), "条件重复或指标不在所选条件中")
         require(not (self.value_title or self.compare_codes) or self.rank_by, "指定名称或交并需要选择排序口径")
         require(not self.rank_by or (not self.brand and self.view in ("solutions", "members")),
                 "全图价值排序只用于品类价值和方案研究")
@@ -90,6 +107,9 @@ class ValueMapRequest(ValueMapInput):
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         data = super().serialize(handler)
+        if not self.capability_insights:
+            for key in ("capability_insights", "compare_brand", "configuration"):
+                data.pop(key, None)
         if not self.rank_by:
             for key in ("rank_by", "value_title", "compare_codes"):
                 data.pop(key, None)
@@ -239,6 +259,9 @@ def get_product_value_map(
     if not snapshot:
         raise RoutingError("请指定已授权的品类。")
     if query.view == "capabilities":
+        if query.capability_insights:
+            source, comparison = read_comparison(snapshot, query)
+            return describe_comparison(source, comparison, query)
         result = read_brand_capability(snapshot, query.brand, channel=query.channel, version=query.version,
                                        conditions=query.conditions)
         return describe_brand_capability(result, query)
@@ -267,7 +290,8 @@ def get_product_value_map(
             raise RoutingError("周表未发布指定渠道。")
         strength = read_battlefield_strength(study, source, snapshot.catalog.grant.own,
                                             market=query.market, channel=query.channel)
-        return strength_report(strength, query, field=query.field, offset=query.offset, limit=query.limit)
+        return strength_report(strength, query, field=query.field, offset=query.offset, limit=query.limit,
+                               study=study, values=source)
     baseline = ValueMapInput.model_validate(query.model_dump(exclude={"market", "channel", "field"}))
     if baseline.brand:
         return describe_brand_value(project_brand_product_value(snapshot, source, baseline.brand), baseline)
