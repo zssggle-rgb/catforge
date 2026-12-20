@@ -27,7 +27,7 @@ def sample():
                 masks=masks, model="fake")
     for s, node in facts["index"].items():
         node["parameters"]["P"].update(evidence_id=s, raw="有" if s == "a" else "无")
-        node["passages"]["r"]["text"] = ("输出速率12kg/4h" if s == "a" else "输出速率7kg/4h")
+        node["passages"]["r"]["text"] = ("电动控制输出速率12kg/4h" if s == "a" else "手动调节输出速率7kg/4h")
         node["reasons"]["h"]["refs"] = ["r"]
         for ref in node["passages"].values():
             ref.setdefault("evidence_id", s)
@@ -39,7 +39,7 @@ class TestDifference(TestCase):
     def setUp(self):
         self.data = sample()
         self.keys = list("abcz")
-        self.votes = [["a", "b", "h", "路", "r", "r"]]
+        self.votes = [["a", "b", "h", ["电动控制", "手动调节"], "r", "r"]]
 
     def checked(self):
         g = build.generate(self.data, self.keys, self.votes)
@@ -53,7 +53,7 @@ class TestDifference(TestCase):
         self.assertEqual("无", row["registration"]["P"]["right"]["value"])
         self.assertEqual(["q"], row["registration"]["P"]["parallel"])
         self.assertEqual(["r", "12"], row["reasons"]["h"]["rates"][0]["left"])
-        for value in ("输出速率7kg/8h", "输出速率7kg", "其他产品7kg/4h", "输出速率≤7kg/4h", "输出速率12kg/4h另"):
+        for value in ("手动调节输出速率7kg/8h", "手动调节输出速率7kg", "其他产品7kg/4h", "输出速率≤7kg/4h", "输出速率12kg/4h另"):
             self.data["facts"]["index"]["b"]["passages"]["r"]["text"] = value
             self.assertFalse(build.generate(self.data, self.keys, [])["products"]["a"]["peers"]["b"]
                              ["reasons"]["h"]["rates"])
@@ -67,16 +67,16 @@ class TestDifference(TestCase):
         node["conflicts"] = [dict(field="P")]
         self.assertFalse(self.checked()["registration"])
         self.assertEqual([], audit.screen(self.data, [["a", "b", "h", "路", "r", "ghost"]]))
-        self.assertEqual("部", audit.screen(self.data, [["a", "b", "h", "同", "r", "r"]])[0][3])
-        node["passages"]["r"]["text"] = "输出速率7kg"
+        self.assertFalse(audit.screen(self.data, [["a", "b", "h", ["输出速率", "输出速率"], "r", "r"]]))
+        node["passages"]["r"]["text"] = "手动调节输出速率7kg"
         self.assertEqual("route_candidate", self.checked()["reasons"]["h"]["decision"])
 
     def test_budget_and_unsupported_answers(self):
-        ask = Mock(return_value={"rows": [[1, "路", 1, 1], [2, "同", 1, 1]]})
+        ask = Mock(return_value={"rows": [[1, "输出速率", "输出速率"], [2, "输出速率", "输出速率"]]})
         self.assertFalse(build.review(self.data, self.keys, 0, ask))
         self.assertEqual(2, len(build.review(self.data, self.keys, 1, ask)))
         ask.assert_called_once()
-        for output in (None, {}, {"rows": [[1, "路", 1, 1]]*2},
+        for output in (None, {}, {"rows": [[1, "输出速率", "输出速率"]]*2},
                        {"rows": [[1, "赢", 1, 1], [2, "同", -1, 1]]}):
             self.assertFalse(build.review(self.data, self.keys, 1, Mock(return_value=output)))
         self.assertFalse(build.review(self.data, self.keys, 1, Mock(side_effect=TimeoutError)))

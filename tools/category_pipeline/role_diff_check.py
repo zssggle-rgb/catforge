@@ -1,6 +1,8 @@
 """Audit directed comparisons from the original fact graph and the sealed review ballot."""
 from collections import Counter
 from decimal import Decimal
+import re
+from unicodedata import normalize
 
 from intake_check import require
 from run import fingerprint
@@ -11,7 +13,7 @@ def screen(data, votes):
     """Quarantine unsupported links. A partial match cannot upgrade the whole reason."""
     facts = data["facts"]
     cleared = []
-    for s, t, h, tag, i, j in votes:
+    for s, t, h, quotes, i, j in votes:
         left, right = (facts["index"][k] for k in (s, t))
         trial = facts["products"][s]["comparisons"][t]["reasons"][h]
         if i not in left["passages"] or j not in right["passages"] or trial["state"] == "撤回":
@@ -32,13 +34,13 @@ def screen(data, votes):
         if right["passages"][j]["slot"] not in anchored:
             continue
         a, b = left["passages"][i]["text"], right["passages"][j]["text"]
-        if not a.strip() or not b.strip() or tag not in ("同", "部", "路"):
+        if not isinstance(quotes, list) or len(quotes) != 2 or not all(
+                isinstance(q, str) and 3 <= len(q) <= 40 and q in text for q, text in zip(quotes, (a, b))):
             continue
-        if tag == "路" and (a in b or b in a):
-            tag = "部"
-        if tag == "同" and trial["state"] != "保留":
-            tag = "部"
-        cleared.append([s, t, h, tag, i, j])
+        x, y = [re.sub(r"[\d\W_]+", "", normalize("NFKC", q).casefold()) for q in quotes]
+        if not x or not y or x in y or y in x or quotes[0] in b or quotes[1] in a:
+            continue
+        cleared.append([s, t, h, quotes, i, j])
     return sorted(cleared)
 
 
@@ -97,16 +99,27 @@ def _trial(facts, s, t, h, ballot):
     refs = sorted(old["refs"]) if before in {"保留", "收窄"} else []
     source, target = facts["index"][s], facts["index"][t]
     require(all(r in target["passages"] for r in refs), "对手引文丢失")
+    paths = {}
+    for q, field in target["fields"].items():
+        own = source["fields"].get(q, {})
+        if field["active"] and h in own.get("active", []):
+            for code, path in field["paths"].items():
+                linked = own["paths"].get(code, {})
+                if (h in linked.get("reasons", []) and path["basis"] == "standard"
+                        and linked["basis"] == "standard"):
+                    paths.setdefault(q, {})[code] = sorted(path["standards"])
+    context = sorted(r for r, row in target["passages"].items() if r not in refs and any(
+        target["passages"][v]["slot"] == row["slot"] for v in refs))
     accepted = None
-    decision = "common" if before == "保留" else "partial" if refs else "unknown"
+    decision = "shared_standard" if paths and before != "撤回" else "unknown"
+    if refs:
+        decision = "common" if before == "保留" else "partial"
     if ballot:
-        tag, left, right = ballot
-        label = {"同": "common", "路": "route_candidate", "部": "partial"}[tag]
-        accepted = dict(kind=label, left=left, right=right)
-        if decision != "common" or tag == "路":
-            decision = label
+        quotes, left, right = ballot
+        accepted = dict(left=left, right=right, quotes=quotes)
+        decision = "route_candidate"
     rates = _metrics(source, target, h)
-    return dict(inherited=before, shared_refs=refs, review=accepted, rates=rates,
+    return dict(inherited=before, shared_refs=refs, review=accepted, rates=rates, context_leads=context, standards=paths,
                 decision="reported_rate" if rates else decision)
 
 
