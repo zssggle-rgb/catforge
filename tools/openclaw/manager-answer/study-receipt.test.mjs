@@ -67,7 +67,10 @@ test("a promotion shortlist is a different receipt from the confirmed offers", (
   const selection = { brand: product.brand, objective: "volume" };
   const query = task("PS-02", {channel, view: "promotion_plan", promotion_selection: selection});
   pin(query, []);
-  const report = { question_id: "PS-02", channel, version, scope, weekly_edition: {version: weekly_version},
+  const weeks = ["26W47", "26W48", "26W49", "26W50"];
+  query.study.ctx.participants.roster = [{...product, sku: "A"}];
+  query.study.ctx.participants.weeks = [...weeks];
+  const report = { question_id: "PS-02", channel, version, scope, weekly_edition: {version: weekly_version, weeks},
     ...selection, candidate_skus: ["A"], excluded_skus: [], members: [{...product, sku: "A", role: "own"}] };
   const data = specialized({promotion_selection: report});
   assert.deepEqual(acceptStudy(query, data).subjects, []);

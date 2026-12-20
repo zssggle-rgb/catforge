@@ -86,7 +86,7 @@ function selection() {
   return fixture("PS-02", { view: "promotion_plan", promotion_selection }, [], {
     promotion_selection: { ...edition, channel, question_id: "PS-02", ...promotion_selection,
       members: [a, b].map(pick), candidate_skus: [a.sku], excluded_skus: [b.sku] },
-  });
+  }, { roster: [a, b], weeks: current });
 }
 
 test("proposed PS-02 selection needs authorized scope, no names, matched brand and partition", () => {
@@ -96,6 +96,11 @@ test("proposed PS-02 selection needs authorized scope, no names, matched brand a
   clarifies(f, x => delete x.promotion_selection.objective, (x, ctx) => ctx.models.push(a.model),
     (x, ctx) => delete ctx.participants);
   rejects(f, d => d.promotion_plan = {}, d => d.promotion_review = {},
+    d => { d.promotion_selection.members.pop(); d.promotion_selection.excluded_skus = []; },
+    d => { d.promotion_selection.members = []; d.promotion_selection.candidate_skus = []; d.promotion_selection.excluded_skus = []; },
+    d => d.promotion_selection.members[0].model = c.model,
+    d => d.promotion_selection.weekly_edition.weeks.pop(),
+    (d, t) => delete t.study.ctx.participants.roster,
     d => d.promotion_selection.brand = "乙牌", d => d.promotion_selection.objective = "traffic",
     d => d.promotion_selection.excluded_skus = [a.sku], d => d.promotion_selection.members[0].role = "competitor",
     d => d.promotion_selection.weekly_edition.version = "other", d => d.promotion_selection.channel = compare_channel,

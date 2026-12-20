@@ -188,7 +188,7 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
   const { ctx, scope } = context(prompt, constraints);
   const matches = candidates(ctx, modules);
   if (participants) requireInput(!resume && matches.length === 1 && matches[0].priority === 2 &&
-    matches[0].id === participants.question, "请单独确认价格体系试算，暂未执行。");
+    matches[0].id === participants.question, "请单独确认本次价格或促销研究，暂未执行。");
   if (!matches.length) return;
   if (!resume && matches[0].priority === 1 && originalIntent(prompt, ctx.models.length)) return;
   requireInput(scope.length <= 1, "一次只能研究一个品类，请明确需要分析的品类。");
