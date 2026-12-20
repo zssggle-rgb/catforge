@@ -36,6 +36,8 @@
 
 ## 技术设计和复核
 
+**逐项撤去依据。** 按[分界缺失的共用约定](README.md#整版缺价带时能回答什么)，先撤价格分界，产品规划分支停止，传播仍可根据同版已有独立证据给限定范围的核对稿。再撤卖点原文，口播、字幕和对应画面必须同步撤下该项主张。选定人群变化后，即使首选卖点未变，也须重选对应路径和素材。
+
 - 产品侧复用 [新品](../../../apps/gtm-mcp/src/catforge_gtm/new_product.py)、[迭代](../../../apps/gtm-mcp/src/catforge_gtm/iteration_plan.py)与[布局](../../../apps/gtm-mcp/src/catforge_gtm/portfolio_plan.py)。对同款、同题、同渠道、同周的关联逐项回查。跨窗口调用按原规则核对单周与经营窗口的关系。受限情况下只返回已有依据。
 - 传播侧复用 [卖点](../../../apps/gtm-mcp/src/catforge_gtm/message_strategy.py)、[宣传方案](../../../apps/gtm-mcp/src/catforge_gtm/campaign.py)与[脚本](../../../apps/gtm-mcp/src/catforge_gtm/content_script.py)。结构化记录应保留每句事实的原文、相关需求、适用条件、不可说的部分和所需素材。含事实的脚本句子连同限定语发送。Skill 选择场景和表达顺序，不能补性能、用户原话、实验或疗效。
 - 验收时固定型号换任务、固定任务换型号，再逐个撤去安装证据、同档条件、对手实测和可拍素材。依次核对首句、动作建议、脚本能否拍摄及哪些内容应降为待核。脚本与产品定义作为拟议成果，效果验证仍需后续动作反馈。
