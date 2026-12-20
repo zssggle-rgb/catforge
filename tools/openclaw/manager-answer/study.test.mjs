@@ -356,6 +356,41 @@ test("ambiguous profile preserves requested brand, original study, task, suffix 
   await assert.rejects(preview({question_id:"CS-01"}), /inconsistent/);
 });
 
+test("selection changes the subject but cannot reinterpret a channel, permission or other nested condition", async () => {
+  const prompt = "样牌512门店、短视频可用，怎么组织宣传？";
+  const media = { availability: "available", resources: ["展机", "许可"] };
+  const study = (brief) => one("CS-02", { args: ({ models }) => ({
+    sku: models[0], lookup: "model", profile_type: "campaign_plan", campaign_brief: brief,
+  }) });
+  const options = ["A", "B"].map(suffix => ({ category_code: "REFRIGERATOR", brand: "样牌",
+    model: "XY-512" + suffix, sku: "sku" + suffix, version: "v1" }));
+  const initial = await dispatch(prompt, signal, { modules: study({ goal: null, channels: [media] }),
+    read: () => ({ status: "choose_model", field: "sku", options }) });
+  const selected = initial.models[1], text = prompt.replace("样牌512", selected);
+  const resume = JSON.parse(JSON.stringify(continueWith(initial, selected)));
+  assert.doesNotMatch(JSON.stringify(resume), /展机|许可|campaign_brief|available/);
+  const same = study({ channels: [{ resources: media.resources, availability: "available" }], goal: null });
+  const request = await plan(text, undefined, resume, same);
+  assert.equal(request.args.sku, "XY-512B");
+  assert.equal(request.args.version, "v1");
+  assert.equal(request.args.campaign_brief.channels[0].availability, "available");
+  let reads = 0;
+  for (const altered of [
+    { channels: [media] }, { goal: "recall", channels: [media] }, { goal: null, channels: [] },
+    { goal: null, channels: [{ ...media, availability: "unknown" }] },
+    { goal: null, channels: [{ ...media, resources: ["许可", "展机"] }] },
+    { goal: null, channels: [{ ...media, resources: ["展机"] }] },
+  ]) {
+    await assert.rejects(dispatch(text, signal, { modules: study(altered), read: () => { reads++; } }, resume),
+      error => error instanceof Clarify && /选款.*条件/.test(error.message));
+  }
+  assert.equal(reads, 0);
+  for (const change of [{ version: "v2" }, { studyScopes: undefined }, { studyScopes: [] },
+    { studyScopes: [null] }, { studyScopes: ["wrong"] }, { studyScopes: [resume.studyScopes?.[0], "extra"] }]) {
+    await assert.rejects(plan(text, undefined, { ...resume, ...change }, same), Clarify);
+  }
+});
+
 test("two model selections keep both original SKU keys and roles through the last receipt", async () => {
   const modules = one("PI-02", {
     args: ({ models }) => ({ lookup: "model", own: models[0], competitor: models[1] }),
