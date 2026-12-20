@@ -479,7 +479,7 @@ test("a growth decomposition can name share without requesting market position",
   const modules = new Map([
     ...one("MR-01", { match: ({ prompt }) => /份额|地位/u.test(prompt) ? 2 : 0 }),
     ...one("MR-04", { match: ({ prompt }) => /销量|增长|份额/u.test(prompt) ? 2 : 0 }),
-    ...one("BA-01", { args: () => query }),
+    ...one("BA-01", { args: () => ({ ...query }) }),
   ]);
   for (const tail of ["增长来自大盘还是份额？", "销量、销额、均价和份额怎样变化？增长或下滑主要来自哪些产品？"]) {
     const text = "样牌冰箱" + tail;
