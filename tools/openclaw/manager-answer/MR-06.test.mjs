@@ -30,6 +30,18 @@ test("share scenario asks for category and exact product together, latest week u
     { ...defaults, channel: "专业电商", weeks: 2, space_metric: "units" });
 });
 
+test("only a named whole channel can be requested without more conditions", async () => {
+  for (const [subject, sku] of [["样牌 XY-505A", "XY-505A"], ["容声505，", "容声505"]]) {
+    for (const channel of ["专业电商", "平台电商"]) {
+      const prefix = "冰箱" + subject + "只看" + channel;
+      const question = "如果拿到同档参考份额，还有多少可争取空间？";
+      assert.deepEqual((await route(prefix + question)).args, { ...defaults, sku, channel });
+      for (const range of ["城南店", "3000至4000这一档", "高价带", "中价位", "旗舰店", "和其他渠道"])
+        await assert.rejects(route(prefix + range + question), Clarify, range);
+    }
+  }
+});
+
 test("user target, two direct fields and channel remain explicit through selection", async () => {
   for (const value of ["0", "15", "20.125", "100"]) {
     const prompt = "冰箱 样牌 XY-505A 在平台电商截至26W50近四周按战场M4-02和M5-03并集，目标份额" + value + "％，能多卖多少台？";
