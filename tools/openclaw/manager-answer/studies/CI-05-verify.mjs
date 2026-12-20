@@ -156,7 +156,9 @@ function checkFindings(data, d) {
         });
       });
       check(r === f.evidence_refs.length);
-      factors.push({ stage, need, row: f });
+      const lead = row(path + "/need", "选购判断", "选购角色 · " + need.number, "conditional");
+      check(lead.evidence_refs.length === 1 && lead.detail.includes(need.factor) && lead.detail.includes(d.product.model));
+      factors.push({ stage, need, row: f, headline: lead.detail });
     });
   }
   check(pointKeys.size === Object.keys(d.points).length);
@@ -190,6 +192,7 @@ function checkFindings(data, d) {
     [choice.own, choice.competitor].forEach((key, j) =>
       take("direct/participants/" + pointer(key), participants[key].model, "授权型号", f.evidence_refs[j + 1]));
     return { row: f, counter, topic: choice.reason ?? "", day: choice.day, id: choice.evidence_id,
+      stated: choice.comparable && choice.stated_delta != null && /愿意多(?:花|付)|愿付|愿意加价/.test(choice.quote),
       other: participants[choice.own === d.product.sku ? choice.competitor : choice.own] };
   });
   directions.forEach((direction, n) => {

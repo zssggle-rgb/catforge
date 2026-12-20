@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -54,7 +55,8 @@ function sample({ buyer = false, empty = false } = {}) {
   const data = { schema_version: "1.2", generation: "rules", version: "v", scope, summary,
     status: empty ? "unavailable" : "partial", gaps: ["同版范围有限"], follow_ups: [],
     provenance: { snapshot_id: "snap", evidence: [] },
-    report: { title: "购买决策", focus: "建议核实选择方向。", findings: [] } };
+    report: { title: buyer ? "购买决策" : model + " · 暂未取得买家原话", context: "仅限同版。",
+      focus: "建议核实选择方向。", findings: [] } };
   function cite(excerpt, path, source) {
     const id = "E" + (data.provenance.evidence.length + 1);
     data.provenance.evidence.push({ evidence_id: id, excerpt, source, field_path: "/purchase_decision/" + path });
@@ -78,6 +80,7 @@ function sample({ buyer = false, empty = false } = {}) {
     const refs = add(label + " · " + name, task, path, "同题选购 · " + need.number, "conditional");
     refs.push(cite(name, path + "/need/criteria/0", "本款选择标准"));
     if (i === 2) refs.push(cite("双系统", path + "/need/criteria/0/responses/0/quotes/0", "同题厂家引文"));
+    add("选购判断", model + " · " + name, path + "/need", "选购角色 · " + need.number, "conditional");
   }
   const points = {};
   if (!empty) {
@@ -124,23 +127,25 @@ function sample({ buyer = false, empty = false } = {}) {
 
 test("prioritize same task over shared scene and exclusions, retain stage and original findings", () => {
   const data = sample();
-  const [gate, clean, smell, other, missing] = data.report.findings;
+  const [gate, clean, smell, other, missing] = data.report.findings.filter(f => f.label !== "选购判断");
   const result = present(data);
   assert.deepEqual(result.subjects, [model]);
+  assert.equal(result.headline, model + " · 安装");
   assert.deepEqual(result.primary, [gate, clean]);
   assert.deepEqual(result.optional, [smell, other]);
   assert.equal(present(data, "怕串味为什么买").primary[0], smell);
   assert.equal(present(data, "小厨房为什么买").primary[0], gate);
   assert.equal(present(data, "怕电费高，会为什么买").primary[0], other);
   assert.equal(present(data, "不关心串味，只看净味").primary[0], clean);
+  assert.equal(present(data, "哪些是入选和放弃条件？").primary[0], gate);
   assert.equal(present(data, "除菌", { ...args, sku: "小美 xx-372a（s）" }).primary[0], clean);
   assert.throws(() => present(data, "要制冰，为什么会买"), Clarify);
   assert.throws(() => present(data, "必须省电又要嵌入，为什么买"), Clarify);
-  for (const prompt of ["实际下单原因是什么", "有没有买家原话", "只看入选的消费者原话"]) {
+  for (const prompt of ["实际下单原因是什么", "有没有买家原话", "只看入选的消费者原话", "买家入选原话有吗"]) {
     const result = present(data, prompt);
     assert.deepEqual(result.primary, [missing]);
     assert.deepEqual(result.optional, []);
-    assert.equal(result.headline, data.summary);
+    assert.equal(result.headline, data.report.title);
   }
   assert.deepEqual(present(sample({ empty: true })).primary, []);
 });
@@ -156,6 +161,7 @@ test("buyer records respect competitor, contrary choice and intent", () => {
   assert.deepEqual(present(data, "与小冰相比，买家原话").primary, [declined]);
   assert.throws(() => present(data, "与大冰相比，买家原话"), Clarify);
   assert.throws(() => present(data, "关于省电的买家原话"), Clarify);
+  assert.throws(() => present(data, "买家的支付意愿"), Clarify);
   assert.throws(() => present(data, "老年人为什么会买"), Clarify);
 });
 
@@ -202,4 +208,26 @@ test("rebuild Writer analysis from original response, including question order, 
     corrupt(data);
     assert.throws(() => present(data), /回执/);
   }
+});
+
+test("route the original request, bind the card and reject unsupported PICK text", {
+  skip: !existsSync(new URL("./study-receipt.mjs", import.meta.url)) && "requires the shared #252 entry",
+}, async () => {
+  const { plan } = await import("./task.mjs");
+  const { acceptStudy } = await import("./study-receipt.mjs");
+  const { renderAnswer } = await import("./contract.mjs");
+  const { managerCard } = await import("../feishu-expert/card.mjs");
+  const original = await plan("顾客为什么会把容声505列入备选？");
+  assert.equal(original.question, "CI-05");
+  assert.equal(original.args.sku, "容声505");
+  const data = sample();
+  const inferred = acceptStudy(await plan("顾客为什么会把小美372列入备选？"), data);
+  const answer = renderAnswer(inferred, "PICK 9 9 9");
+  assert.equal(answer.actionSource, "default");
+  assert.match(JSON.stringify(managerCard(answer)), /嵌入橱柜/);
+  const only = acceptStudy(await plan("小美372有没有买家原话？"), data);
+  const reply = renderAnswer(only, "PICK 0 1 2");
+  assert.equal(reply.followUps[0].question, data.follow_ups[1].question);
+  assert.doesNotMatch(JSON.stringify(managerCard(reply)), /嵌入橱柜|除菌|双系统/);
+  assert.match(reply.report, /暂未取得买家原话/);
 });

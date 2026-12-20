@@ -1,5 +1,4 @@
 import { requireInput } from "../study-kit.mjs";
-
 import { verifiedRows } from "./CI-05-verify.mjs";
 
 const motive = /(?:购买|下单|放弃|入围|入选)(?:的)?(?:动机|原因|理由|决策|驱动)|入选(?:条件|依据|门槛|理由)|(?:哪些|什么).{0,8}(?:左右|影响|决定).{0,6}(?:入选|购买|下单|最终选择|买不买)/;
@@ -22,7 +21,8 @@ const actualChoice = /具名(?:选择|取舍)|选择记录|实际选|最后选�
 const noInference = /(?:只|仅)(?:看|问|要|给|查|讲).{0,8}(?:买家|原话|原评|自述|取舍记录)|不要(?:推断|假设)/;
 const rawBuyer = /(?:买家|顾客|消费者|用户).{0,6}(?:原话|原评|自述|亲述|自己说)|(?:原话|原评).{0,5}(?:下单|购买|选择|放弃)/;
 const decision = /备选|候选|门槛|入选|入围|可能|图什么|图啥/;
-const competitor = /(?:与|跟|和|对比|相比|对手是|对照款是|放弃了?|改选了?)([\p{Script=Han}A-Za-z0-9()_-]{2,32}?)(?:之间|对比|相比|比较|时|后|而|这款|那款|的(?:原话|记录)|[，。？！、,\s]|$)/u;
+const competitor = /(?:与|跟|和)([\p{Script=Han}A-Za-z0-9()_-]{2,32}?)(?:之间|对比|相比|比较|二选一)|(?:对比|对手是|对照款是|改选了?|放弃了?)([\p{Script=Han}A-Za-z0-9()_-]{2,32}?)(?:时|后|而|这款|那款|的(?:原话|记录)|[，。？！、,!?\s]|$)/u;
+const payment = /支付意愿|愿意多(?:花|付)|愿付|愿意加价/;
 
 function focus(factors, prompt, terms) {
   if (!terms.length) return factors.filter(({ need }) => [need.factor, ...need.tasks.map(t => t.name)]
@@ -53,23 +53,26 @@ function priority(a, b) {
 }
 
 function buyerRows({ selected, reviews }, prompt, terms, product) {
-  const name = competitor.exec(prompt)?.[1];
+  const match = competitor.exec(prompt);
+  const name = match?.[1] ?? match?.[2];
   const target = name && ![product.model, product.brand].includes(name) &&
-    !/^(?:本款|这款|它|另一款|原因|理由|条件|原话|了吗|购买|什么|哪些|满足|记录)/.test(name) &&
+    !/^(?:本款|这款|它|另一款|对手|竞品|原因|理由|条件|原话|了吗|购买|什么|哪些|满足|记录|的是|的原因|的理由|的条件)/.test(name) &&
     !terms.some(t => t.test(name)) ? name : null;
   const relevant = x => terms.every(t => t.test(x.topic));
   const order = (a, b) => Number(b.counter) - Number(a.counter) ||
     (b.day ?? "").localeCompare(a.day ?? "") || (a.id ?? "").localeCompare(b.id ?? "");
-  const choices = selected.filter(x => relevant(x) && (!target || x.other &&
+  const choices = selected.filter(x => relevant(x) && (!payment.test(prompt) || x.stated) && (!target || x.other &&
     [x.other.brand, x.other.model, x.other.brand + x.other.model].includes(target))).sort(order);
   if (target) requireInput(choices.length, "没有与指定对手身份、条件一致的具名选择原话。请核对对手完整型号和同次选择记录。");
-  const accounts = target || actualChoice.test(prompt) ? [] : reviews.filter(relevant).sort(order);
+  if (payment.test(prompt)) requireInput(choices.length, "暂缺同次同权益报价及买家明确表达的支付意愿，不能由成交价差推断。");
+  const accounts = target || actualChoice.test(prompt) || payment.test(prompt) ? [] : reviews.filter(relevant).sort(order);
   return tradeoff.test(prompt) || target ? [choices, accounts] : [accounts, choices];
 }
 
 function pickRows(data, rows, prompt) {
   const { factors, missing } = rows;
-  const directOnly = noInference.test(prompt) || actualChoice.test(prompt) ||
+  const directOnly = noInference.test(prompt) || actualChoice.test(prompt) || payment.test(prompt) ||
+    (rawBuyer.test(prompt) && !/(?:以及|还想|同时|另外|再看|并列|也要)/.test(prompt)) ||
     ((direct.test(prompt) || rawBuyer.test(prompt)) && !decision.test(prompt));
   const positive = prompt.replace(/(?:不关心|不考虑|不用管|不看|不问|忽略|不在意|排除)[^，,。；;！？]*?(?=只看|只问|只关心|[，,。；;！？]|$)/gu, "");
   const terms = topics.filter(t => t.test(positive));
@@ -90,10 +93,10 @@ function pickRows(data, rows, prompt) {
   const primary = lead.slice(0, 5);
   const rest = directOnly || needs.length ? more : [...ordered.map(f => f.row), ...more];
   const optional = rest.filter(row => !primary.includes(row)).slice(0, 2);
-  const selected = needs[0] ?? (!directOnly && ordered.find(x => x.row === primary[0]));
+  const selected = ordered.find(x => x.row === primary[0]);
   const installation = selected && topics[0].test(selected.need.factor + selected.need.tasks.map(x => x.name).join(""));
   return { subjects: [data.purchase_decision.product.model], primary, optional,
-    headline: directOnly || !primary.length ? data.summary : primary[0].detail,
+    headline: selected?.headline ?? (missing && !noEvidence ? data.summary : data.report.title),
     actions: directOnly || !factors.length ? [data.report.focus] : [
       installation ? "建议先量柜位、预留、正面凸出和开门空间，再按安装图核对顾客的必备条件。" :
         "建议先确认顾客的必备条件，资料缺失时保留待核，实测不满足时再排除。",
@@ -105,7 +108,7 @@ export default {
   match({ prompt, models }) {
     if (/竞品榜|备选竞品|哪些备选|哪些竞品|哪些对手|怎么选|选哪款|怎么讲|怎么写|文案|脚本|调价|促销方案|买的人(?:少|多)|销量下滑|体验评价|使用后|用完/.test(prompt)) return 0;
     if (models.length > 1 && !rawBuyer.test(prompt) && !actualChoice.test(prompt)) return 0;
-    if (motive.test(prompt) || why.test(prompt) || intent.test(prompt) || rawBuyer.test(prompt) ||
+    if (motive.test(prompt) || why.test(prompt) || intent.test(prompt) || rawBuyer.test(prompt) || payment.test(prompt) ||
         actualChoice.test(prompt) || (direct.test(prompt) && /购买|买它|下单|选择|支付意愿/.test(prompt))) return 2;
     return /(?:顾客|消费者|买家|客户).{0,12}(?:看中|看上|看重|会考虑|图啥|图什么|会放弃)/.test(prompt) ? 1 : 0;
   },

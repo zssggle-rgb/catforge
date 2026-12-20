@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Literal
 
-from .catalog import Product, ProductScope, Record, Selector, Text, require
+from .catalog import Product, ProductScope, Record, Selector, Text, known, require
 from .definition import SellingPoint, read_product_definitions
 from .demand import Need, read_consumer_demands
 from .observations import Feedback, Selection, Window
@@ -85,7 +85,7 @@ def _direct(snapshot: Snapshot, sku: str) -> DirectEvidence:
         require(row.own in catalog.grant.own and row.competitor in catalog.grant.competitors
                 and row.chosen in (row.own, row.competitor), "选择方向或授权范围错误")
         pair = [catalog.view(key) for key in (row.own, row.competitor)]
-        if not all(item.brand for item in pair):
+        if not all(known(item.brand) for item in pair):
             directions.append(Direction(event=row.event, day=row.day, evidence_id=row.evidence_id,
                                         chose_target=row.chosen == sku))
             continue

@@ -24,6 +24,8 @@ def _factor_text(factor, points):
     for label, items in (("目标客群", need.audiences), ("场景", need.scenes), ("任务", need.tasks)):
         if items:
             lines.append(f"{label}　" + _join(item.name for item in items))
+    if need.scenes and not need.tasks:
+        lines.append("只有场景线索，缺少同题任务，不能据此认定具体需求。")
     if not need.criteria:
         return "\n".join([*lines, need.question, "缺少同题选择标准，暂不能判断这项要求能否满足。"])
     incomplete = False
@@ -43,8 +45,9 @@ def _factor_text(factor, points):
                          for spec in points[r.point.code].specifications if spec.caution)
         if checks or cautions:
             lines.append("尚需核对　" + _join((checks, cautions)))
-        if any(r.prerequisites for r in criterion.responses):
-            lines.append("上述回应有适用前提，核实前不能认定满足。")
+        prerequisites = _join(_condition(p) for r in criterion.responses for p in r.prerequisites)
+        if prerequisites:
+            lines.append(f"适用前提　{prerequisites}。核实前不能认定满足。")
     if factor.stage == "shortlist":
         lines.append("若顾客把这项要求列为必备，核实不满足时才考虑放弃。"
                      + ("先补齐缺少的依据。" if incomplete else "满足时可列入备选。"))
@@ -52,11 +55,14 @@ def _factor_text(factor, points):
         lines.append("用上述标准核对另一款。同等条件下都能满足，就不能靠这一项解释最终选择。")
     else:
         lines.append("这项关注尚未被列为入选门槛或重点比较因素。")
+    if factor.stage != "shortlist":
+        lines.append("只有顾客明确要求且核实本款不满足时，才有放弃依据。")
     return "\n".join(lines)
 
 
 def _factor_findings(w, d):
     specs = {}
+    name = f"{d.product.brand or ''} {d.product.model}".strip()
     for stage, label in LABELS.items():
         for i, factor in enumerate(d.factors):
             if factor.stage != stage:
@@ -84,6 +90,15 @@ def _factor_findings(w, d):
                         refs.append(specs[pointer])
             w.findings.append(Finding(label=f"{label} · {need.factor}", detail=detail,
                                       evidence_refs=tuple(dict.fromkeys(refs)), confidence="conditional"))
+            if not any(r.point for c in need.criteria for r in c.responses):
+                lead = f"「{need.factor}」缺少同题回应，是否满足仍待核。"
+            elif stage == "shortlist":
+                lead = f"「{need.factor}」可能影响入选，先核实顾客是否把它当作必备条件。"
+            elif stage == "compare":
+                lead = f"「{need.factor}」值得同条件比较，暂不能据此认定最终选择。"
+            else:
+                lead = f"「{need.factor}」是补充关注项，尚不能当作入选门槛。"
+            w.add("选购判断", f"{name} · {lead}", path + "/need", f"选购角色 · {need.number}", "conditional")
 
 
 def _examples(sources):
@@ -165,7 +180,7 @@ def describe_purchase_decision(d, query):
     reviews = "有可核验的消费者购买理由原评。" if direct.reasons else "暂未取得可核验的购买理由原评。"
     if direct.choices:
         declined = sum(c.chosen != d.product.sku for c in direct.choices)
-        choices = f"具名选择共 {len(direct.choices)} 条，其中 {declined} 条选择另一款。仅代表所列记录。"
+        choices = f"本款全部具名选择共 {len(direct.choices)} 条，其中 {declined} 条选择另一款。仅代表所列记录。"
     else:
         choices = "暂未取得双方身份均可核实的具名选择记录。"
     summary = reviews + choices
