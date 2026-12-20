@@ -52,6 +52,32 @@ function selection(prompt) {
   return args;
 }
 
+// Remove only actual request slots and the language used to ask about the map.
+// An unconsumed qualifier can be an unknown brand, a longer market name or a
+// negation. Dropping any of them could reverse the question or widen its scope.
+const mapWords = new RegExp([
+  /专家分析|麻烦|请问|帮我|给我|想了解|想知道|想看|看看|看一下|画一张|查一下|查询|梳理|介绍|说明|解释|分析|列出|列一下|给出|展示|请|一下/,
+  /冰箱|洗衣机|空调|彩电|电视|电热水器|油烟机|冰柜|品类|全品类|整个|全部|所有|现在|目前|这类/,
+  /市场全景地图|市场地图|细分市场|基础市场|价值战场|基础归属|市场|战场|全图|目录|地图|分界|边界|结构|规格组合|规格|价格带|价带|价位|价格|分档/,
+  /消费者|顾客|围绕|选购问题|购买问题|选购|比较|涉及|关注|入场依据|入场理由|依据|理由|原因|为什么|哪些|哪几|哪|多少|几个|好几个|几/,
+  /同一台|同一款|同一个|同一|同款|一台|一款|一个|一张|产品|机型|型号|成员|名单|清单|款|台|个|种|块|类|档/,
+  /仅前者|仅后者|只有前者|只有后者|只进前者|只进后者|交集|并集|差集|去重合计|至少一个|合起来|共同|同时|都进|重叠|重合|去重|多场|多个/,
+  /怎么|如何|按什么|什么|划分|分成|分块|归属|分|切|划|最多|一共|具体|不同|可以|可不可以|能不能|能否|能|参加|参与|进入|进|入场|关联|对应|覆盖|有没有|还有|有|是|都|还/,
+  /以及|或者|和|与|及|等|按|在|各|里|中|内|的|了|吗|呢|啊|场|[\s，,。.!！、？?：:；;（）()]/,
+].map(r => r.source).join("|"), "gu");
+
+function confirmScope(prompt, selected, channel) {
+  requireInput(!/排除|剔除|除去|除了|除外|去掉|不看|不要|不含|不包括|以外|之外|非/.test(prompt),
+    "暂不支持排除市场，请指定要查看的基础市场全名。");
+  let rest = prompt.replace(quotedMarket, " ").replace(doorMarket, " ").replace(code, " ");
+  if (channel) rest = rest.replaceAll(channel, " ");
+  if (selected.band) rest = rest.replace(/(?:低于\d+|\d+至低于\d+|\d+及以上)\s*元?/, " ");
+  if (selected.coverage) rest = rest.replace(gaps.find(([key]) => key === selected.coverage)[1], " ");
+  if (selected.market || selected.coverage) rest = rest.replace(/只看|只查|仅看|仅查|只要|限定为|限于/g, " ");
+  requireInput(!rest.replace(mapWords, ""),
+    "请用目录中的市场全名（如市场「多门冰箱」）、战场编码或已发布价带标签。品牌、任意规格和指定页暂不支持。");
+}
+
 function args({ prompt, models, category, channel, channels = [], dates = [], dimension }) {
   requireInput(category && !models.length, "请指定一个品类查询市场地图，单款请另查市场位置。");
   requireInput(!dates.length && channels.length <= 1 && !dimension && !/本周|这周|季度|同比|环比|在售|动销/.test(prompt),
@@ -62,16 +88,7 @@ function args({ prompt, models, category, channel, channels = [], dates = [], di
     requireInput(bands.length === 1 && selected.market && channel, "请给出一个基础市场、渠道及目录中的单个价带标签。");
     selected.band = bands[0];
   }
-  // A market name or field code goes to the catalog verbatim. Never expand a
-  // constrained request (brand, capacity, informal field name) to the category.
-  const rest = prompt.replace(quotedMarket, "").replace(doorMarket, "").replace(code, "")
-    .replace(bands[0] ?? "", "").replace(/平台电商|专业电商/g, "");
-  const scope = rest.replace(/按(?:价格|规格)(?:[、和与及](?:价格|规格))*等?/gu, "")
-    .replace(/专家分析|麻烦|请问|帮我|看看|看一下|给我|画一张|查一下|查询|梳理|介绍|整个|一下|所有|现在|目前|这类|一张|分析|怎么|如何|划分|只看|只查|仅看|请|的|\s/g, "");
-  requireInput(!/[\d%％]|品牌|本品|我品|限定|排除|剔除|除了|不含|去掉|以上|以下|以内|[「“"]|第.页|下一页|风冷|嵌入|保鲜|净味|除菌|节能|对开门|多门|双门|三门|低端|高端|中端|大容量/.test(rest)
-    && !/[\p{L}]{2,}(?:冰箱|洗衣机|彩电|电视|空调|油烟机|冰柜|热水器)/u.test(scope)
-    && !/(?:只看|只查|仅看|只要).{1,8}(?:战场|市场|机型)/.test(rest.replace(/(?:只看|只查|仅看|只要)(?:基础市场|价值战场|战场|市场)/g, "")),
-    "请用目录中的市场全名（如市场「多门冰箱」）、战场编码或已发布价带标签。品牌、任意规格和指定页暂不支持。");
+  confirmScope(prompt, selected, channel);
   return { category_code: category, include_membership_summary: true, ...(channel && { channel }), ...selected };
 }
 

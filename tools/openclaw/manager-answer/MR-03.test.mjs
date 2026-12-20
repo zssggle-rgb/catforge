@@ -61,6 +61,26 @@ test("clarify rather than silently broadening explicit scope", () => {
   }
 });
 
+test("preserve the complete market name, polarity and postposed qualifiers before any read", () => {
+  for (const text of [
+    "非多门冰箱有哪些机型？", "不看多门冰箱，市场地图还剩哪些？", "十字对开门冰箱有哪些机型？",
+    "冰箱市场地图，只看容声", "冰箱市场地图里容声有哪些机型？", "冰箱市场地图，限美的", "冰箱市场地图，只看两门",
+    "冰箱市场地图，不包括市场「多门冰箱」", "多门冰箱以外的市场有哪些款？", "冰箱市场地图只查新牌子",
+    "冰箱市场地图里风直冷的机型", "冰箱市场「多门冰箱」的机型只看某某牌", "某某牌多门冰箱的成员名单",
+    "多门冰箱战场M4-01和M4-02的交集，只查容声",
+  ]) {
+    assert.equal(study.match({ ...ctx, prompt: text }), 2, text);
+    assert.throws(() => query(text), Clarify, text);
+  }
+  for (const text of ["冰箱市场地图，只看多门冰箱", "冰箱市场「多门冰箱」有哪些机型？"]) {
+    assert.deepEqual(query(text), { ...args, market: "多门冰箱" });
+  }
+  for (const [word, operation] of [["交集", "intersection"], ["仅前者", "left_only"]]) {
+    assert.deepEqual(query("冰箱市场「多门冰箱」M4-01 与 M4-02 " + word),
+      { ...args, market: "多门冰箱", fields: ["M4-01", "M4-02"], operation });
+  }
+});
+
 // Independent adversarial fixture. The Python protocol test also passes actual
 // get_market_map structuredContent to this adapter for every supported view.
 function bind(data) {
