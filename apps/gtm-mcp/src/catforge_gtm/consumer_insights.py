@@ -1,6 +1,6 @@
 """CI-03. Resolve a demand before paging, preserving local question and retail boundaries."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from itertools import combinations, groupby
 from typing import Literal
 
@@ -24,6 +24,15 @@ class PathFilter(Record):
 class Reach(Record):
     skus: tuple[Text, ...]
     channels: tuple[NeedTotal, ...]
+
+
+class DimensionEntry(Record):
+    dimension: Literal["audience", "scene", "task", "concern", "value"]
+    code: Text | None
+    name: Text
+    questions: int
+    links_sha256: Digest
+    market_index: int
 
 
 class Witness(NeedLink):
@@ -58,18 +67,22 @@ class Trace(Record):
     filtered_market: Reach | None
 
 
-class Increment(Record):
-    key: Text
+class AdditionalCoverage(Record):
     rank: int
     additional_skus: tuple[Text, ...]
     current: Totals
     evidence_sha256: Digest
 
 
+class Increment(AdditionalCoverage):
+    key: Text
+
+
 class Ranking(Record):
     channel: Text
     metric: Literal["units", "revenue"]
     order: tuple[Increment, ...]
+    tied_totals: tuple[AdditionalCoverage, ...]
     unranked: tuple[Text, ...]
 
 
@@ -92,11 +105,43 @@ class DemandInsights(Record):
     grouped_questions: int
     complete_questions: int
     complete_skus: int
+    dimensions: tuple[DimensionEntry, ...]
+    dimension_markets: tuple[Reach, ...]
+    filtered_union: Reach | None
     path_coverage: tuple[Trace, ...]
     market_examples: tuple[Ranking, ...]
     largest_pairs: tuple[tuple[Text, Text], ...]
     comparison: Pair | None
     clarification: str | None
+
+
+def dimension_members(needs):
+    """Marginal associations only. Never form a product of independent dimension labels."""
+    rows = defaultdict(set)
+    for ref, need in needs.items():
+        for field, items in (("audience", need.audiences), ("scene", need.scenes), ("task", need.tasks)):
+            for item in items:
+                for tag in item.tags:
+                    rows[field, tag.code, tag.name].add(ref)
+        for standard in need.criteria:
+            for response in standard.responses:
+                for tag in response.common:
+                    rows["concern", tag.code, tag.name].add(ref)
+            for value in standard.groups:
+                # A product group code belongs to one model. Only identical benefit
+                # wording may be looked up together, never local codes across models.
+                rows["value", None, value.name].add(ref)
+    return rows
+
+
+def _directory(needs, reach):
+    indices, entries = {}, []
+    for (dimension, code, name), refs in sorted(dimension_members(needs).items()):
+        skus = tuple(sorted({s for s, _ in refs}))
+        index = indices.setdefault(skus, len(indices))
+        entries.append(DimensionEntry(dimension=dimension, code=code, name=name, questions=len(refs),
+                                      links_sha256=canonical_hash(sorted(refs)), market_index=index))
+    return entries, [reach(skus) for skus in indices]
 
 
 def _matches(tag, requested):
@@ -115,7 +160,7 @@ def _select_standard(need, basis, code, filters):
     for criterion in need.criteria:
         person = next((a for a in need.audiences if any(_matches(t, filters.audience) for t in a.tags)
                        and (not criterion.local_audiences or a.local in criterion.local_audiences)), None)
-        value = next((v for v in criterion.groups if _matches(v, filters.value)), None)
+        value = next((v for v in criterion.groups if not filters.value or filters.value == v.name), None)
         if filters.audience and not person or filters.value and not value:
             continue
         for i, response in enumerate(criterion.responses):
@@ -205,18 +250,23 @@ def _rank(study, groups, index, metric, denominator):
             unknown.append(key)
         else:
             known.append((value, key))
-    order, seen = [], set()
+    def coverage(rank, skus):
+        rows = [row for row in facts if row.sku in skus]
+        return AdditionalCoverage(rank=rank, additional_skus=sorted(skus),
+                                  current=observed_totals(rows, len(skus) * len(current)),
+                                  evidence_sha256=canonical_hash([r.evidence_id for r in rows]))
+
+    order, seen, tied_totals = [], set(), []
     for _, ties in groupby(sorted(known, key=lambda t: (-t[0], t[1])), key=lambda t: t[0]):
         rank, layer = len(order) + 1, set()
         for _, key in ties:
             extra = set(groups[key].skus) - seen
-            rows = [row for row in facts if row.sku in extra]
-            order.append(Increment(key=key, rank=rank, additional_skus=sorted(extra),
-                                   current=observed_totals(rows, len(extra) * len(current)),
-                                   evidence_sha256=canonical_hash([r.evidence_id for r in rows])))
+            order.append(Increment(key=key, **coverage(rank, extra).model_dump()))
             layer.update(extra)
+        if len(order) > rank:
+            tied_totals.append(coverage(rank, layer))
         seen.update(layer)
-    return Ranking(channel=channel, metric=metric, order=order, unranked=unknown)
+    return Ranking(channel=channel, metric=metric, order=order, unranked=unknown, tied_totals=tied_totals)
 
 
 def compare_group_coverage(groups, links, reach, *, explicit):
@@ -266,9 +316,12 @@ def analyze_demand(result: ConsumerMap, study: MarketStudy, groups, *, metric: M
     if path_filter and not any(g.skus for g in selected.values()):
         clarification = "没有同题匹配这些条件的已核记录，请确认场景、客群或选择标准的登记全名。"
     leaders, pair = compare_group_coverage(selected, links, reach, explicit=explicit)
+    dimensions, markets = _directory(needs, reach)
+    filtered = reach({s for g in selected.values() for s in g.skus}) if path_filter else None
     rankings = [_rank(study, selected, i, m, c) for i, c in enumerate(result.category_channels)
                 for m in ("units", "revenue")]
     return DemandInsights(metric=metric, path_filter=path_filter, roster=tuple(result.members), questions=len(needs),
                           grouped_questions=len(grouped), complete_questions=len(complete),
                           complete_skus=len({sku for sku, _ in complete}), path_coverage=traces,
+                          dimensions=dimensions, dimension_markets=markets, filtered_union=filtered,
                           market_examples=rankings, largest_pairs=leaders, comparison=pair, clarification=clarification)

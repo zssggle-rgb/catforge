@@ -28,7 +28,7 @@ function verifyWeeks(page, args) {
     (prior.every(Boolean) ? same(page.windows.previous, prior) : !args.compare_week && !page.windows.previous.length));
 }
 
-// Writer.finish signs the exact response and the non-session request fields.
+// Writer.finish hashes the exact response and the non-session request fields.
 // This checks consistency only. Transport authority is held by follow-binding.
 function canonical(data) {
   if (Array.isArray(data)) return "[" + data.map(canonical).join(",") + "]";
@@ -68,6 +68,11 @@ const keys = n => {
 };
 const pairKey = (s, n) => JSON.stringify([s, n]);
 const tagMatches = (t, term) => !term || term === t.code || term === t.name;
+const scaled = value => {
+  const parsed = /^(\d+)(?:\.(\d{1,4}))?$/u.exec(value);
+  check(parsed);
+  return BigInt(parsed[1] + (parsed[2] ?? "").padEnd(4, "0"));
+};
 
 function verifyTotals(t, size, weeks) {
   check(t.expected_cells === size * weeks && count(t.observed_cells) && t.observed_cells <= t.expected_cells &&
@@ -161,7 +166,7 @@ function verifyExample(page, group, trace, filters, pool) {
   else check(task === null && (!criterion || "concern:" + concern.code === group.key) && !trace.complete);
   if (filters?.scene) check(scene.tags.some(t => tagMatches(t, filters.scene)));
   if (filters?.audience) check(audience.tags.some(t => tagMatches(t, filters.audience)));
-  if (filters?.value) check(value && tagMatches(value, filters.value));
+  if (filters?.value) check(value && value.name === filters.value);
   if (filters?.concern) check(concern && tagMatches(concern, filters.concern));
   if (criterion) {
     const r = criterion.responses[e.response_index];
@@ -180,6 +185,19 @@ function verifyExample(page, group, trace, filters, pool) {
 
 function verifyInsights(page, insights, args) {
   const table = new Map();
+  const roster = new Set(insights.roster);
+  const covered = new Set();
+  for (const r of insights.dimension_markets) {
+    check(unique(r.skus) && r.skus.length && r.skus.every(s => roster.has(s)));
+    verifyChannels(page, r.channels, r.skus.length);
+  }
+  for (const d of insights.dimensions) {
+    check(["audience", "scene", "task", "concern", "value"].includes(d.dimension) &&
+      named(d.name) && (d.dimension === "value" ? d.code === null : named(d.code)) &&
+      count(d.market_index) && count(d.questions) && d.questions <= insights.questions &&
+      insights.dimension_markets[d.market_index]?.skus.length <= d.questions &&
+      /^[0-9a-f]{64}$/u.test(d.links_sha256));
+  }
   check(insights.path_coverage.length === page.groups.length && count(insights.questions) &&
     count(insights.grouped_questions) && insights.grouped_questions <= insights.questions &&
     count(insights.complete_questions) && insights.complete_questions <= insights.grouped_questions &&
@@ -199,7 +217,13 @@ function verifyInsights(page, insights, args) {
       verifyChannels(page, r.channels, r.skus.length);
     }
     verifyExample(page, g, t, args.path_filter, pool.skus);
+    pool.skus.forEach(s => covered.add(s));
     table.set(t.key, pool);
+  }
+  check(Boolean(insights.filtered_union) === Boolean(args.path_filter));
+  if (insights.filtered_union) {
+    check(sameSet(insights.filtered_union.skus, covered));
+    verifyChannels(page, insights.filtered_union.channels, covered.size);
   }
   check(insights.market_examples.length === page.category_channels.length * 2);
   for (const [n, list] of insights.market_examples.entries()) {
@@ -207,21 +231,27 @@ function verifyInsights(page, insights, args) {
     check(list.channel === base.channel && m === (n % 2 ? "revenue" : "units") &&
       sameSet([...list.order.map(t => t.key), ...list.unranked], new Set(table.keys())));
     const prior = new Set(), level = new Set();
-    let last, rank;
+    let last, rank, tied = 0;
     for (const [j, r] of list.order.entries()) {
       const pool = table.get(r.key);
       const value = pool.channels[i].current[m];
-      check(Number(base.current[m]) > 0 && value !== null && (!j || Number(last) >= Number(value)));
-      if (!j || Number(last) !== Number(value)) {
+      check(Number(base.current[m]) > 0 && value !== null && (!j || scaled(last) >= scaled(value)));
+      if (!j || scaled(last) !== scaled(value)) {
         level.forEach(s => prior.add(s));
         level.clear();
         rank = j + 1;
       }
       check(r.rank === rank && sameSet(r.additional_skus, new Set(pool.skus.filter(s => !prior.has(s)))));
       verifyTotals(r.current, r.additional_skus.length, page.windows.current.length);
-      pool.skus.forEach(s => level.add(s));
+      r.additional_skus.forEach(s => level.add(s));
+      if (j + 1 > rank && list.order[j + 1]?.rank !== rank) {
+        const total = list.tied_totals[tied++];
+        check(total.rank === rank && sameSet(total.additional_skus, level));
+        verifyTotals(total.current, level.size, page.windows.current.length);
+      }
       last = value;
     }
+    check(tied === list.tied_totals.length);
     check(list.unranked.every(k => !Number(base.current[m]) || table.get(k).channels[i].current[m] === null));
   }
   const pair = insights.comparison;
@@ -256,7 +286,10 @@ export function verify(data, {args}) {
   requireInput(!data.insights.clarification, data.insights.clarification);
   verifyInsights(page, data.insights, args);
   const items = data.insights.path_coverage;
-  const focus = items.findIndex(t => t.example && evidence[1]?.field_path === "/insights/path_coverage/" + items.indexOf(t));
+  const lead = data.insights.market_examples.find(r => r.order.length &&
+    (data.insights.metric === "both" || data.insights.metric === r.metric));
+  const focus = page.selected_group || !lead ? items.findIndex(t => t.example)
+    : items.findIndex(t => t.key === lead.order[0].key);
   const pointers = ["/insights/market_examples"];
   if (items.some(t => t.example)) {
     check(focus >= 0);
@@ -266,11 +299,19 @@ export function verify(data, {args}) {
   const missing = pointers.length - 1;
   for (const [i] of items.entries()) if (page.selected_group || i === focus)
     pointers.push(args.path_filter ? "/insights/path_coverage/" + i + "/filtered_market" : "/consumer_map/groups/" + i);
-  check(pointers.length === rows.length && rows.length === evidence.length && rows[0].detail === data.summary &&
-    rows.every((r, i) => evidence[i].field_path === pointers[i] && evidence[i].excerpt === r.detail &&
-      same(r.evidence_refs, [evidence[i].evidence_id])) && data.gaps[1] === rows[missing].detail &&
-    same(data.gaps, ["关联款可跨组，渠道分列。缺报保留未知。成交不证明真实偏好、购买原因或人数。", rows[missing].detail]));
-  const refs = [focus >= 0 ? [0, 1] : [0], [missing - 1], [missing]];
+  check(pointers.length === rows.length);
+  const add = pointer => pointers.push(pointer) - 1;
+  const market = [0, add("/consumer_map/category_channels"),
+    add(args.path_filter ? "/insights/path_coverage" : "/consumer_map/groups")];
+  if (args.path_filter) market.push(add("/insights/filtered_union"));
+  const path = focus < 0 ? [] : [1, add("/insights/path_coverage/" + focus + "/example")];
+  const ids = list => list.map(i => evidence[i].evidence_id);
+  check(pointers.length === evidence.length && rows[0].detail === data.summary &&
+    evidence.every((e, i) => e.field_path === pointers[i]) &&
+    rows.every((r, i) => evidence[i].excerpt === r.detail &&
+      same(r.evidence_refs, ids(i === 0 ? market : i === 1 && path.length ? path : [i]))) &&
+    same(data.gaps, ["关联款可跨组，渠道分列。缺报保留未知。成交不证明真实偏好、购买原因或人数。"]));
+  const refs = [[0, ...path], [missing - 1], [missing]];
   check(data.follow_ups.length === 3 && data.follow_ups.every((q,i) =>
     same(q.evidence_refs, refs[i].map(j => evidence[j].evidence_id))));
   return true;

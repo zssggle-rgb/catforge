@@ -32,7 +32,7 @@ const words = new RegExp([
   /专家分析|请问|麻烦|帮我|给我|我想|先看|重点看|想知道|了解|看一下|看看|看下|查询|查一下|梳理|展示|列出|分析|介绍|说明|比较|对照|对比|截至|最新|现在|目前|一下|请|看/,
   /电热水器|油烟机|洗衣机|冰箱|冰柜|空调|彩电|电视|品类|全图|全品类|全量|整个|所有|全部|分渠道|各渠道|分列/,
   /消费者|消费|顾客|用户|客户|家庭|客群|人群|群体|洞察|地图|图谱|选购问题|问题|场景|使用|任务|组合|需求|组别|分组|组|关注点|关注|因素|偏好|价值|回应|品牌|产品|机型|型号/,
-  /市场空间|市场|空间|生意|盘子|规模|销量|销额|销售额|量额|成交量|成交额|成交|份额|占比|占多少|卖了多少|金额|数量|排名|排行|排序|最大|最多|最少|最高|首位|第一|靠前|优先|领先|高|大/,
+  /市场空间|市场|空间|生意|盘子|规模|销量|销额|销售额|量额|成交量|成交额|成交|份额|占比|占多少|卖了多少|金额|数量|排名|排行|排序|最大|最多|最高|首位|第一|靠前|优先|领先|高|大/,
   /重叠|重合|交集|并集|共同|独有|去重后?|合在一起|合起来|新增覆盖|多覆盖|合计|有哪些|包含|涉及|产生|形成|达到|对应|关联|满足|覆盖|支持|支撑|提供|解决|承接|分别|各自|不同|同一|之间/,
   /哪些|哪几|哪类|什么样|什么|多少|多大|怎样|如何|怎么|哪个|哪|几个|几|种|类|款|个|一张|两|两个|各|谁|它们|这些|这些组|一起|已经|来|已|有|还|在|里|中|下|跟|和|与|及|对|上|按|的|了|吗|呢|都|是|能|看|做|到|也|[，,。.!！、？?：:；;（）()\s]/,
 ].map(r => r.source).join("|"), "gu");
@@ -53,7 +53,10 @@ function args({prompt, category, channels = [], channel, models, dimension: size
     if (field) {
       requireInput(!filters[dimension[field]], scopeHint);
       filters[dimension[field]] = name;
-    } else groups.push(name);
+    } else {
+      requireInput(!Object.keys(filters).length || /^(?:需求组|分组|任务)/u.test(token), scopeHint);
+      groups.push(name);
+    }
     return " ";
   });
   const time = period(text);
@@ -65,13 +68,14 @@ function args({prompt, category, channels = [], channel, models, dimension: size
     text = text.replace(plain[1] + "这组", " ");
   }
   requireInput(!text.replace(words, "") && groups.length <= 2 && new Set(groups).size === groups.length &&
+    (!/合计|合起来|合在一起|多覆盖|新增覆盖/u.test(text) || groups.length === 2) &&
     (!/两组|这两|两者|前者|后者/u.test(text) || groups.length === 2 || /哪两组/u.test(text)), scopeHint);
   const units = /销量|成交量|量额|卖了多少/u.test(text);
   const amount = /销额|销售额|成交额|金额|量额/u.test(text);
   const metric = units === amount ? "both" : units ? "units" : "revenue";
   const first = groups[0];
   const selection = first ? (/^(?:task|concern):.+/u.test(first) ? {group: first} : {group_name: first}) : {};
-  return {category_code: category, view: "demand", limit: 5, ...time, metric, ...selection,
+  return {category_code: category, view: "demand", limit: 5, ...time, ...(metric !== "both" && {metric}), ...selection,
     ...(groups[1] && {compare_group: groups[1]}), ...(Object.keys(filters).length && {path_filter: filters})};
 }
 

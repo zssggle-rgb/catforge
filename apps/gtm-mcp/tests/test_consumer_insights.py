@@ -72,10 +72,20 @@ def test_joint_reach_ties_and_direction(paired):
     x = data.insights
     assert (x.questions, x.grouped_questions, x.complete_questions, x.complete_skus) == (2, 2, 1, 1)
     assert x.largest_pairs == (("task:a", "task:b"), ("task:b", "task:c"))
+    by_field = {(d.dimension, d.name): d for d in x.dimensions}
+    assert {d.dimension for d in x.dimensions} == {"audience", "scene", "task", "concern", "value"}
+    assert by_field["value", "省电"].code is None
+    assert by_field["concern", "耗电量"].questions == 2
+    assert x.dimension_markets[by_field["scene", "炎热天气"].market_index].skus == ("A",)
+    assert x.dimension_markets[by_field["audience", "小家庭"].market_index].channels[-1].current.units == 7
     volume, amount = x.market_examples[-2:]
     assert [(r.key, r.rank, r.additional_skus) for r in volume.order] == [
         ("task:b", 1, ("A", "X")), ("task:c", 2, ()), ("task:a", 3, ())]
     assert [(r.rank, r.additional_skus) for r in amount.order] == [(1, ("A",)), (1, ("A", "X"))]
+    tied, = amount.tied_totals
+    assert tied.rank == 1 and tied.additional_skus == ("A", "X")
+    assert tied.current.units == 7 and tied.current.revenue == 300 and tied.current.revenue_cells == 1
+    assert not volume.tied_totals
     assert amount.unranked == ("task:c",)
     assert "量额首位不同" in data.summary and "同题" in data.report.findings[1].detail
     pair = x.comparison
@@ -112,6 +122,9 @@ def test_partial_scene_and_same_standard_required(paired):
     trace, = data.insights.path_coverage
     assert trace.complete == 1 and trace.questions == 2 and trace.with_scene == 1
     assert trace.filtered_market.skus == ("A",) and trace.filtered_market.channels[-1].current.units == 3
+    filtered = read(paired, path_filter={"scene": "炎热天气"})
+    assert filtered.insights.filtered_union == trace.filtered_market
+    assert "同题匹配1款" in filtered.summary
     assert data.consumer_map.groups[0].channels[-1].current.units == 7
     assert trace.example.criterion.responses[trace.example.response_index].quotes
     study = read_market_study(paired)
@@ -203,7 +216,7 @@ def test_mcp_responses_and_in_memory_selection(paired):
                           {"week": "26W02", "metric": "units"}, {"weeks": 2, "metric": "revenue"},
                           {"path_filter": {"scene": "炎热天气", "audience": "小家庭"}},
                           {"path_filter": {"scene": "不存在"}}):
-                args = dict(category_code="REFRIGERATOR", view="demand", weeks=1, limit=5, metric="both") | scope
+                args = dict(category_code="REFRIGERATOR", view="demand", weeks=1, limit=5) | scope
                 response = await session.call_tool(tool.name, args)
                 assert not response.isError
                 data = response.structuredContent

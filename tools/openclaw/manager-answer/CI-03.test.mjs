@@ -6,7 +6,7 @@ import study from "./studies/CI-03.mjs";
 import { dispatch } from "./dispatch.mjs";
 import { Clarify, plan } from "./task.mjs";
 
-const base = {category_code: "REFRIGERATOR", view: "demand", weeks: 1, metric: "both", limit: 5};
+const base = {category_code: "REFRIGERATOR", view: "demand", weeks: 1, limit: 5};
 const classify = () => assert.fail("CI-03 does not use the classifier");
 const ctx = prompt => ({prompt, models: [], category: "REFRIGERATOR", channels: []});
 
@@ -37,6 +37,7 @@ test("CI-03 never widens a filtered market or uses a layout query for one channe
   for (const prompt of ["用电这组关联多大生意", "冰箱平台电商需求地图", "冰箱各渠道需求地图合计成交额",
     "冰箱需求组合线上有多大规模", "海尔冰箱的消费者洞察地图", "三门冰箱需求地图", "冰箱需求地图只看保鲜",
     "冰箱需求地图排除净化", "冰箱需求地图，场景“厨房”与场景“商店”", "冰箱需求地图，“甲”“乙”“丙”",
+    "冰箱需求地图，场景“厨房”与“冬天”", "冰箱需求地图各组合计", "冰箱品牌“海尔”需求地图",
     "冰箱需求地图下的这两组交集", "冰箱近十四周需求地图", "冰箱需求地图26W53对比26W54",
     "冰箱需求地图近4周对比前3周", "冰箱需求地图去年成交量", "冰箱需求地图上周成交较本周如何",
     "冰箱需求地图 26W01 对比 26W02", "冰箱近4周 26W50 对比 26W48 需求地图"]) {

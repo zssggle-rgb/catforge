@@ -8,9 +8,9 @@ from typing import Literal
 from pydantic import Field, model_serializer, model_validator
 
 from .brief import Options, Presentation, Writer, answer
-from .catalog import Record, Text, require
+from .catalog import Record, Text, canonical_hash, require
 from .categories import LABELS, RoutingError
-from .consumer_insights import DemandInsights, Metric, PathFilter, analyze_demand
+from .consumer_insights import DemandInsights, Metric, PathFilter, analyze_demand, dimension_members
 from .consumer_map import ConsumerMap, _basis, project_consumer_map
 from .market_size import SizingFilter, read_market_study
 from .product_layout import read_product_layout
@@ -119,6 +119,14 @@ def collect_consumer_members(pages: Iterable[ConsumerMapReport]) -> ConsumerMap:
             links[group.key].extend(group.links)
     require(first and len(members) == first.consumer_map.total, "地图缺页或没有首页")
     original = first.consumer_map
+    dimensions = dimension_members({(s, n.node): n for s, p in members.items() for n in p.needs})
+    for row in first.insights.dimensions:
+        refs = dimensions.pop((row.dimension, row.code, row.name), set())
+        require(refs and len(refs) == row.questions and canonical_hash(sorted(refs)) == row.links_sha256
+                and 0 <= row.market_index < len(first.insights.dimension_markets)
+                and {s for s, _ in refs} == set(first.insights.dimension_markets[row.market_index].skus),
+                "维度、同题关系或成交成员不一致")
+    require(not dimensions, "维度目录缺失")
     groups = [g.model_copy(update={"links": tuple(links[g.key])}) for g in original.groups]
     return ConsumerMap(**original.model_dump(include=set(ConsumerMap.model_fields) - {"members", "groups"}),
                        members=members, groups=groups)
@@ -206,7 +214,13 @@ def _amount(value, suffix):
 
 
 def _totals(row):
-    return _amount(row.units, "台") + "、" + _amount(row.revenue, "元")
+    if not row.expected_cells:
+        return "无关联款"
+    if not row.observed_cells:
+        return "暂无成交记录"
+    units = _amount(row.units, "台") if row.units is not None else "销量缺报"
+    revenue = _amount(row.revenue, "元") if row.revenue is not None else "销额缺报"
+    return units + "、" + revenue
 
 
 def _rates(row):
@@ -235,7 +249,8 @@ def _market(page, insights, labels, reach):
             names = "、".join(labels[k] for k in keys[:2]) + (f"等{len(keys)}组" if len(keys) > 2 else "")
             size = _amount(getattr(row.current, metric), unit)
             cells = getattr(row.current, metric + "_cells")
-            results.append(f"{title}{leader}「{names}」{size}，占{pct:.2f}%（有效{cells}/{row.current.expected_cells}格）")
+            label = "首组" if len(keys) > 1 else ""
+            results.append(f"{title}{leader}「{names}」{size}，占{pct:.2f}%（{label}有效{cells}/{row.current.expected_cells}格）")
         if best["units"] and best["revenue"] and set(best["units"]) != set(best["revenue"]):
             reverse.append(base.channel)
         lines.append(f"{base.channel}品类观察{_totals(base.current)}，" + "，".join(results) + "。")
@@ -260,13 +275,14 @@ def _path(trace, label, filters):
     if row.criterion:
         response = row.criterion.responses[row.response_index]
         if response.point and response.quotes:
-            parts.append("直接回应“" + response.quotes[0].excerpt[:80] + "”")
+            quote = response.quotes[0].excerpt
+            parts.append("直接回应“" + quote + "”" if len(quote) <= 80 else "直接回应原文见同题证据")
     return "，".join(parts) + "。不能把整组成交归到这个例子。"
 
 
 def _brands(trace, label, reach):
     brands = sorted(trace.brands.items(), key=lambda item: (-item[1], item[0]))
-    known = "、".join(f"{name}{n}款" for name, n in brands[:2])
+    known = "、".join(f"{name} {n}款" for name, n in brands[:2])
     if len(brands) > 2:
         known += f"等{len(brands)}个品牌"
     return (f"「{label}」关联{len(reach.skus)}款，" + (known or "无登记品牌") +
@@ -276,6 +292,8 @@ def _brands(trace, label, reach):
 def _comparison(insights, labels):
     pair = insights.comparison
     if not pair:
+        if len(labels) == 1:
+            return "本次只看一组，不能据此排除其他组也覆盖同一款。可再点名另一组核对并集。"
         return "当前范围内没有可列的两组非空交集。跨组汇总仍须按同一款、周和渠道去重。"
     a, b = labels[pair.left], labels[pair.right]
     parts = [f"「{a}」「{b}」重叠{len(pair.shared.skus)}款，其中同题{len(pair.same_question_skus)}款，"
@@ -283,16 +301,20 @@ def _comparison(insights, labels):
     if len(insights.largest_pairs) > 1:
         parts.append(f"共{len(insights.largest_pairs)}对并列最大交集。")
     for i, union in enumerate(pair.union.channels):
-        parts.append(f"{union.channel}并集观察{_totals(union.current)}，"
-                     f"其中共有{_totals(pair.shared.channels[i].current)}，"
-                     f"从前组加后组多覆盖{_totals(pair.right_only.channels[i].current)}。")
+        parts.append(f"{union.channel}并集观察{_totals(union.current)}。")
+        if pair.shared.skus:
+            parts.append(f"其中重叠款{_totals(pair.shared.channels[i].current)}。")
+        if pair.right_only.skus:
+            parts.append(f"加上后组多覆盖的机型观察到{_totals(pair.right_only.channels[i].current)}。")
     return "".join(parts)
 
 
 def _describe(page, insights, query):
     writer = Writer()
     title = LABELS.get(query.category_code, query.category_code) + "消费者洞察地图"
-    context = "本期 " + "、".join(page.windows.current) + "。格按机型、渠道和周计算，量额分开核对。"
+    context = "本期 " + "、".join(page.windows.current) + "。"
+    context += ("对照期 " + "、".join(page.windows.previous) + "。" if page.windows.previous else "缺等长对照周。")
+    context += "格按机型、渠道和周计算，量额分开核对。"
     focus = "建议从代表机型回看同一选购问题的客群、场景、选择标准和直接回应。"
     questions = ()
     summary = insights.clarification
@@ -309,20 +331,28 @@ def _findings(writer, insights, page, query):
     reach = {g.key: traces[g.key].filtered_market or g for g in page.groups}
     candidates = [r.order[0].key for r in insights.market_examples if r.order
                   and (insights.metric == "both" or insights.metric == r.metric)]
-    key = (next(iter(labels)) if page.selected_group else
-           next(iter(candidates), next((k for k in labels if reach[k].skus), None)))
-    scope = "、".join(v for v in query.path_filter.model_dump().values() if v) if query.path_filter else ""
+    first = next((k for k in labels if reach[k].skus), None)
+    key = first if page.selected_group else next(iter(candidates), first)
+    fields = {"scene": "场景", "audience": "客群", "concern": "关注点", "value": "产品利益"}
+    scope = ("、".join(fields[f] + v for f, v in query.path_filter.model_dump().items() if v)
+             if query.path_filter else "")
     if page.selected_group:
-        scope += "、".join(labels.values())
+        scope = "、".join(x for x in (scope, *labels.values()) if x)
     summary, reverse = _market(page, insights, labels, reach)
-    summary = (f"核对「{scope}」的同题记录。" if scope else "") + summary
+    if insights.filtered_union:
+        filtered = insights.filtered_union
+        lines = "，".join(c.channel + _totals(c.current) for c in filtered.channels)
+        summary = f"「{scope}」在所查组内同题匹配{len(filtered.skus)}款，去重观察{lines or '未知'}。" + summary
+    elif scope:
+        summary = f"核对「{scope}」的同题记录。" + summary
     if reverse:
         summary += "、".join(reverse) + "的量额首位不同，先区分看销量还是销额。"
     decision = writer.add("分渠道规模", summary, "/insights/market_examples", "MR-04 观察量额与同渠道品类分母",
                           "conditional")
     coverage = (f"品类{page.total}款，{len(page.ungrouped)}款未归组。{insights.questions}题中"
                 f"{insights.grouped_questions}题可分组，{page.missing_common_by_dimension['scene']}题缺通用场景。"
-                f"所列组未加路径筛选前，五项同题有据{insights.complete_questions}题、{insights.complete_skus}款。")
+                f"所列组{'筛选前' if query.path_filter else ''}五项同题有据{insights.complete_questions}题、"
+                f"{insights.complete_skus}款。")
     brands = "暂无可核对品牌的关联机型。"
     refs = [decision]
     if key:
@@ -344,8 +374,18 @@ def _findings(writer, insights, page, query):
         pointer = f"/insights/path_coverage/{i}/filtered_market" if query.path_filter else f"/consumer_map/groups/{i}"
         writer.add(labels[code], _brands(traces[code], labels[code], group) + "".join(lines),
                    pointer, "需求关联范围和同渠道周表", "conditional")
+    market_refs = [decision, writer.cite("分渠道的全量授权分母。", "/consumer_map/category_channels", "MR-04 品类观察")]
+    pointer = "/insights/path_coverage" if query.path_filter else "/consumer_map/groups"
+    market_refs.append(writer.cite("参与排序的各组机型和观察量额。", pointer, "同周同渠道的分组覆盖"))
+    if query.path_filter:
+        market_refs.append(writer.cite("指定条件下有同题证据的机型并集。", "/insights/filtered_union", "逐题核对后去重"))
+    writer.findings[0] = writer.findings[0].model_copy(update={"evidence_refs": tuple(market_refs)})
+    if key:
+        pointer = f"/insights/path_coverage/{list(labels).index(key)}/example"
+        witness = writer.cite(path, pointer, "同款选购问题与本款标准")
+        writer.findings[1] = writer.findings[1].model_copy(update={"evidence_refs": (refs[1], witness)})
+        refs.append(witness)
     writer.gaps.append("关联款可跨组，渠道分列。缺报保留未知。成交不证明真实偏好、购买原因或人数。")
-    writer.gaps.append(coverage)
     return summary, (
         answer("哪些品牌在覆盖，能说需求已经满足吗？", brands + "关联产品需再核同题回应，真实满足情况待验证。", *refs),
         answer("两组去重后有多大？", comparison + "独有部分只说明新增覆盖，不能预测新增销售。", shared),
