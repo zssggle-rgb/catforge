@@ -174,7 +174,31 @@ function battlefieldScope(choice, catalogMatch, ctx) {
   return catalogMatch.adapter.match(Object.freeze({ ...ctx, prompt })) === 0;
 }
 
+// A market growth screen can itself mention size and brand share. Check
+// whether a separate request survives before committing to the screen.
+function opportunityScope(matches, ctx) {
+  if (ctx.models.length ||
+      matches.some(m => m.priority !== 2 || !["MR-01", "MR-02", "MR-04"].includes(m.id))) return;
+  const match = matches.find(m => m.id === "MR-02");
+  if (!match) return;
+  const text = ctx.prompt.replace(marketName, " ");
+  // MR-04 deliberately ignores "机会" and "优势" anywhere in the request.
+  // Preserve an explicit size question even if only MR-02 matched. Numeric
+  // screening thresholds (e.g. 市场规模10000元以上) still belong to MR-02.
+  requireInput(!/市场(?:规模|容量|销额|销售额)\s*(?:是?多少|有多大|怎么样|如何)/u.test(text),
+    "请明确要先了解品牌增长空间还是市场容量。");
+  if (matches.length === 1) return;
+  const prompt = text.replace(/增长的?(?:空间|潜力|候选)|潜在增长/gu, " ")
+    .replace(/(?:容量|规模)大[、，,]?增长快[、，,]?而?品牌份额(?:仍|还)?低/gu, " ")
+    .replace(/已?占优势但整体趋缓/gu, " ");
+  if (text === prompt) return;
+  const rest = Object.freeze({ ...ctx, prompt });
+  if (matches.every(m => m === match || m.adapter.match(rest) === 0)) return { match };
+}
+
 function uniqueScopeTask(matches, ctx, constraints) {
+  const screen = opportunityScope(matches, ctx);
+  if (screen) return screen;
   if (!ctx.category || ctx.models.length || matches.length !== 2 ||
       !scopePairs.some(pair => matches.every(m => m.priority === 2 && pair.includes(m.id)))) return;
   // Neither study can turn an exclusion or unassigned subset into a brand.
@@ -259,7 +283,7 @@ function prepare(selected, ctx, constraints, resume) {
   // Only studies binding a literal market may treat a channel as part of
   // its label. Never edit the original prompt or another study's scope.
   let quotedMarkets;
-  if (["BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "CR-01", "CR-03"].includes(question) && ctx.channels.length) {
+  if (["BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03"].includes(question) && ctx.channels.length) {
     const outside = prompt.replace(marketName, " ");
     const channels = Object.freeze(ctx.channels.filter(name => outside.includes(name)));
     if (channels.length !== ctx.channels.length)
