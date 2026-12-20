@@ -1,5 +1,21 @@
 # CatForge 品类图谱分段执行
 
+## 按购买目的检查有向竞品候选（#142）
+
+在独立候选目录中运行。旧链继续读取 `category-fields-v1`。新入口只消费已经全量核收的 #141 购买目的图、同源单款、参数证据、分段和周渠道成交。原竞品排名、批准关系和线上入口保持不变。
+
+```sh
+python3 -B tools/category_pipeline/peer_order.py "$PLAN" "$PLAN_SHA256" \
+  --agent "$OPENCLAW" --workspace "$OPENCLAW_WORKSPACE"
+```
+
+计划指定 `action=compare_purpose_peers`、唯一 `run_id`、`program_sha256`（取 `peer_order.program_hash()`）、`field_plan` 绝对路径、`field_plan_sha256`、`field_manifest_sha256`、`skus` 和 `facets`。建议另记 Git 提交。规格维度可由品类 inventory.breakdowns 登记的字段加 `P.` 前缀取得，无此类维度时使用空列表。仅采用同段内有不同已知值的字段，并从主打目的关联的配置补充比较条件。配置一致不等于效果相同。
+
+1. 用跨品牌子集作为小样。完整上游细分市场提供普遍性和区分能力的分母，仅在选定 SKU 间生成和检查候选。OpenClaw 登记、核收，执行器不调用分析模型。检查 `peers/<run_id>/graph.json` 和 `manifest.json`。验收前不启动全量。
+2. 独立核验本品归属、独立理由、必须放宽的条件、同周渠道成交、反例和乱序回放。验收单写 `manifest` 绝对路径、`sha256`、`reviewer`、`decision=pass`，在 `checks` 逐项记录 `identity`、`recurrence`、`substitution`、`price`、`negative`、`replay` 布尔结果。全量用新的批次目录和全名单，`pilot` 填验收单的 `path`、`sha256`。程序、上游、参数维度以及小样核收和复验都要一致。扩充候选后原优先级可变化，查 `displaced_by` 回溯。
+3. 在 `category-purpose-peers-v2` 内由 `peers`、`reverse` 分别查正向关系和受影响的参照产品。按两侧 SKU 和 `shared` 目的回查 `nodes.lead` 中本款的理由与原文引用。关系 `direct`、`functional`、`price`、`internal` 可以并存。结合 `relax`、`unknown` 及双方 `parameters` 比较，`recheck` 和 `alternatives` 仅指单方主打。以 `pending`、`unplaced` 解释暂缓及缺少市场分段。
+4. 外部重点只取同段、至少两周成交价接近并且关键配置与主打目的相符的 `key` 或独立目的反复竞争的 `repeated`。排除嵌套、普遍项和重复原文。对相同让步条件比较接近周数及销量，保留并列和不可互相取代的选择。跨段只做条件比较或观察。优先级与 `price_signal` 分开读取。只有在共同依据成立、条件无已知让步或缺口、对方窗口均价不低且至少两周可比时，末周全部可比渠道的价格反转才触发 `alert`。缺失渠道不能当成未反转。成交均价不证明官方调价、因果或真实转购。
+
 ## 按购买目的生成战场候选（#141）
 
 使用已核收的全量价值证据回查批次（#242）及其同源市场与单款引用。旧版 `category-fields-v1` 继续向已有竞品、市场角色程序提供分项索引。新版独立生成 `category-purpose-fields-v2`，保持两者的引用边界，不能直接用新目录的 ID 替换原驱动因素 ID。

@@ -60,6 +60,47 @@ def lookup(graph):
 
 
 class PurposeTests(TestCase):
+    def test_readback_uses_upstream_receipts_and_actual_market(self):
+        d = fixture()
+        with TemporaryDirectory() as temp:
+            ws = Path(temp)
+            folder = ws / "purposes" / "input"
+            folder.mkdir(parents=True)
+
+            def pin(target, value):
+                write_state(target, value)
+                return digest(target)
+
+            base = ws / "source.json"
+            evidence = ws / "evidence.json"
+            parent = ws / "fields.json"
+            evidence_sha = pin(evidence, dict(baseline=str(base), baseline_sha256=pin(base, dict(config=d["config"]))))
+            field = dict(run_id="input", action=job.field_order.ACTION, evidence_plan=str(evidence),
+                         evidence_plan_sha256=evidence_sha)
+            order = dict(action=field["action"], run_id="input", stage="full", count=len(d["skus"]),
+                         plan_sha256=pin(parent, field))
+            files = dict(graph=pin(folder / "graph.json", dict(d["purposes"], source=d["pin"])),
+                         audit=pin(folder / "audit.json", {}))
+            report = dict(order=order, counts={}, skus=d["skus"], files=files, status="candidate", scope=d["scope"])
+            checksum = pin(folder / "manifest.json", report)
+            cfg = dict(field_plan=str(parent), field_plan_sha256=order["plan_sha256"], field_manifest_sha256=checksum,
+                       skus=d["skus"][:-1], facets=d["facets"])
+            pin(ws / "input-order.json", order)
+            pin(ws / "input-ack.json", job.comparison_order.receipt(order, cfg["field_manifest_sha256"]))
+            seed = dict(d, docs={k: dict(identity=dict(sku=k)) for k in d["skus"]},
+                        values=dict(sources=d["docs"]))
+            with patch.object(job.field_order, "inputs", return_value=seed), patch.object(
+                    job.field_verify, "verify", return_value={}), patch.object(
+                    job.chain_inputs, "metrics", return_value=(d["roster"], d["weekly"])):
+                actual = job.inputs(cfg, ws)
+                self.assertEqual(actual["pin"], cfg["field_manifest_sha256"])
+                self.assertEqual(actual["weekly"], d["weekly"])
+                with self.assertRaises(ValueError):
+                    job.inputs(dict(cfg, skus=["a"]), ws)
+                pin(ws / "input-ack.json", {})
+                with self.assertRaises(ValueError):
+                    job.inputs(cfg, ws)
+
     def test_routes_and_population(self):
         d = fixture()
         result = compare(d)
