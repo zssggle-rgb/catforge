@@ -146,7 +146,15 @@ def test_page_order_version_drift_and_inconsistent_support(same_brand):
     assert any("/roster/X/values/VALUE2/" in e.field_path for e in first.provenance.evidence)
     members = [report(data, view="members", limit=1), report(data, view="members", version=data.version, offset=1)]
     assert [r.member.market.sku for r in collect_brand_pages(members)] == ["A", "B", "X"]
+    reordered = data.model_copy(update={"members": dict(reversed(data.members.items())), "values": data.values[::-1]})
+    assert report(reordered, limit=1) == first
+    assert report(reordered, view="members", limit=1) == members[0]
+    assert report(reordered, view="members", value_code="VALUE1") == report(data, view="members", value_code="VALUE1")
+    original = members[0].members[0]
+    market = original.member.market.model_copy(update={"model": "错款"})
+    wrong = original.model_copy(update={"member": original.member.model_copy(update={"market": market})})
     for pages in ([], [first], [second], [first, first], [first, members[1]],
+                  [members[0].model_copy(update={"members": (wrong,)}), members[1]],
                   [first, second.model_copy(update={"version": "old"})],
                   [first, second.model_copy(update={"values": first.values})],
                   [members[0], members[1].model_copy(update={"members": members[1].members[::-1]})]):

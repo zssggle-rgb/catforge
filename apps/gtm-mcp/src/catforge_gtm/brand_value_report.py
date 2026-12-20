@@ -210,9 +210,12 @@ def describe_brand_value(data: BrandProductValue, query) -> BrandValueReport:
             and (not query.version or query.version == data.version)
             and normalized(query.brand.strip()) == normalized(data.brand), "品牌、品类或版本不符")
     breadth = summarize_value_breadth(data, query.value_code)
-    entries = tuple(v for v in data.values if query.value_code in (None, v.definition.code))
-    skus = set(entries[0].skus) if query.value_code else data.members.keys()
-    rows = tuple(m for sku, m in data.members.items() if sku in skus) if query.view == "members" else entries
+    # Replayed snapshots can be deserialized with a different object-key order.
+    if query.view == "members":
+        skus = breadth.rows[0].value.skus if query.value_code else sorted(breadth.roster)
+        rows = tuple(data.members[sku] for sku in skus)
+    else:
+        rows = tuple(sorted((r.value for r in breadth.rows), key=lambda v: (-len(v.skus), v.definition.code)))
     if query.offset and query.offset >= len(rows):
         raise RoutingError("当前品牌页已超出范围。")
     end = query.offset + query.limit
@@ -249,9 +252,13 @@ def collect_brand_pages(pages: Iterable[BrandValueReport]) -> tuple[BrandValueEn
     breadth = baseline[-1]
     if baseline[4] == "members":
         expected = breadth.rows[0].value.skus if baseline[5] else sorted(breadth.roster)
-        require([r.member.market.sku for r in rows] == list(expected) and all(
-            r.member.values == breadth.roster[r.member.market.sku].values
-            and r.series == breadth.roster[r.member.market.sku].series for r in rows), "机型证据错位")
+        require([r.member.market.sku for r in rows] == list(expected), "机型名单错位")
+        for row in rows:
+            m = row.member
+            source = breadth.roster[m.market.sku]
+            require((m.market.model, m.market.brand, m.role, m.coverage, m.values, row.series) ==
+                    (source.model, source.brand, source.role, source.coverage, source.values, source.series),
+                    "机型证据错位")
     else:
         require(rows == sorted((r.value for r in breadth.rows), key=lambda v: (-len(v.skus), v.definition.code)),
                 "品牌价值分页错位")
