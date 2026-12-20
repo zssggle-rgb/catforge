@@ -1,5 +1,8 @@
+import { studyCatalog } from "../manager-answer/study.mjs";
+
 /** @typedef {{question:string, report:string, action:string, models:string[], followUps:{question:string,answer:string}[]}} Brief */
 const titles = {
+  ...Object.fromEntries(Object.entries(studyCatalog).map(([id, study]) => [id, study.title])),
   "CR-05": "直接竞品与选购关系", "CR-07": "竞品价格与销量影响",
   "BA-05": "单品经营表现", "CR-06": "双品对比",
   "PR-05": "产品定义与核心价值", "CI-04": "目标客群与需求",

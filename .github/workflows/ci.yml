@@ -15,6 +15,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check expert delivery dependencies
+        working-directory: .
+        run: python -B -m unittest tools.expert_queue.test_delivery_status
       - name: Check OpenClaw manager answer binding
         run: node --test ../../tools/openclaw/manager-answer/*.test.mjs ../../tools/openclaw/feishu-expert/*.test.mjs
       - run: python -m pip install -e '.[test]'

@@ -1,0 +1,137 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, existsSync } from "node:fs";
+import { Clarify, plan } from "./task.mjs";
+import { continueWith, dispatch } from "./dispatch.mjs";
+import { managerCard } from "../feishu-expert/card.mjs";
+import { skillInstructions } from "./runtime.mjs";
+import { hasStudyIntent, studyCatalog } from "./study.mjs";
+
+const signal = new AbortController().signal;
+const fake = { match: () => 2, args: ctx => ({category_code: ctx.category}),
+  present: data => ({subjects: [], primary: data.report.findings.slice(0, 1),
+    optional: data.report.findings.slice(1), actions: ["建议核对适用范围。", "建议先看遗漏成员。"]}) };
+const one = (id, extra = {}) => new Map([[id, { ...fake, ...extra }]]);
+const market = one("MR-03");
+const route = (text, modules = market) => plan(text, () => assert.fail("unexpected classifier"), undefined, modules);
+
+// These examples belong to the reviewed plan. They never participate in matching.
+const planText = readFileSync(new URL("../../../docs/expert-qa/delivery-plan.md", import.meta.url), "utf8");
+const examples = [...planText.matchAll(/^### ([A-Z]{2}-\d\d) [^\n]+\n\n[^\n]+\n\n> (.+)$/gm)];
+
+test("all 32 business examples preserve exact model spans and explicit scope", async () => {
+  assert.deepEqual(examples.map(m => m[1]).sort(), Object.keys(studyCatalog).sort());
+  const single = new Set(["MR-05", "BA-06", "PR-06", "CI-05", "MR-06", "PS-01", "CS-01", "CS-02", "CS-03"]);
+  for (const [, id, text] of examples) {
+    const expected = single.has(id) ? ["容声505"] : id === "PI-02" ? ["容声505", "美菱502"] : [];
+    const task = await route(text, one(id, {args(ctx) {
+      assert.deepEqual(ctx.models, expected, id);
+      assert.equal(ctx.category, text.includes("冰箱") ? "REFRIGERATOR" : undefined);
+      return { lookup: "model", own: ctx.models[0], competitor: ctx.models[1], channel: ctx.channel };
+    }}));
+    assert.equal(task.tool, studyCatalog[id].tool);
+    assert.equal(task.prompt, text);
+  }
+});
+
+test("each installed study receives its planned question and only its own Skill supplement", async () => {
+  for (const [, id, prompt] of examples) {
+    if (!existsSync(new URL("./studies/" + id + ".mjs", import.meta.url))) {
+      assert.equal(hasStudyIntent(prompt), false, "unexpected overlap with " + id + " " + prompt);
+      continue;
+    }
+    assert.equal(hasStudyIntent(prompt), true, id);
+    const task = await plan(prompt, () => assert.fail("missed " + id));
+    assert.equal(task.question, id, prompt);
+    assert.ok(skillInstructions(task.skill, id).trim());
+  }
+});
+
+test("a weak match cannot steal an existing SKU task or authorize an unscoped call", async () => {
+  const weak = one("PR-06", {match: () => 1});
+  assert.equal((await route("XX-600M 的功能", weak)).question, "PR-05");
+  assert.equal(hasStudyIntent("你好", weak), false);
+  assert.equal(hasStudyIntent("电视市场分析", weak), true);
+  assert.equal(hasStudyIntent("市场地图", market), true);
+  assert.equal(hasStudyIntent(undefined, market), false);
+  assert.equal((await route("彩电和电视的市场地图")).args.category_code, "TV");
+  await assert.rejects(route("冰箱和洗衣机市场"), Clarify);
+  await assert.rejects(route("整体市场"), Clarify);
+  await assert.rejects(route("冰箱专业电商"), Clarify);
+  await assert.rejects(route("冰箱销售", new Map([...market, ...one("MR-04")])), /先了解/);
+  await assert.rejects(route("空调市场", one("MR-03", { args: () => ({category_code: "TV"}) })), /parameters/);
+  await assert.rejects(route("冰箱市场", one("MR-03", { args: () => ({tool: "other"}) })), /parameters/);
+  await assert.rejects(route("冰箱市场", one("MR-03", { match: () => 3 })), /match/);
+  await assert.rejects(route("冰箱市场 XY-529D"), Clarify);
+  await assert.rejects(route("XY-529D 冰箱", one("CI-05", {args: () => ({sku:"XY-529C", lookup:"model"})})), Clarify);
+  const sku = one("CI-05", {args: ({ models }) => ({sku: models[0], lookup:"model"})});
+  for (const sample of ["美的518", "甲牌 611升", "样牌505L", "XX-520K(Z)"])
+    assert.equal((await route("顾客为什么买" + sample + "？", sku)).args.sku, sample);
+});
+
+function receipt() {
+  const findings = ["基础市场去重。", "战场允许交集。"].map((detail, i) =>
+    ({detail, label: "范围" + i, confidence: "observed", evidence_refs: ["E" + i]}));
+  return { schema_version: "1.2", generation: "rules", version: "version-1", analysis_id: "market",
+    market_map: {question_id: "MR-03", version: "version-1", scope: {category_code: "REFRIGERATOR", snapshot: "s"}},
+    provenance: {snapshot_id: "s", evidence: findings.map((row, i) => ({
+      evidence_id: "E" + i, excerpt: row.detail, field_path: "/report/findings/" + i, source: "fixture"}))},
+    report: {title: "范围", context: "授权图谱", focus: "核实范围。", findings},
+    summary: "不同战场不宜加总。", gaps: ["仅限授权产品。"],
+    follow_ups: ["交集", "边界", "去重"].map(question => ({question, answer: "见原图", evidence_refs: ["E0"]})) };
+}
+
+test("a real dispatcher, renderer and card share a verified study, with no generated facts", async () => {
+  const run = reply => dispatch("冰箱市场有哪些？", signal, {
+    modules: market, read: (tool, args) => {
+      assert.equal(tool, "get_market_map");
+      assert.deepEqual(args, {category_code:"REFRIGERATOR"});
+      return receipt();
+    }, pick: (skill, payload) => {
+      assert.equal(skill, "catforge-market-map");
+      assert.equal(payload.study, "MR-03");
+      assert.deepEqual(payload.questions, ["交集", "边界", "去重"]);
+      assert.equal(payload.options.length, 1);
+      assert.ok(!JSON.stringify(payload).includes("fixture"));
+      return reply;
+    }});
+  const brief = await run("PICK 1 2 3");
+  assert.deepEqual(brief.binding.models, []);
+  assert.equal(brief.action, "建议先看遗漏成员。");
+  assert.equal(brief.followUps[0].question, "去重");
+  assert.ok(brief.report.includes("战场允许交集。") && brief.report.includes("仅限授权产品。"));
+  assert.ok(JSON.stringify(managerCard(brief)).includes(studyCatalog["MR-03"].title));
+  const invalid = await run("PICK 1 2 3\n销量大增");
+  assert.equal(invalid.actionSource, "default");
+  assert.ok(!invalid.text.includes("销量大增"));
+});
+
+test("ambiguous profile preserves requested brand, original study, task, suffix and graph version", async () => {
+  const modules = one("CI-05", {args: ctx => ({sku: ctx.models[0], lookup: "model", profile_type: "purchase_decision"})});
+  const options = ["XX-612D", "XX-612E"].map(model => ({model, sku: model, brand: "样牌", category_code: "REFRIGERATOR", version:"v1"}));
+  const preview = (changes = {}) => dispatch("顾客为什么选择样牌612", signal, {modules,
+    read: () => ({status:"choose_model", field:"sku", options, ...changes})});
+  const initial = await preview();
+  assert.equal(initial.requested, "样牌612");
+  const resume = continueWith(initial, initial.models[1]);
+  const next = await plan("顾客为什么选择样牌 XX-612E", undefined, resume, modules);
+  assert.equal(next.id, initial.binding.id);
+  assert.equal(next.args.sku, "XX-612E");
+  assert.equal(next.args.version, "v1");
+  assert.equal(next.question, "CI-05");
+  for (const error of [{brand:"乙牌"}, {version:"v2"}, {model:"XX-6120D"}, {category_code:"TV"}])
+    await assert.rejects(preview({options: [options[0], {...options[1], ...error}]}), /inconsistent/);
+  await assert.rejects(preview({field:"own"}), /inconsistent/);
+  await assert.rejects(preview({question_id:"CS-01"}), /inconsistent/);
+});
+
+test("only approved question and Skill pairs can load a supplement", () => {
+  const reads = [];
+  const load = url => { reads.push(url.pathname); return reads.length === 1 ? "name: catforge-market-map\n" : "本题内容"; };
+  const prompt = skillInstructions("catforge-market-map", "MR-03", load);
+  assert.ok(prompt.includes("本题内容") && prompt.includes("PICK"));
+  assert.ok(reads[1].endsWith("/catforge-market-map/studies/MR-03.md"));
+  assert.throws(() => skillInstructions("catforge-product-definition", "MR-03", load));
+  assert.throws(() => skillInstructions("catforge-market-map", "../MR-03", load));
+  assert.equal(reads.length, 2);
+});

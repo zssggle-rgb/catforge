@@ -1,5 +1,6 @@
 import { plan, explicitModels, Clarify } from "./task.mjs";
 import { verifyBrief, renderAnswer } from "./contract.mjs";
+import { acceptStudy } from "./study-receipt.mjs";
 
 function check(ok) {
   if (!ok) throw Error("inconsistent expert receipt");
@@ -18,7 +19,35 @@ function checkDimension({ axis, object, value, unit, limit }, sections) {
   }
 }
 
+function selection(task, result) {
+  const { field, options } = result;
+  check(!result.reply && (!result.question_id || result.question_id === task.question) &&
+    ["own", "sku", "competitor", "sibling"].includes(field));
+  const requested = task.args[field];
+  check(task.models.includes(requested) && (!result.requested || result.requested === requested));
+  const normalize = s => s.normalize("NFKC").replace(/\s/gu, "").toUpperCase();
+  const [, brand, capacity] = normalize(requested).match(/^(.+?)([1-9]\d{1,3})(?:L|升)?$/u) ?? [];
+  check(brand && !explicitModels(requested).length && Array.isArray(options) &&
+    options.length >= 2 && options.length <= 12);
+  const version = options[0]?.version;
+  check(typeof version === "string" && version.trim() && (!task.args.version || version === task.args.version) &&
+    (!task.args.category_code || task.args.category_code === "REFRIGERATOR"));
+  const models = options.map(item => {
+    check(item?.version === version && item.category_code === "REFRIGERATOR" && typeof item.sku === "string" &&
+      item.sku.trim() && typeof item.brand === "string" && normalize(item.brand) === brand &&
+      typeof item.model === "string" && explicitModels(item.model)[0] === normalize(item.model) &&
+      normalize(item.model).match(/^[A-Z]+-(\d+)/)?.[1] === capacity);
+    return item.brand + " " + item.model;
+  });
+  const source = options.map(x => x.sku);
+  check(new Set(source).size === source.length && new Set(models.map(normalize)).size === models.length);
+  return { question: task.question, source, version, models, field, requested, followUps: [],
+    report: "找到多款符合简称的机型，请回复序号，选定后继续回答原问题。",
+    choices: ["建议按完整型号核对后缀，若未列出目标款，请带上完整型号重新提问。"] };
+}
+
 export function accept(task, result) {
+  if (task.study) return result?.status === "choose_model" ? selection(task, result) : acceptStudy(task, result);
   const brief = verifyBrief(task.tool, result);
   check(brief && brief.question === task.question && (!task.args.version || brief.version === task.args.version));
   if (brief.models.length) {
@@ -60,8 +89,8 @@ export function continueWith(prior, selected) {
 
 // One immutable primary read per decision. A timeout, an invalid answer or a data
 // gap must not cause a second question to take its place.
-export async function dispatch(prompt, signal, { classify, read, pick }, resume) {
-  const task = await plan(prompt, classify, resume);
+export async function dispatch(prompt, signal, { classify, read, pick, modules }, resume) {
+  const task = await plan(prompt, classify, resume, modules);
   signal.throwIfAborted();
   let data, retried = false;
   try {
@@ -77,7 +106,12 @@ export async function dispatch(prompt, signal, { classify, read, pick }, resume)
   let draft = "", presentationFailure;
   if (!bound.models.length) {
     try {
-      draft = await pick(task.skill, { prompt, report: bound.report, choices: data.selection_hint }, signal);
+      const payload = task.study ? {
+        prompt, study: task.question, report: bound.report,
+        options: bound.options.map(x => x.label + "　" + x.body),
+        actions: bound.choices, questions: bound.followUps.map(x => x.question),
+      } : { prompt, report: bound.report, choices: data.selection_hint };
+      draft = await pick(task.skill, payload, signal);
     } catch (error) {
       // The study has passed all checks. A failed optional choice may use
       // the existing default order, never substitute another study or text.

@@ -1,0 +1,180 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { managerCard } from "../feishu-expert/card.mjs";
+import { renderAnswer } from "./contract.mjs";
+import { studyCatalog } from "./study.mjs";
+import { acceptStudy } from "./study-receipt.mjs";
+
+const category = "REFRIGERATOR";
+const version = "frozen";
+const scope = { instance: "private-instance", project_id: "p", source_id: "src",
+  category_code: category, snapshot: "snap", fact_manifest_hash: "manifest" };
+const product = { model: "AB-301X", brand: "品牌甲" };
+const peer = { model: "CD-301Z", brand: "品牌乙" };
+const channel = "平台电商";
+
+function task(question, args = {}, present, models = []) {
+  const { tool, skill } = studyCatalog[question];
+  args = { category_code: category, ...args };
+  const prompt = "核对当前范围";
+  const ctx = { question, category, prompt, args, models };
+  const adapter = { present: present ?? ((data, context) => {
+    assert.equal(context, ctx);
+    return { subjects: [], primary: data.report.findings.slice(0, 1), optional: data.report.findings.slice(1) };
+  }) };
+  return { question, args, prompt, tool, skill, models, id: "one", study: { ctx, adapter } };
+}
+
+// Same serialization as brief.Writer, including a literal zero and an escaped
+// JSON pointer. No production data, evidence excerpt or host access is needed.
+function receipt(extra = {}) {
+  const findings = ["在观察范围内。", "交集为零。"].map((detail, i) => ({
+    label: i ? "交集" : "覆盖", detail, confidence: i ? "observed" : "coverage",
+    evidence_refs: ["E" + (i + 1)], internal: "private-field",
+  }));
+  return {
+    schema_version: "1.2", analysis_id: "original", generation: "rules", version, reply: null,
+    report: { title: "测试研究", context: "按授权名单统计。", findings, focus: "核对口径。" },
+    summary: "当前观察结果。", gaps: ["缺周待核。"], raw: [{ "A/B~": 0 }],
+    provenance: { snapshot_id: scope.snapshot, weekly_version: null,
+      evidence: findings.map((row, i) => ({ evidence_id: row.evidence_refs[0], excerpt: row.detail,
+        field_path: i ? "/raw/0/A~1B~0" : "/raw", source: "private-source" })) },
+    follow_ups: ["覆盖？", "交集？", "复查？"].map(question => ({ question, answer: "沿用原版。",
+      evidence_refs: ["E2"], raw_row_id: "private-row" })), ...extra,
+  };
+}
+
+const map = () => receipt({ market_map: { question_id: "MR-03", scope: { ...scope }, version } });
+
+test("bind context once, expose only original fields and exact PICK choices in the card", () => {
+  const data = map();
+  const bound = acceptStudy(task("MR-03"), data);
+  assert.equal(bound.source, data.analysis_id);
+  assert.equal(bound.version, version);
+  assert.equal(bound.focus, data.report.focus);
+  assert.equal(bound.options[0].confidence, "observed");
+  assert.deepEqual(bound.sections[0].evidence_refs, ["E1"]);
+  assert.equal(bound.report, renderAnswer(bound, "伪造报告").report);
+  assert.doesNotMatch(JSON.stringify(bound), /private-|field_path/);
+  const selected = renderAnswer(bound, "PICK 1 1 3");
+  assert.ok(selected.exact);
+  assert.deepEqual(selected.followUps[0], { question: "复查？", answer: "沿用原版。" });
+  assert.equal(selected.action, data.report.focus);
+  const card = JSON.stringify(managerCard(selected));
+  for (const phrase of [data.summary, data.report.context, ...data.gaps, ...data.report.findings.map(x => x.detail)])
+    assert.ok(card.includes(phrase));
+  assert.doesNotMatch(card, /private-|evidence_refs|field_path|E1|E2/);
+  assert.doesNotMatch(renderAnswer(bound, "PICK 1 1 3\n另作承诺").text, /交集为零|另作承诺/);
+});
+
+test("disambiguate both unnumbered market-size views and reject wrong brand, channel or week", () => {
+  const windows = { current: ["26W02"], previous: ["26W01"] };
+  const common = { scope, channels: [{ channel }], windows };
+  const size = receipt({ ...common, dimension: "market", coverage: {} });
+  const portfolio = receipt({ ...common, members: [], portfolio_coverage: {}, market_coverage: {} });
+  const sizeTask = task("MR-04", { channel, weeks: 1, week: "2026W02", compare_week: "26W01" });
+  const portfolioTask = task("BA-04", { view: "portfolio", channel });
+  assert.equal(acceptStudy(sizeTask, size).question, "MR-04");
+  assert.equal(acceptStudy(portfolioTask, portfolio).question, "BA-04");
+  assert.throws(() => acceptStudy(sizeTask, portfolio));
+  assert.throws(() => acceptStudy(portfolioTask, size));
+  for (const args of [{ view: "portfolio" }, { brand: "品牌甲" }, { channel: "专业电商" },
+    { weeks: 2 }, { week: "26W03" }, { compare_week: "26W02" }])
+    assert.throws(() => acceptStudy(task("MR-04", args), size));
+  const brand = receipt({ question_id: "MR-02", brand_position: {
+    question_id: "MR-01", scope, version, brand_name: "品牌甲", windows } });
+  assert.equal(acceptStudy(task("MR-02", { brand: "品牌甲" }), brand).question, "MR-02");
+  assert.throws(() => acceptStudy(task("MR-02", { brand: "品牌乙" }), brand));
+});
+
+test("reject a stale or ambiguous topic, bad evidence, model-generated prose and invalid recommendations", () => {
+  for (const mutate of [
+    d => d.market_map.question_id = "MR-05", d => d.question_id = "MR-04",
+    d => d.market_map.version = "old", d => d.market_map.scope.category_code = "TV",
+    d => d.market_map.weekly_version = "new", d => d.provenance.snapshot_id = "other",
+    d => d.scope = { ...scope, project_id: "other" }, d => d.generation = "client_ai",
+    d => d.status = "choose_model", d => d.reply = {}, d => d.schema_version = "future",
+    d => delete d.analysis_id, d => d.provenance.evidence.pop(), d => d.report.findings[0].detail = "翻倍",
+    d => d.report.findings[1].evidence_refs = [], d => d.provenance.evidence[1].evidence_id = "E1",
+    d => d.follow_ups[2].evidence_refs.push("unknown"), d => d.follow_ups.pop(),
+    d => d.follow_ups[1].question = d.follow_ups[0].question, d => d.gaps = [null],
+    d => d.gaps = ["超".repeat(7000)], d => d.summary = "",
+    ...["raw", "/constructor", "/__proto__", "/raw/1", "/raw/length", "/raw/0/~2", "/reply"]
+      .map(path => d => d.provenance.evidence[1].field_path = path),
+  ]) {
+    const data = map();
+    mutate(data);
+    assert.throws(() => acceptStudy(task("MR-03"), data), /inconsistent study receipt/);
+  }
+  for (const bad of [{ tool: "get_sku_profile" }, { skill: "unknown" }, { args: { version: "old" } }])
+    assert.throws(() => acceptStudy({ ...task("MR-03"), ...bad }, map()));
+});
+
+test("the adapter cannot copy, duplicate, rewrite or substitute facts, headlines or promises", () => {
+  for (const override of [
+    row => ({ primary: [{ ...row }] }), row => ({ optional: [row] }), () => ({ headline: "额外事实" }),
+    row => ({ primary: [Object.assign(row, { label: "换个说法" })] }),
+    row => ({ primary: [Object.assign(row, { detail: "改为上升" })] }),
+    ...["核实", "建议核实\n新增一段", "建议加价3元", "建议调价保证增量", "建议全渠道一定跟进"]
+      .map(action => () => ({ actions: [action] })),
+  ]) {
+    const invalid = task("MR-03", {}, ({ report: { findings: [row] } }) =>
+      ({ subjects: [], primary: [row], ...override(row) }));
+    assert.throws(() => acceptStudy(invalid, map()));
+  }
+});
+
+test("distinguish unsupported claims from an actual empty result and retain every limitation", () => {
+  const data = map();
+  data.provenance.evidence = [];
+  data.report.findings = [];
+  data.follow_ups = [];
+  data.summary = "当前证据不足。";
+  const response = renderAnswer(acceptStudy(task("MR-03"), data), "PICK 0 1 0");
+  assert.ok(response.exact);
+  assert.deepEqual(response.followUps, []);
+  assert.match(response.text, /暂无可核对的研究发现/);
+  assert.match(response.text, /缺周待核/);
+  assert.doesNotMatch(JSON.stringify(managerCard(response)), /你可能还想问/);
+});
+
+test("bind full product, alias, exact suffix and nested market scope without confusing the upstream study", () => {
+  const data = receipt({ question_id: "MR-06", position: { scope, version, question_id: "MR-05", product,
+    weekly_edition: { version: "weekly" }, retail: [{ channel }] } });
+  data.provenance.weekly_version = "weekly";
+  const single = (sku, model = product.model) => task("MR-06", { sku, channel }, d => ({
+    subjects: [model], primary: d.report.findings, headline: d.report.title,
+    actions: ["建议核实参照份额。", "建议核对渠道。"],
+  }), [sku]);
+  const bound = acceptStudy(single("品牌甲 301L"), data);
+  assert.match(bound.report, /AB-301X/);
+  assert.ok(bound.report.includes(data.summary));
+  assert.equal(renderAnswer(bound, "PICK 0 2 2").action, "建议核对渠道。");
+  assert.equal(acceptStudy(single(product.model), data).subjects[0], product.model);
+  for (const value of ["品牌乙301", "品牌甲3010", "AB-301Y"]) assert.throws(() => acceptStudy(single(value), data));
+  assert.throws(() => acceptStudy(single(product.model, "AB-301Y"), data));
+  data.provenance.weekly_version = "stale";
+  assert.throws(() => acceptStudy(single(product.model), data));
+});
+
+test("BA-06 compact evidence resolves against the brief. PI-02 keeps both roles and the comparison version", () => {
+  const data = receipt({ scope, question_id: "BA-06", compact: true, manager_report: "本款需要先核实。",
+    identity: product });
+  data.provenance.evidence.forEach((row, i) => row.field_path = "/report/findings/" + i + "/detail");
+  const diagnosis = task("BA-06", { own: product.model }, d => ({ subjects: [product.model],
+    primary: d.report.findings, headline: d.manager_report }), [product.model]);
+  assert.equal(acceptStudy(diagnosis, data).headline, data.manager_report);
+  const pair = receipt({ scope, iteration_plan: { scope, version, question_id: "PI-02", comparison: {
+    scope, version, question_id: "CR-06", own: { definition: { product } }, competitor: { definition: { product: peer } },
+  } } });
+  const two = task("PI-02", { own: product.model, competitor: peer.model }, d => ({
+    subjects: [product.model, peer.model], primary: d.report.findings,
+  }), [peer.model, product.model]);
+  assert.equal(acceptStudy(two, pair).question, "PI-02");
+  pair.iteration_plan.comparison.version = "old";
+  assert.throws(() => acceptStudy(two, pair));
+  pair.iteration_plan.comparison.version = version;
+  pair.iteration_plan.comparison.own.definition.product = peer;
+  assert.throws(() => acceptStudy(two, pair));
+});

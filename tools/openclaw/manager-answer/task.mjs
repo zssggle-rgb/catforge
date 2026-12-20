@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { Clarify, explicitModels, modelText } from "./study-kit.mjs";
+import { planStudy, studyCatalog } from "./study.mjs";
+export { Clarify, explicitModels };
 
 // One registry for scheduling and receipt validation. Roles are candidates;
 // only the graph grant can resolve ownership and authorize a model.
@@ -11,14 +14,6 @@ export const experts = {
   "CR-07": ["analyze_new_competitor_impact", "competitor-dynamics", "竞争压力"],
 };
 
-// Chinese keyboards often produce full-width parentheses in variant codes.
-// Keep the original question verbatim, but use one spelling for all SKU checks.
-const modelText = text => text.replace(/[！-～]/gu, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).toUpperCase();
-
-export function explicitModels(text) {
-  return modelText(text).match(/[A-Z]{2,}-\d{2,}[0-9A-Z-]*(?:\([A-Z0-9]+\)[0-9A-Z-]*)?/gu) ?? [];
-}
-
 const unique = items => [...new Set(items)];
 const choice = /怎么选|如何选|选哪|取舍|更适合|哪款更?好|谁更好|卖点|配置|优缺点|功能/;
 const shopping = text => choice.test(text) || /符合|对比|比较|区别|差异|机身|柜位|预留|更窄|宽度|深度|厚度|装下/.test(text);
@@ -30,7 +25,6 @@ const product = /卖点|技术|产品价值|产品定位|功能|配置|主张|�
 const price = /均价|成交价|更便宜|谁便宜|价差|价格差|谁更贵/;
 const alias = /[\p{Script=Han}A-Za-z]{2,12}\s*[1-9]\d{1,3}(?:[lL升]|冰箱)?/u;
 
-export class Clarify extends Error {}
 function requireThat(ok, message = "请补充品牌、完整型号及要比较的内容。") {
   if (!ok) throw new Clarify(message);
 }
@@ -59,8 +53,6 @@ function businessFocus(text) {
 function conditions(prompt) {
   requireThat(!/(?:不要|不看|不含|不包含|除去|剔除|去掉|排除掉?|除了?)\s*(?:专业|平台)电商|(?:平台|专业)电商(?:除外|以外)/.test(prompt),
     "为避免混入排除项，请只写要查询的成交渠道。");
-  requireThat(!/(?:京东|天猫|苏宁|拼多多|抖音|淘宝|快手|线下|自营店|旗舰店)/.test(prompt),
-    "当前简报只能区分平台电商和专业电商，无法将某个店铺或平台当作成交渠道。");
   const channels = unique(prompt.match(/平台电商|专业电商/g) ?? []);
   const dates = prompt.match(/\d{2,4}W\d\d|(?:最近|近|前|过去)[零一二两三四五六七八九十百\d]+[周月天]|\d{4}年|\d{1,2}[月日]|上月|上周|昨天|昨日|本月|去年/gi) ?? [];
   const sizes = [...prompt.replace(/\s+/gu, "").matchAll(/(机身|整机|柜位|柜体|橱柜|预留|开口|空间)?的?(宽|深|厚)(?:度)?(不超过|最多|不能超过|只有|上限为?|最大为?|限制在|不得超过|≤|仅|为)?(\d+(?:\.\d+)?)(厘米|毫米|cm|mm)(以内|以下)?/giu)];
@@ -118,13 +110,25 @@ async function identify(prompt, classify) {
  *  conditions:ReturnType<typeof conditions>,args:object}} Task */
 
 /** @returns {Promise<Task>} */
-export async function plan(prompt, classify, resume) {
+export async function plan(prompt, classify, resume, modules) {
   requireThat(typeof prompt === "string" && prompt.trim() && prompt.length <= 1800);
   // A separated or incomplete variant must not quietly resolve to its base SKU.
   requireThat(!/[A-Z]{2,}-\d{2,}[0-9A-Z-]*(?!\([A-Z0-9]+\))\s*\(\s*[A-Z0-9]/.test(modelText(prompt)),
     "请确认完整型号及括号中的后缀。");
   const constraints = conditions(prompt);
-  const identified = resume ? resumeChoice(prompt, resume) : await identify(prompt, classify);
+  const store = /(?:京东|天猫|苏宁|拼多多|抖音|淘宝|快手|线下|自营店|旗舰店)/.test(prompt);
+  const channelMessage = "当前简报只能区分平台电商和专业电商，无法将某个店铺或平台当作成交渠道。";
+  const selection = resume && resumeChoice(prompt, resume);
+  if (!resume || Object.hasOwn(studyCatalog, resume.question)) {
+    const study = planStudy(prompt, constraints, intent, resume, modules);
+    if (study) {
+      requireThat(!store || ["CS-02", "CS-03"].includes(study.question), channelMessage);
+      return study;
+    }
+    requireThat(!resume, "该项研究已变更，请重新提出完整问题。");
+  }
+  requireThat(!store, channelMessage);
+  const identified = selection || await identify(prompt, classify);
   const { question, models } = identified;
   const [tool, skill, output] = experts[question];
   const [first, second, ...others] = models;
@@ -181,7 +185,8 @@ export async function plan(prompt, classify, resume) {
 
 function resumeChoice(prompt, previous) {
   const { models, question, version } = previous;
-  requireThat(Object.hasOwn(experts, question) && typeof version === "string" && version &&
+  requireThat((Object.hasOwn(experts, question) || Object.hasOwn(studyCatalog, question)) &&
+    typeof version === "string" && version &&
     typeof previous.id === "string" && /^[a-f0-9-]{36}$/i.test(previous.id) &&
     Array.isArray(models) && models.every(x => typeof x === "string" && x && modelText(prompt).includes(modelText(x))) &&
     explicitModels(prompt).every(x => models.includes(x)));

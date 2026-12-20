@@ -1,0 +1,117 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { explicitModels, modelText, requireInput } from "./study-kit.mjs";
+
+// Only locally reviewed modules may supply intent, query and presentation code.
+// No part of the question, history or model output participates in file lookup.
+const require = createRequire(import.meta.url);
+const catalog = JSON.parse(readFileSync(new URL("./studies.json", import.meta.url), "utf8"));
+const available = new Map();
+for (const [id, metadata] of Object.entries(catalog)) {
+  if (!/^[A-Z]{2}-\d{2}$/.test(id) || !/^catforge-[a-z-]+$/.test(metadata.skill) ||
+      !/^[a-z_]+$/.test(metadata.tool)) throw Error("invalid study registration");
+  Object.freeze(metadata);
+  const path = new URL("./studies/" + id + ".mjs", import.meta.url);
+  if (!existsSync(path)) continue;
+  const adapter = require(fileURLToPath(path)).default;
+  if (!["match", "args", "present"].every(key => typeof adapter?.[key] === "function"))
+    throw Error("incomplete study " + id);
+  available.set(id, adapter);
+}
+export const studyCatalog = Object.freeze(catalog);
+
+const labels = { 冰箱: "REFRIGERATOR", 空调: "AC", 彩电: "TV", 电视: "TV",
+  电热水器: "ELECTRIC_WATER_HEATER", 油烟机: "RANGE_HOOD", 冰柜: "FREEZER", 洗衣机: "WASHER" };
+const codes = new Set(Object.values(labels));
+const unique = items => [...new Set(items)];
+
+function categories(prompt) {
+  const names = Object.keys(labels).filter(label => prompt.includes(label));
+  const words = modelText(prompt).match(/[A-Z0-9_-]+/g) ?? [];
+  return unique([...names.map(label => labels[label]), ...words.filter(word => codes.has(word))]);
+}
+
+// A brand and capacity is only a literal span for an authorized MCP lookup.
+// Do not trim a longer model to a capacity or treat a price or week as a model.
+function subjects(prompt) {
+  const text = modelText(prompt);
+  const exact = explicitModels(prompt);
+  const found = exact.map(value => [text.indexOf(value), value]);
+  const aliases = /([\p{Script=Han}]{2,30})\s*([1-9]\d{1,3})([L升]?)(?![A-Z0-9]|[.％%元台款个名只件套年周月日天万千百折倍点]|毫米|厘米)/gu;
+  for (const match of text.matchAll(aliases)) {
+    const brand = match[1].split(/(?:为什么|如果|请问|帮我|分析|看看|比较|对比|换成|关于|查下|一下|顾客|选择|买|给|与|跟|把|查|看|和|对|比|用|或|选|的(?=.{2})|让|为|问|是|从|将|到|冰箱|竞品|我品|平台电商|专业电商)/u).at(-1);
+    if (brand.length < 2 || brand.length > 6 || /(?:近|第|价格|预算|降价|价位|最近|过去|下调|上调|增长|销售|补贴|降至|前|销量|市场|达到|宽度|深度|不超|超过)$/.test(brand)) continue;
+    const start = match.index + match[1].length - brand.length;
+    found.push([start, prompt.slice(start, match.index + match[0].length)]);
+  }
+  return unique(found.sort((a, b) => a[0] - b[0]).map(pair => pair[1]));
+}
+
+function candidates(ctx, modules) {
+  const matches = [];
+  for (const [id, adapter] of modules) {
+    const priority = adapter.match(ctx);
+    if (!Object.hasOwn(catalog, id) || ![0, 1, 2].includes(priority)) throw Error("invalid study match");
+    if (priority) matches.push({ id, adapter, priority });
+  }
+  const best = matches.some(x => x.priority === 2) ? 2 : 1;
+  return matches.filter(x => x.priority === best);
+}
+
+function context(prompt, constraints) {
+  const scope = categories(prompt);
+  const models = Object.freeze(subjects(prompt));
+  const { channels, dates, dimension } = constraints;
+  const ctx = Object.freeze({ prompt, models, category: scope.length === 1 ? scope[0] : undefined,
+    channels: Object.freeze(channels), dates: Object.freeze(dates), dimension: dimension && Object.freeze(dimension),
+    channel: channels.length === 1 ? channels[0] : undefined });
+  return { ctx, scope };
+}
+
+export function hasStudyIntent(prompt, modules = available) {
+  if (!modules.size || typeof prompt !== "string" || prompt.length > 1800) return false;
+  const { ctx } = context(prompt, { channels: unique(prompt.match(/平台电商|专业电商/g) ?? []), dates: [] });
+  return candidates(ctx, modules).some(x => x.priority === 2 || ctx.models.length || ctx.category);
+}
+
+function ensureScope(args, ctx) {
+  if (!args || Object.getPrototypeOf(args) !== Object.prototype ||
+      ["version", "token", "prompt", "url", "tool", "plan", "recipient", "follow_up", "analysis_id"].some(k => k in args) ||
+      args.ai || args.category_code && args.category_code !== ctx.category) throw Error("invalid study parameters");
+  const models = ["sku", "own", "competitor", "sibling"].map(k => args[k]).filter(Boolean);
+  requireInput(models.length === ctx.models.length && models.every(x => ctx.models.includes(x)) &&
+    new Set(models).size === models.length && (!models.length || args.lookup === "model"),
+    "请核对该问题需要的机型数量和角色，并提供完整型号。");
+  requireInput(ctx.category || models.length, "请说明要分析的品类。");
+  if (ctx.category) args.category_code = ctx.category;
+  const channel = args.channel ?? args.trade_channel;
+  requireInput(!ctx.channel || ctx.channel === channel, "此项研究不能忽略您指定的渠道，请确认该题支持的渠道范围。");
+  requireInput(!channel || ctx.channels.includes(channel), "请明确要查询的渠道。");
+  requireInput(!ctx.dimension || args.conditions?.length, "该问题无法直接套用尺寸条件，请单独确认尺寸范围。");
+}
+
+export function planStudy(prompt, constraints, originalIntent, resume, modules = available) {
+  if (!modules.size) return;
+  const { ctx, scope } = context(prompt, constraints);
+  const matches = candidates(ctx, modules);
+  if (!matches.length) return;
+  if (!resume && matches[0].priority === 1 && originalIntent(prompt, ctx.models.length)) return;
+  requireInput(scope.length <= 1, "一次只能研究一个品类，请明确需要分析的品类。");
+  const selected = resume ? matches.find(x => x.id === resume.question) : matches.length === 1 && matches[0];
+  requireInput(selected, "请明确要先了解哪一项研究，可选" +
+    matches.map(x => catalog[x.id].title).join("、") + "。");
+  const { id: question, adapter } = selected;
+  const { skill, title, tool } = catalog[question];
+  if (resume) requireInput(ctx.models.length === resume.models.length &&
+    ctx.models.every((m, i) => m === resume.models[i]), "选款与原问不符，请重新提供完整型号。");
+  const input = Object.freeze({ ...ctx, question });
+  const args = adapter.args(input);
+  ensureScope(args, input);
+  if (resume) args.version = resume.version;
+  Object.freeze(args);
+  return { question, models: ctx.models, via: resume ? "selection" : "rule", prompt, tool, skill,
+    id: resume?.id ?? randomUUID(), required: [title], conditions: constraints, args,
+    study: { adapter, ctx: Object.freeze({ ...input, args }) } };
+}
