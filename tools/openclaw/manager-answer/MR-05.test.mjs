@@ -68,6 +68,22 @@ test("an explicit channel cannot silently absorb an outlet or price filter", asy
   }
 });
 
+test("a scoped brand landscape must not be checked as a SKU or admit incomplete requests", async () => {
+  const query = "甲牌冰箱只看专业电商，市场位置变了吗？";
+  const make = overrides => new Map([["MR-01", { match: () => 2, args: ctx => ({
+    view: "size", brand: "甲牌", brand_landscape: true, channel: ctx.channel,
+    ...(ctx.models.length ? { lookup: "model", own: ctx.models[0] } : {}), ...overrides }) }]]);
+  const task = await route(query, undefined, make({}));
+  assert.equal(task.question, "MR-01");
+  assert.equal(task.args.brand, "甲牌");
+  assert.equal(task.args.channel, "专业电商");
+  for (const change of [{ brand: "" }, { view: "other" }, { brand_landscape: false }, { channel: undefined }])
+    await assert.rejects(route(query, undefined, make(change)), Clarify);
+  for (const change of ["城南店", "高价带", "和平台电商"])
+    await assert.rejects(route(query.replace("电商", "电商" + change), undefined, make({})), Clarify);
+  await assert.rejects(route("冰箱甲牌505只看专业电商广东省，市场位置变了吗？", undefined, make({})), Clarify);
+});
+
 test("recognize the product's existing market without accepting a new denominator", async () => {
   const { channel, ...both } = defaults;
   for (const ask of ["参加了哪些市场", "参加哪些市场", "参与了哪些细分市场", "进入了哪个基础市场",
