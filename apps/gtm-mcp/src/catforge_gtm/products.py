@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field, model_serializer, model_validator
 
-from .benchmark import InstallationCondition, read_product_benchmarks
+from .benchmark import InstallationCondition
 from .brief import Options, Presentation, Writer
 from .business_performance import business_report
 from .catalog import Material, Product, ProductScope, Record, Selector, Text, require
@@ -15,7 +15,7 @@ from .choices import Alternative
 from .comparison import ComparisonData, Placement, compare_products, product_side
 from .competitive_comparison import competitive_report, read_competitive_comparison
 from .identity import candidates
-from .iteration_plan import build_iteration_plan, iteration_report
+from .iteration_plan import iteration_report, read_iteration
 from .knowledge import read_t7
 from .observations import CopyRevision, Feedback, PriceChoice, Window
 from .price_adjustment import read_price_adjustment
@@ -513,10 +513,8 @@ def compare(snapshot: Snapshot, query: PairRequest):
     if query.view == "competitive_comparison":
         return competitive_report(read_competitive_comparison(snapshot, pair, channel=query.channel), query)
     if query.view == "iteration_plan":
-        benchmark, = read_product_benchmarks(snapshot, [query.selector(query.own)], channel=query.channel,
-                                             version=pair.version, conditions=query.conditions).values()
         comparison = read_competitive_comparison(snapshot, pair, channel=query.channel)
-        return iteration_report(build_iteration_plan(benchmark, comparison), query)
+        return iteration_report(read_iteration(snapshot, query, comparison), query)
     own, other = pair.left.identity.sku, pair.right.identity.sku
     selections = snapshot.observations.choices(own, other) if snapshot.observations else ()
     baseline = PairInput.model_validate(query.model_dump(exclude={"view"}))
