@@ -325,8 +325,12 @@ function uniqueScopeTask(matches, ctx, constraints) {
   if (screen) return screen;
   const history = historyScope(matches, ctx, constraints);
   if (history) return history;
+  // A role in the second clause can also trigger a competitor profile.
+  // Only an unambiguous, completely consumed joint category request may win.
+  const coverage = matches.every(m => m.priority === 2 && ["CI-03", "CR-01"].includes(m.id)) &&
+    /哪些(?:只有|仅有|被)(?:竞争对手|竞品|对手)/u.test(ctx.prompt.replace(/\s+/gu, ""));
   if (!ctx.category || ctx.models.length || matches.length !== 2 ||
-      !scopePairs.some(pair => matches.every(m => m.priority === 2 && pair.includes(m.id)))) return;
+      (!coverage && !scopePairs.some(pair => matches.every(m => m.priority === 2 && pair.includes(m.id))))) return;
   // Neither study can turn an exclusion or unassigned subset into a brand.
   if (/不看|不要|排除|除外|剔除|不含|未归属|未归类|未分类|未分配|未识别/u.test(ctx.prompt)) return;
   const tasks = [];
@@ -339,6 +343,7 @@ function uniqueScopeTask(matches, ctx, constraints) {
   }
   if (tasks.length !== 1) return;
   const [choice] = tasks;
+  if (coverage) return choice.match.id === "CI-03" && choice.task.args.view === "demand_coverage" ? choice : undefined;
   if (matches.some(m => m.id === "BA-03") &&
       !battlefieldScope(choice, matches.find(m => m.id === "MR-03"), ctx)) return;
   if (matches.some(m => m.id === "CR-01")) {

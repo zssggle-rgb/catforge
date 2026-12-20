@@ -40,7 +40,7 @@ MR-05 为首问，附 CI-05，可带独立的 PS-01 保额试算。用户回复�
 | [PR-01](https://github.com/zssggle-rgb/catforge/issues/153) | 产品研究 · 品牌 | 品牌价值与产品依据对照表 | 第4批 | [分题开发与待验项](expert-qa/delivery/PR-01.md) | [get_product_value_map](../apps/gtm-mcp/brand-product-value.md) · brand | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/PR-01.md) |
 | [PR-02](https://github.com/zssggle-rgb/catforge/issues/154) | 产品研究 · 品牌 | 品牌产品优势与短板 | 第4批 | [具名双方与同档全体](#pr-02) | [get_product_value_map](../apps/gtm-mcp/brand-capability.md) · capabilities | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/studies/PR-02.md) |
 | [PR-03](https://github.com/zssggle-rgb/catforge/issues/155) | 产品研究 · 品类 | 产品价值地图与去重成交 | 第3批 | [全图及交并核对](#pr-03) | [get_product_value_map](../apps/gtm-mcp/product-value-map.md) | [catforge-market-map 分题](../tools/openclaw/skills/catforge-market-map/studies/PR-03.md) |
-| [PR-04](https://github.com/zssggle-rgb/catforge/issues/156) | 产品研究 · 品类 | 产品布局、价值覆盖与空缺 | 第3批 | [分题研究与验收](#pr-04) | [get_consumer_map](../apps/gtm-mcp/product-layout.md) · view=layout | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/PR-04.md) |
+| [PR-04](https://github.com/zssggle-rgb/catforge/issues/156) | 产品研究 · 品类 | 产品布局、价值覆盖与空缺 | 第3批 | [分题研究与验收](#pr-04) · [联合回应](expert-qa/delivery/wave-3.md) | [get_consumer_map](../apps/gtm-mcp/product-layout.md) · view=layout，联合问复用 CI-03 | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/PR-04.md) |
 | [PR-05](https://github.com/zssggle-rgb/catforge/issues/157) | 产品研究 · SKU | 单款产品定义画像 | 第1批 | [已隔离验证](#pr-05) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [get_sku_profile](../apps/gtm-mcp/product-definition.md) · product_definition | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) · [经理简报 1.3](expert-qa/four-brief.md) · [任务分流](expert-qa/task-routing.md) |
 | [PR-06](https://github.com/zssggle-rgb/catforge/issues/158) | 产品研究 · SKU | 单款能力与同档基准对照表 | 第2批 · 小奥第2批 | [分题开发回放](#pr-06) | [get_sku_profile](../apps/gtm-mcp/product-benchmark.md) · product_benchmark | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md#单款同档能力对照) · [分题](../tools/openclaw/skills/catforge-product-definition/studies/PR-06.md) |
 | [MR-01](https://github.com/zssggle-rgb/catforge/issues/159) | 市场研究 · 品牌 | 品牌市场地位图 | 本轮第4批 | [全图比较开发，待独立复核](#mr-01) | [get_market_size](../apps/gtm-mcp/market-size.md#mr-01-品牌市场地位) · 传 `brand`，默认 `view=size` | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
@@ -51,7 +51,7 @@ MR-05 为首问，附 CI-05，可带独立的 PS-01 保额试算。用户回复�
 | [MR-06](https://github.com/zssggle-rgb/catforge/issues/164) | 市场研究 · SKU | 单款市场空间情景表 | 本轮第2批 | [同档差距开发，待独立复核](#mr-06) | [get_market_map](../apps/gtm-mcp/market-map.md#mr-06-单款可争取空间) · space | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [CI-01](https://github.com/zssggle-rgb/catforge/issues/165) | 消费者洞察 · 品牌 | 品牌服务人群画像 | 第4批 | [隔离验证](expert-qa/CI-01.md) · [小奥分题交付](expert-qa/delivery/CI-01.md) · [目录原名](expert-qa/delivery/CI-01.md#市场原名与人群条件) | [get_brand_profile](../apps/gtm-mcp/brand-audience.md) · consumer_audience | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) · [分题规则](../tools/openclaw/skills/catforge-consumer-demand/studies/CI-01.md) |
 | [CI-02](https://github.com/zssggle-rgb/catforge/issues/166) | 消费者洞察 · 品牌 | 品牌认知画像 | 待数据 | 待数据 | — | — |
-| [CI-03](https://github.com/zssggle-rgb/catforge/issues/167) | 消费者洞察 · 品类 | 消费者洞察地图 | 第3批 | [隔离验证记录](expert-qa/CI-03.md) · [小奥分题交付](expert-qa/delivery/CI-03.md) | [get_consumer_map](../apps/gtm-mcp/consumer-map.md) · demand | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) · [分题规则](../tools/openclaw/skills/catforge-consumer-demand/studies/CI-03.md) |
+| [CI-03](https://github.com/zssggle-rgb/catforge/issues/167) | 消费者洞察 · 品类 | 消费者洞察地图 | 第3批 | [隔离验证记录](expert-qa/CI-03.md) · [小奥分题交付](expert-qa/delivery/CI-03.md) · [联合回应](expert-qa/delivery/wave-3.md) | [get_consumer_map](../apps/gtm-mcp/consumer-map.md) · demand、demand_coverage | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) · [分题规则](../tools/openclaw/skills/catforge-consumer-demand/studies/CI-03.md) |
 | [CI-04](https://github.com/zssggle-rgb/catforge/issues/168) | 消费者洞察 · SKU | 单款消费者需求画像 | 第1批 | [已隔离验证](#ci-04) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [get_sku_profile](../apps/gtm-mcp/consumer-demand.md) · consumer_demand | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) · [经理简报 1.3](expert-qa/four-brief.md) · [任务分流](expert-qa/task-routing.md) |
 | [CI-05](https://github.com/zssggle-rgb/catforge/issues/169) | 消费者洞察 · SKU | 单款消费者购买决策分析 | 第2批 | [原版验证](expert-qa/CI-05.md) · [本轮交付](expert-qa/delivery/CI-05.md) | [get_sku_profile](../apps/gtm-mcp/purchase-decision.md) · purchase_decision | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) · [分题指引](../tools/openclaw/skills/catforge-consumer-demand/studies/CI-05.md) |
 | [CI-06](https://github.com/zssggle-rgb/catforge/issues/170) | 消费者洞察 · SKU | 单款用户评价分析 | 待数据 | 待数据 | — | — |
@@ -148,6 +148,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 - **交付边界**　冰箱品类隔离验证；产品覆盖记录可供人群和需求定位讨论，真实购买者结构及跨品类差异待对应资料。独立评审、部署与业务验收分别登记。
 
 ## CI-03
+
+联合问在授权全品类和正式周表可用时调用 [demand_coverage](../apps/gtm-mcp/src/catforge_gtm/demand_coverage.py)。CoveragePage 1.0 返回同题客群与场景、各渠道去重成交、PR-04 双方回应和分档核查。由原 Skill 选择同题例证和原答。缺同版价带时撤回同档判断。见[联合交付与待验项](expert-qa/delivery/wave-3.md)。
 
 **消费者洞察地图**　[单题 Issue](https://github.com/zssggle-rgb/catforge/issues/167) · [调用说明](../apps/gtm-mcp/consumer-map.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/consumer_map.py) · [隔离回放](expert-qa/CI-03.md)
 
@@ -307,6 +309,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 - **交付边界**　整版缺价带时保留登记成员与可证使用限制，撤回比较分母和相对判断。配置只描述登记。系列、旗舰、安装表现和业务验收须分别取得依据。
 
 ## PR-04
+
+第三批联合问复用 [PR-04 的直接回应核查](../apps/gtm-mcp/src/catforge_gtm/product_layout.py)。按同款、问题、标准及回应序号接入 CI-03 的 CoveragePage 1.0，分渠道回答，只在同档条件完整时比较。不新增独立工具。见[联合交付](expert-qa/delivery/wave-3.md)。
 
 **产品布局、价值覆盖与空缺**　[问题范围](https://github.com/zssggle-rgb/catforge/issues/156) · [调用说明](../apps/gtm-mcp/product-layout.md) · [旧版验收](expert-qa/PR-04.md) · [本轮交付](expert-qa/delivery/PR-04.md)
 

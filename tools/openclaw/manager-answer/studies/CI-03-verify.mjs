@@ -15,7 +15,7 @@ export function monday(label) {
   return new Date(day + 3 * 86400000).getUTCFullYear() === year ? day : NaN;
 }
 
-function verifyWeeks(page, args) {
+export function verifyWeeks(page, args) {
   const labels = new Map(page.weekly_edition.weeks.map(w => [monday(w), w]));
   const n = args.weeks ?? 1;
   check(labels.size && labels.size === page.weekly_edition.weeks.length && !labels.has(NaN) &&
@@ -30,7 +30,7 @@ function verifyWeeks(page, args) {
 
 // Writer.finish hashes the exact response and the non-session request fields.
 // This checks consistency only. Transport authority is held by follow-binding.
-function canonical(data) {
+export function canonical(data) {
   if (Array.isArray(data)) return "[" + data.map(canonical).join(",") + "]";
   if (!data || typeof data !== "object") return JSON.stringify(data);
   const keys = Object.keys(data).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
@@ -76,7 +76,7 @@ const scaled = value => {
   return BigInt(parsed[1] + (parsed[2] ?? "").padEnd(4, "0"));
 };
 
-function verifyTotals(t, size, weeks) {
+export function verifyTotals(t, size, weeks) {
   check(t.expected_cells === size * weeks && count(t.observed_cells) && t.observed_cells <= t.expected_cells &&
     count(t.observed_skus) && t.observed_skus <= Math.min(size, t.observed_cells) &&
     t.observed_cells <= t.observed_skus * weeks);
