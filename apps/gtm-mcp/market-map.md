@@ -16,6 +16,7 @@
 
 | 需求 | 在 category_code 之外传什么 |
 | --- | --- |
+| 查询完整入场分布和同款例证 | `{"include_membership_summary":true}`。仅适用非单款的 map，翻页和追问保持此选项。默认关闭，原查询的结构和分析编号保持不变 |
 | 看市场内战场和选购问题 | `{"market":"多门冰箱"}`。名称取自目录的 markets[].name |
 | 看机型清单 | `{"market":"多门冰箱","fields":["M4-01"]}`。战场编码取自同一市场的 fields[].code |
 | 对照两个战场 | `{"market":"多门冰箱","fields":["M4-01","M4-04"],"operation":"intersection"}`。交集为默认值，另有 union、left_only 和 right_only |
@@ -39,6 +40,8 @@
 | markets[].priced | 指定渠道时有对应周有效均价的机型数。仅按已去重周成交量额算均价，销量与销额都必须为正，先归档再显示两位小数。窗口不覆盖该期时拒绝价格筛选 |
 | matches、overlap、members[] | 本次筛选的同范围机型数、两战场交并差集数量和本页机型。价格与战场筛选不改变上方目录计数。差集只比较选定两场，机型仍可能进入其他战场 |
 | members[].fields[].questions[] | 直接支持入场的选购问题、角色、关注因素与节点。同题多条依据只算一次。一题可分别支持多个战场。详情可按同版同款同节点连接 CI-04 |
+| participation | 开启后按 matches 的完整名单计算。distribution 为每款的不同战场数及对应款数，max_fields 和 tied 是最高值及达到它的款数。没有已证入场时分别为 null 和 0。overlapping_pairs 按基础市场分别统计有共同成员的战场对数 |
+| participation.example | 达到最高值的机型按 SKU 排序取首款。field_codes 保留所有直接战场。proofs 最多给出两场同款入场的关系端点、原问题编号、问题文本与角色。该行随本页提供，示例机型可以不在本页 members 中 |
 
 ## 程序复用
 
@@ -51,6 +54,8 @@ same = MarketMap.model_validate_json(saved)
 ```
 
 程序一次返回该选择条件的全部成员，MCP 对成员分页。保存时按项目、来源、实例、品类、版本、方法、选择条件及授权范围区分。复用前重新检查当前授权和版本。MR-04 取去重成员集合后再对照同范围成交，PR-06 可取同档样本。机型数量不能直接说明市场容量、用户偏好或竞争强弱。
+
+只有分页回执时，在同一授权下用 [collect_market_members](src/catforge_gtm/market_report.py) 从第 0 页开始串行读取。传入的 `fetch(request)` 以 `request.model_dump(mode="json", exclude_defaults=True)` 调用原工具，解析并返回 `MarketPage`。旧版请求因此不带新增参数。发生漏页、重复成员、版本或筛选漂移即停止。返回的 MarketMap 可按上例保存。对旧版完整名单可用 [summarize_memberships](src/catforge_gtm/market_memberships.py) 重算分布。未传同版授权快照时不补造原关系，也不生成代表款的证据。旧版单页不提供全体最大值。
 
 ## 发布
 

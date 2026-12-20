@@ -1,13 +1,15 @@
 """A bounded, versioned page of MR-03 and its brand-manager interpretation."""
 
+from collections.abc import Callable
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from .brief import Options, Presentation, Writer, answer
 from .catalog import Record, Text, require
 from .categories import LABELS, RoutingError
 from .market import MarketFilter, MarketMap, read_market_map
+from .market_memberships import ParticipationCounts, summarize_memberships
 from .market_size import SizingFilter
 from .product_position import ProductPosition, read_product_position
 from .product_space import ProductSpace, SpaceSelection, read_product_space
@@ -31,11 +33,17 @@ class MarketPositionInput(MarketInput, SizingFilter):
     view: Literal["map", "position"] = "map"
 
 
-class MarketRequest(MarketPositionInput, SpaceSelection):
+class MarketViewInput(MarketPositionInput, SpaceSelection):
     view: Literal["map", "position", "space"] = "map"
+
+
+class MarketRequest(MarketViewInput):
+    include_membership_summary: bool = Field(False, strict=True, description="按全部命中款统计战场分布和同款入场证据")
 
     @model_validator(mode="after")
     def position_selection(self):
+        require(not self.include_membership_summary or (self.view == "map" and not self.sku),
+                "入场统计仅适用于市场或品类名单")
         if self.view in ("position", "space"):
             require(self.sku and not self.fields and not self.band, "单款市场地位须指定机型，可按渠道筛选")
         else:
@@ -73,6 +81,15 @@ class SpaceReport(SpaceData, Presentation):
 class MarketPage(MarketMap):
     offset: int
     next_offset: int | None
+    participation: ParticipationCounts | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_page(self, handler):
+        # Old analysis IDs include every serialized field, including nulls.
+        page = handler(self)
+        if self.participation is None:
+            page.pop("participation", None)
+        return page
 
 
 class MarketData(Record):
@@ -98,6 +115,75 @@ class MarketReport(MarketData, Presentation):
 
 def _short(name, market):
     return name.removeprefix(market + " · ")
+
+
+def collect_market_members(first: MarketPage, fetch: Callable[[MarketRequest], MarketPage], *,
+                           limit: int = 30) -> MarketMap:
+    """Reassemble an authorized list, including legacy pages, with the caller's same MCP session."""
+    require(first.offset == 0 and not first.selection.sku, "请从市场名单首页开始")
+    header = first.model_dump(exclude={"members", "offset", "next_offset"})
+    page, members = first, []
+    while True:
+        require(page.offset == len(members) and page.model_dump(exclude={"members", "offset", "next_offset"}) == header,
+                "缺页或市场版本、条件、目录不一致")
+        if page.offset:
+            require(len(page.members) == min(limit, first.matches - page.offset), "翻页成员数量不符")
+        members.extend(page.members)
+        expected = len(members) if len(members) < first.matches else None
+        require(page.next_offset == expected and (expected is None or page.members), "后续页缺失或重复")
+        if expected is None:
+            break
+        page = fetch(MarketRequest(**first.selection.model_dump(), category_code=first.scope.category_code,
+                                   version=first.version, offset=expected, limit=limit,
+                                   include_membership_summary=first.participation is not None))
+    require([m.sku for m in members] == sorted({m.sku for m in members}) and len(members) == first.matches,
+            "成员重复、乱序或遗漏")
+    result = MarketMap(**first.model_dump(include=set(MarketMap.model_fields) - {"members"}), members=members)
+    rebuilt = summarize_memberships(result)
+    if first.participation:
+        require(first.participation.model_copy(update={"example": None}) == rebuilt, "名单与全量统计不符")
+    return result
+
+
+def _specs(m):
+    require(all(len(row) == len(m.spec_fields) for row in m.specs), "市场规格字段与取值不匹配")
+    return "、".join("＋".join(f"{key}为{value}" for key, value in zip(m.spec_fields, row)) for row in m.specs)
+
+
+def _membership_findings(w, page):
+    q, counts = page.selection, page.participation
+    if not q.market and q.coverage == "all" and page.markets:
+        groups = "；".join(f"{m.name} {m.count} 款（{_specs(m) or '规格分界待核'}）" for m in page.markets)
+        total = sum(len(m.fields) for m in page.markets)
+        w.add("基础市场", f"按已确认归属每款只列一次。{groups}。各市场共 {total} 个价值战场。",
+              "/market_map/markets", "授权基础市场及其战场目录", "coverage")
+    if not page.matches:
+        w.gaps.append("本次条件下没有匹配机型，仅能核对授权目录。")
+        return
+    text = (f"本次命中 {page.matches} 款，{counts.with_fields} 款有直接战场关系，"
+            f"其中 {counts.multiple} 款参与多个战场。")
+    if counts.with_fields:
+        text += (f"单款最多参与 {counts.max_fields} 个战场，达到这一数量的有 {counts.tied} 款。"
+                 f"共 {counts.links} 条入场关系，{counts.overlapping_pairs} 对战场有共同机型。合计覆盖要按款去重。")
+    if q.fields:
+        text += "这里保留入选机型参与的其他战场。"
+    if counts.missing_questions:
+        text += f"其中 {counts.missing_questions} 条关系的具体选购问题待核。"
+    gaps = [(counts.unassigned, "未归属"), (counts.conflicts, "归属冲突"),
+            (counts.graph_only_base, "有基础归属但缺直接战场关系"), (counts.supplement, "仅有补充市场资料")]
+    missing = [f"{n} 款{name}" for n, name in sorted(gaps, key=lambda gap: -gap[0]) if n]
+    if missing:
+        text += "，".join(missing) + "。缺少关联不能说明产品不具备相应能力。"
+    w.add("战场覆盖", text, "/market_map/participation", "筛选后全部机型的直接关系，按款去重", "coverage")
+    sample = counts.example
+    if sample and len(sample.proofs) == 2:
+        reasons = "；".join(f"「{_short(p.name, sample.market)}」依据“{p.question.question}”"
+                           f"（{p.role or p.question.role}）" for p in sample.proofs)
+        w.add("同款入场依据", f"{sample.market}的 {sample.model} 参与 {counts.max_fields} 个战场。"
+              f"其中{reasons}。这是同款的两项入场依据，不能据此判断购买动机。",
+              "/market_map/participation/example", "同一机型两个战场的直接选购问题")
+    elif counts.multiple:
+        w.gaps.append("最多入场的代表款缺少两场的完整问题依据，暂不解释该款入场理由。")
 
 
 def _describe(w, page, pool):
@@ -155,8 +241,12 @@ def _segments(w, page, pool):
         path = f"/market_map/markets/{i}"
         content = (f"共 {m.count} 款，其中 {m.with_fields} 款关联 {len(m.fields)} 个战场，"
                    f"{m.count - m.with_fields} 款仅有基础市场归属。")
-        if m.specs:
+        if m.specs and page.participation:
+            content += "规格组合为" + _specs(m) + "。"
+        elif m.specs:
             content += "规格组合为" + "、".join("＋".join(v) for v in m.specs) + "。"
+        if page.participation and not q.fields and q.coverage == "all" and m.fields:
+            content += "战场包括" + "、".join(f"{f.code} {_short(f.name, m.name)}" for f in m.fields) + "。"
         if m.labels and m.cuts_cny:
             content += "价格带（元）为" + "、".join(m.labels) + "。"
         if m.priced is not None:
@@ -170,12 +260,19 @@ def _segments(w, page, pool):
             ref = w.cite(f"{lead} {high} 款。", path + "/fields", "同一基础市场授权机型数")
             pool.offer("reach", 3, f"{m.name}中，哪个选购方向关联的机型最多？",
                        f"{lead} {high} 款。机型覆盖数不能代表消费者偏好强弱。", ref)
-        if q.market:
-            for j, f in enumerate(m.fields):
-                if q.fields and f.code not in q.fields:
-                    continue
+        entries = [(j, f) for j, f in enumerate(m.fields) if not q.fields or f.code in q.fields]
+        if not q.market:
+            entries = sorted(entries, key=lambda pair: (pair[1].example is None, -pair[1].count))[:1]
+        for j, f in entries:
+            if page.participation and q.coverage == "all":
+                detail = f"{f.code} 在{m.name}全部授权机型中关联 {f.count} 款。"
+                detail += (f"机型 {f.example_sku} 的选购问题为“{f.example.question}”"
+                           if f.example else "具体选购问题待核。")
+            elif q.market and not page.participation:
                 detail = f"市场内共 {f.count} 款。" + (f"选购问题示例为“{f.example.question}”" if f.example else "")
-                w.add(_short(f.name, m.name), detail, f"{path}/fields/{j}", "授权战场成员和选购问题")
+            else:
+                continue
+            w.add(_short(f.name, m.name), detail, f"{path}/fields/{j}", "授权战场成员和选购问题")
         if m.supplement:
             pool.offer("extra", 2, f"{m.name}有多少款只有补充市场资料？",
                        f"{m.supplement} 款。仅计入基础市场，不推断其参与的战场。",
@@ -218,7 +315,7 @@ def _position(snapshot: Snapshot, query: MarketRequest) -> PositionReport:
                "同渠道计算，份额分母为选定市场或战场当期已观察成交。")
     if not data.places:
         writer.gaps.append("市场归属尚未确认，可读取本款分渠道成交。")
-    identity = MarketPositionInput.model_validate(query.model_dump(exclude={"reference_fields", "target_share_pct"}) | {
+    identity = MarketPositionInput.model_validate(query.model_dump(include=set(MarketPositionInput.model_fields)) | {
         "sku": member.sku,
     })
     meta = writer.finish(data, "单款市场位置", context, "结合销量、销额、观察覆盖和排名查看该款位置。",
@@ -257,8 +354,11 @@ def _space(snapshot: Snapshot, query: MarketRequest) -> SpaceReport:
         answer("两个战场如何统计？", "同渠道取本款直接战场的成员并集，再查符合价带和完整周的参考机型。", ref),
     )
     context = ("可比容量和本款成交均价固定。增量用于份额情景比较，需另行核实渠道、供给及业务可达性。")
+    identity = MarketViewInput.model_validate(query.model_dump(exclude={"include_membership_summary"}) | {
+        "sku": model.sku,
+    })
     meta = writer.finish(data, "单款市场空间情景", context, "核对参考机型和新增量额成立的条件。",
-                         questions, query.model_copy(update={"sku": model.sku}))
+                         questions, identity)
     return SpaceReport(**data.model_dump(), **meta)
 
 
@@ -275,11 +375,14 @@ def get_market_map(snapshots: dict[str, Snapshot], query: MarketRequest) -> Mark
     start, stop = query.offset, query.offset + query.limit
     if start and start >= result.matches:
         raise RoutingError("该页超出查询范围。")
-    page = MarketPage(**result.model_dump(exclude={"members"}), members=result.members[start:stop],
+    counts = summarize_memberships(result, snap) if query.include_membership_summary else None
+    page = MarketPage(**result.model_dump(exclude={"members"}), members=result.members[start:stop], participation=counts,
                       offset=start, next_offset=stop if stop < result.matches else None)
     w = Writer()
     pool = Suggestions(query.displayed_summary or "")
     summary = _describe(w, page, pool)
+    if counts:
+        _membership_findings(w, page)
     _segments(w, page, pool)
     coverage = f"本品类授权 {page.authorized} 款，未归属 {page.unassigned} 款，归属冲突 {page.conflicts} 款。"
     ref = w.add("查询范围", coverage, "/market_map", "品类授权范围", "coverage")
@@ -297,7 +400,8 @@ def get_market_map(snapshots: dict[str, Snapshot], query: MarketRequest) -> Mark
     if page.next_offset:
         ctx += f"本页显示 {len(page.members)} 款，仍有 {page.matches - stop} 款可翻页。"
     pool.offer("scope", 8, "还有多少款没有确定市场归属？", coverage + "待核机型单列，不分摊到市场。", ref)
-    pool.offer("sum", 9, "跨战场的机型怎么统计？", "以机型为单位，同款可参与多个战场。看合计时取并集去重。", ref)
+    pool.offer("sum", 1 if counts and not page.overlap else 9, "跨战场的机型怎么统计？",
+               "以机型为单位，同款可参与多个战场。看合计时取并集去重。", ref)
     pool.offer("size", 10, "能从机型数判断市场份额吗？", "还需要同渠道、同业务期的成交量额及可比市场分母。", ref)
     data = MarketData(version=page.version, summary=summary, market_map=page)
     title = LABELS.get(query.category_code, query.category_code) + "市场地图"
