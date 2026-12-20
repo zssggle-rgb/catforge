@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { capacityMentions, Clarify, explicitModels, modelText, requireInput, subjectPrefix } from "./study-kit.mjs";
 import { jointOrder } from "./joint-study.mjs";
 import { checkParticipants } from "./study-participants.mjs";
+import { consumePricingTicket } from "./confirmed-pricing.mjs";
 import { marketName } from "./studies/market-scope.mjs";
 
 // Only locally reviewed modules may supply intent, query and presentation code.
@@ -69,6 +70,22 @@ function layoutScope(ctx, leaders) {
   if (!map.adapter.match(Object.freeze({ ...ctx, prompt }))) return layout;
 }
 
+// "价格关系怎么定" is about the ladder, and the extra value of an adjacent
+// model can qualify its price gap. Mask only those phrases for the competing
+// matchers. PS-03 still validates the original prompt, including both channels.
+function ladderScope(ctx, leaders) {
+  if (leaders.length < 2 || ctx.models.length ||
+      leaders.some(row => !["PS-03", "PS-01", "PR-01", "PR-03"].includes(row.id))) return;
+  const ladder = leaders.find(row => row.id === "PS-03");
+  if (!ladder || /[「“"]|试算|试价|调价|降价|涨价|直减|折扣|优惠/u.test(ctx.prompt)) return;
+  const prompt = ctx.prompt
+    .replace(/价格(?:关系|结构|档位|梯度)怎么定/gu, " ")
+    .replace(/((?:相邻|同门|同系列)(?:型号|机型|产品|款)(?:多)?提供)(?:什么|哪些)价值(?=才?值得拉开价差)/gu, "$1 ");
+  if (prompt === ctx.prompt) return;
+  const rest = Object.freeze({ ...ctx, prompt });
+  if (leaders.every(row => row === ladder || row.adapter.match(rest) === 0)) return ladder;
+}
+
 function candidates(ctx, modules) {
   const matches = [];
   for (const [id, adapter] of modules) {
@@ -78,8 +95,8 @@ function candidates(ctx, modules) {
   }
   const best = matches.some(x => x.priority === 2) ? 2 : 1;
   const leaders = matches.filter(x => x.priority === best);
-  const layout = best === 2 && layoutScope(ctx, leaders);
-  return layout ? [layout] : leaders;
+  const scoped = best === 2 && (layoutScope(ctx, leaders) ?? ladderScope(ctx, leaders));
+  return scoped ? [scoped] : leaders;
 }
 
 function context(prompt, constraints) {
@@ -153,9 +170,26 @@ function checkSelection(primary, resume) {
   }
 }
 
-// Each reviewed pair shares a tool and has complementary scope parsers.
-// Validate the untouched request with both before any data access.
-const scopePairs = [["PR-01", "PR-03"], ["MR-01", "MR-04"]];
+// Validate the untouched request with both reviewed scope parsers before any data access.
+const scopePairs = [["PR-01", "PR-03"], ["MR-01", "MR-04"], ["CR-01", "MR-03"], ["CR-01", "PR-04"],
+  ["BA-03", "MR-03"]];
+
+function battlefieldScope(choice, catalogMatch, ctx) {
+  const { view, market, fields } = choice.task.args;
+  if (choice.match.id !== "BA-03" || view !== "environment" || typeof market !== "string" ||
+      !market.trim() || !Array.isArray(fields) || fields.length !== 1) return false;
+  const names = [...ctx.prompt.matchAll(marketName)].map(m => m[1].trim());
+  if (names.length ? names.some(name => name !== market) : !ctx.prompt.includes(market)) return false;
+  // A code within the registered name is part of that name. Preserve offsets
+  // so only the standalone field disappears from the second intent check.
+  const outside = ctx.prompt.replace(marketName, name => " ".repeat(name.length));
+  const codes = [...outside.matchAll(/\bM\d+(?:-\d+)?\b/giu)];
+  if (codes.length !== 1 || codes[0][0].toUpperCase() !== fields[0]) return false;
+  const [code] = codes;
+  const prompt = ctx.prompt.slice(0, code.index) + " " + ctx.prompt.slice(code.index + code[0].length);
+  return catalogMatch.adapter.match(Object.freeze({ ...ctx, prompt })) === 0;
+}
+
 function uniqueScopeTask(matches, ctx, constraints) {
   if (!ctx.category || ctx.models.length || matches.length !== 2 ||
       !scopePairs.some(pair => matches.every(m => m.priority === 2 && pair.includes(m.id)))) return;
@@ -169,13 +203,28 @@ function uniqueScopeTask(matches, ctx, constraints) {
       if (!(error instanceof Clarify)) throw error;
     }
   }
-  if (tasks.length === 1) return tasks[0];
+  if (tasks.length !== 1) return;
+  const [choice] = tasks;
+  if (matches.some(m => m.id === "BA-03") &&
+      !battlefieldScope(choice, matches.find(m => m.id === "MR-03"), ctx)) return;
+  if (matches.some(m => m.id === "CR-01")) {
+    // A rejected competitor filter must never widen the scope to our layout
+    // or the category map. A name inside a market label is not a brand request.
+    const { brand, view } = choice.task.args;
+    if (choice.match.id !== "CR-01" || view !== "competitor_profile" ||
+        choice.task.conditions.channels.length > 1 || typeof brand !== "string" ||
+        !brand.trim() || !ctx.prompt.replace(marketName, " ").includes(brand)) return;
+  }
+  return choice;
 }
 
-export function planStudy(prompt, constraints, originalIntent, resume, modules = available) {
-  if (!modules.size) return;
+export function planStudy(prompt, constraints, originalIntent, resume, modules = available, pricing) {
+  const participants = pricing && consumePricingTicket(pricing, prompt);
+  if (!modules.size && !participants) return;
   const { ctx, scope } = context(prompt, constraints);
   const matches = candidates(ctx, modules);
+  if (participants) requireInput(!resume && matches.length === 1 && matches[0].priority === 2 &&
+    matches[0].id === participants.question, "请单独确认本次价格或促销研究，暂未执行。");
   if (!matches.length) return;
   if (!resume && matches[0].priority === 1 && originalIntent(prompt, ctx.models.length)) return;
   requireInput(scope.length <= 1, "一次只能研究一个品类，请明确需要分析的品类。");
@@ -190,7 +239,8 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
     sequence.every((id, i) => id === resume.studySequence[i]), "选款前后的研究问题发生变化，请重新查询。");
   let primary;
   try {
-    primary = scoped?.task ?? prepare(selected, ctx, constraints, resume);
+    const input = participants ? { ...ctx, participants } : ctx;
+    primary = scoped?.task ?? prepare(selected, input, constraints, resume);
   } catch (error) {
     // Only an unambiguous first request can offer a one-field correction.
     // The worker must re-plan each candidate before offering it to the user.
@@ -222,11 +272,14 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
 function prepare(selected, ctx, constraints, resume) {
   const { prompt } = ctx;
   const { id: question, adapter } = selected;
-  // Only these studies bind a literal market name. Do not strip anything
-  // from the request sent to their parsers or from another study's scope.
-  if ((question === "BA-04" || question === "MR-04") && ctx.channels.length) {
+  // Only studies binding a literal market may treat a channel as part of
+  // its label. Never edit the original prompt or another study's scope.
+  let quotedMarkets;
+  if (["BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "CR-01", "CR-03"].includes(question) && ctx.channels.length) {
     const outside = prompt.replace(marketName, " ");
     const channels = Object.freeze(ctx.channels.filter(name => outside.includes(name)));
+    if (channels.length !== ctx.channels.length)
+      quotedMarkets = [...prompt.matchAll(marketName)].map(match => match[1].trim());
     ctx = { ...ctx, channels, channel: channels.length === 1 ? channels[0] : undefined };
     constraints = { ...constraints, channels };
   }
@@ -237,7 +290,15 @@ function prepare(selected, ctx, constraints, resume) {
   let args;
   try {
     args = adapter.args(input);
+    if (quotedMarkets) {
+      requireInput(quotedMarkets.length && quotedMarkets.every(name =>
+        name && !/^(?:平台|专业)电商$/u.test(name) && args?.market === name),
+      "请核对完整的登记市场名称，渠道请在市场名之外单独指定。");
+    }
     ensureScope(args, input);
+    // checkParticipants has compared all parameters. Use the frozen copy,
+    // so a later mutation of an adapter's nested terms cannot change the call.
+    if (input.participants) args = input.participants.request;
   } catch (error) {
     // Distinguish a correctly routed request awaiting missing business inputs
     // from a conflict between studies or a rejected adapter contract.
