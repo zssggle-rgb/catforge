@@ -21,6 +21,7 @@ test("BA-06 routes the original and informal diagnostic questions without extra 
   }
   const one = await route("冰箱 BCD-505A 专业电商近四周对比前四周销额下滑，为什么？");
   assert.deepEqual(one.args, { ...query, own: "BCD-505A", category_code: "REFRIGERATOR", channel: "专业电商" });
+  assert.deepEqual((await route("冰箱美的 BCD-505A 专业电商为什么掉量？")).args, one.args);
   const pair = await route("BCD-505A 掉量，同门是 BCD-506B，同步吗？");
   assert.deepEqual(pair.args, { ...query, own: "BCD-505A", sibling: "BCD-506B" });
 });
@@ -30,7 +31,7 @@ test("BA-06 refuses missing conditions, swapped roles and abbreviated variants b
     "容声505上周为什么掉量？", "容声505 26W50 为什么掉量？", "容声505渠道合计为什么掉量？",
     "容声505专业电商和平台电商销量下降先查市场还是自己？", "容声505旗舰版为什么掉量？",
     "同门 BCD-506B 与 BCD-505A 同步吗？", "BCD-505A 与 BCD-506B 经营诊断",
-    "BCD-505A 跟同门 BCD-506B 同步吗？",
+    "BCD-505A 跟竞品 BCD-506B 经营诊断",
     "容声505只看多门冰箱为什么掉量？", "容声505只统计5000元以上为什么掉量？"]) {
     await assert.rejects(route(prompt), Clarify, prompt);
   }
@@ -61,6 +62,30 @@ test("a channel cannot stand for a named shop, price tier, or amount range", asy
   }
   assert.deepEqual(study.args({ prompt: "容声505只看专业电商为什么掉量？", models: ["容声505"],
     channels: ["专业电商"], channel: "专业电商" }), { ...query, channel: "专业电商" });
+});
+
+test("the whole request must be covered even without 只看 or a known locality suffix", async () => {
+  let calls = 0;
+  for (const subset of ["广东省", "北京市", "自营仓", "大湾区", "上海", "苏南", "西溪", "皖南", "北区中转",
+    "西溪分销", "金牌会员", "企业采购", "临江网点", "直营", "省会", "经销商", "线下仓", "直营网点"]) {
+    for (const prompt of ["冰箱容声505在专业电商" + subset + "的销量为什么下滑？",
+      "冰箱容声505只看专业电商" + subset + "，为什么掉量？",
+      "BCD-505A 在" + subset + "平台电商销量下降，先查市场还是自己？",
+      "容声505为什么少卖？只看" + subset]) {
+      await assert.rejects(dispatch(prompt, new AbortController().signal, {
+        read() { calls++; },
+      }), Clarify, prompt);
+    }
+  }
+  assert.equal(calls, 0);
+  for (const prompt of ["冰箱容声505在专业电商的销量为什么下滑？", "容声505专业电商为什么掉量？",
+    "容声505在专业电商最近少卖这么多，是市场问题吗？", "容声505在专业电商量额双降，先查大盘还是自己？",
+    "容声505，专业电商经营诊断，跟同门和主要竞品是否同步？"]) {
+    const task = await route(prompt);
+    assert.equal(task.question, "BA-06");
+    assert.equal(task.args.channel, "专业电商");
+    assert.equal(task.args.own, "容声505");
+  }
 });
 
 test("BA-06 leaves counting, recovery, ranking, competition and price trials to their owners", async () => {

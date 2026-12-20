@@ -1,10 +1,10 @@
-import { hasUnresolvedVariant, modelText, requireInput } from "../study-kit.mjs";
+import { hasUnresolvedVariant, modelText, requireInput, subjectPrefix } from "../study-kit.mjs";
 import { verify } from "./BA-06-verify.mjs";
 
 const decline = /少卖|卖少|卖不动|掉量|掉额|下滑|下降|下跌|走弱|回落|销量.{0,3}[跌掉降减]|销(?:售)?额.{0,3}[跌掉降减]|量额双降/u;
 const reason = /为什么|为何|为啥|怎么回事|什么原因|原因|先查|先看哪|出了什么问题|哪里出了问题|谁的问题/u;
 const market = /大盘|市场|本款自身|自身问题|自己的问题|自己出|先查自己/u;
-const peer = /同门|兄弟款|主要竞品/u;
+const peer = /同门|兄弟款|同品牌款|主要竞品/u;
 const trial = /(?:降|涨|下调|上调)(?:价|低)?\s*\d+(?:\.\d+)?\s*[%％]|调价试算/u;
 
 function match({ prompt, models }) {
@@ -20,16 +20,31 @@ function match({ prompt, models }) {
   return reason.test(prompt) || market.test(prompt) && /问题|影响|有关|拖累|怪|因为|一起|跟着|也跌/u.test(prompt) ? 2 : 0;
 }
 
-// Classify numbers only after removing resolved model spans. Four-week windows,
-// reported changes and a separate price trial do not specify a price segment.
+// A list of known locations misses new shops, warehouses and subregions.
+// Consume supported wording on both sides of the channel. Ask about any remainder.
+const phrases = [
+  "请帮我 帮忙 麻烦 劳驾 请问 帮我 我想知道 想知道 想了解 能不能 能否 给我 一下 看看 看下 查下 看一看 查一查 分析 判断 解释 诊断 复盘 拆分 拆解 核对 核查 排查 确认 比较 对照 相比 对比 检查",
+  "冰箱 空调 彩电 电视 电热水器 油烟机 冰柜 洗衣机 REFRIGERATOR RANGE_HOOD ELECTRIC_WATER_HEATER WASHER FREEZER TV AC",
+  "型号 机型 本品 我品 单品 单款 这款 这台 这一款 这个 本款 该款 主款 自身 自己 自家 我们 咱们 我方 同门 兄弟款 同品牌款 产品 一款 对手 竞争对手 竞品 主要 竞争 消费者",
+  "经营 表现 原因 问题 差异 差距 缺口 相对 影响 拖累 有关 导致 造成 责任 关系 关联 贡献 反例 线索 证据 情况 直接 因素 变化 变动 同步 同向 反向 趋势 走势 购买 大盘 基础市场 市场 整体 供货 库存 缺货 在售 活动 权益 成交均价 均价 到手价 价格",
+  "销量 台数 成交量 成交额 销售额 销额 量额 双降 量跌 价升 量价 量份额 份额 成交 保住 保持 保量 保额 少卖 卖少 卖不动 多卖 掉量 掉额 下滑 下降 下跌 走弱 回落 减少 增加 增长 回升 恢复 反弹 改善 持续 跟着 一起 缩小 收缩",
+  "最近 近期 近来 当前 目前 现在 眼下 本期 前期 这一期 末周 最新一周 本轮 两期 两段 这段时间 基线 过去 优先 分别 怎么排 排序 接下来 怎么办 怎么回事 怎么 哪里 哪儿 为何 为啥 为什么 什么 哪个 哪些 多少 多大",
+  "这么 那么 这样 一样 都是 是否 是不是 还是 有没有 有用 需要 应该 可能 到底 特别 明显 突然 连续 同时 另外 还有 以及 顺便 如果 假如 要是 试算 试价 调价 降价 涨价 必须 可以 因为",
+  "卖得不好 卖得少 卖得更少 不好卖 发生 哪边 哪一项 哪一个 方向 一致 缘故 哪里出错 反过来 怎么样 怎样 如何 原来 这次 变差 跑输 带下来 一块儿 下来 下去 变弱 疲软 异常 严重 有没有必要 优先级 先后顺序 值得 会 支持 反证 建议 验证",
+].join(" ").split(" ").sort((a, b) => b.length - a.length);
+const terms = new RegExp(phrases.join("|") +
+  "|的(?!\\s*⟐)|[查看保跌掉涨降弱差少多台量额前近先几更最再试若才能该怪谁出让给从按想用请就得做靠跟也都来还又没不在中上里哪把对比是和与或及为有它要了呢吗嘛啊呀吧么,。?!、:;()]", "gu");
+
 function checkScope(text) {
+  // Quantities in a reported change and percentages in an independent trial
+  // can be retained without treating arbitrary numbers as business periods.
   const rest = text.replace(/(?:只看\s*)?(?:平台电商|专业电商)|按渠道|分渠道|各渠道|哪[个些]渠道|同渠道/gu, " ")
     .replace(/[四4]周|(?:降|涨|下调|上调)(?:价|低)?\s*\d+(?:\.\d+)?\s*%/gu, " ")
     .replace(/(?:少卖|多卖|减少|下降|下滑|下跌|增加|增长|掉了|跌了)了?\s*\d+(?:\.\d+)?\s*(?:台|%|万元|元)/gu, " ");
-  const outlet = /电商|渠道|天猫|京东|抖音|淘宝|拼多多|线上|线下|店|平台|分站|站点|分部|商场|商城|专柜|卖场|专区|门市|分区|片区|大区|[东南西北]站|[东南西北]区|华[东南西北中]|地区|省份/u;
-  const segment = /[0-9]|[百千万]元|[一二两三四五六七八九十][百千万]|价位|价带|价档|价格带|价段|档位|[一这那哪高低中]档|[高中低]端|[高中低]价|以上|以下|高于|低于|不超|区间/u;
-  const subset = /战场|剔除|排除|不含|不要看|仅限|只算|只统计|只看.{1,9}市场|市场\s*[为是]?\s*[「“"]|[「“"][^」”"]+[」”"]市场|(?:多门|对开门|三门|单门|双门|两门)冰箱/u;
-  requireInput(!outlet.test(rest) && !segment.test(rest) && !subset.test(rest),
+  // The shared receipt verifier checks a leading brand against a full model,
+  // including the display name substituted after a numbered choice.
+  const remaining = rest.replace(terms, " ").replace(/(?:的|\p{Script=Han}{2,8}|[A-Z]{2,14})?\s*⟐/gu, "").trim();
+  requireInput(!remaining && !/店|省|市(?!场)|区|县|仓|站点|价位|以上|以下|排除|剔除|不要看|不含/u.test(rest),
     "诊断只支持已发布成交渠道和本款所在基础市场。请去掉店铺、地点、价位或其他筛选后再查。");
 }
 
@@ -42,13 +57,18 @@ function args({ prompt, models, category, channel, channels = [], dates = [], di
     const middle = rest.split(modelText(own))[1]?.split(modelText(sibling))[0];
     // An unseparated role can be read as the brand by the common brand
     // check. Disambiguate before the read, without rewriting the question.
-    requireInput(!/(?:同门|兄弟款)\s*$/u.test(middle) && !/^(?:同门|兄弟款)/u.test(sibling),
+    requireInput(!/(?:同门|兄弟款|同品牌款)$/u.test(subjectPrefix(middle.trimEnd(), "")) &&
+      !/^(?:同门|兄弟款|同品牌款)/u.test(sibling),
       "请用“同门是”连接第二款完整型号，避免把同门称谓当作品牌。");
-    requireInput(/同门|兄弟款/u.test(middle) && !/竞品|对手/u.test(middle) &&
-      !/同门|兄弟款/u.test(rest.split(modelText(own))[0]),
+    requireInput(/同门|兄弟款|同品牌款/u.test(middle) && !/竞品|对手/u.test(middle) &&
+      !/同门|兄弟款|同品牌款/u.test(rest.split(modelText(own))[0]),
       "请先给主款，再说明同门是哪款授权本品。两款竞品对比请另问。");
   }
-  for (const model of models) rest = rest.replaceAll(modelText(model), "本款");
+  requireInput(!rest.includes("⟐"), "请核对原问中的型号和条件。");
+  for (const model of models) {
+    const value = modelText(model);
+    rest = rest.replaceAll(value, value.includes("-") ? "⟐" : "本款");
+  }
   const windows = rest.match(/(?:最近|近|过去|前)?(?:\d+|[一二两三四五六七八九十]+)周/gu) ?? [];
   requireInput(dates.every(s => windows.includes(s)) && windows.length <= 2 && windows.every(s => /^(最近|近|过去|前)?[四4]周$/u.test(s)) &&
     !windows[0]?.startsWith("前") && (windows.length < 2 || windows[1].startsWith("前")) &&
