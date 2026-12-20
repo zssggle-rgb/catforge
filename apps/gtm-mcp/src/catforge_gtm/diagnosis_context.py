@@ -139,3 +139,65 @@ def brand_change(study: MarketStudy, position: ProductPosition, channel: BrandPe
                        category_revenue_share_delta_pp=channel.matched.revenue_share_delta_pp,
                        product_decline_rank=rank, decline_contribution_pct=share(loss, sum(decreases.values())),
                        fields=fields)
+
+
+class ChangeSplit(Record):
+    metric: Literal["units", "revenue"]
+    unit: Literal["台", "元"]
+    status: Literal["incomplete", "no_market", "no_denominator", "comparable"]
+    previous: Decimal | None
+    current: Decimal | None
+    actual: Decimal | None
+    market_previous: Decimal | None
+    market_current: Decimal | None
+    benchmark: Decimal | None
+    market_delta: Decimal | None
+    relative_delta: Decimal | None
+    others_delta: Decimal | None
+    check_first: Literal["market", "own", "both", "neither", "unknown"]
+    evidence_ids: tuple[Text, ...]
+    cohort_sha256: Text | None
+    market_evidence_sha256: Text | None
+
+
+def split_change(metric, change, market, place):
+    """Decompose the actual change at the old share of one fixed MR-05 population."""
+    require(metric in ("units", "revenue"), "未知诊断指标")
+    a, b = change.previous, change.current
+    before, now = getattr(a, metric), getattr(b, metric)
+    complete = all(p.expected_weeks == p.reported_volume_weeks == p.reported_revenue_weeks == 4
+                   and p.units is not None and p.revenue is not None for p in (a, b))
+    actual = _difference(now, before)
+    status = "no_market" if complete else "incomplete"
+    first = "unknown"
+    x = y = expected = effect = gap = others = cohort = source = None
+    if market is not None:
+        require(complete and place is not None and place.field is None and place.comparison
+                and place.comparison.status == "comparable", "固定市场成员或本款周覆盖不符")
+        growth = place.size.growth
+        x, y = getattr(growth, "previous_" + metric), getattr(growth, "current_" + metric)
+        cohort, source = market.cohort_sha256, place.size.evidence_sha256
+        row, points = getattr(market, metric), getattr(place.comparison, metric)
+        others = getattr(market, "other_" + metric + "_delta")
+        require(growth.matched_skus == market.comparable_other_skus + 1 and growth.matched_skus > 1
+                and cohort == points.previous.fixed_sha256 == points.current.fixed_sha256
+                and points.product_change == actual and points.fixed_pp == row.delta_pp
+                and points.previous.fixed_share_pct == row.previous_share_pct == share(before, x)
+                and points.current.fixed_share_pct == row.current_share_pct == share(now, y)
+                and others == (y - now) - (x - before), "市场与本款固定组对照不符")
+        status = "no_denominator"
+        if x > 0 and y > 0:
+            status = "comparable"
+            expected = row.at_previous_share
+            require(expected == before * y / x and row.gap == now - expected, "原份额折算与本款差额不符")
+            effect, gap = expected - before, row.gap
+            # Compare exact numerators. A rounded percentage can change a tie.
+            market_loss = before * (x - y)
+            own_loss = before * y - now * x
+            first = ("neither" if max(market_loss, own_loss) <= 0 else "both" if market_loss == own_loss
+                     else "market" if market_loss > own_loss else "own")
+    return ChangeSplit(metric=metric, unit="台" if metric == "units" else "元", status=status,
+                       previous=before, current=now, actual=actual, market_previous=x, market_current=y,
+                       benchmark=expected, market_delta=effect, relative_delta=gap, others_delta=others,
+                       check_first=first, cohort_sha256=cohort, market_evidence_sha256=source,
+                       evidence_ids=a.evidence_ids + b.evidence_ids)

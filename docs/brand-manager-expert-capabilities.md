@@ -46,7 +46,7 @@
 | [BA-03](https://github.com/zssggle-rgb/catforge/issues/180) | 经营分析 · 品类 | 品类经营环境变化报告 | 第4批 | [冰箱隔离回放](#ba-03) | [get_market_size](../apps/gtm-mcp/market-environment.md) · environment | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [BA-04](https://github.com/zssggle-rgb/catforge/issues/181) | 经营分析 · 品类 | 产品组合增减贡献表 | 第3批 | [本品双向贡献 1.1 · 待独立验图](#ba-04) | [get_market_size](../apps/gtm-mcp/portfolio-performance.md) · portfolio | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/BA-04.md) |
 | [BA-05](https://github.com/zssggle-rgb/catforge/issues/182) | 经营分析 · SKU | 单品经营表现与渠道价格表 | 第1批 | [冰箱单品复验](#ba-05) · [经营简报1.3](expert-qa/operating-brief.md) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [analyze_key_product_performance](../apps/gtm-mcp/business-performance.md) · business_performance | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) · [任务分流](expert-qa/task-routing.md) |
-| [BA-06](https://github.com/zssggle-rgb/catforge/issues/183) | 经营分析 · SKU | 单品经营诊断 | 第4批 | [冰箱单品复验](#ba-06) | [analyze_key_product_performance](../apps/gtm-mcp/product-diagnosis.md) · diagnosis | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
+| [BA-06](https://github.com/zssggle-rgb/catforge/issues/183) | 经营分析 · SKU | 单品经营诊断 | 第2批补接 | [量额分解 1.0 · 待独立验图](#ba-06) | [analyze_key_product_performance](../apps/gtm-mcp/product-diagnosis.md) · diagnosis | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/BA-06.md) |
 | [BA-07](https://github.com/zssggle-rgb/catforge/issues/184) | 经营分析 · SKU | 单品经营动作复盘表 | 待数据 | 待数据 | — | — |
 | [PI-01](https://github.com/zssggle-rgb/catforge/issues/185) | 产品创新 | 新品定义书 | 第5批 | [隔离验证记录](expert-qa/PI-01.md) | [get_product_value_map](../apps/gtm-mcp/new-product.md) · new_product | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
 | [PI-02](https://github.com/zssggle-rgb/catforge/issues/186) | 产品创新 | 产品迭代方案 | 第5批 | [分题交付](expert-qa/delivery/PI-02.md) | [compare_products](../apps/gtm-mcp/iteration-plan.md) · iteration_plan 1.1 | [双品迭代增补](../tools/openclaw/skills/catforge-competitive-comparison/studies/PI-02.md) |
@@ -275,6 +275,7 @@
 - **调用与复用**　`analyze_key_product_performance` 指定 `own`、`view=diagnosis`，可加入具名 `sibling`。保存 Diagnosis 1.1，复用 BA-01、BA-02 与 MR-04 的完整可比名单和贡献计算。新增分渠道恢复、份额差距、减量排名、战场对照与两种目标的核查顺序。Skill 解释观察线索及补证，归因仍需活动、覆盖及消费者反馈。
 - **交付边界**　冰箱授权样本。缺少同门、三周竞争信号或真实体验证据时保留相应未知。独立验收、正式发布和业务验收分别记录。
 - **自主问答**　[PR #243](https://github.com/zssggle-rgb/catforge/pull/243) 在奥维 A 隔离回放五款和首款改写。`compact=true` 直接返回 `manager_report`，程序负责周期、差额、反例和复核条件。Skill 引导选题和补查，开放式补充仍需核证。
+- **小奥第二批补接**　[分题入口](../tools/openclaw/manager-answer/studies/BA-06.mjs) 取完整诊断，原问按销量，保额按元。[分解与核验](../apps/gtm-mcp/src/catforge_gtm/diagnosis_findings.py) 在 Diagnosis 1.1 的完整回执增加 assessment 1.0。逐渠道核对 BA-05 原周窗和 MR-05 固定名单，按原份额拆分市场项及相对项。分别保留量额并列、末周恢复与竞争反例。选款和追问沿用同一版本，Skill 只选补充、核查和首问。[交付记录](expert-qa/delivery/BA-06.md) 分开列旧图证据、合成验收与待复核范围。
 
 ## CR-05
 
