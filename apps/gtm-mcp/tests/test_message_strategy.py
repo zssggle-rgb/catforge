@@ -1,9 +1,15 @@
+import shutil
+import subprocess
+from pathlib import Path
+
 import pytest
 
 from catforge_gtm.catalog import Material, Product, ProductScope
 from catforge_gtm.definition import CORE, Benefit, ProductDefinition, Quote, SellingPoint
 from catforge_gtm.demand import Audience, ConsumerDemand, ContextItem, Criterion, Need, Response, Target
-from catforge_gtm.message_strategy import MessageFocus, MessageStrategy, build_message_strategy, render_message_strategy
+from catforge_gtm.message_strategy import (MessageFocus, MessageStrategy, build_message_strategy,
+                                             render_message_strategy, selected_claim)
+from catforge_gtm.profile import ProfileRequest, _describe_strategy
 
 
 @pytest.fixture
@@ -141,3 +147,118 @@ def test_restricted_review_does_not_convert_missing_context_to_a_promise(profile
     assert plan.messages[0].action == "support"
     with pytest.raises(ValueError):
         MessageFocus(topics=("未知",))
+
+
+def _install_case(profiles):
+    definition, demand = profiles
+    need, = demand.needs
+    base, = need.criteria
+    # Record the supporting point before the more important size constraint. Both are
+    # customer-facing statements, but "小占地" is not proof of fitting the recess.
+    footprint = base.model_copy(update={"node": "footprint", "name": "占地", "standard": "小占地",
+                                        "responses": (base.responses[0],)})
+    fit = base.model_copy(update={"node": "fit", "name": "嵌入尺寸", "standard": "核对柜位与机身宽度",
+                                  "local_audiences": {"A2": "老人家庭", "A3": "年轻人家庭"},
+                                  "responses": (base.responses[-1],)})
+    scene = need.scenes[0].model_copy(update={"name": "小户型的厨房"})
+    need = need.model_copy(update={"scenes": (scene,), "criteria": (footprint, fit)})
+    return definition, demand.model_copy(update={"needs": (need,)})
+
+
+def test_installation_priority_and_exactly_one_scenario(profiles):
+    definition, demand = _install_case(profiles)
+    focus = MessageFocus(topics=("小厨房",), terms=("小厨房",))
+    plan = build_message_strategy(definition, demand, message_focus=focus)
+    lead, second = plan.messages[:2]
+    assert lead.point.code == "S4" and second.point.code == "S1" and second.action == "support"
+    claim = selected_claim(plan)
+    assert claim.criterion_node == "fit" and claim.scene_nodes == ("scene-U1",)
+    assert "安装图" in claim.suggestion and "不等于开孔" in "".join(claim.limits)
+    assert "占地口径" in plan.reviews[1].suggestion
+    report = _describe_strategy(plan, ProfileRequest(sku="A", profile_type="message_strategy", message_focus=focus))
+    why = report.follow_ups[1]
+    assert why.evidence_refs == ("E1", "E2") and second.reason in why.answer
+    assert "分母为零" in report.follow_ups[2].answer
+    need, = demand.needs
+    for name in ("厨房", "小户型", "另一间厨房", "不适用于小厨房", "非小厨房"):
+        other = need.model_copy(update={"scenes": (need.scenes[0].model_copy(update={"name": name}),)})
+        missing = build_message_strategy(definition, demand.model_copy(update={"needs": (other,)}), message_focus=focus)
+        assert missing.selection == "missing" and not selected_claim(missing)
+    assert build_message_strategy(*profiles, message_focus=focus).selection == "missing"
+    with pytest.raises(ValueError, match="不对应"):
+        MessageFocus(topics=("小厨房",), terms=("囤菜",))
+
+
+def test_same_point_reselects_path_and_revokes_old_copy(profiles):
+    definition, demand = _install_case(profiles)
+    need, = demand.needs
+    other = need.model_copy(update={"node": "n3", "number": "Q3", "question": "怎样避免串味？",
+                                    "criteria": (need.criteria[1].model_copy(update={"node": "odor", "name": "防串味",
+                                                                                 "standard": "独立制冷"}),)})
+    two = demand.model_copy(update={"needs": (other, need)})
+    focus = MessageFocus(audience="老人")
+    ambiguous = build_message_strategy(definition, two, message_focus=focus)
+    assert ambiguous.selection == "choose" and not selected_claim(ambiguous)
+    assert all(not r.suggestion for r in ambiguous.reviews) and "Q1" in ambiguous.gaps[0] and "Q3" in ambiguous.gaps[0]
+    plan = build_message_strategy(definition, two, focus_need="Q1", message_focus=focus)
+    claim = selected_claim(plan)
+    assert claim.audience_ids == ("A2",) and claim.need_node == need.node
+    odor = build_message_strategy(definition, two, focus_need="Q3", message_focus=MessageFocus(topics=("串味",)))
+    assert selected_claim(odor).point_node == claim.point_node and selected_claim(odor).criterion_node == "odor"
+    assert "串味" in selected_claim(odor).suggestion and "预留位" not in selected_claim(odor).suggestion
+    for changed in (odor, build_message_strategy(definition, two, focus_need="Q1",
+                                                message_focus=MessageFocus(audience="年轻人")),
+                    plan.model_copy(update={"version": "v2"}), plan.model_copy(update={"sources": {}})):
+        with pytest.raises(ValueError, match="原主张"):
+            selected_claim(changed, expected=claim.binding)
+    for topics in (("小厨房", "串味"), ("串味",)):
+        conflict = build_message_strategy(definition, two, focus_need="Q1", message_focus=MessageFocus(topics=topics))
+        assert conflict.selection == "missing" and not any(m.routes for m in conflict.messages)
+        with pytest.raises(ValueError, match="撤下"):
+            selected_claim(conflict, expected=claim.binding)
+
+
+def test_withdrawn_quote_reselects_a_different_lead_without_reusing_material(profiles):
+    definition, demand = _install_case(profiles)
+    focus = MessageFocus(topics=("小厨房",))
+    previous = selected_claim(build_message_strategy(definition, demand, message_focus=focus))
+    need, = demand.needs
+    old, fit = need.criteria
+    source = next(m for m in definition.originals if m.evidence_id == "raw-S4")
+    bad = definition.model_copy(update={"originals": tuple(m.model_copy(update={"value": "别的原话"}) if m == source
+                                                           else m for m in definition.originals)})
+    with pytest.raises(ValueError, match="引文"):
+        build_message_strategy(bad, demand, message_focus=focus)
+    # Rebuild both receipts without this quote. This is different from tampering with a signed reply.
+    points = dict(definition.points, S4=definition.points["S4"].model_copy(update={"quotes": ()}))
+    definition = definition.model_copy(update={"points": points, "originals": tuple(
+        m for m in definition.originals if m != source)})
+    fit = fit.model_copy(update={"responses": (fit.responses[0].model_copy(update={"quotes": ()}),)})
+    demand = demand.model_copy(update={"needs": (need.model_copy(update={"criteria": (old, fit)}),)})
+    result = build_message_strategy(definition, demand, message_focus=focus)
+    assert selected_claim(result).point_node != previous.point_node
+    assert not any(r.suggestion for r in result.reviews if r.point_node == previous.point_node)
+    with pytest.raises(ValueError, match="原主张"):
+        selected_claim(result, expected=previous.binding)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node is required only for the adapter contract test")
+def test_python_findings_round_trip_through_the_actual_js_verifier(profiles):
+    root = Path(__file__).resolve().parents[3]
+    focus = MessageFocus(topics=("小厨房",), terms=("小厨房",))
+    query = ProfileRequest(sku="冰箱样例-A", lookup="model", profile_type="message_strategy", message_focus=focus)
+    for case in (_install_case(profiles), profiles):
+        result = build_message_strategy(*case, message_focus=focus)
+        report = _describe_strategy(result, query)
+        subprocess.run(["node", "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {readFileSync} from 'node:fs';
+            import study from './tools/openclaw/manager-answer/studies/CS-01.mjs';
+            const data = JSON.parse(readFileSync(0, 'utf8'));
+            const input = {prompt: '小厨房，冰箱样例-A先讲什么？', models: ['冰箱样例-A']};
+            const ctx = {...input, args: study.args(input)};
+            assert.equal(study.verify(data, ctx), true);
+            assert.ok(study.present(data, ctx).primary.length);
+            data.strategy.reviews[0].need_node = 'wrong';
+            assert.throws(() => study.verify(data, ctx));
+        """], input=report.model_dump_json(), text=True, check=True, cwd=root, timeout=15)

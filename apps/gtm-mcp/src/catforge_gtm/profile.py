@@ -16,8 +16,8 @@ from .content_script_report import ContentScriptData, describe_content_script
 from .definition import ProductDefinition, read_product_definitions
 from .demand import read_consumer_demands
 from .demand_report import DemandData, describe_demand
-from .message_strategy import (ACTION_LABELS, MessageFocus, MessageStrategy, build_message_strategy, describe_message,
-                               review_message)
+from .message_strategy import (ACTION_LABELS, MEASUREMENT, MessageFocus, MessageStrategy, build_message_strategy,
+                               describe_message, review_message, selected_claim)
 from .purchase_decision import read_purchase_decision
 from .purchase_decision_report import PurchaseDecisionData, describe_purchase_decision
 from .recommendations import Suggestions
@@ -134,15 +134,38 @@ class MessageReport(MessageData, _CompleteReport):
     pass
 
 
+def _review_questions(strategy, writer, summary, ref):
+    first = writer.findings[0].evidence_refs[0]
+    other = next((i for i, m in enumerate(strategy.messages) if i and m.action == "support"), None)
+    if other is None and len(strategy.messages) > 1:
+        other = 1
+    if strategy.selection == "selected" and other is not None:
+        alternative = strategy.messages[other]
+        second = answer("为什么不先讲另一项？", f"「{alternative.point.name}」{alternative.reason}",
+                        first, writer.findings[other].evidence_refs[0])
+    elif strategy.selection == "selected":
+        second = answer("发布前要核对什么？", strategy.reviews[0].limits[-1], first)
+    else:
+        second = answer("还缺什么才能决定？", strategy.gaps[0][:1200],
+                        writer.cite(strategy.gaps[0], "/strategy/gaps/0", "选购条件核对"))
+    measure = writer.cite(MEASUREMENT, f"/strategy/gaps/{strategy.gaps.index(MEASUREMENT)}", "验证方法")
+    return (answer("这款的首位卖点怎么选？", summary[:1200], ref, first),
+            second, answer("怎么验证卖点调整？", MEASUREMENT, measure))
+
+
 def _describe_strategy(strategy, query):
     w = Writer()
     summary = "当前缺少同时有客群、场景和产品利益依据的首位卖点。"
     focused = strategy.message_focus is not None
+    if focused:
+        selected_claim(strategy)
     if strategy.status == "draft":
         lead = strategy.messages[0]
         route = lead.routes[0]
-        summary = (f"建议先讲{route.concern}。这是本款的{route.need_role}，有同一场景下的产品资料支持。" if focused else
+        summary = (f"建议先讲{route.concern}。{strategy.reviews[0].suggestion} {lead.reason}" if focused else
                    f"首位候选围绕「{lead.proposed_angle}」展开，供品牌经理审核。")
+    elif strategy.selection == "choose":
+        summary = "暂不合并不同场景的卖点。" + strategy.gaps[0]
     elif focused and not any(m.routes for m in strategy.messages):
         summary = "在所选条件下暂不推荐首位卖点。" + strategy.gaps[0]
     elif focused:
@@ -162,7 +185,7 @@ def _describe_strategy(strategy, query):
     focus = "核对同题依据、在投材料和实际渠道。"
     if w.findings:
         ref = w.cite(summary, "/summary", "首位建议")
-        questions = (
+        questions = _review_questions(strategy, w, summary, ref) if focused else (
             answer("这款的首位卖点怎么选？", summary[:1200], ref),
             answer("发布前要核对哪些资料？", "核对厂家原文、适用条件、配置差异及在投材料。", ref),
             answer("怎么验证卖点调整？", "可在同渠道、同类受众条件下比较卖点理解率与合格咨询率。", ref),

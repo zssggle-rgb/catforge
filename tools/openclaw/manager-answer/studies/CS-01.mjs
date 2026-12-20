@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual as same } from "node:util";
 import { requireInput } from "../study-kit.mjs";
 
 const topics = [
-  ["小厨房", /小厨房|窄厨房|小户型|厨房(?:空间)?(?:很小|小|狭小|有限|不大|窄)/],
+  ["小厨房", /小厨房|窄厨房|小户型(?:的|家庭的?)?厨房|厨房(?:空间)?(?:很小|小|狭小|有限|不大|窄)/],
   ["嵌入", /嵌入|平嵌|零嵌|橱柜齐平/], ["囤货", /囤货|囤菜|集中采购/],
   ["串味", /串味|串气/], ["冷冻", /冷冻|速冻|深冷/], ["容量", /容量|容积/],
   ["保鲜", /保鲜|锁鲜/], ["净味", /净味/], ["能耗", /能效|节能|省电|耗电|能耗/],
@@ -9,31 +11,35 @@ const topics = [
   ["制冰", /制冰/], ["耐用", /耐用/],
 ];
 const actionLabels = { lead: "首位候选", support: "辅助", deemphasize: "弱化", hold: "暂缓" };
-const adjacent = /宣传方案|传播方案|投放|物料|脚本|文案|口播|分镜|讲解稿|迭代|下一代|竞品榜|直接竞品|(?:调整|换|修改|改).{0,6}(?:后|以来|效果|有用)/;
+const adjacent = /宣传方案|传播方案|宣传计划|投放|物料|脚本|写.{0,6}文案|口播|分镜|讲解稿|迭代|下一代|竞品榜|直接竞品|(?:调整|换|修改|改).{0,6}(?:后|以来|效果|有用)|在投|原来.{0,5}讲|现在.{0,6}在讲/;
 
 function match({ prompt, models }) {
   if (models.length > 1 || adjacent.test(prompt)) return 0;
+  if (/(?:首屏|标题|第一句|首句).{0,8}(?:放|留|说|写|打|先讲).{0,3}(?:啥|什么|哪)|(?:卖点|利益点).{0,10}(?:放最前|打头|先提|往后放|该留|该删)|(?:最该|优先|先)(?:讲|说|打|推|强调|突出)(?:什么|啥|哪[个条项一点])/.test(prompt)) return 2;
   if (/(?:调整|重排|弱化|撤下|删掉|别讲|突出|主推|主讲|先讲|先说|先打|首推|放大).{0,7}(?:卖点|利益点)|(?:卖点|利益点).{0,14}(?:先讲|先说|先打|排在?第[一1]|排前|放在?前|摆在?前|摆在?首位|首位|首推|主推|主打|主次|取舍|突出|弱化|撤下|排序|怎么排|删掉|调整|怎么改|怎么讲)/.test(prompt)) return 2;
   return /(?:(?:最该|应该|该|优先|先|重点)(?:先)?(?:讲|说|打|推|强调|突出)|主讲|最该主打)(?:什么|啥|哪[个条项一点])|(?:哪些|什么).{0,3}(?:别讲|该弱化|该撤下)/.test(prompt)
     && !/先查|先看|怎么选|选哪款/.test(prompt) ? 1 : 0;
 }
 
 function messageFocus(text) {
-  const selected = topics.filter(([, cue]) => cue.test(text)).map(([name]) => name);
-  requireInput(selected.length <= 5 && !/除了?|排除|不考虑|不要讲|不谈|不看|不针对|不面向|只字不提/.test(text),
+  const hits = topics.filter(([, cue]) => cue.test(text));
+  const selected = hits.map(([name]) => name);
+  const terms = hits.map(([, cue]) => text.match(cue)[0]);
+  requireInput(selected.length <= 5 && !/除了?|排除|不(?:要|用|考虑|谈|看|针对|面向|讲|说|提|在意|关心|关注|是|含)|别(?:提|讲|说|用)|忽略|只字不提|无需|并非/.test(text),
     "请明确本次要保留的场景与关注点，暂不按排除条件调整卖点。");
   const people = text.match(/老人|老年人|长辈|母婴|宝妈|宝爸|有娃|有孩子|单身|租房|租客|养宠|宠物|新婚|三口之家|多口之家|大家庭|年轻人|学生|独居|品质家庭/g) ?? [];
   const targets = [...new Set(people)];
-  requireInput(targets.length <= 1 && !/(?:分别|各自|还是|或者)/.test(text),
+  requireInput(targets.length <= 1 && !/(?:分别|各自|还是|或|二选一)/.test(text),
     "请先选一个客群和一组同时成立的选购条件。");
   // An unrecognised restriction must not turn into the SKU-wide default.
   const marked = topics.reduce((s, [, cue]) => s.replace(cue, "#"), text.replaceAll("#", ""))
-    .replace(targets[0] ?? "#", "#").replace(/(?:的|家庭|用户|消费者|顾客|客群|人群|场景|经常|喜欢|爱|怕|防|有|和|及|这款|冰箱)/g, "");
-  const unknown = /(?:面向|面对|针对|聚焦|主攻|围绕|侧重|只讲|只看|专门为|关注|重视|在意|担心)(?!#|(?:关注|重视|在意|担心)#)/;
-  requireInput(!unknown.test(marked) && (selected.length || targets.length ||
+    .replace(targets[0] ?? "#", "#").replace(/(?:的|家庭|用户|消费者|顾客|客群|人群|场景|经常|喜欢|爱|怕|防|有|这款|冰箱)/g, "");
+  const unknown = /(?:面向|面对|针对|聚焦|主攻|围绕|侧重|只讲|只看|专门为|关注|关心|重视|在意|担心|主推给|讲给)(?!#|(?:关注|关心|重视|在意|担心)#)|#(?:和|跟|及|以及|同时|还要|又要|也要|、)(?!#)|(?:和|及|、)#|露营|杀菌|小户型|大厨房|净宽|开孔|机身宽|散热|取抽屉|开门角度/;
+  const leftovers = marked.replace(/#(?:和|跟|及|以及|同时|还要|又要|也要|、)(?=#)/g, "#");
+  requireInput(!unknown.test(leftovers) && (selected.length || targets.length ||
     !/(?:家庭|人群|客群|场景|给.{1,12}(?:讲|推|说))/.test(text.replace("给我", ""))),
     "请说明具体客群或选购条件，例如小厨房、囤货或串味，也可以提供本款选购问题编号。");
-  return { topics: selected, audience: targets[0] ?? null };
+  return { topics: selected, terms, audience: targets[0] ?? null };
 }
 
 function args({ prompt, models, category, channels = [], dates = [], dimension }) {
@@ -41,10 +47,17 @@ function args({ prompt, models, category, channels = [], dates = [], dimension }
   requireInput(!channels.length && !dates.length && !dimension &&
     !/预算|价格|销量|转化率|销售额|同比|环比|直播间|门店|短视频|详情页|\d\s*(?:mm|cm|毫米|厘米|元|%|％)/i.test(prompt),
     "卖点顺序依据本款产品资料，不能按成交、渠道、时间或具体安装门槛筛选。请先指定选购场景。");
-  const withoutModel = prompt.toUpperCase().replace(models[0].toUpperCase(), "");
-  const needs = [...new Set(withoutModel.match(/Q\d+(?![A-Z\d])/g) ?? [])];
-  requireInput(needs.length <= 1, "请一次指定一个本款选购问题编号。");
-  const text = withoutModel.replace(needs[0] ?? "", "").replace(/\s/g, "");
+  const clean = s => s.normalize("NFKC").toUpperCase().replace(/\s/g, "");
+  const normalized = clean(prompt), model = clean(models[0]);
+  const spans = normalized.split(model);
+  requireInput(!spans.slice(1).some(s => /^(?:[-‐‑–—_]\s*[A-Z0-9]|\([A-Z0-9]|(?:升级|旗舰|标准|青春|增强|高配|低配)版)/.test(s)),
+    "请提供包含后缀的完整型号，再核对本款选购问题。");
+  const withoutModel = spans.join("");
+  const needs = [...new Set(withoutModel.match(/(?<![A-Z\d])Q[1-9]\d*(?![A-Z\d])/g) ?? [])];
+  const text = needs.length ? withoutModel.replace(/(?:只看|针对|面向|围绕|聚焦|只讲)(?=Q\d)/g, "")
+    .replaceAll(needs[0], "") : withoutModel;
+  requireInput(needs.length <= 1 && !/Q\d|第[一二三四五六七八九十\d]+(?:道|个)?选购问题|选购问题(?:编号)?[一二三四五六七八九十\d]/.test(text),
+    "请一次指定一个本款选购问题编号，例如 Q1。");
   return { sku: models[0], lookup: "model", profile_type: "message_strategy",
     ...(category ? { category_code: category } : {}), ...(needs.length ? { focus_need: needs[0] } : {}),
     message_focus: messageFocus(text) };
@@ -63,27 +76,96 @@ function matchesProduct(product, request, category) {
     requested.replace(/(?:L|升)?(?:冰箱)?$/, "") === brand + capacity;
 }
 
-function present(data, { args: request }) {
+// Same text-only projection as compose_claim_review. The digest detects a swapped path
+// or stale material. The authorized original is still required for replay.
+function canonical(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+  if (value && typeof value === "object")
+    return "{" + Object.keys(value).sort().map(k => JSON.stringify(k) + ":" + canonical(value[k])).join(",") + "}";
+  return JSON.stringify(value);
+}
+
+function verifyReview(s, i, detail) {
+  const message = s.messages[i], { point, routes, action } = message, r = routes[0];
+  const { binding, ...claim } = s.reviews[i];
+  const { facts, ...product } = s.product;
+  const specs = point.specifications.map(item => [item.material.evidence_id, item.caution]);
+  const projected = { ...message, point: { ...point, specifications: specs } };
+  const ids = [...new Set([...point.quotes.map(q => q.evidence_id), ...(r?.audiences ?? []).flatMap(a => a.source_ids)])];
+  const locals = Object.keys(r?.local_audiences ?? {});
+  // Object keys resembling integer indices may be reordered in transit.
+  const audiences = locals.length ? locals : (r?.audiences ?? []).map(a => a.local);
+  check(claim.product_node === product.node && claim.point_node === point.node &&
+    claim.need_node === (r?.need_node ?? null) && claim.criterion_node === (r?.criterion_node ?? null) &&
+    same([...claim.audience_ids].sort(), [...audiences].sort()) &&
+    same(claim.scene_nodes, (r?.scenes ?? []).map(x => x.node)) && same(claim.source_ids, ids) &&
+    detail.includes(message.reason) && claim.limits.every(x => detail.includes(x)));
+  const active = action === "lead" || action === "support";
+  const eligible = active && audiences.length && r.scenes.length && r.benefits.length;
+  check(eligible ? claim.suggestion && detail.includes(claim.suggestion) : claim.suggestion === null);
+  if (active) check(!specs.some(([, caution]) => caution) && !/不支持|单位待核|参数待核|配置待核|证据不足|不成立|冲突/.test(r.upstream_support));
+  const payload = [s.version, s.scope, product, s.focus_need, s.message_focus, s.selection, claim, projected,
+    ids.map(key => s.sources[key]), detail];
+  check(createHash("sha256").update(canonical(payload)).digest("hex") === binding);
+}
+
+function verifyQuestions(data, refs) {
+  const { strategy: s, report: { findings }, follow_ups: questions } = data;
+  check(questions?.length === (findings.length ? 3 : 0));
+  if (!findings.length) return;
+  const ref = i => "E" + (findings.length + i);
+  const cite = (id, path, excerpt) => check(refs.get(id)?.field_path === path && refs.get(id).excerpt === excerpt);
+  const answer = (i, question, body, ids) => check(questions[i].question === question &&
+    questions[i].answer === [...body].slice(0, 1200).join("") && same(questions[i].evidence_refs, ids));
+  cite(ref(1), "/summary", data.summary);
+  answer(0, "这款的首位卖点怎么选？", data.summary, [ref(1), "E1"]);
+  const selected = s.selection === "selected";
+  if (!selected) {
+    cite(ref(2), "/strategy/gaps/0", s.gaps[0]);
+    answer(1, "还缺什么才能决定？", s.gaps[0], [ref(2)]);
+  } else if (s.messages.length > 1) {
+    const support = s.messages.findIndex(m => m.action === "support");
+    const index = support < 0 ? 1 : support, other = s.messages[index];
+    answer(1, "为什么不先讲另一项？", "「" + other.point.name + "」" + other.reason, ["E1", "E" + (index + 1)]);
+  } else {
+    answer(1, "发布前要核对什么？", s.reviews[0].limits.at(-1), ["E1"]);
+  }
+  const method = ref(selected ? 2 : 3);
+  const index = s.gaps.findIndex(g => g.includes("正确复述人数") && g.includes("分母为零"));
+  check(index >= 0);
+  cite(method, "/strategy/gaps/" + index, s.gaps[index]);
+  answer(2, "怎么验证卖点调整？", s.gaps[index], [method]);
+}
+
+function verify(data, { args: request, question, prompt, models }) {
   const s = data.strategy, rows = data.report.findings;
+  check((!question || question === "CS-01") && request.profile_type === "message_strategy" &&
+    request.lookup === "model" && (!request.version || request.version === data.version) && data.analysis_id &&
+    same(s?.message_focus, request.message_focus) && same(s?.gaps, data.gaps) &&
+    ["selected", "missing", "choose"].includes(s?.selection) && (s.selection === "selected") === (s.status === "draft"));
+  if (prompt && models) {
+    const original = args({ prompt, models });
+    check(same(original.message_focus, s.message_focus) && (original.focus_need ?? null) === s.focus_need);
+  }
   check(s?.question_id === "CS-01" && s.method_version === "1.1" && s.version === data.version &&
     s.review_status === "pending" && ["draft", "partial", "unavailable"].includes(s.status) &&
     s.status === data.status && s.product?.model && s.scope?.project_id && s.scope.category_code &&
-    s.scope.snapshot && s.scope.snapshot === data.provenance.snapshot_id &&
+    s.product.node && s.product.sku && s.scope.snapshot && s.scope.snapshot === data.provenance.snapshot_id &&
     matchesProduct(s.product, request.sku, s.scope.category_code) &&
-    Object.keys(s.scope).every(k => s.scope[k] === data.scope[k]) &&
+    same(s.scope, data.scope) &&
     (!request.category_code || request.category_code === s.scope.category_code) &&
-    s.focus_need === (request.focus_need ?? null) && s.message_focus?.audience === request.message_focus.audience &&
-    JSON.stringify(s.message_focus.topics) === JSON.stringify(request.message_focus.topics));
+    s.focus_need === (request.focus_need ?? null));
   const refs = new Map(data.provenance.evidence.map(e => [e.evidence_id, e]));
   const messages = s.messages;
   check(refs.size === data.provenance.evidence.length &&
     (!rows.length || data.provenance.evidence.some(e => e.field_path === "/summary" && e.excerpt === data.summary)) &&
-    rows.length === messages.length + s.unmapped_originals.length &&
+    rows.length === messages.length + s.unmapped_originals.length && messages.length === s.reviews.length &&
+    (s.status === "unavailable") === !rows.length && (!s.focus_need || s.selection !== "choose") &&
     new Set(messages.map(m => m.point.node)).size === messages.length &&
     messages.filter(m => m.action === "lead").length === Number(s.status === "draft"));
   rows.forEach((row, i) => {
     const m = messages[i], ref = refs.get(row.evidence_refs[0]);
-    check(row.evidence_refs.length === 1 && ref?.excerpt === row.detail);
+    check(row.evidence_refs.length === 1 && ref?.evidence_id === "E" + (i + 1) && ref.excerpt === row.detail);
     if (!m) {
       const key = s.unmapped_originals[i - messages.length], material = s.sources[key];
       check(material?.evidence_id === key && row.label === "待核厂家原文" &&
@@ -92,15 +174,17 @@ function present(data, { args: request }) {
       return;
     }
     const { point, action, routes } = m;
+    verifyReview(s, i, row.detail);
     check(ref.field_path === "/strategy/messages/" + i && m.order === i + 1 && Object.hasOwn(actionLabels, action) &&
+      row.confidence === (m.confidence === "conditional" ? "conditional" : "coverage") &&
       row.label === actionLabels[action] + " · " + point.name && row.detail.includes(point.statement || point.name));
     for (const q of point.quotes) {
       const src = s.sources[q.evidence_id];
       check(src?.evidence_id === q.evidence_id && ["positioning", "selling_point"].includes(src.kind) &&
         q.excerpt && [src.label, src.value, src.tag].some(v => typeof v === "string" && v.includes(q.excerpt)));
     }
-    check(!point.quotes.length || row.detail.includes(point.quotes[0].excerpt));
-    check(!s.focus_need || routes.every(r => r.need_number === s.focus_need));
+    check(point.quotes.every(q => row.detail.includes(q.excerpt)));
+    check(routes.every(r => r.need_node && r.criterion_node && (!s.focus_need || r.need_number === s.focus_need)));
     if (action === "lead" || action === "support") {
       check(routes.length && point.quotes.length && ["linked_parameters", "manufacturer_only"].includes(point.evidence_scope) &&
         ["conditional", "limited"].includes(m.confidence) && routes[0].prerequisites.every(p => row.detail.includes(p)));
@@ -115,12 +199,26 @@ function present(data, { args: request }) {
         audience.length && audience.every(name => row.detail.includes(name)) &&
         (!s.message_focus.audience || audience.some(name => name.includes(s.message_focus.audience))) &&
         r.benefits.some(b => b.section !== "endorsement" && b.point_codes.includes(point.code) && b.benefit === m.proposed_angle) &&
-        row.detail.includes(m.proposed_angle) && data.summary.includes(r.concern));
+        row.detail.includes(m.proposed_angle) && data.summary === "建议先讲" + r.concern + "。" +
+        s.reviews[i].suggestion + " " + m.reason);
     }
   });
+  if (s.selection !== "selected") {
+    const expected = s.selection === "choose" ? "暂不合并不同场景的卖点。" + s.gaps[0] :
+      messages.some(m => m.routes.length) ? "暂不推荐首位卖点，先补齐同题客群、场景、产品利益和适用条件。" :
+        "在所选条件下暂不推荐首位卖点。" + s.gaps[0];
+    check(data.summary === expected && s.reviews.every(r => r.suggestion === null));
+  }
+  verifyQuestions(data, refs);
+  return true;
+}
+
+function present(data, ctx) {
+  verify(data, ctx);
+  const s = data.strategy, rows = data.report.findings, messages = s.messages;
   const first = (action, direct = false) => rows[messages.findIndex(m => m.action === action && (!direct || m.routes.length))];
   const lead = first("lead"), support = first("support"), hold = first("hold", true), weak = first("deemphasize");
-  const primary = [lead, support, hold, (!hold || lead || support) && weak].filter(Boolean);
+  const primary = [lead, hold ?? first("hold"), support, weak].filter(Boolean);
   if (!primary.length && s.unmapped_originals.length) primary.push(rows[messages.length]);
   const optional = rows.filter((row, i) => !primary.includes(row) && messages[i]?.routes.length).slice(0, 2);
   return { subjects: [s.product.model], primary, optional, actions: [
@@ -129,4 +227,4 @@ function present(data, { args: request }) {
   ] };
 }
 
-export default { match, args, present };
+export default { match, args, verify, present };

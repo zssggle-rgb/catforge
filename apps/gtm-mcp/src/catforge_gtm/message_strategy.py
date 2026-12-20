@@ -1,11 +1,12 @@
 """CS-01 research over the structured PR-05 and CI-04 receipts."""
 
+import re
 from collections import defaultdict
 from typing import Literal
 
-from pydantic import Field, model_serializer
+from pydantic import Field, model_serializer, model_validator
 
-from .catalog import Material, Product, ProductScope, Record, Text, known, require
+from .catalog import Digest, Material, Product, ProductScope, Record, Text, canonical_hash, known, require
 from .definition import Benefit, ProductDefinition, SellingPoint
 from .demand import Audience, ConsumerDemand, ContextItem
 from .semantic import Edition
@@ -13,6 +14,17 @@ from .semantic import Edition
 Action = Literal["lead", "support", "deemphasize", "hold"]
 NEED_ORDER = {"核心选购因素": 0, "重点比较因素": 1, "辅助考虑因素": 2}
 ACTION_LABELS = {"lead": "首位候选", "support": "辅助", "deemphasize": "弱化", "hold": "暂缓"}
+MEASUREMENT = ("同渠道、同受众、同一有效样本定义下，比较原稿和候选稿的理解率"
+               "（正确复述人数除以有效答题人数）。无观察或分母为零时不评效果，不推断销量。")
+UNRESOLVED = re.compile("不支持|单位待核|参数待核|配置待核|证据不足|不成立|冲突")
+INSTALL = re.compile("尺寸|宽度|深度|高度|机身宽|预留|嵌入|平嵌|零嵌|开门|占地|放得下")
+FIT = re.compile("尺寸|宽度|深度|高度|机身宽|预留|开门|放得下")
+SMALL = re.compile("小厨房|窄厨房|厨房(?:空间)?(?:很小|小|狭小|有限|不大|窄)|小户型.{0,18}厨房")
+STOCK = re.compile("囤货|囤菜|集中采购|一次备足")
+TOPICS = {"嵌入": ("嵌入", "平嵌", "零嵌", "橱柜齐平"), "能耗": ("能耗", "耗电", "能效", "节能", "省电"),
+          "噪声": ("噪声", "静音", "噪音", "运行声音"), "外观": ("外观", "颜值", "面板"),
+          "保鲜": ("保鲜", "锁鲜"), "冷冻": ("冷冻", "速冻", "深冷"), "容量": ("容量", "容积"),
+          "串味": ("串味", "串气", "串味儿", "串臭", "异味互串")}
 
 
 class MessageFocus(Record):
@@ -20,6 +32,18 @@ class MessageFocus(Record):
     topics: tuple[Literal["小厨房", "嵌入", "囤货", "串味", "冷冻", "容量", "保鲜", "净味", "能耗",
                           "分区", "噪声", "外观", "制冰", "耐用"], ...] = Field(default=(), max_length=5)
     audience: Text | None = Field(default=None, max_length=32)
+    terms: tuple[Text, ...] = Field(default=(), max_length=5, description="按 topics 顺序保留原问命中的短语")
+
+    @model_validator(mode="after")
+    def validate_terms(self):
+        require(len(set(self.topics)) == len(self.topics), "同一选购条件重复")
+        if self.terms:
+            require(len(self.terms) == len(self.topics), "原问与选购条件不对应")
+            for term, topic in zip(self.terms, self.topics):
+                pattern = {"小厨房": SMALL, "囤货": STOCK}.get(topic)
+                require(len(term) <= 32 and (pattern.fullmatch(term) if pattern else
+                        term in TOPICS.get(topic, (topic,))), "原问与选购条件不对应")
+        return self
 
 
 class MessageRoute(Record):
@@ -53,10 +77,26 @@ class Message(Record):
     routes: tuple[MessageRoute, ...]
 
 
+class ClaimReview(Record):
+    """One proposed statement and its exact product/need/criterion/point path."""
+    product_node: Text
+    point_node: Text
+    need_node: Text | None
+    criterion_node: Text | None
+    audience_ids: tuple[Text, ...]
+    scene_nodes: tuple[Text, ...]
+    source_ids: tuple[Text, ...]
+    suggestion: Text | None
+    limits: tuple[Text, ...]
+    binding: Digest
+
+
 class MessageStrategy(Record):
     question_id: Literal["CS-01"] = "CS-01"
     method_version: Literal["1.0", "1.1"] = "1.0"
     message_focus: MessageFocus | None = None
+    selection: Literal["selected", "choose", "missing"] | None = None
+    reviews: tuple[ClaimReview, ...] = ()
     version: Text
     scope: ProductScope
     product: Product
@@ -75,30 +115,52 @@ class MessageStrategy(Record):
         data = handler(self)
         if self.message_focus is None:
             data.pop("message_focus", None)  # Keep legacy receipts and analysis IDs stable.
+            data.pop("selection", None)
+            data.pop("reviews", None)
         return data
 
 
-def _matches(route: MessageRoute, focus: MessageFocus) -> bool:
-    audience = tuple(route.local_audiences.values()) or tuple(a.name for a in route.audiences)
-    if focus.audience and not any(focus.audience in name for name in audience):
-        return False
-    scene = "、".join(s.name for s in route.scenes)
+def _affirms(text, pattern):
+    """A phrase that only occurs as an exclusion is not an affirmative match."""
+    return any(not re.search(r"(?:并非|不(?:适合|适用|针对|面向|考虑|关注|在意)|排除|非)(?:于|针对|给)?$",
+                             text[:m.start()]) for m in pattern.finditer(text))
+
+
+def _target_route(route: MessageRoute, focus: MessageFocus) -> MessageRoute | None:
+    local, audiences, scenes = route.local_audiences, route.audiences, route.scenes
+    if focus.audience:
+        target = re.compile(re.escape(focus.audience))
+        if local:
+            local = {k: v for k, v in local.items() if _affirms(v, target)}
+            audiences = tuple(a for a in audiences if a.local in local)
+        else:
+            audiences = tuple(a for a in audiences if _affirms(a.name, target))
+        if not (local or audiences):
+            return None
     criterion = route.concern + "、" + route.standard
-    # A broad audience can care about many things. A benefit must address this criterion.
-    synonyms = {"嵌入": ("嵌入", "平嵌", "零嵌"), "能耗": ("能耗", "耗电", "能效"),
-                "噪声": ("噪声", "静音", "噪音", "运行声音"), "外观": ("外观", "颜值", "面板"),
-                "保鲜": ("保鲜", "锁鲜"), "冷冻": ("冷冻", "速冻", "深冷")}
     for topic in focus.topics:
         if topic == "小厨房":
-            if not any(term in scene or term in route.question for term in
-                       ("小厨房", "窄厨房", "小户型", "厨房空间有限", "厨房狭小", "厨房空间小")):
-                return False
+            if not _affirms(criterion, INSTALL):
+                return None
+            pattern = SMALL
         elif topic == "囤货":
-            if not any(term in scene or term in route.question for term in ("囤货", "囤菜", "集中采购")):
-                return False
-        elif not any(term in criterion for term in synonyms.get(topic, (topic,))):
-            return False
-    return True
+            if not re.search("储|存放|收纳|冷冻|冷藏|容量|容积|分区|保鲜|囤", criterion):
+                return None
+            pattern = STOCK
+        elif (topic == "串味" and "串味" in route.question
+              and re.search("独立制冷|独立循环|隔离|防串", criterion)):
+            continue
+        elif not any(_affirms(criterion, re.compile(term)) for term in TOPICS.get(topic, (topic,))):
+            return None
+        else:
+            continue
+        matched = tuple(s for s in scenes if _affirms(s.name, pattern))
+        if matched:
+            scenes = matched
+        elif (not _affirms(route.question, pattern) or len(route.scenes) > 1
+              or any(pattern.search(s.name) for s in scenes)):
+            return None
+    return route.model_copy(update={"local_audiences": local, "audiences": audiences, "scenes": scenes})
 
 
 def _routes(definition, needs, points, focus):
@@ -123,40 +185,50 @@ def _routes(definition, needs, points, focus):
                                      local_audiences=criterion.local_audiences, scenes=need.scenes, tasks=need.tasks,
                                      benefits=benefits, prerequisites=response.prerequisites,
                                      upstream_support=response.support)
-                if (focus is None or _matches(route, focus)) and route not in routes[point.node]:
+                if focus is not None:
+                    route = _target_route(route, focus)
+                if route is not None and route not in routes[point.node]:
                     routes[point.node].append(route)
     return routes
 
 
-def _route_order(route):
-    return (not route.has_context, NEED_ORDER.get(route.need_role, len(NEED_ORDER)),
+def _route_order(route, focus):
+    installation = focus and any(t in focus.topics for t in ("小厨房", "嵌入"))
+    fit = installation and FIT.search(route.concern)
+    return (not route.has_context, not fit, NEED_ORDER.get(route.need_role, len(NEED_ORDER)),
             not any(group.section == "core" for group in route.benefits))
 
 
-def _rank(definition, routes):
+def _rank(definition, routes, focus):
     ranked = []
     product_points = {code for group in definition.groups if group.section != "endorsement"
                       for code in group.point_codes}
     endorsements = {code for group in definition.groups if group.section == "endorsement"
                     for code in group.point_codes} - product_points
     for point in definition.points.values():
-        paths = tuple(sorted(routes.get(point.node, ()), key=_route_order))
-        if not point.quotes or point.evidence_scope == "check_parameters":
+        paths = tuple(sorted(routes.get(point.node, ()), key=lambda r: _route_order(r, focus)))
+        if (not point.quotes or point.evidence_scope == "check_parameters"
+                or (focus and (any(s.caution for s in point.specifications)
+                               or any(UNRESOLVED.search(r.upstream_support or "")
+                                      for r in paths)))):
             tier = 3
         elif not paths or point.code in endorsements:
             tier = 2
         else:
             tier = 0 if paths[0].has_context else 1
-        path_priority = _route_order(paths[0]) if paths else (True, len(NEED_ORDER), True)
+        path_priority = _route_order(paths[0], focus) if paths else (True, True, len(NEED_ORDER), True)
         priority = (tier, *path_priority, point.evidence_scope != "linked_parameters")
         ranked.append((priority, point, paths))
     return sorted(ranked, key=lambda item: item[0])
 
 
-def _message(point, paths, tier, order):
+def _message(point, paths, tier, order, *, choose=False):
     action: Action
     angle = None
-    if tier == 3:
+    if tier == 0 and choose:
+        action, confidence = "hold", "pending"
+        reason = "有多个符合条件的选购问题，先确认本款问题编号，再定主张。"
+    elif tier == 3:
         action, confidence = "hold", "pending"
         reason = "暂缓使用。发布前核对原文及配置、单位或适用范围。"
     elif tier == 2:
@@ -176,6 +248,45 @@ def _message(point, paths, tier, order):
                    reason=reason, routes=paths)
 
 
+def _prioritize(messages, focus):
+    """Keep one lead and reserve auxiliary copy for a distinct, comparable fact."""
+    lead = messages[0] if messages and messages[0].action == "lead" else None
+    first = lead.routes[0] if lead else None
+    seen = set()
+    for message in messages:
+        if message.action not in ("lead", "support"):
+            yield message
+            continue
+        path = message.routes[0]
+        fact = (path.criterion_node, message.proposed_angle)
+        if not path.has_context:
+            yield message
+            continue
+        if not first or path.need_node != first.need_node or fact in seen:
+            reason = ("移后。同一选择标准和利益已有直接说明，不重复主标题。" if fact in seen else
+                      f"移后。{path.need_number} 回应的是「{path.concern}」，需另按该选购场景确认。")
+            yield message.model_copy(update={"action": "deemphasize", "reason": reason,
+                                              "proposed_angle": None, "confidence": "limited"})
+            continue
+        seen.add(fact)
+        if message.action == "lead":
+            reason = (f"{path.need_number} 先排除放不下的风险，再说明占地和外观。"
+                      if ("小厨房" in focus.topics or "嵌入" in focus.topics) and FIT.search(path.concern)
+                      else f"{path.need_number} 的{path.need_role}，有同题的客群、场景与产品利益依据。")
+        else:
+            reason = f"辅助核对「{path.concern}」，先让顾客确认「{first.concern}」，再展开这一点。"
+        yield message.model_copy(update={"reason": reason})
+
+
+def _check_sources(points, sources):
+    for point in points:
+        for quote in point.quotes:
+            source = sources[quote.evidence_id]
+            require(source.kind in ("selling_point", "positioning") and any(
+                isinstance(value, str) and quote.excerpt in value for value in (source.label, source.value, source.tag)
+            ), "卖点引文与厂家原文不一致")
+
+
 def build_message_strategy(definition: ProductDefinition, demand: ConsumerDemand, *,
                            focus_need: str | None = None, message_focus: MessageFocus | None = None) -> MessageStrategy:
     """Use current authorized receipts. Focus uses a CI-04 need number for this SKU."""
@@ -188,13 +299,21 @@ def build_message_strategy(definition: ProductDefinition, demand: ConsumerDemand
     points = {point.node: point for point in definition.points.values()}
     require(len(points) == len(definition.points), "本款卖点节点重复")
     routes = _routes(definition, needs, points, message_focus)
-    messages = tuple(_message(point, paths, priority[0], order)
-                     for order, (priority, point, paths) in enumerate(_rank(definition, routes), 1))
+    ranked = _rank(definition, routes, message_focus)
+    viable = {r.need_number: r for priority, _, paths in ranked if priority[0] == 0 for r in paths if r.has_context}
+    choose = bool(message_focus and (message_focus.topics or message_focus.audience) and len(viable) > 1)
+    messages = tuple(_message(point, paths, priority[0], order, choose=choose)
+                     for order, (priority, point, paths) in enumerate(ranked, 1))
     source_items = (*definition.positioning, *definition.originals, *demand.originals)
     sources = {material.evidence_id: material for material in source_items}
     quoted = {quote.evidence_id for point in points.values() for quote in point.quotes}
     audience_refs = {ref for paths in routes.values() for path in paths for a in path.audiences for ref in a.source_ids}
     require((quoted | audience_refs) <= sources.keys(), "卖点或客群的原文索引缺失")
+    if message_focus is not None:
+        require(all(sources[m.evidence_id] == m for m in source_items), "同一原文编号内容冲突")
+        _check_sources(points.values(), sources)
+        require(all(sources[key].kind == "audience_text" for key in audience_refs), "客群原文类型不符")
+        messages = tuple(_prioritize(messages, message_focus))
     unmapped = tuple(m.evidence_id for m in definition.originals if m.evidence_id not in quoted)
     gaps = [*definition.gaps, *demand.gaps,
             "现有依据为快照中的厂家资料，历史投放原稿、曝光结果和顾客反馈需另行核对。"]
@@ -205,35 +324,66 @@ def build_message_strategy(definition: ProductDefinition, demand: ConsumerDemand
         gaps.append("当前无法确定有同题客群、场景和产品利益依据的首位卖点。")
     if unmapped:
         gaps.append("部分厂家原文未映射到解析卖点，保留原文待复核。")
-    if message_focus is not None and not routes:
+    if choose:
+        options = "、".join(f"{number}（{route.question}）" for number, route in viable.items())
+        gaps.insert(0, f"请先选一个本款选购问题编号。可选{options}。")
+    elif message_focus is not None and not routes:
         gaps.insert(0, "本款未找到同时符合所选条件的直接回应，先核对目标客群、使用场景和选购标准。")
-    return MessageStrategy(version=definition.version, scope=definition.scope, product=definition.product,
-                           method_version="1.1" if message_focus is not None else "1.0", message_focus=message_focus,
-                           editions=demand.editions, upstream_methods={"PR-05": definition.method_version,
-                                                                       "CI-04": demand.method_version},
-                           focus_need=focus_need, status=status, messages=messages, sources=sources,
-                           unmapped_originals=unmapped, gaps=tuple(dict.fromkeys(gaps)))
+    elif message_focus is not None and status != "draft":
+        gaps.insert(0, "先核对直接回应的客群、场景、产品利益、原文和单位。有疑点的性能主张暂缓使用。")
+    if message_focus is not None:
+        gaps.append(MEASUREMENT)
+    result = MessageStrategy(
+        version=definition.version, scope=definition.scope, product=definition.product,
+        method_version="1.1" if message_focus is not None else "1.0", message_focus=message_focus,
+        editions=demand.editions, upstream_methods={"PR-05": definition.method_version, "CI-04": demand.method_version},
+        focus_need=focus_need, status=status, messages=messages, sources=sources,
+        unmapped_originals=unmapped, gaps=tuple(dict.fromkeys(gaps)))
+    if message_focus is None:
+        return result
+    decision = "choose" if choose else "selected" if status == "draft" else "missing"
+    result = result.model_copy(update={"selection": decision})
+    return result.model_copy(update={"reviews": tuple(compose_claim_review(result, m) for m in messages)})
 
 
 def message_copy(message: Message) -> str:
     """A reviewable alternative to the original claim, under this route's conditions."""
     route = message.routes[0]
-    if "嵌入" in route.concern and "橱柜" in route.question + route.standard + route.benefits[0].benefit:
-        return "想让冰箱和橱柜齐平？先量预留位，再对照机身尺寸、散热间隙和开门空间。"
-    if "串味" in route.concern and "制冷" in route.standard + route.benefits[0].benefit:
-        return "担心不同食材串味？选购时先看冷藏和冷冻怎样隔开。"
+    if "占地" in route.concern and not FIT.search(route.concern):
+        return "厨房空间紧？对照机身宽深和占地口径，再看安装后还要留多少空间。"
+    if INSTALL.search(route.concern):
+        return "家里能放下吗？先量预留位，再对照这款的安装图核对散热间隙和开门空间。"
+    if "串味" in route.question + route.concern + route.standard:
+        return "担心不同食材串味？先核对储存分区、气味隔离方式和适用条件。"
     if "冷冻区容量" in route.concern:
         return "一次备足食材，先看冷冻区能放多少，再核对分区和常用包装尺寸。"
     return f"关心{route.concern}？先对照厂家的说明，看看是否符合你的使用条件。"
 
 
+def _limits(message):
+    point = message.point
+    if message.action in ("hold", "deemphasize"):
+        limits = [s.caution for s in point.specifications if s.caution]
+        if any(UNRESOLVED.search(r.upstream_support or "") for r in message.routes):
+            limits.append("同题产品依据仍有配置、单位或适用性疑点，暂停相应性能表述。")
+        return tuple(limits)
+    route = message.routes[0]
+    limits = list(route.prerequisites)
+    if INSTALL.search(route.concern + route.standard):
+        limits.append("机身宽度不等于开孔尺寸。保留原文的部位、单位和“低至”等限定，不能许诺无需留缝。"
+                      "安装图及实机未核对前，不演示齐平、开门和取抽屉效果。")
+    if "串味" in route.question + route.concern + route.standard:
+        limits.append("先核对隔离依据和测试条件，不承诺绝不串味。")
+    if point.evidence_scope == "manufacturer_only":
+        limits.append("仅有厂家说法，不能当作实测结果。")
+    limits.append("适用条件和实际效果须另核，不能作无条件承诺。")
+    return tuple(dict.fromkeys(limits))
+
+
 def review_message(message: Message) -> str:
     point = message.point
-    lines = [f"原卖点为「{point.statement or point.name}」。"]
-    if message.action in ("hold", "deemphasize"):
-        lines.append(message.reason)
-        lines.extend(s.caution for s in point.specifications if s.caution)
-    else:
+    lines = [f"原卖点为「{point.statement or point.name}」。", message.reason]
+    if message.action in ("lead", "support"):
         route = message.routes[0]
         audience = tuple(route.local_audiences.values()) or tuple(a.name for a in route.audiences)
         scene = "、".join(s.name for s in route.scenes)
@@ -241,13 +391,52 @@ def review_message(message: Message) -> str:
         if route.has_context:
             lines.append(f"建议改为「{message_copy(message)}」")
             lines.append(f"希望说明的利益是「{message.proposed_angle}」，需核对{route.standard.rstrip('。')}。")
-        else:
-            lines.append(message.reason)
-        lines.extend(route.prerequisites)
-        lines.append("仅作选购参考，适用条件和实际效果须另核，不能作无条件承诺。")
-    if point.quotes:
-        lines.append(f"厂家原文「{point.quotes[0].excerpt}」。")
+    lines.extend(f"厂家原文「{q.excerpt}」。" for q in point.quotes)
+    lines.extend(_limits(message))
     return "\n".join(lines)
+
+
+def compose_claim_review(strategy: MessageStrategy, message: Message) -> ClaimReview:
+    """Bind the primary path to the reviewed materials, including non-winning alternatives."""
+    route = message.routes[0] if message.routes else None
+    point = message.point
+    audience_ids = tuple(route.local_audiences or [a.local for a in route.audiences]) if route else ()
+    refs = [q.evidence_id for q in point.quotes]
+    if route:
+        refs.extend(ref for a in route.audiences for ref in a.source_ids)
+    ids = tuple(dict.fromkeys(refs))
+    copy = message_copy(message) if route and route.has_context and message.action in ("lead", "support") else None
+    fields = dict(product_node=strategy.product.node, point_node=point.node,
+                  need_node=route.need_node if route else None, criterion_node=route.criterion_node if route else None,
+                  audience_ids=audience_ids, scene_nodes=tuple(s.node for s in route.scenes) if route else (),
+                  source_ids=ids, suggestion=copy, limits=_limits(message))
+    # Values in this projection are text, booleans or small integer positions. Raw numeric
+    # parameter values stay in their original typed record, never normalized by a JS consumer.
+    row = message.model_dump(mode="json")
+    row["point"]["specifications"] = [[s.material.evidence_id, s.caution] for s in point.specifications]
+    identity = [strategy.version, strategy.scope.model_dump(), strategy.product.model_dump(exclude={"facts"}),
+                strategy.focus_need, strategy.message_focus.model_dump(), strategy.selection, fields, row,
+                [strategy.sources[key].model_dump() for key in ids], review_message(message)]
+    return ClaimReview(**fields, binding=canonical_hash(identity))
+
+
+def selected_claim(strategy: MessageStrategy, *, expected: str | None = None) -> ClaimReview | None:
+    """Recheck a same-version handoff. A withdrawn claim must never silently become another lead."""
+    if strategy.selection != "selected":
+        require(expected is None, "原主张已撤下，请重新选取")
+        return None
+    require(strategy.status == "draft" and strategy.message_focus and strategy.messages and strategy.reviews,
+            "缺少卖点选择依据")
+    message = strategy.messages[0]
+    require(message.action == "lead" and message.routes and message.routes[0].has_context and message.point.quotes
+            and (strategy.focus_need is None or message.routes[0].need_number == strategy.focus_need)
+            and _target_route(message.routes[0], strategy.message_focus) == message.routes[0], "选定路径与要求不符")
+    claim = strategy.reviews[0]
+    require(all(key in strategy.sources for key in claim.source_ids), "原主张出处已撤下")
+    _check_sources((message.point,), strategy.sources)
+    require(claim == compose_claim_review(strategy, message) and (expected is None or expected == claim.binding),
+            "原主张路径、版本或依据已变化，请重新选取")
+    return claim
 
 
 def describe_message(message: Message) -> str:

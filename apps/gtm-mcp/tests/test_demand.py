@@ -98,7 +98,13 @@ def test_mcp_exposes_message_strategy_with_the_same_evidence(snap):
             validate(review, tool.outputSchema)
             assert review["analysis_id"] != data["analysis_id"]
             assert review["strategy"]["message_focus"]["audience"] == target["audience"]
-            assert "建议改为" in review["report"]["findings"][0]["detail"]
+            # The fixture explicitly says the unit is unresolved. An audience match alone
+            # must not upgrade this to a publishable claim.
+            assert "建议改为" not in review["report"]["findings"][0]["detail"]
+            assert "单位" in review["report"]["findings"][0]["detail"]
+            assert review["strategy"]["selection"] == "missing"
+            assert review["strategy"]["reviews"][0]["suggestion"] is None
+            assert review["strategy"]["messages"][0]["action"] == "hold"
             assert review["strategy"]["messages"][0]["routes"][0]["need_number"] == "Q1"
             for wrong in (dict(args, message_focus={"topics": ["未知"]}),
                           dict(sku="A", profile_type="product_definition", message_focus=target)):
