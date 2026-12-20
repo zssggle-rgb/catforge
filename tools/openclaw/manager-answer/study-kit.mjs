@@ -4,10 +4,41 @@ export class Clarify extends Error {}
 export const modelText = text => text.replace(/[！-～]/gu, c =>
   String.fromCharCode(c.charCodeAt(0) - 0xfee0)).toUpperCase();
 
-const codePattern = /[A-Z]{2,}-\d{2,}[0-9A-Z-]*(?:\([A-Z0-9]+\)[0-9A-Z-]*)?/gu;
+// Keep hyphenated identifiers intact. A signed price percentage and a week
+// in parentheses are query conditions rather than part of the SKU.
+const codeTail = String.raw`(?:[0-9A-Z]|-(?!\d+(?:\.\d+)?\s*%))*`;
+const codePattern = new RegExp(
+  String.raw`[A-Z]{2,}-\d{2,}${codeTail}(?:\((?!(?:20)?\d{2}W\d{2}\))[A-Z0-9]+\)${codeTail})?`, "gu");
 
 export function explicitModels(text) {
   return modelText(text).match(codePattern) ?? [];
+}
+
+function afterModel(suffix) {
+  return suffix.trimStart()
+    .replace(/^(?:(?:的|冰箱|空调|洗衣机|彩电|电视|冰柜|油烟机|电热水器)\s*){1,3}/u, "");
+}
+
+// Code and capacity lookups must both consume the whole model. A supported
+// parenthesized suffix is already part of codePattern; a second marker is not.
+function unresolved(tail) {
+  const qualifier = /^(?:VS\.?(?![A-Z0-9])|(?:\(|【|\[)?\s*(?:[+\-−]?\s*\d+(?:\.\d+)?\s*(?:%|°|度|元|台|折|周|毫米|厘米|CM|MM)|(?:20)?\d{2}W\d{2}))/u;
+  if (qualifier.test(tail) || /^(?:\/\s*)?[A-Z]{2,}-\d{2,}/u.test(tail)) return false;
+  const rest = tail.replace(/^(?:[+‐‑–—_·/-]|[([【])\s*/u, "");
+  if (tail.startsWith("+") || (rest !== tail &&
+      /^(?:\p{Script=Han}{1,6}款|版|升级|旗舰|增强|经典|尊享|定制|限量|标准|新版|纪念|改进|高配|低配|顶配|豪华)/u.test(rest))) return true;
+  return /^(?:[A-Z0-9]|(?!的|是|有|哪)\p{Script=Han}{1,6}版|(?:升级|标准|旗舰|纪念|经典|改进|新)款)/u.test(rest);
+}
+
+export function hasUnresolvedVariant(prompt) {
+  const text = modelText(prompt);
+  for (const match of text.matchAll(codePattern)) {
+    if (unresolved(afterModel(text.slice(match.index + match[0].length)))) return true;
+  }
+  for (const mention of capacityMentions(prompt)) {
+    if (mention.variant) return true;
+  }
+  return false;
 }
 
 // Shared by the six original questions and the study adapters. Classify
@@ -21,18 +52,12 @@ export function* capacityMentions(prompt) {
     // adapter and skip only its endpoints, never a separate SKU in the text.
     if (match[1].endsWith("低于") || (/(?:价带|价位|价格|档位|电商|市场)$/u.test(match[1]) &&
         /^(?:至低于\d+|及以上)/u.test(text.slice(end)))) continue;
-    const tail = text.slice(end).trimStart()
-      .replace(/^(?:(?:的|冰箱|空调|洗衣机|彩电|电视|冰柜|油烟机|电热水器)\s*){1,3}/u, "");
+    const tail = afterModel(text.slice(end));
     const unit = /^(?:[%元台款个名只件套年周月日天万千百折倍点°]|毫米|厘米|(?:MM|CM|KG)(?![A-Z0-9版])|\.\d)/u;
     const range = /^[-~–—至]\s*\d+(?:\.\d+)?\s*(?:元|台|款|周|档|毫米|厘米|MM|CM)/u;
     if (unit.test(tail) || range.test(tail) ||
         (/^(?:\d{2}|20\d\d)$/u.test(match[2]) && /^W\d{1,2}(?!\d)/u.test(tail))) continue;
-    const qualifier = /^(?:VS\.?(?![A-Z0-9])|(?:\(|【|\[)?\s*(?:[+\-−]?\s*\d+(?:\.\d+)?\s*(?:%|°|度|元|台|折|周|毫米|厘米|CM|MM)|(?:20)?\d{2}W\d{2}))/u;
-    const rest = tail.replace(/^(?:[+‐‑–—_·/-]|[([【])\s*/u, "");
-    const marked = rest !== tail && /^(?:\p{Script=Han}{1,6}款|升级|旗舰|增强|经典|尊享|定制|限量|标准|新版|纪念|改进|高配|低配|顶配|豪华)/u.test(rest);
-    const variant = !qualifier.test(tail) &&
-      (marked || /^(?:[A-Z0-9]|(?!的|是|有|哪)\p{Script=Han}{1,6}版|(?:升级|标准|旗舰|纪念|经典|改进|新)款)/u.test(rest));
-    yield { prefix: match[1], index: match.index, end, variant };
+    yield { prefix: match[1], index: match.index, end, variant: unresolved(tail) };
   }
 }
 

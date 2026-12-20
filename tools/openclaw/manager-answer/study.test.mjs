@@ -177,6 +177,30 @@ test("a capacity with an unresolved suffix never reads or renders the base produ
   }
 });
 
+test("an extra variant after a complete model cannot silently become the base lookup", async () => {
+  const direct = one("CI-05", {args: ctx => ({sku: ctx.models[0], lookup: "model"})});
+  for (const [term, code] of [["甲牌 XX-372A", "XX-372A"], ["甲牌 XX-372A（S）", "XX-372A(S)"],
+    ["甲牌372", "甲牌372"]]) {
+    for (const suffix of ["+Pro", "／E", "（升级版）", "+版", "＋", "冰箱（旗舰）", "的增强版", "【E】"]) {
+      const prompt = "顾客为什么会把" + term + suffix + "列入备选？";
+      for (const modules of [direct, new Map()]) {
+        await assert.rejects(dispatch(prompt, signal, {modules, classify: () => assert.fail("classified"),
+          read: () => assert.fail("read"), pick: () => assert.fail("rendered")}),
+        e => e instanceof Clarify && /完整型号/.test(e.message), prompt);
+      }
+    }
+    for (const suffix of ["", "+5%", "-5%", "－4.5％", "（+5%）", "（90度开门）", "（26W47）", "的版本"]) {
+      assert.equal((await route(term + suffix + "为什么列入备选？", direct)).args.sku, code, term + suffix);
+    }
+  }
+  assert.equal((await route("XX-372A-S2 的购买理由", direct)).args.sku, "XX-372A-S2");
+  const pair = one("PI-02", {args: ctx => ({own: ctx.models[0], competitor: ctx.models[1], lookup: "model"})});
+  for (const connector of [" VS ", " / ", " 和 "]) {
+    const t = await route("XX-372A（S）" + connector + "YY-421D 下次怎么迭代？", pair);
+    assert.deepEqual(t.models, ["XX-372A(S)", "YY-421D"]);
+  }
+});
+
 test("comparison, week, dimension and price qualifiers survive model routing", async () => {
   const pair = one("PI-02", {args: ctx => ({own: ctx.models[0], competitor: ctx.models[1],
     lookup: "model", channel: ctx.channel})});

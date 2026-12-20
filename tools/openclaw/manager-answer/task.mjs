@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { capacityMentions, Clarify, explicitModels, modelText } from "./study-kit.mjs";
+import { hasUnresolvedVariant, Clarify, explicitModels, modelText } from "./study-kit.mjs";
 import { planStudy, studyCatalog } from "./study.mjs";
 export { Clarify, explicitModels };
 
@@ -27,15 +27,6 @@ const alias = /[\p{Script=Han}A-Za-z]{2,12}\s*[1-9]\d{1,3}(?:[lL升]|冰箱)?/u;
 
 function requireThat(ok, message = "请补充品牌、完整型号及要比较的内容。") {
   if (!ok) throw new Clarify(message);
-}
-
-// The catalogue accepts a plain brand + capacity alias only. Never let the
-// classifier, the study adapter or a resumed choice strip a variant from it.
-function checkVariant(prompt) {
-  for (const { variant } of capacityMentions(prompt)) {
-    requireThat(!variant,
-      "简称后还有款型信息，请提供包含后缀的完整型号。");
-  }
 }
 
 function intent(text, count) {
@@ -121,10 +112,7 @@ async function identify(prompt, classify) {
 /** @returns {Promise<Task>} */
 export async function plan(prompt, classify, resume, modules) {
   requireThat(typeof prompt === "string" && prompt.trim() && prompt.length <= 1800);
-  checkVariant(prompt);
-  // A separated or incomplete variant must not quietly resolve to its base SKU.
-  requireThat(!/[A-Z]{2,}-\d{2,}[0-9A-Z-]*(?!\([A-Z0-9]+\))\s*\(\s*[A-Z0-9]/.test(modelText(prompt)),
-    "请确认完整型号及括号中的后缀。");
+  requireThat(!hasUnresolvedVariant(prompt), "款型信息还未确认，请提供包含后缀的完整型号。");
   const constraints = conditions(prompt);
   const store = /(?:京东|天猫|苏宁|拼多多|抖音|淘宝|快手|线下|自营店|旗舰店)/.test(prompt);
   const channelMessage = "当前简报只能区分平台电商和专业电商，无法将某个店铺或平台当作成交渠道。";
