@@ -121,6 +121,20 @@ def test_mcp_exposes_message_strategy_with_the_same_evidence(snap):
             plan = build_campaign(expected, CampaignBrief.model_validate(brief))
             assert campaign.structuredContent["campaign"] == plan.model_dump(mode="json")
             assert "商品详情页" in campaign.content[0].text and "观察指标" in campaign.content[0].text
+            focused_request = dict(campaign_args, message_focus=target)
+            scoped = await session.call_tool(tool.name, focused_request)
+            assert not scoped.isError
+            validate(scoped.structuredContent, tool.outputSchema)
+            result = scoped.structuredContent
+            assert result["campaign"]["delivery"]["selection"] == "missing"
+            assert result["campaign"]["message"] is None and not result["campaign"]["pace"]
+            assert result["campaign"]["channels"][0]["task"]["status"] == "blocked"
+            assert result["campaign"]["delivery"]["message_focus"]["audience"] == target["audience"]
+            question = result["follow_ups"][1]
+            repeated = await session.call_tool(tool.name, dict(focused_request, version=result["version"],
+                follow_up={"analysis_id": result["analysis_id"], "question": question["question"]}))
+            assert repeated.structuredContent["reply"] == question
+            assert repeated.structuredContent["analysis_id"] == result["analysis_id"]
             incomplete = await session.call_tool(tool.name, dict(campaign_args, sku="X", focus_need=None))
             assert incomplete.structuredContent["status"] == "partial"
             assert incomplete.structuredContent["campaign"]["message"] is None
