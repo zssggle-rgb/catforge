@@ -9,7 +9,7 @@ import portfolio, { periods } from "./PI-03.mjs";
 import { verifyChoice } from "./need-choice-verify.mjs";
 
 const express = /(?:改|调|换|调整|重排|优化)(?:一下|主|核心)?卖点|卖点(?:怎么|如何|该|要不要)?(?:改|调|换)|换(?:一)?种讲法|改(?:表达|话术|说法)|怎么讲/u;
-const iterate = /迭代|改款|改(?:造|进)?(?:现款|产品|机型|设计|结构)|换代/u;
+const iterate = /迭代(?:现款|产品|机型)?|改款|改(?:造|进)?(?:现款|产品|机型|设计|结构)|换代/u;
 const add = /补(?:一款|个|一台)?(?:新款|产品|新品|机型)|补位|(?:上|做|开|开发|定义|推|加)(?:一款|个)?新品/u;
 const current = /(?:已有产品|现款|现有产品|本款|这款|现有机型).{0,8}(?:承接|解决|满足|够用)/u;
 const line = /全线|全品牌|整个品牌|产品线|全系列|全体本品|所有本品/u;
@@ -90,6 +90,20 @@ function measure(request, choice) {
   return {rest, conditions};
 }
 
+// Remove only self-contained research clauses. Never extract a positive
+// licence token from a sentence or discard the text after a grant.
+function mediaRequest(request, pair) {
+  const decision = new RegExp([express,iterate,add].map(x=>x.source).join("|"),"gu");
+  return request.split(/([，,。！？!?；;])/u).map(part=>{
+    if (/^冰箱$/u.test(part)) return "";
+    if (pair.competitor && part.includes(pair.competitor) &&
+      /^(?:参考|对标款?|竞品|对手|做对标款?|做对照)$/u.test(part.replace(pair.competitor,""))) return "";
+    if ([express,iterate,add].some(x=>x.test(part)) &&
+        !part.replace(decision,"").replace(/应该|要不要|优先|应|要|该|、|还是|或者|\s/gu,"")) return "";
+    return part.replace(/^另(?=写|拟|出|做|给)/u,"");
+  }).join("");
+}
+
 function args(ctx) {
   const {models,category,channel} = ctx;
   if (ctx.question === "CS-01") requireInput(models.length > 0 && models.length <= 2,
@@ -111,20 +125,24 @@ function args(ctx) {
     "请分别指明现款与对标款，不根据排列顺序猜角色。");
   const pair = models.length === 2 ? roles(text,models) : {own:models[0]};
   const {rest,conditions} = measure(text.replace(/\s/gu,""), choice);
-  const action = rest.replace(/(?:针对)?同一项?(?:消费)?需求|已有产品能否解决|还是|或者/gu," ");
+  const action = rest.replace(/(?:针对)?同一项?(?:消费)?需求|已有产品能否解决/gu," ")
+    .replace(/(?:想|希望)?让冰箱(?:和|与)(?=橱柜齐平)/gu,"");
   const use = writing.test(rest) ? script : planning.test(rest) ? campaign : strategy;
-  const scoped = use.args({ ...ctx, prompt:action, models:[pair.own], channels:[], dates:[], dimension:undefined });
+  const prompt = use === strategy ? action.replace(/(?:还是|或者)(?=应|要|该|改|调|补|换|迭代|上|做|开发|推|加)/gu," ") :
+    mediaRequest(action,pair);
+  const scoped = use.args({ ...ctx, prompt, models:[pair.own], channels:[], dates:[], dimension:undefined });
   const focus = scoped.message_focus;
   requireInput(scoped.focus_need || choice.need || focus.topics.length || conditions.length || choice.opening,
     "请给出同一任务或本款选购问题编号，例如小厨房齐平嵌装、食材串味或 Q1。");
   if (scoped.campaign_brief) choice.campaign = scoped.campaign_brief;
   if (scoped.script_brief) choice.script = scoped.script_brief;
-  let checked = scopeText(rest,models).replace(/齐平嵌装/gu," ");
+  let checked = scopeText(rest,models).replace(/让冰箱(?:和|与)(?=橱柜齐平)|齐平嵌装/gu," ");
   for (const term of [...focus.terms,focus.audience].filter(Boolean)) checked = checked.replaceAll(term," ");
   if (use !== strategy) {
-    // Only clauses describing media, permissions and goals were delegated.
-    checked = checked.split(/[,;。!?]/u).filter(chunk =>
-      !/宣传方案|传播方案|宣传计划|怎么宣传|短视频|详情页|门店|口播|脚本|分镜|直播|旁白|许可|样机|展机|实拍|安装图|素材|核对表|完成比较|记住|咨询|审批|确认|批准/u.test(chunk)).join(",");
+    // Check the entire residual clause. A channel word cannot shield a
+    // second audience, region or unsupported hard constraint.
+    if (choice.script) checked = checked.replace(/[AU][1-9]\d*/gu," ");
+    checked = checked.replace(/宣传|传播|计划|另|附|写|拟|出|短视频|商品详情页|详情页|门店|导购|口播|脚本|分镜|直播间?|旁白|讲解稿|许可|授权|样机|展机|同款|安装图|素材|资料|核对表|目标|完成|记住|复述|带条件咨询|有效咨询|合格咨询|可用|可使用|但|已|暂时|未|没有|不能使用|不能用|撤回|撤下|撤走|过期|失效|待定|待核|审批|确认|批准/gu," ");
   }
   requireKnownScope(checked,words);
   return {sku:pair.own, lookup:"model", profile_type:"message_strategy", ...category && {category_code:category},

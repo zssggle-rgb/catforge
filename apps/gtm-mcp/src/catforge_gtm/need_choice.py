@@ -11,6 +11,7 @@ from .catalog import Digest, ProductScope, Record, Text, require
 from .conditions import Check, Limit
 from .content_script import ScriptBrief
 from .message_strategy import ClaimReview, MessageFocus
+from .observations import CopyRevision
 from .portfolio_plan_report import PortfolioPlanData
 
 
@@ -57,6 +58,12 @@ class Identity(Record):
     node: Text
 
 
+class CopyAudit(Record):
+    revision: CopyRevision
+    quoted: tuple[int, ...]
+    qualified: tuple[int, ...]
+
+
 class Current(Record):
     question_id: Literal["CS-01"] = "CS-01"
     method_version: Literal["1.0"] = "1.0"
@@ -70,6 +77,7 @@ class Current(Record):
     prerequisites: tuple[Text, ...]
     task_keys: tuple[Text, ...]
     quotes: tuple[Text, ...]
+    copies: tuple[CopyAudit, ...]
     checks: tuple[Check, ...]
     peer_checks: tuple[Check, ...]
     peer_nodes: tuple[Text, ...]

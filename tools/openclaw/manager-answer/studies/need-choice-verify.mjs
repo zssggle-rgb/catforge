@@ -70,8 +70,10 @@ export function verifyChoice(data,args) {
       rows[1].question_id==="PI-02" && rows[1].channel===query.channel &&
       !!s.competitor===!!args.competitor && s.product.sku!==s.competitor?.sku &&
       same(s.checks.map(c=>c.condition),query.conditions) && s.peer_checks.every(c=>query.conditions.some(d=>same(c.condition,d))));
+    check(s.copies.every(c=>c.revision.sku===s.product.sku && c.qualified.every(i=>c.quoted.includes(i))) &&
+      same([...(s.claim?.source_ids ?? []),...s.copies.map(c=>c.revision.evidence_id)],rows[0].evidence_ids));
     if (s.claim) check(s.claim.product_node===s.product.node && digest(s.claim.binding) && s.quotes.length &&
-      s.standard && s.question && same(s.claim.source_ids,rows[0].evidence_ids));
+      s.standard && s.question);
     if (s.campaign_binding) check(s.claim && digest(s.campaign_binding) && query.choice.campaign &&
       rows.some(x=>x.question_id==="CS-02" && digest(x.analysis_id) && same(x.evidence_ids,s.claim.source_ids)));
     if (s.script_binding) check(query.choice.script && s.script_binding===s.campaign_binding &&

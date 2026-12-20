@@ -11,7 +11,10 @@ import pytest
 from jsonschema import validate
 
 from catforge_gtm import cli
+from catforge_gtm.catalog import ProductScope
 from catforge_gtm.market_size_report import SizingRequest, get_market_size
+from catforge_gtm.need_current import check_copy
+from catforge_gtm.observations import CopyRevision, Observations, Window
 from catforge_gtm.profile import ProfileRequest, get_sku_profile
 from test_iteration_plan import WIDTH, measured
 from test_layout_findings import bundle, linked, sized, snap, valued  # noqa: F401
@@ -79,6 +82,33 @@ def test_sku_and_full_line_keep_different_windows_and_do_not_authorize_removal(s
     for bad in [dict(brand="其他", market="厨房"), dict(need="task:c")]:
         with pytest.raises(ValueError):
             profile(store, focus_need="Q1", channel="专业电商", need_choice=bad)
+
+
+def test_copy_conditions_stay_in_one_title_and_in_the_authorized_window(store):
+    scope = ProductScope(**store.scope.model_dump(include=set(ProductScope.model_fields)))
+    def row(sku, day, titles):
+        return CopyRevision(sku=sku, source="详情页", period=day, evidence_id=sku+day, titles=titles)
+
+    earlier = row("A", "2026-01-01", ["指定模式下节能"])
+    later = row("A", "2026-01-02", ["节能", "指定模式下"])
+    unrelated = row("B", "2026-01-03", ["节能"])
+    history = Observations(scope=scope, windows={"revisions": Window(start="2026-01-01", end="2026-01-03")},
+                           revisions=[later, unrelated, earlier])
+
+    def read(*rows):
+        snap = replace(store, observations=history.model_copy(update={"revisions": rows}))
+        return check_copy(snap, "A", ["节能"], ["指定模式下"])
+
+    assert read(earlier)[0].qualified == (0,)
+    audit, = read(*history.revisions)
+    assert audit.revision == later and audit.quoted == (0,) and not audit.qualified
+    assert read(unrelated) == ()
+    with pytest.raises(ValueError, match="授权窗口"):
+        read(row("A", "2026-01-04", ["错日"]))
+    current = profile(replace(store, observations=history), focus_need="Q1")
+    assert "历史记录" in current.decision.sources[0].limitation
+    assert current.decision.sources[0].evidence_ids[-1] == later.evidence_id
+    assert current.analysis_id != profile(store, focus_need="Q1").analysis_id
 
 
 def assets(withdrawn=False):

@@ -1,11 +1,11 @@
 """Wave 6: one immutable SKU, one consumer task. Do not compare local Q numbers."""
 
-from .catalog import Selector, require
+from .catalog import ProductScope, Selector, normalized, require
 from .conditions import Dimension, check_condition
 from .knowledge import read_products
 from .market_size_report import SizingRequest, get_market_size
 from .message_strategy import selected_claim
-from .need_choice import Briefing, ChoiceData, Current, Decision, EvidenceStep, Identity, report
+from .need_choice import Briefing, ChoiceData, CopyAudit, Current, Decision, EvidenceStep, Identity, report
 from .products import PairRequest, compare
 from .profile import ProfileRequest, get_sku_profile
 
@@ -16,6 +16,50 @@ def identity(product):
 
 def tasks(route):
     return tuple(sorted({"task:" + tag.code for t in route.tasks for tag in t.tags}))
+
+
+def check_copy(snap, sku, quotes, conditions):
+    """Last observed copy per source. A mention is not proof of current publication."""
+    history = snap.observations
+    if not history or not history.revisions:
+        return ()
+    require(history.scope == ProductScope(**snap.scope.model_dump(include=set(ProductScope.model_fields))),
+            "历史文案与本款快照不一致")
+    latest = {}
+    for row in history.revisions:
+        if row.sku != sku:
+            continue
+        require("revisions" in history.windows, "文案缺少授权时间范围")
+        history.windows["revisions"].contains(row.period)
+        prior = latest.get(row.source)
+        require(not prior or prior.period != row.period or prior == row, "同日同源的文案记录冲突")
+        if not prior or prior.period < row.period:
+            latest[row.source] = row
+    result = []
+    for source, row in sorted(latest.items()):
+        titles = [normalized(t) for t in row.titles]
+        found = [i for i, title in enumerate(titles) if any(normalized(q) in title for q in quotes)]
+        complete = [i for i in found if conditions and all(normalized(p) in titles[i] for p in conditions)]
+        result.append(CopyAudit(revision=row, quoted=found, qualified=complete))
+    return tuple(result)
+
+
+def _published(copies, claim):
+    if not copies:
+        return "没有已发布稿的同款记录，不能断言原文案有误。"
+    first = copies[0]
+    index = first.quoted[0] if first.quoted else 0
+    text = first.revision.titles[index]
+    if not claim:
+        status = "缺可核主张，暂不判稿。"
+    elif index in first.qualified:
+        status = "同条提到所列前提，仍需核对语义。"
+    elif first.quoted:
+        status = "可见原句片段，需核对语义及使用条件。"
+    else:
+        status = "未逐字匹配，不能断言漏讲。"
+    return (f"{first.revision.source}在{first.revision.period}记录「{text}」。"
+            + status + "历史记录不能证明当前仍在投。")
 
 
 def _focus(demand, query):
@@ -71,8 +115,9 @@ def _comparison(snap, query, own, checks, route, claim):
                                       any(c.standard == route.standard and any(
                                           r.prerequisites == route.prerequisites and r.quotes and r.point
                                           for r in c.responses) for c in n.criteria)))
-            comparable = bool(peer_nodes and p.in_group and all(
-                claim.need_node in o.question_nodes for o in p.obstacles))
+            matched = [a for a in p.alignments if claim and a.question_nodes[0] == claim.need_node
+                       and a.question_nodes[1] in peer_nodes and a.status == "trial"]
+            comparable = bool(matched and p.in_group)
             boundary = ("同档同题，仍须复测。" if comparable else
                         "缺同档或同任务同标准对照，不判断相对强弱。")
             peer_checks = tuple(o.competitor for o in p.obstacles if o.competitor is not None)
@@ -179,20 +224,27 @@ def decide_current(snap, selector, query):
     peer, peer_checks, peer_nodes, iteration = _comparison(snap, query, own, checks, route, claim)
     fact = (f"本款厂家原话「{quotes[0]}」，对应「{route.question}」的标准「{route.standard}」。"
             if message else strategy.gaps[0] if scoped else "仅核实所给尺寸条件，不借其他任务的卖点。")
-    if route and route.prerequisites:
-        fact += "前提为" + "、".join(route.prerequisites) + "。"
+    if route:
+        people = tuple(route.local_audiences.values()) or tuple(a.name for a in route.audiences)
+        fact += f"面向{'、'.join(people)}，使用场景为{'、'.join(x.name for x in route.scenes)}。"
+        if route.prerequisites:
+            fact += "前提为" + "、".join(route.prerequisites) + "。"
+        fact += "".join(limit for limit in claim.limits if limit not in route.prerequisites)
     proposal = ("撤下冲突的适配承诺，先核条件。" if hard or uncertain else
                 f"拟议表达：{claim.suggestion}" if claim and claim.suggestion else "先补同题原文和使用条件。")
+    copies = check_copy(snap, sku, quotes, route.prerequisites if route else ())
     first = EvidenceStep(question_id="CS-01", version=snap.version, analysis_id=original.analysis_id,
-                         fact=fact, limitation="没有已发布稿的同款记录，不能断言原文案有误。", reconsider=proposal,
-                         evidence_ids=claim.source_ids if claim else ())
+                         fact=fact, limitation=_published(copies, claim), reconsider=proposal,
+                         evidence_ids=(*(claim.source_ids if claim else ()), *(x.revision.evidence_id for x in copies)))
     supply, line = _line(snap, query, own, keys)
     media, campaign, script = _media(snap, common, choice, claim, hard or uncertain)
     alternatives = set(supply.alternatives) - {sku} if supply else set()
-    if alternatives:
-        outcome, action = "supply", "先核其他现款的同题条件和在售情况，暂不新增。"
+    if hard and alternatives:
+        outcome, action = "supply", "本款超出限制，停用对应承诺。改款前先查其他现款的条件和供给。"
     elif hard:
         outcome, action = "iterate", "所给硬限制不通过，先停用对应承诺，安排改款验证。"
+    elif alternatives and (uncertain or not claim):
+        outcome, action = "supply", "先核其他现款的同题条件和在售情况，暂不新增。"
     elif uncertain or not claim:
         outcome, action = "verify", "先补同题证据，不据此判定产品缺陷。"
     else:
@@ -204,7 +256,7 @@ def decide_current(snap, selector, query):
     evidence = Current(version=snap.version, scope=strategy.scope, product=own, competitor=peer, claim=claim,
                        question=route.question if route else None, standard=route.standard if route else None,
                        prerequisites=route.prerequisites if route else (), task_keys=keys, quotes=quotes,
-                       checks=checks, peer_checks=peer_checks, peer_nodes=peer_nodes,
+                       copies=copies, checks=checks, peer_checks=peer_checks, peer_nodes=peer_nodes,
                        campaign_binding=campaign, script_binding=script)
     snap.check_current()
     return report(ChoiceData(scope=strategy.scope, version=snap.version, summary=f"{own.model}。{action}",
