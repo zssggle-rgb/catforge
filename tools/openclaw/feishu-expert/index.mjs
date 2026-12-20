@@ -159,8 +159,9 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
           if (!offer || selected || contextual || supplement) return notice(result.clarification);
           signal.throwIfAborted();
           const field = offer.question === "MR-05" ? "品类" : "成交渠道";
+          const subject = offer.question === "PR-02" ? "品牌比较条件" : "机型";
           const sent = notice("请确认" + field + "。两分钟内直接回复" + offer.values.join("、") +
-            "中的一项，我会保留原问题和机型继续查询。");
+            "中的一项，我会保留原问题和" + subject + "继续查询。");
           if (sent.queuedFinal) clarifications.set(key, { ...offer, prompt, until: now() + 120_000 });
           return sent;
         }

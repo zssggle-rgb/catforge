@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import test from "node:test";
 import { Clarify, plan } from "../manager-answer/task.mjs";
+import { capacityMentions } from "../manager-answer/study-kit.mjs";
 import { dispatch } from "../manager-answer/dispatch.mjs";
 import { clarificationReply } from "../manager-answer/runtime.mjs";
 import { createHandler } from "./index.mjs";
@@ -58,6 +59,56 @@ for (const chat of ["direct", "group"]) {
         assert.equal(task.args.own, "容声505");
         assert.equal(task.args.competitor, "美菱502");
       } else assert.equal(task.args.sku, "容声505");
+    }
+  });
+}
+
+test("a door angle is not a SKU and cannot hide adjacent capacity mentions", () => {
+  for (const text of ["开门90度", "开门 ９０ 度", "开门90°", "开门110度"]) {
+    assert.deepEqual([...capacityMentions(text)], []);
+    const mixed = "甲牌505，" + text + "完整取出抽屉，乙牌502L";
+    assert.deepEqual([...capacityMentions(mixed)].map(m => mixed.slice(m.index, m.end)), ["甲牌505", "乙牌502L"]);
+  }
+  for (const text of ["甲牌90", "容声505度量", "对开门90升", "对开门90L", "双开门505"])
+    assert.equal([...capacityMentions(text)].length, 1, text);
+});
+
+if (existsSync(new URL("../manager-answer/studies/PR-02.mjs", import.meta.url))) {
+  test("a channel reply preserves both brand roles, comparison group and literal capability limits", async () => {
+    const drawer = {metric: "drawer_removal_90"};
+    const width = {metric: "body_width", maximum: "600", unit: "mm"};
+    for (const chat of ["direct", "group"]) for (const channel of ["专业电商", "平台电商"]) {
+      for (const [prompt, brand, compare, limits] of [
+        ["容声冰箱和美菱冰箱相比，哪些能力更突出？", "容声", "美菱"],
+        ["美菱冰箱和容声冰箱，开门90度完整取出抽屉谁更强？", "美菱", "容声", [drawer]],
+        ["容声冰箱和美菱冰箱，机身宽度不超过600毫米、开门 ９０ 度能完整取出抽屉，谁更强？", "容声", "美菱", [width, drawer]],
+        ["容声冰箱与同类产品相比，哪些能力在多个系列都领先？哪些只集中在少数旗舰款？", "容声"],
+      ]) {
+        const s = conversation(chat);
+        await s.ask(prompt);
+        assert.match(s.notices[0], /专业电商、平台电商.*品牌比较条件/u, prompt);
+        assert.equal(s.tasks.length, 0);
+        await s.ask(channel);
+        assert.deepEqual(s.requests, [prompt, channel + "，" + prompt]);
+        assert.equal(s.cards.length, 1);
+        const [task] = s.tasks;
+        assert.equal(task.question, "PR-02");
+        assert.equal(task.tool, "get_product_value_map");
+        assert.deepEqual(task.args, {category_code: "REFRIGERATOR", channel, brand, view: "capabilities",
+          capability_insights: true, ...(compare && {compare_brand: compare}), ...(limits && {conditions: limits})});
+      }
+    }
+  });
+
+  test("a channel cannot repair an ambiguous brand, an unavailable subset or a different angle", async () => {
+    for (const part of ["和海尔冰箱", "只有旗舰款", "某系列", "柜位宽度最多600毫米",
+      "开门95度取出抽屉", "专业电商和平台电商", "京东旗舰店", "价带为三千元以上"]) {
+      const s = conversation();
+      await s.ask("容声冰箱和美菱冰箱" + part + "，哪些能力更突出？");
+      assert.ok(!s.notices.some(text => text.includes("两分钟")), part);
+      await s.ask("专业电商");
+      assert.equal(s.tasks.length, 0, part);
+      assert.ok(s.requests.length <= 1, part);
     }
   });
 }
