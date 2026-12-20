@@ -284,7 +284,11 @@ function strengthScope(matches, ctx, constraints) {
   const text = ctx.prompt.replace(marketName, " ");
   // “有哪些战场更有优势” is one request. A question mark or the
   // end of the sentence immediately after 战场 leaves a catalog goal.
-  const remainder = text.replace(/(?:哪些|哪几[个块]?)(?:价值)?战场(?=[^，,。？?；;]{0,12}(?:强|弱|优|劣|吃亏))/gu, " ");
+  const remainder = text
+    .replace(/(?:哪些|哪几[个块]?)(?:价值)?战场(?=[^，,。？?；;]{0,12}(?:强|弱|优|劣|吃亏))/gu, " ")
+    // Postposed location: “优势和弱点，分别在哪些战场？” Keep an
+    // independent “有哪些战场？” or a separate sentence intact.
+    .replace(/(强弱|弱点|薄弱点?|优势|劣势|短板|强项|弱项|吃亏|占优|更强|更弱)[，,\s]*(?:分别|主要|都)?在\s*(?:哪些|哪几[个块]?)(?:价值)?战场/gu, "$1 ");
   const roster = /市场地图|成员|名单|清单|交集|归属|多少款|哪些(?:机型|型号|产品(?!组合))|(?:列出|分成|有几|多少个).{0,5}(?:市场|战场)/u;
   const listing = /(?:(?:哪些|哪几[个块]?)(?:价值)?战场|(?:战场|市场)有哪些)\s*(?:[？?，,；;。]|$)/u;
   requireInput(!roster.test(text) && !listing.test(remainder),
