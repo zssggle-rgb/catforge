@@ -37,7 +37,7 @@ from .product_diagnosis import DiagnosisReport
 from .product_value import value_map_available
 from .product_value_report import BrandCapabilityReport, BrandValueReport, ValueMapReport, ValueMapRequest, get_product_value_map
 from .promotion_report import PromotionReport
-from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance
+from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance, resolve_short_name
 from .profile import (
     BenchmarkReport, CampaignReport, ContentScriptReport, DemandReport, MessageReport, ProfileReport,
     ProfileRequest, PurchaseDecisionReport, get_sku_profile,
@@ -62,7 +62,8 @@ PERFORMANCE = types.Tool(
     name="analyze_key_product_performance",
     description="复盘我品近期成交、渠道变化、卖点与同门差异。"
                 "指定 view=business_performance 查看单款近四周和近十三周量价、渠道及店铺报价。"
-                "view=diagnosis 对照大盘、指定同门及有关系证据的竞品变化。"
+                "问经营表现和要采取的措施，优先用 view=diagnosis，一次返回多周期、固定样本份额、同门、竞品及行动依据。"
+                "冰箱可传 own=品牌加容量简称、lookup=model。多款时由用户选择。"
                 "view=price_adjustment 按指定渠道试算上调、维持、下调和恢复门槛。",
     inputSchema=PerformanceRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
@@ -203,6 +204,8 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
         return application(next(iter(snapshots.values())), token, developer_grant=developer_grant)
 
     def routed(query, base, execute):
+        if isinstance(query, CategoryPerformance):
+            query = resolve_short_name(snapshots, query)
         snapshot = select(snapshots, query)
         original = base.model_validate(query.model_dump(exclude={"category_code"}))
         return execute(snapshot, original)

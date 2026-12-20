@@ -1,5 +1,6 @@
 """Read-only T7 and T8 workflows. Computations share T2 knowledge and T5 time series."""
 
+import re
 from collections import defaultdict
 from decimal import Decimal
 from typing import Literal
@@ -9,7 +10,8 @@ from pydantic import Field, model_serializer, model_validator
 from .benchmark import InstallationCondition, read_product_benchmarks
 from .brief import Options, Presentation, Writer
 from .business_performance import business_report
-from .catalog import Material, Product, ProductScope, Record, Selector, Text, require
+from .catalog import Material, Product, ProductScope, Record, Selector, Text, normalized, require
+from .categories import RoutingError
 from .choices import Alternative
 from .comparison import ComparisonData, Placement, compare_products, product_side
 from .competitive_comparison import competitive_report, read_competitive_comparison
@@ -453,7 +455,37 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=(), place
     return ProductReport(**data.model_dump(), **w.finish(data, title, context, focus, qa, original_query))
 
 
+def resolve_short_name(snapshots, query: PerformanceRequest):
+    """Only expand an authorized refrigerator's brand + BCD numeric model prefix."""
+    code = getattr(query, "category_code", None)
+    if code not in (None, "REFRIGERATOR") or "REFRIGERATOR" not in snapshots:
+        return query
+    selected = [s for k, s in snapshots.items() if not code or code == k]
+    if any(s.catalog.matching(query.selector(query.own)) for s in selected):
+        return query
+    name = re.sub(r"\s+", "", normalized(query.own))
+    match = re.fullmatch(r"(.+?)([1-9]\d{1,3})(?:l|升)?(?:冰箱)?", name)
+    if not match:
+        return query
+    brand, prefix = match.groups()
+    catalog = snapshots["REFRIGERATOR"].catalog
+    options = [catalog.products[s] for s in sorted(catalog.grant.own)]
+    hits = [p for p in options if normalized(p.brand or "") == brand
+            and re.match(rf"^bcd-{prefix}(?!\d)", normalized(p.model))]
+    if not hits:
+        return query
+    if len(hits) > 1:
+        choices = "、".join(f"{p.model}（{p.sku}）" for p in hits[:8])
+        raise RoutingError(f"简称对应多款授权冰箱，请确认完整型号或 SKU 后再查询。候选有 {choices}")
+    target = hits[0]
+    update = {"own": target.model if query.lookup == "model" else target.sku}
+    if hasattr(query, "category_code"):
+        update["category_code"] = "REFRIGERATOR"
+    return query.model_copy(update=update)
+
+
 def performance(snapshot: Snapshot, query: PerformanceRequest):
+    query = resolve_short_name({snapshot.scope.category_code: snapshot}, query)
     if query.view == "price_adjustment":
         peer = query.selector(query.competitor, "competitor") if query.competitor else None
         sibling = query.selector(query.sibling) if query.sibling else None

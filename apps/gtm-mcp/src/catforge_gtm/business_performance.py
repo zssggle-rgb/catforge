@@ -35,6 +35,8 @@ class WindowChange(Record):
 class ChannelTrend(Record):
     recent: WindowChange
     long_term: WindowChange
+    latest: WindowChange
+    latest_units_weight_pct: Decimal | None
     lowest_week: Point | None
 
 
@@ -129,7 +131,11 @@ def _change(points, end, weeks):
 
 def _trend(points, end):
     priced = [p for p in points if p.average_cny is not None]
-    return ChannelTrend(recent=_change(points, end, 4), long_term=_change(points, end, 13),
+    recent, latest = _change(points, end, 4), _change(points, end, 1)
+    weight = (latest.current.units * 100 / recent.current.units
+              if recent.current.units and latest.current.units is not None else None)
+    return ChannelTrend(recent=recent, long_term=_change(points, end, 13), latest=latest,
+                        latest_units_weight_pct=weight,
                         lowest_week=min(priced, key=lambda p: p.average_cny, default=None))
 
 
@@ -249,6 +255,9 @@ def business_report(snapshot: Snapshot, selector: Selector, query: Options, *, c
     if result.retail.observations:
         for channel, t in result.channel_trends.items():
             detail = _period_text(f"{channel}近四周", t.recent) + _period_text("近十三周", t.long_term)
+            detail += _period_text("最新周", t.latest)
+            if t.latest_units_weight_pct is not None:
+                detail += f"最新周占近四周销量 {t.latest_units_weight_pct:.2f}%。"
             if t.lowest_week:
                 low = t.lowest_week
                 detail += f"发布窗内最低周成交均价见 {low.week}，{low.average_cny:,.2f} 元/台。"

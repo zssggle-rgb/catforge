@@ -9,7 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, model_validator
 
 Text = Annotated[str, Field(min_length=1, pattern=r"\S")]
 Digest = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
@@ -88,7 +88,14 @@ class Offer(Record):
     platform_sku: Text
     shop: str | None
     day: date
-    collected_at: datetime
+    # SQL timestamps without an offset are local wall times. Do not invent
+    # UTC when publishing them, or claim they satisfy RFC 3339 date-time.
+    collected_at: Annotated[datetime, WithJsonSchema({
+        "type": "string",
+        "description": "采价时间。无偏移量时为来源本地时间，时区未知。",
+        "anyOf": [{"format": "date-time"},
+                  {"pattern": r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$"}],
+    }, mode="serialization")]
     low_hand_price_cny: Decimal = Field(gt=0, max_digits=16, decimal_places=2)
 
 
