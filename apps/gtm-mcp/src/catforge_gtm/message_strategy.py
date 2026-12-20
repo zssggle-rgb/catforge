@@ -18,16 +18,18 @@ MEASUREMENT = ("同渠道、同受众、同一有效样本定义下，比较原�
                "（正确复述人数除以有效答题人数）。无观察或分母为零时不评效果，不推断销量。")
 # Classify what is being negated. Restrictions on proof or comparison say
 # nothing about the presence of a feature on the product.
+_OBJECT = r"[^。！？；，、,;\n不未没无但而且]{1,48}?"
 _QUALIFICATION = re.compile(
     r"待(?:核|确认|验证|实测)|未(?:经)?(?:确认|核实|核验|验证|实测|测量|知|披露|登记)|不确定|冲突"
     r"|(?:资料|依据|证据|信息|数据|样本|支持)(?:不足|缺失|不全|待补)"
     r"|(?:缺少|缺乏|尚无|没有|未经|未提供|未见|无法提供|不能提供|未能提供|不提供|无)"
-    r"(?:充分|足够|可靠|相关|可用|有效|实测|直接|相应|完整|可核实|的)*"
+    rf"(?:{_OBJECT}的)?(?:充分|足够|可靠|相关|可用|有效|实测|直接|相应|完整|可核实|的)*"
     r"(?:资料|材料|记录|证据|依据|支持|数据|信息|报告|样本|结果|证明|测试|说明|原文|安装图)"
     r"|(?:不能|不可|不宜|不建议|不足以|不支持|不具备|无法|没法|未能|未经|未|禁止|不得)"
     r"(?:直接|据此|完全|独立|单独|简单|横向|相互|用于|作为|进行|充分|可靠|进一步|随意|对外)*"
+    rf"(?:(?:与|和|同|跟|拿|将|把|对){_OBJECT}(?=比较|对比|类比|比对|等同|相提并论|相比))?"
     r"(?:证实|确定|证明|确认|核实|核验|验证|判断|保证|评价|评估|认定|推断|推导|断言|推定|比较|对比|类比|"
-    r"比对|换算|排名|归因|宣传|发布|承诺|宣称|下结论|实测)"
+    r"比对|等同|相提并论|相比|换算|排名|归因|宣传|发布|承诺|宣称|下结论|实测)"
 )
 INSTALL = re.compile("尺寸|宽度|深度|高度|机身宽|预留|嵌入|平嵌|零嵌|开门|占地|放得下")
 FIT = re.compile("尺寸|宽度|深度|高度|机身宽|预留|开门|放得下")
@@ -135,10 +137,17 @@ class MessageStrategy(Record):
 _NEGATIVE_BEFORE = re.compile(
     r"(?:不(?!同|仅|断|锈钢)|没|无(?!缝|霜|障碍)|非(?!常)|(?<!特)别|排除|禁止|拒绝|缺少|缺乏)[^。！？，、；,;但而]{0,8}$")
 _NEGATIVE_AFTER = re.compile(r"^(?:安装|功能|场景|家庭)?(?:不(?:支持|建议|适用|适合|可行|需要|考虑|具备)|不可|不能|无法|除外|未确认|待核)")
-_DENIED_CLAIM = re.compile(
-    r"不(?:支持|适合|适用|适于|建议|具备|提供|允许|兼容|符合|满足|成立|可行|可用|可实现|可|能|足以|需要|含有|带有|达标|生效)"
-    r"|未(?:提供|能|支持|配备|达到|实现|通过|满足|具备|达标)|无法|没法|没有|禁止"
+# Mask only affirmative compounds. "未搭载无霜功能" must keep its outer predicate.
+_AFFIRMATIVE = re.compile(
+    r"无(?:霜|缝|障碍|菌|异味|噪音|噪声|串味|串气)|(?:不能|没有|不会|不再|不)(?:串味|串气)"
+    r"|不(?:同|仅|锈钢|断)|非常|厨房(?:空间)?不大|(?<!没)有无"
 )
+_DENIED_CLAIM = re.compile(
+    rf"(?:无|缺少|缺乏|欠缺)(?:{_OBJECT})?(?:功能|能力|模式|配置|模块|配件|组件|装置|系统|技术|设计|方案)"
+    r"|不(?:支持|适合|适用|适于|建议|具备|提供|允许|兼容|符合|满足|成立|可|能|足以|需要|含|带|配备|搭载|达标|生效)"
+    r"|未(?:提供|能|支持|配备|配置|搭载|安装|采用|包含|含|带|达到|实现|通过|满足|具备|达标)|无法|没法|没有|禁止"
+)
+_UNCLEAR_NEGATION = re.compile(r"不|未|没|无|非|否定|缺少|缺乏|欠缺|缺失|存疑|难以|不详")
 
 
 def _claim_texts(route, point):
@@ -148,15 +157,18 @@ def _claim_texts(route, point):
 
 def _basis(route: MessageRoute, point: SellingPoint) -> Literal["available", "pending", "contradicted"]:
     """Classify each clause before filtering, ranking or reusing a statement."""
-    pending = False
+    # A buying criterion may ask “是否方便”. A response that only poses
+    # the question cannot establish the capability.
+    pending = bool(re.search(r"是否|有无", route.upstream_support or ""))
     for text in _claim_texts(route, point):
         # Remove only the qualification. A separate denial in the same sentence still wins.
+        text = _AFFIRMATIVE.sub("正向描述", re.sub(r"\s+", "", text))
         text, count = _QUALIFICATION.subn(" ", text)
-        pending = pending or count > 0
-        # An odour-avoidance goal is not the absence of a product capability.
-        text = re.sub(r"(?:不能|没有)(?:串味|串气)", "防串味", text)
         if _DENIED_CLAIM.search(text):
             return "contradicted"
+        # For an unclassified negative expression keep the legacy order but withhold
+        # a new statement. A missing evidence qualifier cannot authorize a handoff.
+        pending = pending or count > 0 or bool(_UNCLEAR_NEGATION.search(text))
     return "pending" if pending else "available"
 
 
