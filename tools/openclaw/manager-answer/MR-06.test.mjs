@@ -16,6 +16,7 @@ test("share scenario asks for category and exact product together, latest week u
     e instanceof Clarify && e.question === "MR-06" && /完整型号/u.test(e.message));
   for (const prompt of ["冰箱" + original, "容声505冰箱按同档参考份额算算有多少空间？",
     "冰箱容声505按同档参考份额，大概还有多少增长空间？", "冰箱容声505按同档参考份额估算新增金额",
+    "冰箱容声505同档参考份额下的增量是多少？",
     "冰箱容声505的同档参考份额是多少？", "冰箱容声505如果拿到同档参考份额，能增加多少销额？"]) {
     const result = await route(prompt);
     assert.equal(result.question, "MR-06");
@@ -23,6 +24,8 @@ test("share scenario asks for category and exact product together, latest week u
     assert.deepEqual(result.args, defaults, prompt);
     assert.equal(result.additional, undefined);
   }
+  assert.deepEqual((await route("冰箱容声505如果拿到同档参考份额，预计能多卖多少台？")).args,
+    { ...defaults, space_metric: "units" });
   assert.deepEqual((await route("冰箱容声505在专业电商近两周同档参考能多卖多少台？")).args,
     { ...defaults, channel: "专业电商", weeks: 2, space_metric: "units" });
 });
@@ -77,5 +80,27 @@ test("market position plus conditional space share the channel and explicit or d
       assert.deepEqual(ask("MR-06"), { ...defaults, ...scope });
       for (const [k, v] of Object.entries(scope)) assert.equal(ask("MR-05")[k], v);
     }
+  }
+});
+
+test("a separate price trial may carry the shared week scope, never the share target", async () => {
+  const price = { match: () => 2, args: ctx => ({ own: ctx.models[0], lookup: "model", channel: ctx.channel }) };
+  const modules = new Map([["MR-06", space], ["PS-01", price]]);
+  for (const clause of ["在专业电商近四周降5%，要多卖多少台才能保住销额？",
+    "最近4周在专业电商如果降价5%要多卖多少台才能保住销额？"]) {
+    for (const target of ["如果拿到同档参考份额", "按目标份额15%"]) {
+      const opportunity = target + "，还有多少可争取空间？";
+      for (const part of [clause + opportunity, opportunity + clause]) {
+        const task = await plan("冰箱容声505" + part, assert.fail, undefined, modules);
+        const item = task.question === "MR-06" ? task : task.additional[0].task;
+        assert.deepEqual(item.args, { ...defaults, channel: "专业电商", weeks: 4,
+          ...(target.includes("15") && { target_share_pct: "15" }) }, part);
+      }
+    }
+  }
+  for (const part of ["在京东", "上个月", "涨过", "如果降价5%后再"]) {
+    const prompt = "冰箱容声505如果拿到同档参考份额，还有多少可争取空间？" +
+      part + "降5%，要多卖多少台才能保住销额？";
+    await assert.rejects(plan(prompt, assert.fail, undefined, modules), Clarify, part);
   }
 });
