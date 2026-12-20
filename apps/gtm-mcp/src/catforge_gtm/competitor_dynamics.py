@@ -10,6 +10,7 @@ from .analysis import Report
 from .brief import Options, Presentation, Writer, answer
 from .business_performance import BusinessPerformance, read_business_performance
 from .catalog import OfferDetail, Product, ProductScope, Record, Selector, Text, canonical_hash, require
+from .competition_review import ChannelReview, review
 from .impact import Impact, ImpactQuery, impact
 from .market import available as market_available, read_market_map
 from .market_size import share
@@ -48,6 +49,7 @@ class ShareObservation(Record):
 
 
 class ChannelDynamics(Record):
+    review: ChannelReview | None = None
     comparisons: tuple[Difference, ...]
     unit_shares: tuple[ShareObservation, ...]
     share_gap_change_pp: Decimal | None
@@ -195,7 +197,8 @@ def read_competitor_dynamics(snapshot: Snapshot, query: ImpactQuery) -> Dynamics
                                                 version=snapshot.version)
         actions = read_observed_actions(snapshot, performance)
         quotes, changes = actions.quotes, actions.wording
-        market_index = _market_index(snapshot, weeks)
+        comparison_weeks = edition.weeks[-8:] if edition else ()
+        market_index = _market_index(snapshot, comparison_weeks)
         for sku in sorted(linked | ranked):
             own = read_business_performance(snapshot, Selector(role="own", value=sku), version=snapshot.version)
             by_channel = defaultdict(list)
@@ -209,7 +212,8 @@ def read_competitor_dynamics(snapshot: Snapshot, query: ImpactQuery) -> Dynamics
                 share_change, share_skus, drift = _share_change(sku, peer.sku, channel, weeks, shares, market_index[2])
                 channels[channel] = ChannelDynamics(comparisons=comparisons, unit_shares=shares,
                                                     share_gap_change_pp=share_change, comparable_share_skus=share_skus,
-                                                    share_drift=drift, pressure=_pressure(weeks, comparisons))
+                                                    share_drift=drift, pressure=_pressure(weeks, comparisons),
+                                                    review=review(own, performance, channel, market_index, comparison_weeks))
             products.append(RelatedProduct(own=own.identity, matches_choices=sku in linked,
                                            matches_rankings=sku in ranked, channels=channels))
     watch = sum(any(c.pressure == "watch" for c in p.channels.values()) for p in products)

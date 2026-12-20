@@ -1,6 +1,5 @@
 """Read-only T7 and T8 workflows. Computations share T2 knowledge and T5 time series."""
 
-import re
 from collections import defaultdict
 from decimal import Decimal
 from typing import Literal
@@ -10,11 +9,12 @@ from pydantic import Field, model_serializer, model_validator
 from .benchmark import InstallationCondition, read_product_benchmarks
 from .brief import Options, Presentation, Writer
 from .business_performance import business_report
-from .catalog import Material, Product, ProductScope, Record, Selector, Text, normalized, require
+from .catalog import Material, Product, ProductScope, Record, Selector, Text, require
 from .categories import RoutingError
 from .choices import Alternative
 from .comparison import ComparisonData, Placement, compare_products, product_side
 from .competitive_comparison import competitive_report, read_competitive_comparison
+from .identity import candidates
 from .iteration_plan import build_iteration_plan, iteration_report
 from .knowledge import read_t7
 from .observations import CopyRevision, Feedback, PriceChoice, Window
@@ -40,7 +40,7 @@ class ProductRequest(Options):
 
 class PerformanceRequest(ProductRequest):
     own: Text = Field(max_length=256, description="必填。授权我品编码，或 lookup=model 时传完整型号、冰箱品牌加容量简称")
-    compact: bool = Field(False, strict=True, description="仅 diagnosis 可用。智能体优先传 true，返回诊断与引用，省略原始明细。")
+    compact: bool = Field(False, strict=True, description="经营诊断或单品量价可用。智能体优先传 true，返回诊断与引用，省略原始明细。")
     sibling: Text | None = Field(default=None, max_length=256, description="可选的同门我品，使用相同查找方式")
     view: Literal["overview", "business_performance", "diagnosis", "price_adjustment"] = Field(
         default="overview", description="按视图选择单款总览、量价、经营诊断或调价试算")
@@ -50,7 +50,7 @@ class PerformanceRequest(ProductRequest):
 
     @model_validator(mode="after")
     def price_inputs(self):
-        require(not self.compact or self.view == "diagnosis", "compact 仅适用于经营诊断")
+        require(not self.compact or self.view in ("diagnosis", "business_performance"), "请选择诊断或量价视图")
         if self.view == "price_adjustment":
             require(self.channel, "调价案需指定已发布成交渠道")
         else:
@@ -461,26 +461,12 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=(), place
 
 
 def resolve_short_name(snapshots, query: PerformanceRequest):
-    """Only expand an authorized refrigerator's brand + numeric model prefix."""
     code = getattr(query, "category_code", None)
     if code not in (None, "REFRIGERATOR") or "REFRIGERATOR" not in snapshots:
         return query
-    selected = [s for k, s in snapshots.items() if not code or code == k]
-    if any(s.catalog.matching(query.selector(query.own)) for s in selected):
+    if any(s.catalog.matching(query.selector(query.own)) for k, s in snapshots.items() if not code or code == k):
         return query
-    name = re.sub(r"\s+", "", normalized(query.own))
-    catalog = snapshots["REFRIGERATOR"].catalog
-    options = [catalog.products[s] for s in sorted(catalog.grant.own)]
-    hits = []
-    for product in options:
-        brand = normalized(product.brand or "").strip()
-        if not brand or not name.startswith(brand):
-            continue
-        suffix = name[len(brand):].removesuffix("冰箱")
-        model = normalized(product.model)
-        number = re.fullmatch(r"([1-9]\d{1,3})(?:l|升)?", suffix)
-        if suffix == model or (number and re.match(rf"^[a-z]+-{number[1]}(?!\d)", model)):
-            hits.append(product)
+    hits = candidates(snapshots, "own", query.own, query.lookup, "REFRIGERATOR")
     if not hits:
         return query
     if len(hits) > 1:

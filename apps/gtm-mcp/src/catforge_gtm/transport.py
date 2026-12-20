@@ -25,6 +25,7 @@ from .catalog import Digest, Record
 from .categories import RoutingError
 from .follow_up import personalize
 from .impact_report import ChoiceReport, RankingReport
+from .manager_brief import Delivery
 
 ENDPOINT = "/mcp/gtm"
 
@@ -94,7 +95,10 @@ def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[di
                         raise RoutingError("品牌贡献请用 view=brand_performance 并删除 dimension。单品请用经营诊断。") from None
                     raise
                 result = await run_in_threadpool(analyze, query)
-                if isinstance(result, Presentation):
+                if isinstance(result, Delivery):
+                    full = await personalize(server.request_context.session, result.original, query)
+                    result = result.brief(full)
+                elif isinstance(result, Presentation):
                     result = await personalize(server.request_context.session, result, query)
                 await run_in_threadpool(check_current)
                 return types.CallToolResult(

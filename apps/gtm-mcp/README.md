@@ -1,5 +1,13 @@
 # CatForge GTM MCP
 
+### 专家分支的竞争场景简报
+
+在[六项专家研究的指定视图](../../docs/expert-qa/wave1-business.md)传 `compact=true`。例如调用 `analyze_new_competitor_impact`，参数为 `{"competitor":"美菱502","view":"dynamics","compact":true}`。允许传授权编码、完整型号、品牌与型号，冰箱另支持品牌加容量。跨品类重名时显式传 `category_code`。选择结果包含 `status=choose_model` 时展示 `options` 和 `manager_report`，请用户确认型号或链接。多款预览不能替代单款结果。
+
+简报 1.2 将事实正文和可选的 `next_checks` 分开。直接渲染正文，需要时从同次结果中追加一条核查建议。OpenClaw 通过[单轮客户端与受限插件](../../docs/expert-qa/wave1-business.md#经理简报的交付与复验)交付。普通聊天原稿仍需核对。
+
+已定位单款后展示 `structuredContent.manager_report`。将同次结果的 `follow_ups` 作为推荐提问，沿用工具、明确视图、机型、范围和 `version`，传 `follow_up={"analysis_id":"原分析编号","question":"原问题"}`，读取 `reply`。程序复用、查证和审计按同一明确视图去掉 `compact` 读取完整结构。新增视图先在隔离环境验收，接入前检查目标服务工具签名。
+
 多品类正式服务共用 `/mcp/gtm`。先调用 `query_monitored_products`，空参数返回已开放的品类、授权本品和竞品数量、支持的分析、周次、渠道和各自版本。传 `{"category_code":"RANGE_HOOD","limit":10}` 可查看油烟机实报量价和首批机型。用 `next_offset` 继续分页，或传 `product` 指定 SKU 编码，传完整型号时加 `"lookup":"model"`。每一行只统计同渠道、同周的授权机型，未报与零销量分开，量额名单不一致时均价为空。仅监控品类可以查竞品量价，不能用池外本品作对照。
 
 新批次机型范围为有有效卖点的本品及价格监控成员，按机型去重后应用访问授权。`own` 表示本品，`in_pool` 表示价格监控成员，旧数据未声明时保留未知。目录的本品数只统计可查的本品。仅有厂家资料的补充本品可查原文与实报量价，不补造购买问题或竞品关系。
