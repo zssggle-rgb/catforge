@@ -20,3 +20,17 @@
 | `longitudinal_evidence` | 本次快照可以核对同一价值由哪些在册产品提供。持续性需用多期同口径产品证据复核。 |
 
 `catforge_gtm.brand_value.read_brand_product_value` 可直接生成 BrandProductValue 1.0；`project_brand_product_value` 重用已取得的同版全量 ProductValueMap，输出包含所有授权品牌成员与原文。由调用方按项目、实例、来源、品类、品牌、数据版本和方法版本保存。PR-02 可用画像确认品牌的产品与系列分母。同版较多在册机型支持一项价值只说明当前覆盖，消费者认知由 CI-02 的独立证据支持。本次隔离验证范围为冰箱。
+
+## 品牌页 1.1
+
+`get_product_value_map` 沿用 `view=solutions` 或 `view=members`。页长 1 至 15。点名用同版的 `value_code`，该值只收窄待比较的价值和支持款明细。全局概况 `value_breadth` 保留主品牌分母，切页时按同一 `brand`、`category_code`、`version`、`view`、`value_code` 带回 `offset=next_offset`。遇到空游标停止。程序可用 `collect_brand_pages` 核对连续性和明细。版本、授权名单或证据有变时重新查询。
+
+| 字段 | 解释 |
+| --- | --- |
+| `authorized`、`mapped`、`roster` | N 款登记主品牌产品，K 款有直接价值证据。逐款保留型号、角色、系列和原栏。品牌不明的款数另列。 |
+| `rows[].supported`、`upper_supported` | M 款直接支持。对比 M/N 与 M/K。K 为零时只报缺口。固定已核资料，假设 N−K 款都能补齐此项，支持数最多 M+N−K。 |
+| `top_codes`、`common_codes`、`single_codes` | 同支持数的首位项全部保留。至少 3 款且 M=K 才算有据款共同项。单款特例单列。 |
+| `broad_codes`、`rows[].after_removal` | 删去任意一款支持产品，剩余 M−1 至少为 2 且严格超过 (N−1)/2 才列广覆盖候选。 |
+| `rows[].widest_solutions`、`examples` | 同一价值按方案标识聚合。例证的 `sku`、`proof_index`、`solution_index` 回到 `roster` 的对应价值原文和方案。无方案时索引为空。 |
+
+`matches` 在方案视图指价值项数，在成员视图指机型数。例证里关联了参数也不代表实测。旧 1.0 页只展示已有发现。新旧页不能混接。详见[交付记录](../../docs/expert-qa/delivery/PR-01.md)。
