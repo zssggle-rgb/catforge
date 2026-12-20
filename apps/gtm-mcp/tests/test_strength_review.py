@@ -11,8 +11,8 @@ from jsonschema import validate
 
 from catforge_gtm import cli
 from catforge_gtm.battlefield_strength import read_battlefield_strength
-from catforge_gtm.battlefield_strength_report import strength_report
-from catforge_gtm.catalog import Weekly
+from catforge_gtm.battlefield_strength_report import StrengthPage, strength_report
+from catforge_gtm.catalog import Weekly, canonical_hash
 from catforge_gtm.market_size import SizingFilter, read_market_study
 from catforge_gtm.product_value import read_product_value_map
 from catforge_gtm.product_value_report import ValueMapRequest, get_product_value_map
@@ -124,6 +124,22 @@ def test_thresholds_and_missing_observations(valued):
     assert blank.position_review.baselines[0].own_share_pct is None
 
 
+def test_weekly_price_on_cut_and_no_inference_from_missing_sales(valued):
+    study, values = matched(valued)
+    rows = [r.model_copy(update={"quantity": Decimal("1.65")}) if r.week == "26W02" and r.sku == "0"
+            else r for r in study.observations]
+    result = describe(study.model_copy(update={"observations": tuple(rows)}), values)
+    low, high = result.position_review.positions[:2]
+    assert "0" not in low.own_skus and "0" in high.own_skus
+    assert low.at_five == "insufficient" and high.own_amount == 570
+    empty = tuple(r.model_copy(update={"amount": Decimal("0")}) for r in rows)
+    report = describe(study.model_copy(update={"observations": empty}), values)
+    assert report.position_review.baselines[0].own_share_pct is None
+    assert report.position_review.counts["at_five"] == {"none_observed": 4}
+    assert "不据此判断价位强弱" in report.report.findings[1].detail
+    assert "同场同题方案分别覆盖3款、3款" in report.report.findings[1].detail
+
+
 def test_unpriced_revenue_remains_in_baseline_and_rejects_lost_fields(valued):
     study, values = matched(valued, 4)
     original = analysis(study, values)
@@ -142,3 +158,116 @@ def test_unpriced_revenue_remains_in_baseline_and_rejects_lost_fields(valued):
     for changes in ({"battlefields": original.battlefields[1:]}, {"version": "other"}, {"price_period": None}):
         with pytest.raises(ValueError):
             contrast(study, values, original.model_copy(update=changes))
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node is required for the manager adapter")
+def test_original_sdk_paging_card_and_evidence(valued):
+    async def capture():
+        saved = []
+        async with client(cli.application(valued, "fixture")) as session:
+            tool = next(t for t in (await session.list_tools()).tools if t.name == cli.VALUE_MAP.name)
+            for args in (query(), query(market="厨房", field="M1", channel="电商"),
+                         query(week="26W03", weeks=2, limit=1)):
+                result = await session.call_tool(tool.name, args)
+                assert not result.isError, result.content
+                data = result.structuredContent
+                if not saved:
+                    validate(args, tool.inputSchema)
+                    validate(data, tool.outputSchema)
+                saved.append([args, data])
+            next_args = dict(args, version=data["version"], offset=data["next_offset"])
+            second = await session.call_tool(tool.name, next_args)
+            assert second.structuredContent["position_review"] == data["position_review"]
+            saved.append([next_args, second.structuredContent])
+            args, data = saved[0]
+            for f in data["follow_ups"]:
+                follow = dict(args, version=data["version"],
+                              follow_up={"question": f["question"], "analysis_id": data["analysis_id"]})
+                response = await session.call_tool(tool.name, follow)
+                assert response.structuredContent["reply"] == f
+                assert (await session.call_tool(tool.name, dict(follow, channel="电商"))).isError
+            for extra in (dict(channel="未知"), dict(brand="甲牌"), dict(band="高"), dict(field="M1"),
+                          dict(market="厨房", field="M9"), dict(offset=2, version=data["version"]),
+                          dict(offset=1), dict(week="26W55"), dict(version="other")):
+                assert (await session.call_tool(tool.name, args | extra)).isError
+        saved.append([query(), report(replace(valued, market_bands=None)).model_dump(mode="json")])
+        study, values = matched(valued)
+        args = query(weeks=2)
+        data = describe(study, values)
+        saved.append([args, data.model_dump(mode="json")])
+        # Even a producer that rebuilds the ID must supply internally consistent results.
+        forged = []
+        for path, value in [
+            (("fields", 0, "citations", 0, "question"), "other"),
+            (("positions", 0, "opposite"), []),
+            (("positions", 0, "at_three"), "balanced"),
+            (("fields", 1, "market"), "other"),
+            (("baselines", 1, "own_share_pct"), "55"),
+            (("observations", 1, "week"), "26W02"),
+            (("rules", "厨房", "cuts", 0), 300),
+            (("repeated", 0, "positions"), [0, 3]),
+        ]:
+            altered = data.model_dump(mode="json")
+            target = altered["position_review"]
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = value
+            page = {k: altered[k] for k in StrengthPage.model_fields}
+            params = ValueMapRequest(**args).model_dump(mode="json", exclude={"ai", "follow_up", "version"})
+            altered["analysis_id"] = canonical_hash(["suggestions-v1", "StrengthPage", page, params, altered["report"],
+                                                       altered["follow_ups"], altered["provenance"]["evidence"]])
+            forged.append(altered)
+        return saved, forged
+
+    script = """
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import adapter from './studies/CR-04.mjs';
+import {dispatch} from './dispatch.mjs';
+import {captureReceipt, followEvidence, resolveFollow} from './follow-binding.mjs';
+import {managerCard} from '../feishu-expert/card.mjs';
+const [saved,forged]=JSON.parse(readFileSync(0,'utf8'));
+for(const [args,d] of saved) assert.equal(adapter.verify(d,{args}),true);
+const signal=new AbortController().signal;
+for(const [args,d] of [saved[0],saved.at(-2),saved.at(-1)]){
+ const prompt=(args.weeks===2?'最近两周，':'')+'我们在哪些冰箱战场更有优势，弱点在哪？';
+ const read=(name,q)=>{assert.equal(name,'get_product_value_map');assert.deepEqual(q,args);
+   return captureReceipt(name,q,structuredClone(d))};
+ for(const pick of ['PICK 1 1 2','PICK 99 98 97']){
+  const result=await dispatch(prompt,signal,{read,pick:()=>pick});
+  const card=managerCard(result);
+  assert.ok(Buffer.byteLength(JSON.stringify(card))<=28000);
+  const text=JSON.stringify(card.body.elements.filter(x=>x.tag!=='collapsible_panel'));
+  for(const s of ['战场','同题','销额','缺','不能判性能优劣']) assert.ok(text.includes(s),s);
+  if(!d.price_period) assert.ok(text.includes('不能排出价位强弱'));
+  if(args.weeks===2) for(const s of ['+5.00','-5.00','份额偏低但已有响应','同一组3款']) assert.ok(text.includes(s),s);
+  const binding=followEvidence(result);
+  assert.equal(binding.order.length,3);
+  for(const [i,n] of binding.order.entries()){
+   const {question,answer}=d.follow_ups[n-1];
+   assert.deepEqual(await resolveFollow(binding,{number:i+1,question},signal,()=>assert.fail()),{question,answer});
+  }
+ }
+}
+const [args,d]=saved.at(-1);
+for(const bad of forged) assert.throws(()=>adapter.verify(bad,{args}));
+for(const change of [
+ x=>x.windows.current.reverse(),x=>x.battlefields.pop(),x=>x.battlefields.reverse(),
+ x=>x.position_review.channels.pop(),x=>x.position_review.fields[0].own_skus.pop(),
+ x=>x.position_review.positions[0].at_five='balanced',x=>x.position_review.positions[0].opposite=[],
+ x=>x.position_review.fields[0].citations[0].quote='替换',x=>x.position_review.fields[0].citations[0].question='错题',
+ x=>x.position_review.rules['厨房'].cuts[0]=110,x=>x.position_review.baselines[0].own_share_pct='55',
+ x=>x.position_review.repeated=[],x=>x.position_review.observations.pop(),x=>x.position_review.positions.pop(),
+ x=>x.follow_ups[0].answer='补写',x=>x.provenance.evidence[0].field_path='/coverage',x=>x.gaps=[],
+ x=>x.next_offset=1,x=>x.weekly_edition.version='wrong',x=>x.report.findings.reverse(),
+]){
+ const altered=structuredClone(d);change(altered);assert.throws(()=>adapter.verify(altered,{args}));
+}
+for(const override of [{field:'M2'},{market:'厨房'},{channel:'电商'},{version:'old'},{week:'26W02'},{weeks:1},
+ {limit:1},{offset:1},{category_code:'TV'},{view:'solutions'},{band:'低'},{brand:'甲'}]){
+ assert.throws(()=>adapter.verify(d,{args:{...args,...override}}));
+}
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True,
+                   cwd=Path(__file__).resolve().parents[3] / "tools/openclaw/manager-answer",
+                   input=json.dumps(asyncio.run(capture())), text=True)

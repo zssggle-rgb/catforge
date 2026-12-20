@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import adapter from "./studies/CR-04.mjs";
+import { Clarify, plan } from "./task.mjs";
+import { dispatch } from "./dispatch.mjs";
+
+const route = prompt => plan(prompt, () => assert.fail(prompt));
+const original = "我们在哪些冰箱战场更有优势，弱点在哪？";
+const args = { category_code: "REFRIGERATOR", view: "battlefield_strength", weeks: 1, limit: 15 };
+
+test("CR-04 preserves the authorized field, the observation period and the channel", async () => {
+  for (const prompt of [original, "冰箱，同一战场哪个价位我们吃亏", "冰箱的价值战场优势和短板",
+    "冰箱在哪些价值、价位和产品组合上，我方或对手有明显优势？哪些位置缺少有力产品？"]) {
+    const t = await route(prompt);
+    assert.equal(t.question, "CR-04", prompt);
+    assert.equal(t.tool, "get_product_value_map");
+    assert.deepEqual(t.args, args);
+  }
+  for (const channel of ["平台电商", "专业电商"]) {
+    for (const name of ["多门冰箱", "冰箱市场为「多门冰箱」"]) {
+      const result = await route(channel + "，" + name + "战场M4-01我们有哪些优势和弱点，截至26W50近四周");
+      assert.deepEqual(result.args, { ...args, channel, market: "多门冰箱", field: "M4-01", week: "26W50", weeks: 4 });
+    }
+  }
+  assert.deepEqual((await route("我们在哪些洗衣机战场更有优势")).args, { ...args, category_code: "WASHER" });
+  assert.deepEqual((await route("我们在哪些空调战场有优势")).args, { ...args, category_code: "AC" });
+  assert.deepEqual((await route("冰箱市场为「竞争格局」的战场M1我们有哪些优势？")).args,
+    { ...args, market: "竞争格局", field: "M1" });
+});
+
+test("do not treat a single rival, a subset, a named band or a missing market as our whole portfolio", async () => {
+  for (const prompt of ["同一战场哪个价位我们吃亏", "美菱冰箱哪个战场有优势", "冰箱哪些战场我们有优势，仅看高端",
+    "冰箱市场为「甲」和市场为「乙」的战场我们有哪些优势", "冰箱战场M4-01我们有优势吗",
+    "最近十四周冰箱战场有哪些优势", "冰箱战场26W55我们有哪些优势", "冰箱战场只看3000元以下我们有优势吗",
+    "冰箱战场我们在哪些价带有优势，排除多门冰箱", "我们在平台电商和专业电商的冰箱战场有哪些优势",
+    "我们在海南冰箱战场有哪些优势", "冰箱战场我们有哪些优势，合计渠道", "冰箱战场双十一我们有优势吗"]) {
+    await assert.rejects(dispatch(prompt, new AbortController().signal, {
+      read: () => assert.fail(prompt), classify: () => assert.fail(prompt), pick: () => assert.fail(prompt),
+    }), Clarify, prompt);
+  }
+  assert.throws(() => adapter.verify({ question_id: "PR-03" }, { args }));
+});
+
+test("CR-04 leaves competition, single products, brand positioning and market names alone", async () => {
+  for (const [p, q] of [["冰箱战场谁领先", "CR-03"], ["冰箱战场竞争强度如何？", "CR-03"],
+    ["美菱冰箱在哪些价带和战场重点布局？", "CR-01"], ["冰箱有哪些战场", "MR-03"],
+    ["冰箱市场为「战场有优势」有哪些战场", "MR-03"], ["平台电商冰箱产品布局如何", "PR-04"]]) {
+    assert.equal((await route(p)).question, q, p);
+  }
+  for (const p of ["这款冰箱同档有什么优势", "冰箱品牌的核心价值是什么", "哪个品牌在冰箱市场最有优势",
+    "海尔冰箱市场地位如何", "冰箱市场为「我们的战场短板」的销量", "冰箱战场的竞争格局强弱"]) {
+    assert.equal(adapter.match({ prompt: p, models: [] }), 0, p);
+  }
+  assert.equal(adapter.match({ prompt: original, models: ["BCD-123"] }), 0);
+});

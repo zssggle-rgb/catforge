@@ -15,10 +15,12 @@ def _counts(counts):
 
 def _summary(r):
     totals = r.counts["at_five"]
+    if not r.fields:
+        return "当前范围没有已登记的战场，不能对照双方在同一战场的产品与成交。"
     if not r.positions:
         return "未取得同版同渠道的正式价带，不能排出价位强弱。以下核对各战场的产品与成交覆盖。"
     missing = sum(not b.positions for b in r.baselines)
-    return (f"同场同渠道按我品销额份额比较，双方各至少三款，差距达到五个百分点才标记高低。"
+    return (f"同场同渠道按我品销额份额比较，双方各至少三款，差距按未舍入值达到五个百分点才标记高低。"
             f"{len(r.positions)}格中{_counts(totals)}。另有{totals.get('insufficient', 0)}格样本或分母不足、"
             f"{totals.get('own_not_observed', 0)}格只见竞品、{totals.get('competitor_not_observed', 0)}格只见我品、"
             f"{totals.get('none_observed', 0)}格双方都无可分档成交。{missing}个战场渠道组合无发布价带。")
@@ -35,18 +37,24 @@ def _sensitivity(r):
 
 def _baseline(r, b):
     f = r.fields[b.field_index]
-    pct = f"{b.own_share_pct:.2f}%" if b.own_share_pct is not None else "未知"
     a, c = b.own, b.competitors
-    return (f"{f.market}·{f.name}（{f.code}），{b.channel}。本场我品观察销额份额{pct}。"
-            f"我品{len(f.own_skus)}款、竞品{len(f.competitor_skus)}款，"
-            f"销额实报分别为{a.revenue_cells}/{a.expected_cells}、{c.revenue_cells}/{c.expected_cells}个机型周。"
-            f"{len(b.no_observed_price_skus)}款没有可分档成交。")
+    share = (f"本场我品观察销额份额{b.own_share_pct:.2f}%。"
+             if b.own_share_pct is not None and c.revenue_cells else "双方销额或分母不足，份额待核。")
+
+    def side(label, skus, totals):
+        if not skus:
+            return f"本场授权名单未见{label}。"
+        amount = f"{totals.revenue:,.2f}元" if totals.revenue is not None else "未知"
+        return (f"{label}{len(skus)}款，观察销额{amount}，实报"
+                f"{totals.revenue_cells}/{totals.expected_cells}个机型周。")
+
+    return (f"{f.market}·{f.name}（{f.code}），{b.channel}。{share}"
+            + side("我品", f.own_skus, a) + side("竞品", f.competitor_skus, c)
+            + f"{len(b.no_observed_price_skus)}款没有可分档成交。")
 
 
 def _position(p):
     counts = f"{p.band}，我品{len(p.own_skus)}款、竞品{len(p.competitor_skus)}款"
-    if p.at_five not in (HIGH, LOW, "balanced"):
-        return counts + "有可分档成交，不判断强弱。"
     result = {HIGH: "相对高", LOW: "相对低", "balanced": "接近基线"}[p.at_five]
     sensitive = []
     if p.at_ten != p.at_five or p.at_three != p.at_five:
@@ -62,6 +70,8 @@ def _selection(r):
         return []
     selected = [r.priority[0]]
     p = r.positions[selected[0]]
+    if p.at_five not in (HIGH, LOW, "balanced"):
+        return []
     if p.opposite:
         selected.append(p.opposite[0])
     for state in (LOW, HIGH):
@@ -114,6 +124,8 @@ def _add_case(w, r, b_index, position=None):
         detail += _position(p)
     elif not b.positions:
         detail += "本渠道没有可用的发布价带。"
+    else:
+        detail += "以下核对本场产品覆盖，不据此判断价位强弱。"
     example, indices = _example(r, f, p)
     label = b.channel + (" · 相邻档反向" if p and p.opposite else " · 战场核对")
     path = f"{ROOT}/positions/{position}" if p else f"{ROOT}/baselines/{b_index}"
@@ -153,6 +165,11 @@ def _cases(w, r):
     for channel in r.channels:
         if channel in shown:
             continue
+        candidate = next((i for i in r.priority if r.baselines[r.positions[i].baseline_index].channel == channel
+                          and r.positions[i].at_five in (HIGH, LOW, "balanced")), None)
+        if candidate is not None:
+            refs.extend(_add_case(w, r, r.positions[candidate].baseline_index, candidate))
+            continue
         choices = [i for i, b in enumerate(r.baselines) if b.channel == channel]
         if choices:
             def scope_size(i):
@@ -165,7 +182,11 @@ def _cases(w, r):
 def describe_strength(page, query):
     r = page.position_review
     w = Writer()
-    core = w.add("全范围对照", _summary(r), ROOT, "筛选后全部战场、渠道和发布价带", "conditional")
+    overlap = _overlap(r) if r.positions else ""
+    core = w.add("全范围对照", _summary(r) + overlap, ROOT, "筛选后全部战场、渠道和发布价带", "conditional")
+    if overlap:
+        repeated = w.cite(overlap, ROOT + "/repeated", "同渠道、方向和完整我品名单")
+        w.findings[-1] = w.findings[-1].model_copy(update={"evidence_refs": (core, repeated)})
     refs = _cases(w, r)
     relevant = {s for f in r.fields for s in f.questions}
     missing = {s for f in r.fields for s in f.without_value}
@@ -173,7 +194,6 @@ def describe_strength(page, query):
     detail = (f"匹配战场去重后{len(relevant)}款，{len(missing)}款无已确认价值，其中{len(pending)}款缺审阅。"
               f"基础市场范围另有{page.coverage.base_only}款只归到市场，不能由成交缺口推定产品缺位。")
     gap = w.add("产品资料与缺口", detail, ROOT + "/fields", "机型与同题价值覆盖", "coverage")
-    repeated = w.add("重复核查", _overlap(r), ROOT + "/repeated", "同渠道、方向和完整我品名单", "coverage")
     sensitivity = w.add("换门槛再看", _sensitivity(r), ROOT + "/counts", "同批机型分别更换份额和款数门槛", "conditional")
     weak = next((r.positions[i] for i in r.priority if r.positions[i].at_five == LOW), None)
     if weak:
@@ -183,7 +203,8 @@ def describe_strength(page, query):
         answer_low = "本次没有可确认的相对低份额位置，不能据此认定没有弱点。" + _summary(r)
     questions = (
         answer("哪些位置相对弱？", answer_low, core, *refs),
-        answer("能据此判断缺产品吗？", detail + _overlap(r) + "还须核对缺报、在售与同题方案。", gap, repeated, *refs),
+        answer("能据此判断缺产品吗？", detail + overlap + "还须核对缺报、在售与同题方案。",
+               gap, *w.findings[0].evidence_refs, *refs),
         answer("调整份额和样本门槛会怎样？", _sensitivity(r), sensitivity),
     )
     w.gaps.extend(LIMITS)
