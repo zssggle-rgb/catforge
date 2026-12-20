@@ -141,12 +141,14 @@ def test_mcp_exposes_message_strategy_with_the_same_evidence(snap):
             script_args = dict(campaign_args, profile_type="content_script", script_brief={"channel": "product_page"})
             validate(script_args, tool.inputSchema)
             script = await session.call_tool(tool.name, script_args)
-            assert not script.isError and script.structuredContent["status"] == "draft"
+            # The unit is unresolved in this fixture. Even without an explicit
+            # message_focus, the script must retain the upstream hold.
+            assert not script.isError and script.structuredContent["status"] == "partial"
             validate(script.structuredContent, tool.outputSchema)
-            assert [beat["label"] for beat in script.structuredContent["content_script"]["sections"]] == [
-                "首屏文案", "卖点图文", "证据与条件", "选购提示",
-            ]
-            assert "制作说明" in script.content[0].text
+            held = script.structuredContent["content_script"]
+            assert held["review"]["selection"] == "missing"
+            assert not held["sections"] and not held["preview_sections"] and not held["review"]["claims"]
+            assert "暂不出稿" in script.content[0].text
             for bad in [dict(args, version="stale"), dict(args, category_code="TV"), dict(args, sku="no grant"),
                         dict(args, focus_need="Q99"), dict(args, profile_type="consumer_demand"),
                         dict(args, campaign_brief=brief), dict(campaign_args, version="stale"),

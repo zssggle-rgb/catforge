@@ -56,7 +56,7 @@
 | [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第6批 | [冰箱隔离验收](#ps-03) | [get_market_size](../apps/gtm-mcp/pricing-ladder.md) · pricing_ladder | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | [原研究已隔离合入，小奥第6批待复核](#cs-01) | [get_sku_profile](../apps/gtm-mcp/message-strategy.md) · message_strategy | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) · [分题](../tools/openclaw/skills/catforge-product-definition/studies/CS-01.md) |
 | [CS-02](https://github.com/zssggle-rgb/catforge/issues/192) | 传播策略 | 宣传方案 | 第4批 | [本轮分题交付](#cs-02) | [get_sku_profile](../apps/gtm-mcp/campaign.md) · campaign_plan 1.0 / 1.1 | [宣传方案 Skill](../tools/openclaw/skills/catforge-product-definition/studies/CS-02.md) |
-| [CS-03](https://github.com/zssggle-rgb/catforge/issues/193) | 传播策略 | 分客群、分场景的内容脚本与文案 | 第5批 | [冰箱隔离验收](#cs-03) | [get_sku_profile](../apps/gtm-mcp/content-script.md) · content_script | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
+| [CS-03](https://github.com/zssggle-rgb/catforge/issues/193) | 传播策略 | 分客群、分场景的内容脚本与文案 | 第5批 | [本轮分题交付](#cs-03) | [get_sku_profile](../apps/gtm-mcp/content-script.md) · content_script 1.1 | [脚本 Skill](../tools/openclaw/skills/catforge-product-definition/studies/CS-03.md) |
 | [EV-01](https://github.com/zssggle-rgb/catforge/issues/194) | 经营效果验证 | 原定目标与实际结果对照 | 待数据 | 待数据 | — | — |
 | [EV-02](https://github.com/zssggle-rgb/catforge/issues/195) | 经营效果验证 | 逐项动作效果复盘 | 待数据 | 待数据 | — | — |
 | [EV-03](https://github.com/zssggle-rgb/catforge/issues/196) | 经营效果验证 | 其他产品、产品组合及品牌整体影响分析 | 待数据 | 待数据 | — | — |
@@ -433,5 +433,6 @@
 **按客群、场景及渠道出内容脚本**　[单题验收](expert-qa/CS-03.md) · [调用说明](../apps/gtm-mcp/content-script.md) · [分析程序](../apps/gtm-mcp/src/catforge_gtm/content_script.py)
 
 - **来源与方法**　以同款同版 CS-01 首位卖点和 CS-02 传播目标、渠道为输入。按同题可选客群与场景组织开场、产品演示、证据及收尾。文案和制作说明分列，产品主张回查厂家原文及使用前提。Skill 指导消歧、确定采用的候选项和说明发布边界。
-- **调用与复用**　`get_sku_profile` 传 `profile_type=content_script` 返回 `structuredContent.content_script`（`ContentScript` 1.0）和中文报告。按版本和本次选择保存。预览和草案可供品牌经理核对、制作及审核。
+- **调用与复用**　`get_sku_profile` 传 `profile_type=content_script`，每次同版读取 PR-05、CI-04，重建 CS-01 首位路径和 CS-02 渠道任务。保存 `structuredContent.content_script` 1.1、输入条件、原答编号与制作状态。1.0 旧件可读，不能据此恢复制作许可。
+- **小奥第六批**　[分题入口](../tools/openclaw/manager-answer/studies/CS-03.mjs)复用宣传方案的渠道和素材解析。[口播与制作](../apps/gtm-mcp/src/catforge_gtm/script_copy.py)按客群、场景、目标和渠道出稿，缺目标给三段预览与候选收尾。[原件核验](../tools/openclaw/manager-answer/studies/CS-03-verify.mjs)在 PICK 前核对产品句、原始字段、撤回和许可。[分题 Skill](../tools/openclaw/skills/catforge-product-definition/studies/CS-03.md)只选建议和追问。[交付记录](expert-qa/delivery/CS-03.md)区分历史原件、构造验收和实际业务证据。
 - **交付边界**　仅验证冰箱快照，业务方仍需核实素材授权、演示条件与发布流程。主干、开放实机与业务验收状态另计。
