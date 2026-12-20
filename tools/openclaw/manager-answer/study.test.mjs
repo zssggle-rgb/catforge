@@ -34,6 +34,17 @@ test("all 32 business examples preserve exact model spans and explicit scope", a
   }
 });
 
+// The initial utterance may omit information needed by the underlying view.
+// A clarification must identify the right study and its missing inputs.
+const missingInput = {
+  "MR-05": /(?=.*品类)(?=.*完整型号)/u, "MR-06": /(?=.*品类)(?=.*完整型号)/u,
+  "PR-06": /渠道|对照|条件/u, "PR-04": /渠道/u, "CR-04": /渠道/u,
+  "PR-02": /渠道|条件/u, "PS-02": /渠道|目标/u, "PS-03": /渠道/u,
+  "PI-01": /市场|渠道/u, "PI-02": /渠道|完整型号/u, "PI-03": /渠道/u,
+  "CS-01": /人群|家庭|选购|需求/u, "CS-02": /人群|家庭|目标|渠道/u,
+  "CS-03": /人群|家庭|目标|渠道/u,
+};
+
 test("each installed study receives its planned question and only its own Skill supplement", async () => {
   for (const [, id, prompt] of examples) {
     if (!existsSync(new URL("./studies/" + id + ".mjs", import.meta.url))) {
@@ -41,10 +52,24 @@ test("each installed study receives its planned question and only its own Skill 
       continue;
     }
     assert.equal(hasStudyIntent(prompt), true, id);
-    const task = await plan(prompt, () => assert.fail("missed " + id));
-    assert.equal(task.question, id, prompt);
-    assert.ok(skillInstructions(task.skill, id).trim());
+    try {
+      const task = await plan(prompt, () => assert.fail("missed " + id));
+      assert.equal(task.question, id, prompt);
+      assert.equal(task.skill, studyCatalog[id].skill);
+    } catch (error) {
+      if (!(error instanceof Clarify) || !missingInput[id]) throw error;
+      assert.equal(error.question, id, prompt);
+      assert.match(error.message, missingInput[id]);
+    }
+    assert.ok(skillInstructions(studyCatalog[id].skill, id).trim());
   }
+});
+
+test("only a clarification raised by the selected study is attributed to it", async () => {
+  const module = one("MR-05", { args: () => { throw new Clarify("请提供品类和完整型号。"); } });
+  await assert.rejects(route("甲牌505的市场位置", module), e =>
+    e instanceof Clarify && e.question === "MR-05" && missingInput[e.question].test(e.message));
+  await assert.rejects(route("冰箱和洗衣机", module), e => e instanceof Clarify && !e.question);
 });
 
 test("a weak match cannot steal an existing SKU task or authorize an unscoped call", async () => {

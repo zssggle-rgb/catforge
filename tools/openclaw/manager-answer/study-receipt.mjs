@@ -185,6 +185,11 @@ export function acceptStudy(task, data) {
   const paged = Boolean(task.args.offset || study.next_offset ||
     (Array.isArray(study.channels) && study.channels.some(row => row?.next_offset)));
   const { adapter, ctx } = task.study;
+  // The common schema can prove reachability, not membership in a particular
+  // market or period. Domain checks must finish before choosing any wording.
+  if (adapter.verify !== undefined) {
+    check(typeof adapter.verify === "function" && adapter.verify(data, ctx) === true);
+  }
   const { subjects, primary, optional = [], headline = summary, actions } = adapter.present(data, ctx);
   check(Array.isArray(subjects) && subjects.length === expected.size && new Set(subjects).size === expected.size &&
     subjects.every(model => expected.has(model)));

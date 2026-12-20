@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { explicitModels, modelText, requireInput } from "./study-kit.mjs";
+import { Clarify, explicitModels, modelText, requireInput } from "./study-kit.mjs";
 
 // Only locally reviewed modules may supply intent, query and presentation code.
 // No part of the question, history or model output participates in file lookup.
@@ -109,7 +109,15 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
   if (resume) requireInput(ctx.models.length === resume.models.length &&
     ctx.models.every((m, i) => m === resume.models[i]), "选款与原问不符，请重新提供完整型号。");
   const input = Object.freeze({ ...ctx, question });
-  const args = adapter.args(input);
+  let args;
+  try {
+    args = adapter.args(input);
+  } catch (error) {
+    // Distinguish a correctly routed request awaiting missing business inputs
+    // from a conflict between studies or a rejected adapter contract.
+    if (error instanceof Clarify) error.question = question;
+    throw error;
+  }
   ensureScope(args, input);
   if (resume) args.version = resume.version;
   Object.freeze(args);

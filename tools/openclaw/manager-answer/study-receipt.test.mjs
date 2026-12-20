@@ -47,6 +47,31 @@ function receipt(extra = {}) {
 
 const map = () => receipt({ market_map: { question_id: "MR-03", scope: { ...scope }, version } });
 
+test("a valid pointer to the wrong market is rejected before presentation", () => {
+  const data = map();
+  data.market_map.markets = [{ name: "甲", count: 3 }, { name: "乙", count: 3 }];
+  data.report.findings[0].label = "甲";
+  const item = data.provenance.evidence[0];
+  item.field_path = "/market_map/markets/0";
+  let calls = 0;
+  const request = task("MR-03");
+  request.study.adapter.verify = (d, ctx) => {
+    assert.equal(ctx.question, "MR-03");
+    const key = d.provenance.evidence[0].field_path.split("/").at(-1);
+    return d.market_map.markets[key].name === d.report.findings[0].label;
+  };
+  request.study.adapter.present = d => {
+    calls++;
+    return { subjects: [], primary: d.report.findings };
+  };
+  acceptStudy(request, data);
+  item.field_path = "/market_map/markets/1";
+  assert.throws(() => acceptStudy(request, data), /inconsistent/);
+  request.study.adapter.verify = async () => true;
+  assert.throws(() => acceptStudy(request, data), /inconsistent/);
+  assert.equal(calls, 1);
+});
+
 test("bind context once, expose only original fields and exact PICK choices in the card", () => {
   const data = map();
   const bound = acceptStudy(task("MR-03"), data);
