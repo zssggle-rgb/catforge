@@ -2,9 +2,12 @@
 
 import asyncio
 import json
+import shutil
+import subprocess
 import sys
 from dataclasses import replace
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from jsonschema import validate
@@ -13,7 +16,7 @@ from catforge_gtm import cli
 from catforge_gtm.catalog import Scope, Weekly
 from catforge_gtm.categories import RoutingError
 from catforge_gtm.market import MarketFilter, MarketMap, read_market_map
-from catforge_gtm.market_report import MarketRequest, get_market_map
+from catforge_gtm.market_report import MarketRequest, collect_market_members, get_market_map, summarize_memberships
 from catforge_gtm.retail import MarketBands, WeeklyEdition
 from catforge_gtm.semantic import Membership
 from ops import client as probe
@@ -62,7 +65,8 @@ def test_reusable_map_and_overlap(snap):
 
 def test_whole_selection_before_paging(snap):
     def read(**args):
-        return get_market_map({"REFRIGERATOR": snap}, MarketRequest(category_code="REFRIGERATOR", limit=1, **args))
+        return get_market_map({"REFRIGERATOR": snap}, MarketRequest(category_code="REFRIGERATOR", limit=1,
+                                                                   include_membership_summary="sku" not in args, **args))
 
     first = read()
     counts = first.market_map.participation
@@ -70,10 +74,16 @@ def test_whole_selection_before_paging(snap):
     assert (counts.with_fields, counts.multiple, counts.max_fields, counts.links) == (1, 1, 2, 2)
     assert (counts.supplement, counts.graph_only_base, counts.unassigned, counts.conflicts) == (1, 1, 2, 0)
     assert read(offset=1, version=first.version).market_map.participation == counts
-    assert "单款最多参与 2 个战场" in first.text() and "厨房选购示例" in first.text()
+    assert "单款最多参与 2 个战场" in first.text() and "同款入场依据" in first.text()
+    assert [(b.fields, b.members) for b in counts.distribution] == [(0, 4), (2, 1)]
+    assert counts.tied == counts.overlapping_pairs == 1
+    example = counts.example
+    assert example.sku == "X" and example.model == "X型-1" and len(example.proofs) == 2
+    assert {p.code for p in example.proofs} == {"M1", "M2"}
+    assert all(p.sku == "X" and p.target == p.question.node and p.question_number == "Q1" for p in example.proofs)
     assert "1 款仅有补充市场资料" in first.text() and "1 款有基础归属但缺直接战场关系" in first.text()
     paths = {e.field_path for e in first.provenance.evidence}
-    assert {"/market_map/markets", "/market_map/participation", "/market_map/markets/0/fields/0"} <= paths
+    assert {"/market_map/markets", "/market_map/participation", "/market_map/participation/example"} <= paths
     base = read(coverage="base_only")
     assert base.market_map.matches == 2 and base.market_map.participation.links == 0
     assert "单款最多" not in base.text() and "选购示例" not in base.text()
@@ -81,8 +91,66 @@ def test_whole_selection_before_paging(snap):
     both = dict(market="厨房", fields=["M1", "M2"])
     assert read(**both).market_map.participation.multiple == 1
     empty = read(**both, operation="left_only")
-    assert empty.market_map.matches == empty.market_map.participation.max_fields == 0
+    assert empty.market_map.matches == 0 and empty.market_map.participation.max_fields is None
     assert "没有匹配机型" in empty.text() and "单款最多" not in empty.text()
+
+
+@pytest.mark.parametrize("extended", [False, True])
+def test_serial_read_rebuilds_full_map_and_rejects_page_drift(snap, extended):
+    def fetch(query):
+        return get_market_map({"REFRIGERATOR": snap}, query).market_map
+
+    params = dict(category_code="REFRIGERATOR", include_membership_summary=extended)
+    first = fetch(MarketRequest(**params, limit=1))
+    assert ("participation" in first.model_dump()) == extended
+    rebuilt = collect_market_members(first, fetch, limit=2)
+    assert rebuilt == read_market_map(snap)
+    assert summarize_memberships(rebuilt).max_fields == 2
+    assert fetch(MarketRequest(**params, limit=30)).participation == first.participation
+    second = fetch(MarketRequest(**params, limit=1, offset=1, version=first.version))
+    for change in (dict(version="other"), dict(selection=MarketFilter(coverage="base_only")),
+                   dict(markets=()), dict(offset=2), dict(next_offset=None), dict(next_offset=1),
+                   dict(members=()), dict(members=first.members)):
+        def changed(query):
+            return second.model_copy(update=change) if query.offset == 1 else fetch(query)
+        with pytest.raises(ValueError):
+            collect_market_members(first, changed, limit=1)
+    with pytest.raises(ValueError):
+        collect_market_members(second, fetch)
+    with pytest.raises(ValueError):
+        summarize_memberships(first)
+
+
+def test_maximum_ties_and_asymmetric_pair(snap):
+    x = snap.knowledge.profiles["X"]
+    a = snap.knowledge.profiles["A"]
+    a.memberships.extend(m.model_copy(update={"sku": "A"}) for m in x.memberships if m.field)
+    a.questions.extend(x.questions)
+    a.relations.extend(x.relations)
+    result = read_market_map(snap)
+    counts = summarize_memberships(result, snap)
+    assert counts.tied == 2 and counts.example.sku == "A" and counts.links == 4
+    a.memberships[:] = [m for m in a.memberships if m.field != "M2"]
+    for pair, op in [(["M1", "M2"], "left_only"), (["M2", "M1"], "right_only")]:
+        data = read_market_map(snap, MarketFilter(market="厨房", fields=pair, operation=op))
+        assert [m.sku for m in data.members] == ["A"]
+        assert data.overlap.union == 2 and data.overlap.intersection == 1
+        assert summarize_memberships(data, snap).max_fields == 1
+
+
+def test_wrong_example_member_and_question_rejected(snap):
+    data = read_market_map(snap)
+    group, = data.markets
+    first, second = group.fields
+    for wrong in [first.model_copy(update={"example_sku": "B"}),
+                  first.model_copy(update={"example": first.example.model_copy(update={"node": "another"})})]:
+        corrupted = group.model_copy(update={"fields": (wrong, second)})
+        with pytest.raises(ValueError, match="战场示例"):
+            summarize_memberships(data.model_copy(update={"markets": (corrupted,)}), snap)
+    profile = snap.knowledge.profiles["X"]
+    profile.relations[:] = [r for r in profile.relations if r.name != "购买问题支持入场"]
+    with pytest.raises(ValueError, match="同款入场依据"):
+        summarize_memberships(data, snap)
 
 
 def test_missing_and_conflicting_links(snap):
@@ -91,9 +159,13 @@ def test_missing_and_conflicting_links(snap):
     issue = read_market_map(snap, MarketFilter(coverage="conflict"))
     assert issue.conflicts == 1 and issue.members[0].market is None
     assert issue.markets[0].count == 2 and not issue.markets[0].fields
-    args = MarketRequest(category_code="REFRIGERATOR")
+    args = MarketRequest(category_code="REFRIGERATOR", include_membership_summary=True)
     assert get_market_map({"REFRIGERATOR": snap}, args).market_map.participation.conflicts == 1
     x.memberships.pop()
+    x.relations[:] = [r for r in x.relations if r.source != "second"]
+    incomplete = get_market_map({"REFRIGERATOR": snap}, args)
+    assert incomplete.market_map.participation.multiple == 1 and "同款入场依据" not in incomplete.text()
+    assert "暂不解释" in incomplete.text()
     x.relations[:] = [r for r in x.relations if r.name != "购买问题支持入场"]
     report = get_market_map({"REFRIGERATOR": snap}, MarketRequest(category_code="REFRIGERATOR", sku="X"))
     assert "具体选购问题待核" in report.text()
@@ -159,23 +231,30 @@ def test_band_comparison_before_rounding(snap):
 
 @pytest.mark.parametrize("args", [
     dict(fields=["M1"]), dict(market="厨房", fields=["M1","M1"]), dict(coverage="conflict", market="厨房"),
-    dict(band="低价"), dict(sku="A", market="厨房"), dict(offset=2), dict(operation="union"), dict(limit=True)])
+    dict(band="低价"), dict(sku="A", market="厨房"), dict(offset=2), dict(operation="union"), dict(limit=True),
+    dict(sku="X", include_membership_summary=True), dict(include_membership_summary=1)])
 def test_invalid_requests(args):
     with pytest.raises(ValueError):
         MarketRequest(category_code="REFRIGERATOR", **args)
 
 
-def test_real_protocol_and_version(snap):
+@pytest.mark.parametrize("extended", [False, True])
+def test_real_protocol_and_version(snap, extended):
     async def run():
         async with client(cli.application(snap, "fixture")) as session:
             tool = next(t for t in (await session.list_tools()).tools if t.name == "get_market_map")
             assert tool.annotations.readOnlyHint
             args = dict(category_code="REFRIGERATOR", market="厨房", limit=2)
+            if extended:
+                args["include_membership_summary"] = True
             validate(args, tool.inputSchema)
             result = await session.call_tool(tool.name, args)
             assert not result.isError, result.content
             data = result.structuredContent
             validate(data, tool.outputSchema)
+            assert ("participation" in data["market_map"]) == extended
+            if extended:
+                assert data["market_map"]["participation"]["example"]["sku"] == "X"
             assert "市场地图" in result.content[0].text and "优先问题" not in result.content[0].text
             assert len(data["follow_ups"]) == 3 and data["market_map"]["next_offset"] == 2
             leaders = next(i["answer"] for i in data["follow_ups"] if "最多" in i["question"])
@@ -187,10 +266,47 @@ def test_real_protocol_and_version(snap):
             follow = dict(analysis_id=data["analysis_id"], question=data["follow_ups"][0]["question"])
             same = await session.call_tool(tool.name, dict(args, follow_up=follow))
             assert same.structuredContent["reply"] == data["follow_ups"][0]
+            other = dict(args, include_membership_summary=not extended, follow_up=follow)
+            assert (await session.call_tool(tool.name, other)).isError
             for bad in [dict(args, offset=2, follow_up=follow), dict(args, offset=3), dict(args, version="bad"),
                         dict(args, category_code="TV"), dict(args, fields=["bad"]), dict(args, market="未知")]:
                 assert (await session.call_tool(tool.name, bad)).isError
     asyncio.run(run())
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="cross-language verification requires Node")
+def test_market_adapter_protocol(snap):
+    async def receipts():
+        async with client(cli.application(snap, "fixture")) as session:
+            cases = []
+            for scope in [{}, {"market": "厨房"}, {"coverage": "base_only"}, {"coverage": "conflict"},
+                          {"market": "厨房", "fields": ["M1", "M2"]},
+                          {"market": "厨房", "fields": ["M2", "M1"], "operation": "left_only"},
+                          {"limit": 1}, {"limit": 1, "version": snap.version, "offset": 4},
+                          {"include_membership_summary": False}]:
+                args = dict(category_code="REFRIGERATOR", include_membership_summary=True) | scope
+                result = await session.call_tool("get_market_map", args)
+                assert not result.isError, result.content
+                cases.append([args, result.structuredContent])
+            return cases
+
+    script = """
+        import { readFileSync } from "node:fs";
+        import assert from "node:assert/strict";
+        import study from "./studies/MR-03.mjs";
+        for (const [args, data] of JSON.parse(readFileSync(0, "utf8"))) {
+            const ctx = { args, prompt: "冰箱有哪些细分市场" };
+            assert.equal(study.verify(data, ctx), true);
+            const out = study.present(data, ctx);
+            assert.ok(out.primary.length);
+            if (data.market_map.overlap) assert.equal(out.primary[0].label, "两战场交叉");
+            if (data.market_map.participation?.multiple)
+                assert.equal(out.optional[0].label, "同款入场依据");
+        }
+    """
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True,
+                   cwd=Path(__file__).resolve().parents[3] / "tools/openclaw/manager-answer",
+                   input=json.dumps(asyncio.run(receipts())), text=True)
 
 
 def test_cli(monkeypatch, capsys):

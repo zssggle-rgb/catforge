@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { requireInput } from "../study-kit.mjs";
 
 const neighboring = /市场位置|地位|增长|增速|份额|销量|销售额|销额|成交量|容量有多大|市场容量|规模|排名|排第|竞争格局|竞争强度|集中|分散|领先|优势|弱点|薄弱|强弱|布局|需求地图|消费者洞察|产品价值地图|竞争压力|直接竞品|调价|机会|风险|值得关注/;
@@ -14,7 +15,7 @@ const doorMarket = /(?:单门与两门|多门|三门|对开门)冰箱/g;
 
 function match({ prompt, models }) {
   if (models.length || neighboring.test(prompt)) return 0;
-  if (structure.test(prompt) || gaps.some(([, pattern]) => pattern.test(prompt))
+  if (structure.test(prompt) || /怎么分块|(?:一款|一台).{0,6}进好几个场/.test(prompt) || gaps.some(([, pattern]) => pattern.test(prompt))
       || (/市场|战场/.test(prompt) && membership.test(prompt))) return 2;
   return /(?:细分市场|基础市场|价值战场)(?:有哪些|怎么分|都有什么|怎么划分|[？?]?$)|(?:冰箱|洗衣机|彩电|空调|品类).{0,4}分(?:哪|几).{0,3}(?:块|类|档)/.test(prompt) ? 1 : 0;
 }
@@ -62,12 +63,13 @@ function args({ prompt, models, category, channel, channels = [], dates = [], di
   // constrained request (brand, capacity, informal field name) to the category.
   const rest = prompt.replace(quotedMarket, "").replace(doorMarket, "").replace(code, "")
     .replace(bands[0] ?? "", "").replace(/平台电商|专业电商/g, "");
-  const scope = rest.replace(/专家分析|麻烦|请问|帮我|看看|看一下|给我|画一张|查一下|查询|梳理|介绍|整个|一下|所有|现在|目前|这类|一张|分析|怎么|如何|划分|按价格|按规格|只看|只查|仅看|请|的|\s/g, "");
+  const scope = rest.replace(/按(?:价格|规格)(?:[、和与及](?:价格|规格))*等?/gu, "")
+    .replace(/专家分析|麻烦|请问|帮我|看看|看一下|给我|画一张|查一下|查询|梳理|介绍|整个|一下|所有|现在|目前|这类|一张|分析|怎么|如何|划分|只看|只查|仅看|请|的|\s/g, "");
   requireInput(!/[\d%％]|品牌|本品|我品|限定|排除|剔除|除了|不含|去掉|以上|以下|以内|[「“"]|第.页|下一页|风冷|嵌入|保鲜|净味|除菌|节能|对开门|多门|双门|三门|低端|高端|中端|大容量/.test(rest)
     && !/[\p{L}]{2,}(?:冰箱|洗衣机|彩电|电视|空调|油烟机|冰柜|热水器)/u.test(scope)
     && !/(?:只看|只查|仅看|只要).{1,8}(?:战场|市场|机型)/.test(rest.replace(/(?:只看|只查|仅看|只要)(?:基础市场|价值战场|战场|市场)/g, "")),
     "请用目录中的市场全名（如市场「多门冰箱」）、战场编码或已发布价带标签。品牌、任意规格和指定页暂不支持。");
-  return { category_code: category, ...(channel && { channel }), ...selected };
+  return { category_code: category, include_membership_summary: true, ...(channel && { channel }), ...selected };
 }
 
 function check(condition) {
@@ -76,23 +78,82 @@ function check(condition) {
 
 const number = n => Number.isSafeInteger(n) && n >= 0;
 
+const shortName = (name, market) => name.startsWith(market + " · ") ? name.slice(market.length + 3) : name;
+
+// Reproduce Writer.finish on the unmodified MCP report. The identity covers the
+// page, original ordered questions, answers and evidence, not the rendered card.
+function canonical(value) {
+  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
+  if (value && typeof value === "object") {
+    return "{" + Object.keys(value).sort().map(k => JSON.stringify(k) + ":" + canonical(value[k])).join(",") + "}";
+  }
+  return JSON.stringify(value);
+}
+
+function verifyIdentity(data, args) {
+  const { version, summary, market_map: page, report, follow_ups, provenance, analysis_id } = data;
+  const { lookup, ...selection } = page.selection;
+  const query = { ...selection, category_code: args.category_code, offset: page.offset, limit: args.limit ?? 5,
+    displayed_summary: args.displayed_summary ?? null };
+  const original = ["suggestions-v1", "MarketData", { version, summary, market_map: page }, query,
+    report, follow_ups, provenance.evidence];
+  check(!data.reply && lookup === "sku" && follow_ups.length === 3
+    && createHash("sha256").update(canonical(original)).digest("hex") === analysis_id);
+}
+
+function verifyExample(page, counts) {
+  const x = counts.example;
+  if (!counts.with_fields) return check(x === null);
+  const group = page.markets.find(g => g.name === x?.market);
+  check(group && x.sku && x.node && x.market_node && x.model && (!page.selection.market || page.selection.market === x.market)
+    && x.field_codes.length === counts.max_fields && new Set(x.field_codes).size === counts.max_fields
+    && x.field_codes.every(code => group.fields.some(f => f.code === code))
+    && x.proofs.length <= Math.min(counts.max_fields, 2) && new Set(x.proofs.map(p => p.code)).size === x.proofs.length
+    && x.proofs.length >= Math.min(2, counts.max_fields - counts.missing_questions));
+  const row = page.members.find(r => r.sku === x.sku);
+  if (!page.next_offset && !page.offset) check(row && page.members.find(r => r.fields.length === counts.max_fields) === row);
+  if (row) check(row.model === x.model && row.market === x.market && row.node === x.node && row.market_node === x.market_node
+    && canonical(row.fields.map(f => f.code)) === canonical(x.field_codes));
+  for (const p of x.proofs) {
+    const field = group.fields.find(f => f.code === p.code);
+    check(x.field_codes.includes(p.code) && p.sku === x.sku && p.relation === "购买问题支持入场"
+      && field.node === p.source && field.name === p.name && p.question_number && p.target && p.target === p.question.node
+      && p.question.role && p.question.factor && p.question.question);
+    if (row) check(row.fields.some(f => f.code === p.code && f.role === p.role
+      && f.questions.some(q => canonical(q) === canonical(p.question))));
+  }
+}
+
 function verifyCounts(page, counts) {
   const { markets, selection: q, matches } = page;
-  check([counts.with_fields, counts.multiple, counts.max_fields, counts.links, counts.missing_questions,
-    counts.supplement, counts.graph_only_base, counts.unassigned, counts.conflicts].every(number)
-    && counts.multiple <= counts.with_fields && counts.missing_questions <= counts.links
-    && counts.links >= counts.with_fields + counts.multiple && counts.links <= counts.with_fields * counts.max_fields
-    && (counts.max_fields > 1) === (counts.multiple > 0)
-    && counts.max_fields <= Math.max(0, ...markets.map(m => m.fields.length))
+  const bins = counts.distribution;
+  const total = fn => bins.reduce((n, b) => n + b.members * fn(b.fields), 0);
+  check(counts.method_version === "1.0" && Array.isArray(bins)
+    && bins.every(({ fields, members }, i) => number(fields) && number(members) && members > 0
+      && (!i || bins[i - 1].fields < fields))
+    && total(() => 1) === matches && total(k => k > 0) === counts.with_fields
+    && total(k => k > 1) === counts.multiple && total(k => k) === counts.links
+    && (bins.at(-1)?.fields || null) === counts.max_fields
+    && counts.tied === (counts.with_fields ? bins.at(-1).members : 0)
+    && number(counts.overlapping_pairs) && (counts.overlapping_pairs > 0) === (counts.multiple > 0)
+    && counts.overlapping_pairs <= total(k => k * (k - 1) / 2)
+    && [counts.missing_questions, counts.supplement, counts.graph_only_base, counts.unassigned, counts.conflicts].every(number)
+    && counts.missing_questions <= counts.links && counts.max_fields <= Math.max(0, ...markets.map(m => m.fields.length))
     && counts.with_fields + counts.supplement + counts.graph_only_base + counts.unassigned + counts.conflicts === matches
     && (q.coverage !== "base_only" || counts.supplement + counts.graph_only_base === matches));
   if (q.coverage === "all" && !q.fields.length && !q.band) {
     const groups = markets.filter(m => !q.market || q.market === m.name);
     check(counts.with_fields === groups.reduce((n, g) => n + g.with_fields, 0)
+      && counts.supplement === groups.reduce((n, g) => n + g.supplement, 0)
       && counts.links === groups.flatMap(m => m.fields).reduce((n, f) => n + f.count, 0)
       && counts.unassigned === (q.market ? 0 : page.unassigned)
       && counts.conflicts === (q.market ? 0 : page.conflicts));
   }
+  for (const m of page.members) {
+    const bin = bins.find(b => b.fields === m.fields.length);
+    check(bin && bin.members >= page.members.filter(r => r.fields.length === m.fields.length).length);
+  }
+  verifyExample(page, counts);
 }
 
 function verifyPage(data, args) {
@@ -100,6 +161,7 @@ function verifyPage(data, args) {
   const q = page?.selection;
   check(page?.question_id === "MR-03" && page.method_version === "1.0" && page.coverage === "authorized_subset"
     && page.scope?.category_code === args.category_code && page.version && page.version === data.version
+    && (!args.version || data.version === args.version) && page.weekly_version === data.provenance?.weekly_version
     && page.scope.snapshot === data.provenance?.snapshot_id && q && !q.sku && q.lookup === "sku"
     && q.coverage === (args.coverage ?? "all") && q.operation === (args.operation ?? "intersection")
     && ["channel", "market", "band"].every(key => (q[key] ?? undefined) === args[key])
@@ -107,22 +169,32 @@ function verifyPage(data, args) {
   const { markets, members, matches, authorized, unassigned, conflicts, participation: counts } = page;
   check(Array.isArray(markets) && Array.isArray(members)
     && [matches, authorized, unassigned, conflicts].every(number) && matches <= authorized
-    && page.offset === 0 && members.length === Math.min(args.limit ?? 5, matches)
-    && page.next_offset === (matches > members.length ? members.length : null)
+    && page.offset === (args.offset ?? 0) && (!page.offset || (args.version && page.offset < matches))
+    && members.length === Math.min(args.limit ?? 5, matches - page.offset)
+    && page.next_offset === (matches > page.offset + members.length ? page.offset + members.length : null)
     && new Set(members.map(m => m.sku)).size === members.length
     && new Set(markets.map(m => m.name)).size === markets.length
     && markets.every(m => m.name && number(m.count) && number(m.with_fields) && m.with_fields <= m.count
-      && Array.isArray(m.fields) && m.fields.every(f => f.code && f.name && number(f.count) && f.count <= m.with_fields))
+      && number(m.supplement) && m.supplement <= m.count - m.with_fields
+      && Array.isArray(m.fields) && new Set(m.fields.map(f => f.code)).size === m.fields.length
+      && m.fields.every(f => f.code && f.name && f.node && number(f.count) && f.count <= m.with_fields)));
+  check(markets.every(m => Array.isArray(m.specs) && m.specs.every(row => row.length === m.spec_fields.length)
+      && (!m.cuts_cny || (page.band_basis && page.price_period && m.labels.length === m.cuts_cny.length + 1
+        && m.cuts_cny.every((cut, i) => number(cut) && (!i || cut > m.cuts_cny[i - 1])))))
     && markets.reduce((n, m) => n + m.count, unassigned + conflicts) === authorized);
   const market = markets.find(m => m.name === q.market);
   check(!q.market || (market && q.fields.every(c => market.fields.some(f => f.code === c))
     && (!q.band || market.labels?.includes(q.band))));
-  check(!q.channel || (page.channels.includes(q.channel) && page.price_period && page.band_basis));
+  check(!q.channel || (page.channels.includes(q.channel) && page.price_period && page.band_basis && page.weekly_version));
   if (q.fields.length === 2) {
     const overlap = page.overlap;
     check(overlap?.[q.operation] === matches && [overlap.intersection, overlap.union, overlap.left_only,
       overlap.right_only].every(number) && overlap.union <= market.count
       && overlap.union === overlap.intersection + overlap.left_only + overlap.right_only);
+    if (!q.band) {
+      const [a, b] = q.fields.map(c => market.fields.find(f => f.code === c).count);
+      check(a === overlap.intersection + overlap.left_only && b === overlap.intersection + overlap.right_only);
+    }
   } else check(!page.overlap);
   if (q.coverage === "all" && !q.fields.length && !q.band) check(matches === (market?.count ?? authorized));
   if (q.coverage === "base_only" && !q.band) {
@@ -130,25 +202,109 @@ function verifyPage(data, args) {
   }
   if (q.coverage === "unassigned") check(matches === unassigned);
   if (q.coverage === "conflict") check(matches === conflicts);
-  if (counts) verifyCounts(page, counts);
+  if (args.include_membership_summary) check(counts);
   for (const m of members) {
     const group = markets.find(g => g.name === m.market);
     check(m.sku && m.model && (!market || m.market === q.market) && (!q.band || m.band === q.band)
       && (group ? ["graph", "supplement"].includes(m.source) : !m.market && ["unassigned", "conflict"].includes(m.source))
       && Array.isArray(m.fields) && (m.source === "graph" || !m.fields.length)
       && new Set(m.fields.map(f => f.code)).size === m.fields.length
-      && m.fields.every(f => group.fields.some(g => g.code === f.code && g.node === f.node))
+      && m.fields.every(f => group.fields.some(g => g.code === f.code && g.node === f.node && g.name === f.name))
       && (q.coverage === "all" || (q.coverage === "base_only" ? group && !m.fields.length : m.source === q.coverage)));
     const [a, b] = q.fields.map(c => m.fields.some(f => f.code === c));
     if (q.fields.length) check(({ intersection: a && (q.fields.length === 1 || b), union: a || b,
       left_only: a && !b, right_only: b && !a })[q.operation]);
   }
+  if (counts) verifyCounts(page, counts);
   return page;
 }
 
-function present(data, { args, prompt }) {
+function verifySegment(page, market, finding) {
+  const q = page.selection;
+  check(!q.market || q.market === market.name);
+  let detail = `共 ${market.count} 款，其中 ${market.with_fields} 款关联 ${market.fields.length} 个战场，` +
+    `${market.count - market.with_fields} 款仅有基础市场归属。`;
+  if (market.specs.length) {
+    const values = market.specs.map(row => row.map((value, i) =>
+      page.participation ? market.spec_fields[i] + "为" + value : value).join("＋"));
+    detail += "规格组合为" + values.join("、") + "。";
+  }
+  if (page.participation && !q.fields.length && q.coverage === "all" && market.fields.length) {
+    detail += "战场包括" + market.fields.map(f => f.code + " " + shortName(f.name, market.name)).join("、") + "。";
+  }
+  if (market.cuts_cny?.length) detail += "价格带（元）为" + market.labels.join("、") + "。";
+  if (market.priced !== null) {
+    check(q.channel && number(market.priced) && market.priced <= market.count);
+    detail += `${q.channel}同期可计算均价 ${market.priced} 款，缺有效均价 ${market.count - market.priced} 款。`;
+  }
+  check(finding.label === market.name + "（全部授权机型）" && finding.detail === detail && finding.confidence === "coverage");
+}
+
+function verifyAnswers(data, references, byPath) {
+  const page = data.market_map;
+  const root = byPath.get("/market_map");
+  const known = new Map([
+    ["还有多少款没有确定市场归属？", root.detail + "待核机型单列，不分摊到市场。"],
+    ["跨战场的机型怎么统计？", "以机型为单位，同款可参与多个战场。看合计时取并集去重。"],
+    ["能从机型数判断市场份额吗？", "还需要同渠道、同业务期的成交量额及可比市场分母。"],
+  ]);
+  for (const item of data.follow_ups) {
+    const e = references.get(item.evidence_refs[0]);
+    check(e && item.evidence_refs.length === 1);
+    if (e.field_path === "/market_map") {
+      check(known.get(item.question) === item.answer && e.excerpt === root.detail);
+    } else if (e.field_path === "/market_map/overlap") {
+      check(page.overlap && item.question === "两个战场各有多少款独有机型？"
+        && item.answer === e.excerpt + "查看对应的单侧清单可逐款核对，仅比较这两个战场。");
+    } else {
+      const match = /^\/market_map\/markets\/(0|[1-9]\d*)\/(fields|supplement)$/.exec(e.field_path);
+      const m = match && page.markets[Number(match[1])];
+      check(m && (!page.selection.market || m.name === page.selection.market));
+      if (match[2] === "supplement") {
+        check(m.supplement > 0 && e.excerpt === String(m.supplement)
+          && item.question === m.name + "有多少款只有补充市场资料？"
+          && item.answer === m.supplement + " 款。仅计入基础市场，不推断其参与的战场。");
+      } else {
+        const high = Math.max(...m.fields.map(f => f.count));
+        const leaders = m.fields.filter(f => f.count === high).map(f => "「" + shortName(f.name, m.name) + "」");
+        const lead = leaders.join("、") + (leaders.length > 1 ? "并列，各关联" : "关联") + " " + high + " 款。";
+        check(leaders.length && item.question === m.name + "中，哪个选购方向关联的机型最多？"
+          && e.excerpt === lead && item.answer === lead + "机型覆盖数不能代表消费者偏好强弱。");
+      }
+    }
+  }
+}
+
+function verifyTotals(page, take) {
+  const q = page.selection, c = page.participation;
+  if (page.overlap) {
+    const group = page.markets.find(m => m.name === q.market);
+    const [a, b] = q.fields.map(code => shortName(group.fields.find(f => f.code === code).name, q.market));
+    const o = page.overlap;
+    check(take("/overlap")?.detail === `共同 ${o.intersection} 款，去重合计 ${o.union} 款。` +
+      `仅关联「${a}」${o.left_only} 款，仅关联「${b}」${o.right_only} 款。`);
+  }
+  if (!c) return;
+  if (!q.market && q.coverage === "all" && page.markets.length) {
+    const directory = take("/markets");
+    check(directory?.label === "基础市场" && page.markets.every(m => directory.detail.includes(m.name + " " + m.count + " 款")));
+  }
+  const finding = take("/participation");
+  check(Boolean(finding) === Boolean(page.matches));
+  if (finding) {
+    check(finding.label === "战场覆盖" && finding.confidence === "coverage" &&
+      finding.detail.startsWith(`本次命中 ${page.matches} 款，${c.with_fields} 款有直接战场关系，其中 ${c.multiple} 款参与多个战场。`));
+    if (c.max_fields) check(finding.detail.includes(`单款最多参与 ${c.max_fields} 个战场，达到这一数量的有 ${c.tied} 款。` +
+      `共 ${c.links} 条入场关系，${c.overlapping_pairs} 对战场有共同机型。`));
+    else check(!finding.detail.includes("单款最多"));
+  }
+}
+
+function verifiedFindings(data, { args }) {
   const page = verifyPage(data, args);
-  const paths = new Map(data.provenance.evidence.map(e => [e.evidence_id, e]));
+  const evidence = data.provenance.evidence;
+  const paths = new Map(evidence.map(e => [e.evidence_id, e]));
+  check(paths.size === evidence.length);
   const byPath = new Map();
   for (const f of data.report.findings) {
     const e = paths.get(f.evidence_refs[0]);
@@ -157,6 +313,46 @@ function present(data, { args, prompt }) {
     byPath.set(e.field_path, f);
   }
   const take = path => byPath.get("/market_map" + path);
+  check(take("")?.detail === `本品类授权 ${page.authorized} 款，未归属 ${page.unassigned} 款，归属冲突 ${page.conflicts} 款。`);
+  verifyTotals(page, take);
+  for (const [i, m] of page.markets.entries()) {
+    if (page.selection.market && page.selection.market !== m.name) continue;
+    const path = "/markets/" + i;
+    check(take(path));
+    verifySegment(page, m, take(path));
+    for (const [j, field] of m.fields.entries()) {
+      const item = take(path + "/fields/" + j);
+      if (!item) continue;
+      check(item.label === shortName(field.name, m.name) && item.detail.includes(" " + field.count + " 款")
+        && (!page.participation || item.detail.startsWith(field.code + " 在" + m.name + "全部授权机型中关联 "))
+        && (!field.example || (field.example_sku && item.detail.includes(field.example.question)
+          && (!page.participation || item.detail.includes("机型 " + field.example_sku + " 的选购问题")))));
+    }
+  }
+  if (page.matches) {
+    const list = take("/members");
+    check(list?.label === `第 ${page.offset + 1} 至 ${page.offset + page.members.length} 款`
+      && list.detail.trim() === page.members.map(m => (m.brand || "") + " " + m.model).join("、").trim());
+  }
+  const x = page.participation?.example;
+  const sample = take("/participation/example");
+  check(Boolean(sample) === (x?.proofs.length === 2));
+  if (sample) check(sample.detail.includes(x.market + "的 " + x.model) && x.proofs.every(p =>
+    sample.detail.includes("「" + shortName(p.name, x.market) + "」依据“" + p.question.question + "”（" +
+      (p.role || p.question.role) + "）")));
+  verifyAnswers(data, paths, byPath);
+  verifyIdentity(data, args);
+  return { page, take };
+}
+
+function verify(data, ctx) {
+  verifiedFindings(data, ctx);
+  return true;
+}
+
+function present(data, ctx) {
+  const { prompt } = ctx;
+  const { page, take } = verifiedFindings(data, ctx);
   const primary = [], optional = [];
   const q = page.selection;
   const all = !q.market && q.coverage === "all";
@@ -172,6 +368,7 @@ function present(data, { args, prompt }) {
   }
   if (all && take("/markets")) primary.push(take("/markets"));
   if (take("/participation")) primary.push(take("/participation"));
+  if (take("/participation/example")) optional.push(take("/participation/example"));
   if (!page.participation || !page.matches || q.coverage !== "all") primary.push(take(""));
   if (page.matches && (q.coverage !== "all" || q.fields.length || q.band || /名单|清单|哪些机型/.test(prompt))) {
     primary.push(take("/members"));
@@ -185,16 +382,16 @@ function present(data, { args, prompt }) {
         ? [take(path + "/fields/" + j)].filter(Boolean) : []);
       if (q.fields.length) check(details.length === q.fields.length);
       if (q.market && !q.fields.length && !q.band) primary.push(take(path));
-      else if (all && (!take("/markets") || /规格|价[位格带]|划分/.test(prompt))) optional.push(take(path));
+      else if (all) optional.push(take(path));
       if (!q.band && details.length) {
         if (q.fields.length === 1) primary.push(...details);
         else optional.push(...details);
       }
     }
   }
-  return { subjects: [], primary, optional: optional.slice(0, 4),
+  return { subjects: [], primary, optional: optional.slice(0, 9),
     actions: [page.next_offset ? "建议沿用本次版本和筛选条件翻完机型清单，再按机型编码核对归属。"
       : "建议先核对归属缺口，再按同版机型清单查看选购依据。"] };
 }
 
-export default { match, args, present };
+export default { match, args, verify, present };
