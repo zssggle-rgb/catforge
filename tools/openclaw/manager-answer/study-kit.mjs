@@ -62,6 +62,16 @@ export function* capacityMentions(prompt) {
   }
 }
 
+// A published channel does not authorize a claim about an individual shop
+// or a user-defined price segment. Preserve 同价位 and 同档 reference groups.
+export function checkChannelScope(prompt) {
+  const text = modelText(prompt).replace(/\s+/gu, "").replace(/(?:专业|平台)电商/gu, " ");
+  const outlet = /店|分站|站点|分部|商场|商城|专柜|卖场|专区|门市|分区|片区|大区|[东南西北]站|[东南西北]区|华[东南西北中]|地区|省份/u;
+  const tier = /[高中低]端|[高中低]价(?:位|带|档|段|区|产品|机型)|(?:价格|价)(?:区间|段)|[这那]档|(?<!同)一档|[一二两三四五六七八九十][百千万](?:元|到|至|档)|\d+元?(?:以上|以下|以内|档|价位)|\d{3,}元?(?:到|至|~|[-–—])\d{3,}/u;
+  requireInput(!outlet.test(text) && !tier.test(text),
+    "当前只能核对已发布的成交渠道，不能把指定店铺、地区或自定价格段当成整个渠道。");
+}
+
 // The gateway replaces the exact alias with the selected brand and code.
 // Use the same grammatical boundary before and after that substitution.
 export function subjectPrefix(prefix, tail) {

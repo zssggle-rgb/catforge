@@ -43,6 +43,29 @@ test("a channel immediately following a capacity alias keeps the SKU, not a coun
   await assert.rejects(route("冰箱容声505只看专业电商5000元以上的市场位置"), Clarify);
 });
 
+test("a hypothetical share or a peer median is not the current share", () => {
+  const match = text => position.match({ prompt: "冰箱容声505" + text, models: ["容声505"] });
+  for (const question of ["如果销量份额达到15%，能多卖多少台？", "如果达到同档份额的中位数，还有多少空间？",
+    "假如拿到同档销量份额中位数，增量多少？", "按份额目标15%计算，还有多少可争取空间？"]) {
+    assert.equal(match(question), 0, question);
+    assert.equal(match("市场位置变了吗？" + question), 2, question);
+  }
+  for (const question of ["当前销量份额是多少？", "同款销量份额上升了吗？", "当前份额达到15%了吗？"])
+    assert.equal(match(question), 2, question);
+});
+
+test("an explicit channel cannot silently absorb an outlet or price filter", async () => {
+  const modules = new Map([["PS-01", { match: () => 2, args: ctx => ({
+    lookup: "model", own: ctx.models[0], channel: ctx.channel }) }]]);
+  for (const channel of ["专业电商", "平台电商"]) {
+    const start = "容声505只看" + channel;
+    for (const extra of ["城南店", "某站点", "中价位", "高价带", "三千到五千元", "3000至4000这一档", "华东区"])
+      await assert.rejects(route(start + extra + "降5%保销额", undefined, modules), Clarify, extra);
+    for (const rest of ["降5%保销额", "近四周少卖20台", "如果拿到同档参考份额", "同一档参考份额", "同价位有优势吗？"])
+      assert.equal((await route(start + rest, undefined, modules)).args.channel, channel);
+  }
+});
+
 test("recognize the product's existing market without accepting a new denominator", async () => {
   const { channel, ...both } = defaults;
   for (const ask of ["参加了哪些市场", "参加哪些市场", "参与了哪些细分市场", "进入了哪个基础市场",

@@ -30,6 +30,13 @@ test("PI-02 asks for channel and role before comparing any conditions", async ()
   assert.throws(() => study.verify({}, {}));
 });
 
+test("PI-02 cannot widen a named outlet, region or price tier to the entire channel", async () => {
+  for (const scope of ["城南店", "某站点", "华东区", "中价位", "三千至五千元", "3000到4000这一档"]) {
+    await assert.rejects(ask(full.replace("专业电商", "专业电商" + scope)), Clarify, scope);
+    await assert.rejects(ask("容声505只看平台电商" + scope + "，与美菱502相比，下次迭代怎么改？"), Clarify, scope);
+  }
+});
+
 test("PI-02 never replaces a cutout with a body dimension or drops extra restrictions", async () => {
   for (const [phrase, axis, unit] of [["机身宽度上限为600毫米", "body_width", "mm"],
     ["整机厚度≤600MM", "body_depth", "mm"], ["机身深600厘米以内", "body_depth", "cm"]]) {

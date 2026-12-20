@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { hasUnresolvedVariant, Clarify, explicitModels, modelText } from "./study-kit.mjs";
+import { checkChannelScope, hasUnresolvedVariant, Clarify, explicitModels, modelText } from "./study-kit.mjs";
 import { planStudy, studyCatalog } from "./study.mjs";
 export { Clarify, explicitModels };
 
@@ -113,6 +113,7 @@ async function identify(prompt, classify) {
 export async function plan(prompt, classify, resume, modules) {
   requireThat(typeof prompt === "string" && prompt.trim() && prompt.length <= 1800);
   requireThat(!hasUnresolvedVariant(prompt), "款型信息还未确认，请提供包含后缀的完整型号。");
+  if (/只看\s*(?:专业|平台)电商/u.test(prompt)) checkChannelScope(prompt);
   const constraints = conditions(prompt);
   const store = /(?:京东|天猫|苏宁|拼多多|抖音|淘宝|快手|线下|自营店|旗舰店)/.test(prompt);
   const channelMessage = "当前简报只能区分平台电商和专业电商，无法将某个店铺或平台当作成交渠道。";

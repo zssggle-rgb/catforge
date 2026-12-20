@@ -1,4 +1,4 @@
-import { modelText, requireInput } from "../study-kit.mjs";
+import { checkChannelScope, modelText, requireInput } from "../study-kit.mjs";
 import { verify } from "./PI-02-verify.mjs";
 
 const upgrade = /迭代|改款|下一代|下代|下款|下版|下次升级|换代|样机改|升级方案|产品升级/;
@@ -40,6 +40,7 @@ function roles(prompt, models) {
 
 function conditions(ctx) {
   const text = ctx.models.reduce((s, m) => s.replaceAll(normalize(m), ""), normalize(ctx.prompt));
+  checkChannelScope(text);
   requireInput(!ctx.dates?.length && !/最近|本周|上周|本月|上月|去年|季度|今年|[0-9]+W|价带|价格带|预算|[0-9]+元|线下|门店|全渠道|全网|仅看品牌|只比品牌|排除|剔除|除外|不看|不含|换成|换对手/.test(text),
     "请只指定本版一个成交渠道和一款对标产品，不能另限时期、价格或改变参考组。");
   requireInput(!/橱柜|柜位|柜体|预留|开口|开孔|开槽|净宽|净深|安装空间|门板|门体|入户|把手|箱体|面板/.test(text),
