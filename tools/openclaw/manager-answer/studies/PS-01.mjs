@@ -80,7 +80,10 @@ function direction(text) {
 
 // A bare increment question after a validated share belongs to MR-06.
 // Never discard an amount, channel, restriction or the actual trial clause.
-const increment = /^,?(?:预计|大概|大约|大致)?(?:还)?(?:能|可|可以)?(?:新增|补|还差|多卖|多出|增加|增量)(?:多少(?:台|元|销额|金额|销售额)|(?:金额|销额|销售额|销量)多少)(?:呢|吗)?$/u;
+const measure = "(?:台|销量|成交量|元|销额|金额|销售额|成交额)";
+const increment = new RegExp(
+  "^,?(?:预计|大概|大约|大致)?还?(?:能|可|可以)?(?:新增|补|还差|多卖|多出|增加|增量)" +
+  "(?:多少" + measure + "|" + measure + "多少)(?:呢|吗)?$", "u");
 
 function priceInput(text) {
   const clauses = text.split(/[。?!;]|同时|以及|另外/u).filter(Boolean);

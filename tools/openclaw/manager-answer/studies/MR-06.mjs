@@ -92,7 +92,8 @@ function args({ prompt, models, category, channel, channels = [], dimension }) {
     "请核对品类、完整型号、渠道和业务周。只支持本款所属市场或直接战场的同档销量份额情景。");
   const topic = parts.filter(x => scenario.test(x) || upside.test(x)).join(" ");
   // A unit share defines the denominator, not the requested ranking unit.
-  const units = /(?:销量|成交量)(?!份额|占比)|多少台|增量台数/u.test(topic) && !/销售额|销额|量额|金额|多少元|多少钱/u.test(topic);
+  const units = /(?:销量|成交量)(?!份额|占比)|多少台|台多少|增量台数/u.test(topic) &&
+    !/销售额|销额|成交额|量额|金额|多少元|元多少|多少钱/u.test(topic);
   return { view: "space", space_assessment: true, category_code: category, sku, lookup: "model",
     space_metric: units ? "units" : "revenue", ...time, ...(channel && { channel }),
     ...(fields.length && { reference_fields: fields }), ...(pct !== undefined && { target_share_pct: pct }) };

@@ -96,7 +96,11 @@ test("market position plus conditional space share the channel and explicit or d
 });
 
 test("installed share and price studies keep target share and price step on separate questions", async () => {
+  const increments = ["销量", "成交量", "台", "销额", "销售额", "成交额", "金额", "元"].flatMap(unit =>
+    ["多少" + unit, unit + "多少"].map(words => ["如果销量份额达到15.25%，预计可新增" + words + "？",
+      "15.25", ["销量", "成交量", "台"].includes(unit) ? "units" : "revenue"]));
   for (const [share, value, metric] of [
+    ...increments,
     ["按目标销量份额15.25％，还有多少可争取空间？", "15.25", "revenue"],
     ["目标销量份额为15%，还能多卖多少台？", "15", "units"],
     ["按目标份额0%，能增加多少销额？", "0", "revenue"],
@@ -113,6 +117,7 @@ test("installed share and price studies keep target share and price step on sepa
     const single = await route(own + share);
     assert.equal(single.question, "MR-06", share);
     assert.equal(single.args.target_share_pct, value);
+    assert.equal(single.args.space_metric, metric);
     assert.equal(single.args.weeks, 1);
     for (const channel of ["专业电商", "平台电商"]) {
       const hold = channel + "近四周降5%，要多卖多少台才能保住销额？";
