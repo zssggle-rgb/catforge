@@ -261,7 +261,41 @@ function opportunityScope(matches, ctx) {
   if (matches.every(m => m === match || m.adapter.match(rest) === 0)) return { match };
 }
 
+// A brand decomposition can mention size and share together. Mask linked
+// measures only for rechecking adjacent studies. BA-01 validates the original.
+function driverScope(matches, ctx, constraints) {
+  const match = matches.find(m => m.id === "BA-01");
+  if (!match || !ctx.category || ctx.models.length ||
+      matches.some(m => m.priority !== 2 || !["MR-01", "MR-04", "BA-01"].includes(m.id))) return;
+  const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
+  const prompt = text
+    .replace(/销量[、,，](?:销售额|销额)[、,，]均价(?:和|与)份额(?:怎样|如何)变化/gu, " ")
+    .replace(/(?:销量|销售额|销额|量额)?(?:增长|下降|下滑|减少|下跌|掉量|增量)(?:或下滑)?(?:的|主要|到底)?(?:来源|来自|原因|怎么来|靠)(?:是?(?:大盘|市场)还是份额)?/gu, " ")
+    .replace(/(?:谁|哪些?款|哪些产品|哪些机型)(?:拉动|拖累|带动)了?(?:销量|销售额|销额|量额)/gu, " ");
+  // A surviving quantity question has its own target. “品牌增量来自哪里”
+  // was already reduced above, whereas “市场增量有多少” still needs a reply.
+  const metric = /规模|容量|增速|市场有多大|(?:市场|大盘)的?增量|(?:份额|占比|销量|销售额|销额|成交额|成交量|增量)(?:是|有|为)?(?:多少|几|呢|如何(?!变化)|多大)/u;
+  // “增长靠” and “产品结构” can suppress MR-04 for the entire prompt.
+  // Look for another market objective even when BA-01 is the only match.
+  const another = /(?:^|[?？。；;，,])(?:还有|另外|再看|再查|以及)?(?:(?:市场|大盘)的?)?(?:份额|占比|销量|销额|销售额|成交额|成交量|增长)(?:是否|有没有|[？?。；;]|$)/u;
+  // 市场 and 大盘 can be the subject of their own question without a
+  // metric (“大盘涨了多少”). A list such as “大盘、份额还是结构” is not one.
+  const movement = /(?:市场|大盘)的?(?:份额|占比|销量|销额|销售额|成交额|成交量|增长|均价|成交价|价格)?(?:是否|有没有|变|涨|跌|降|下|上|增减|增加|减少|如何|怎样|怎么|了|呢|(?:是|有|为)?多少)/u;
+  const total = /(?:市场|大盘)的?(?:份额|占比|销量|销额|销售额|成交额|成交量|增长|均价|成交价|价格)(?:[和与及、]|是|有|为|多少|[？?。；;]|$)/u;
+  requireInput(!metric.test(prompt) && !another.test(prompt) && !movement.test(prompt) && !total.test(prompt),
+    "请明确要先了解品牌增长来源还是市场规模与份额。");
+  if (matches.length === 1 || prompt === text) return;
+  const rest = Object.freeze({ ...ctx, prompt });
+  if (matches.some(m => m !== match && m.adapter.match(rest) !== 0)) return;
+  const task = prepare(match, ctx, constraints);
+  const { brand, view, weeks } = task.args;
+  if (view === "brand_performance" && typeof brand === "string" && brand.trim() &&
+      text.includes(brand) && Number.isInteger(weeks) && weeks >= 1 && weeks <= 13) return { match, task };
+}
+
 function uniqueScopeTask(matches, ctx, constraints) {
+  const driver = driverScope(matches, ctx, constraints);
+  if (driver) return driver;
   const screen = opportunityScope(matches, ctx);
   if (screen) return screen;
   const history = historyScope(matches, ctx, constraints);
@@ -388,7 +422,7 @@ function prepare(selected, ctx, constraints, resume) {
   // Only studies binding a literal market may treat a channel as part of
   // its label. Never edit the original prompt or another study's scope.
   let quotedMarkets;
-  if (["BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03", "CR-04"].includes(question) && ctx.channels.length) {
+  if (["BA-01", "BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03", "CR-04"].includes(question) && ctx.channels.length) {
     const outside = prompt.replace(marketName, " ");
     const channels = Object.freeze(ctx.channels.filter(name => outside.includes(name)));
     if (channels.length !== ctx.channels.length)
