@@ -10,7 +10,7 @@ from pydantic import Field, model_serializer, model_validator
 from .brief import Options, Presentation, Writer, answer
 from .catalog import Record, Text, canonical_hash, require
 from .categories import LABELS, RoutingError
-from .consumer_insights import DemandInsights, Metric, PathFilter, analyze_demand, dimension_members
+from .consumer_insights import DemandInsights, Metric, PathFilter, RankDimension, analyze_demand, dimension_members
 from .consumer_map import ConsumerMap, _basis, project_consumer_map
 from .market_size import SizingFilter, read_market_study
 from .product_layout import read_product_layout
@@ -29,12 +29,15 @@ class ConsumerMapRequest(Options, SizingFilter):
     compare_group: Text | None = Field(None, max_length=256)
     path_filter: PathFilter | None = None
     metric: Metric = "both"
+    rank_dimension: RankDimension | None = None
     offset: int = Field(0, ge=0, strict=True)
     limit: int = Field(5, ge=1, le=150, strict=True)
 
     @model_validator(mode="after")
     def paging(self):
         require(not self.offset or self.version, "翻页须传原版本")
+        require(not self.rank_dimension or self.view == "demand" and not (
+            self.group or self.group_name or self.compare_group or self.path_filter), "单维排序须使用完整品类")
         if self.view == "layout":
             require(self.channel and not self.group and self.weeks == 1 and self.compare_week is None
                     and not (self.group_name or self.compare_group or self.path_filter) and self.metric == "both",
@@ -54,7 +57,7 @@ class ConsumerMapRequest(Options, SizingFilter):
             for field in ("view", "channel", "section"):
                 data.pop(field, None)
         else:
-            for field in ("group_name", "compare_group", "path_filter", "metric"):
+            for field in ("group_name", "compare_group", "path_filter", "metric", "rank_dimension"):
                 data.pop(field, None)
         return data
 
@@ -185,6 +188,7 @@ def get_consumer_map(snapshots: dict[str, Snapshot], query: ConsumerMapRequest, 
     groups, clarification = _selection(result.groups, query)
     named = bool(query.group or query.group_name)
     insights = analyze_demand(result, study, groups, metric=query.metric, path_filter=query.path_filter,
+                              rank_dimension=query.rank_dimension,
                               explicit=bool(query.compare_group and not clarification), clarification=clarification)
     keys = {g.key for g in groups}
     selected = tuple(sorted({s for g in groups for s in g.skus})) if named else insights.roster
@@ -245,7 +249,7 @@ def _market(page, insights, labels, reach):
             keys = best[metric]
             row = reach[keys[0]].channels[i]
             pct = row.volume_share_pct if metric == "units" else row.revenue_share_pct
-            leader = ("并列" if len(keys) > 1 else "") + ("最高" if len(page.groups) > 1 else "")
+            leader = ("并列" if len(keys) > 1 else "") + ("最高" if len(labels) > 1 else "")
             names = "、".join(labels[k] for k in keys[:2]) + (f"等{len(keys)}组" if len(keys) > 2 else "")
             size = _amount(getattr(row.current, metric), unit)
             cells = getattr(row.current, metric + "_cells")
@@ -334,12 +338,20 @@ def _findings(writer, insights, page, query):
     first = next((k for k in labels if reach[k].skus), None)
     key = first if page.selected_group else next(iter(candidates), first)
     fields = {"scene": "场景", "audience": "客群", "concern": "关注点", "value": "产品利益"}
+    dimension = query.rank_dimension
+    if dimension:
+        entries = {d.code: d for d in insights.dimensions if d.dimension == dimension}
+        labels = {code: entry.name for code, entry in entries.items()}
+        reach = {code: insights.dimension_markets[e.market_index] for code, e in entries.items()}
+        key = insights.dimension_focus.code if insights.dimension_focus else None
     scope = ("、".join(fields[f] + v for f, v in query.path_filter.model_dump().items() if v)
              if query.path_filter else "")
     if page.selected_group:
         scope = "、".join(x for x in (scope, *labels.values()) if x)
     summary, reverse = _market(page, insights, labels, reach)
-    if insights.filtered_union:
+    if dimension:
+        summary = f"按{fields[dimension]}分组，共{len(labels)}组，组内同款去重。" + summary
+    elif insights.filtered_union:
         filtered = insights.filtered_union
         lines = "，".join(c.channel + _totals(c.current) for c in filtered.channels)
         summary = f"「{scope}」在所查组内同题匹配{len(filtered.skus)}款，去重观察{lines or '未知'}。" + summary
@@ -353,9 +365,21 @@ def _findings(writer, insights, page, query):
                 f"{insights.grouped_questions}题可分组，{page.missing_common_by_dimension['scene']}题缺通用场景。"
                 f"所列组{'筛选前' if query.path_filter else ''}五项同题有据{insights.complete_questions}题、"
                 f"{insights.complete_skus}款。")
+    if dimension:
+        skus = {s for row in reach.values() for s in row.skus}
+        coverage = (f"品类{page.total}款，{len(skus)}款有通用{fields[dimension]}。{insights.questions}题中"
+                    f"{page.missing_common_by_dimension[dimension]}题缺通用{fields[dimension]}。"
+                    f"按需求未归组的{len(page.ungrouped)}款仍保留可核的单维关联。")
     brands = "暂无可核对品牌的关联机型。"
     refs = [decision]
-    if key:
+    if dimension and key:
+        sample = insights.dimension_focus
+        brands = _brands(sample, labels[key], reach[key])
+        path = (f"可回查{entries[key].questions}题，例如{sample.model}的“{sample.factor}”。"
+                f"同题有{fields[dimension]}依据，不能据此推断完整场景和购买偏好。")
+        refs.append(writer.add("谁在覆盖", brands + path, "/insights/dimension_focus",
+                               "CI-04 单维标签与同题实例，登记品牌按款去重", "conditional"))
+    elif key:
         i = list(labels).index(key)
         trace = traces[key]
         brands = _brands(trace, labels[key], reach[key])
@@ -366,7 +390,8 @@ def _findings(writer, insights, page, query):
     shared = writer.add("去重看两组", comparison, "/insights/comparison" if insights.comparison else
                         "/insights/largest_pairs", "两组同版名单和各渠道并集重算", "conditional")
     missing = writer.add("还缺哪些关系", coverage, "/insights", "全品类问题、已分组及同题完整题", "coverage")
-    for i, (code, group) in enumerate(reach.items()):
+    extras = () if dimension else reach.items()
+    for i, (code, group) in enumerate(extras):
         if code != key and not page.selected_group:
             continue
         lines = [f"{c.channel}观察{_totals(c.current)}，量额占比依次为{_rates(c)}。" +
@@ -376,11 +401,17 @@ def _findings(writer, insights, page, query):
                    pointer, "需求关联范围和同渠道周表", "conditional")
     market_refs = [decision, writer.cite("分渠道的全量授权分母。", "/consumer_map/category_channels", "MR-04 品类观察")]
     pointer = "/insights/path_coverage" if query.path_filter else "/consumer_map/groups"
+    if dimension:
+        pointer = "/insights/dimension_markets"
+        market_refs.append(writer.cite("单维目录与对应机型集合。", "/insights/dimensions", "CI-04 单维归类"))
     market_refs.append(writer.cite("参与排序的各组机型和观察量额。", pointer, "同周同渠道的分组覆盖"))
     if query.path_filter:
         market_refs.append(writer.cite("指定条件下有同题证据的机型并集。", "/insights/filtered_union", "逐题核对后去重"))
     writer.findings[0] = writer.findings[0].model_copy(update={"evidence_refs": tuple(market_refs)})
-    if key:
+    if dimension and key:
+        writer.findings[1] = writer.findings[1].model_copy(update={"evidence_refs": (refs[1], *market_refs[2:])})
+        refs.extend(market_refs[2:])
+    elif key:
         pointer = f"/insights/path_coverage/{list(labels).index(key)}/example"
         witness = writer.cite(path, pointer, "同款选购问题与本款标准")
         writer.findings[1] = writer.findings[1].model_copy(update={"evidence_refs": (refs[1], witness)})

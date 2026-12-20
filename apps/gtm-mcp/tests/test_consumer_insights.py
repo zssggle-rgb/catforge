@@ -90,6 +90,10 @@ def test_joint_reach_ties_and_direction(paired):
     assert "量额首位不同" in data.summary and "同题" in data.report.findings[1].detail
     pair = x.comparison
     assert pair.union.channels[-1].current.units == 7 and pair.shared.channels[-1].current.units == 3
+    for increment, market in ((volume.order[0], pair.union), (amount.order[0], pair.shared), (tied, pair.union)):
+        channel = market.channels[-1]
+        assert increment.current == channel.current and increment.evidence_sha256 == channel.evidence_sha256
+        assert increment.evidence_examples == channel.evidence_examples
     assert pair.right_only.skus == ("X",) and pair.right_only.channels[-1].current.revenue is None
     assert pair.right_only.channels[0].current.revenue == 140 and pair.same_question_skus == ("A",)
     assert pair.left_only.skus == () and pair.left_only.channels[-1].current.units is None
@@ -115,6 +119,44 @@ def test_same_question_path_scope_and_fallback(sized):
     fallback = read(sized, group="concern:CR1", path_filter=filters)
     assert fallback.insights.path_coverage[0].filtered_market.skus == ("X",)
     assert "关注点回退" in fallback.summary and "任务待补" in fallback.report.findings[1].detail
+
+
+def test_dimension_ranking_includes_ungrouped_needs_and_deduplicates_labels(paired):
+    for axis, code, title, units in (("scene", "S", "炎热天气", 3), ("audience", "AU", "小家庭", 7),
+                                     ("concern", "CR1", "耗电量", 7)):
+        data = read(paired, rank_dimension=axis, limit=1)
+        ranking = data.insights.market_examples[-2]
+        assert [r.key for r in ranking.order] == [code]
+        assert ranking.order[0].current.units == units
+        assert data.insights.dimension_focus.code == code and data.insights.comparison is None
+        assert title in data.summary and "控制用电" not in data.summary
+        assert data.insights == read(paired, rank_dimension=axis, limit=20).insights
+    with pytest.raises(ValueError):
+        read(paired, rank_dimension="scene", group_name="节能")
+    with pytest.raises(ValueError):
+        read(paired, rank_dimension="concern", path_filter={"audience": "小家庭"})
+    profile = paired.knowledge.profiles["A"]
+    profile.relations[:] = [r for r in profile.relations if r.name not in ("归入通用任务", "归入通用关注点")]
+    data = read(paired, rank_dimension="scene")
+    assert "A" in data.consumer_map.ungrouped and data.insights.dimension_focus.sku == "A"
+    assert data.insights.market_examples[-2].order[0].current.units == 3
+
+
+def test_two_scene_labels_on_one_need_share_the_same_sales(sized):
+    _link(sized, "A", [("a", "控制用电")])
+    _link(sized, "X", [("b", "节能")])
+    p = sized.knowledge.profiles["X"]
+    p.definitions["S2"] = p.definitions["S"].model_copy(update={"code": "S2", "node": "S2", "title": "夏季聚餐"})
+    p.relations.append(Relation(domain="battlefield", source="U1", target="S2", name="归入通用场景", evidence={}))
+    overview = read(sized)
+    assert overview.insights.comparison is None
+    data = read(sized, rank_dimension="scene")
+    ranking = data.insights.market_examples[-2]
+    assert [(x.key, x.additional_skus) for x in ranking.order] == [("S", ("A", "X")), ("S2", ())]
+    pair = data.insights.comparison
+    assert pair.shared.skus == pair.same_question_skus == ("X",)
+    assert pair.union.channels[-1].current.units == 7 and pair.shared.channels[-1].current.units == 4
+    assert pair.left_only.skus == ("A",) and not pair.right_only.skus
 
 
 def test_partial_scene_and_same_standard_required(paired):
@@ -204,7 +246,6 @@ def test_duplicate_labels_and_no_classification(sized):
     assert read(sized, group="task:b").consumer_map.selected_group == "task:b"
 
 
-
 @pytest.mark.skipif(not shutil.which("node"), reason="cross-language verification requires Node")
 def test_mcp_responses_and_in_memory_selection(paired):
     async def collect():
@@ -214,6 +255,8 @@ def test_mcp_responses_and_in_memory_selection(paired):
             for scope in ({}, {"group_name": "用电"}, {"group_name": "节能", "compare_group": "控制用电"},
                           {"limit": 1, "version": paired.version, "offset": 3},
                           {"week": "26W02", "metric": "units"}, {"weeks": 2, "metric": "revenue"},
+                          {"rank_dimension": "scene"}, {"rank_dimension": "audience", "metric": "units"},
+                          {"rank_dimension": "concern", "limit": 1},
                           {"path_filter": {"scene": "炎热天气", "audience": "小家庭"}},
                           {"path_filter": {"scene": "不存在"}}):
                 args = dict(category_code="REFRIGERATOR", view="demand", weeks=1, limit=5) | scope
@@ -283,6 +326,7 @@ for(const change of [
   d=>d.insights.path_coverage[0].example.node='other',
   d=>d.insights.comparison.union.skus.pop(),
   d=>d.insights.market_examples[3].order[1].additional_skus=[],
+  d=>d.insights.market_examples[3].tied_totals[0].evidence_sha256='0'.repeat(64),
   d=>d.report.findings[1].evidence_refs=d.report.findings[2].evidence_refs,
   d=>d.provenance.evidence[1].field_path=d.provenance.evidence[2].field_path,
   d=>d.follow_ups[1].answer='other',
@@ -291,7 +335,7 @@ for(const change of [
   const changed=structuredClone(data); change(changed);
   assert.throws(()=>study.verify(changed,{args}),String(change));
 }
-for(const override of [{group_name:'节能'},{category_code:'TV'},{metric:'units'},{weeks:2},{offset:5},
+for(const override of [{group_name:'节能'},{category_code:'TV'},{metric:'units'},{rank_dimension:'scene'},{weeks:2},{offset:5},
   {week:'26W02'},{path_filter:{scene:'other'}},{version:'old'}]){
   assert.throws(()=>study.present(data,{args:{...args,...override}}));
 }

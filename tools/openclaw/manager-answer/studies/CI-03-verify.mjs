@@ -46,11 +46,13 @@ function identity(data, args) {
   if (insights) {
     const filter = args.path_filter ? {scene: null, audience: null, concern: null, value: null, ...args.path_filter} : null;
     Object.assign(query, {metric: args.metric ?? "both", path_filter: filter, group_name: args.group_name ?? null,
-      compare_group: args.compare_group ?? null});
-    check(insights.method_version === "1.1" && insights.metric === query.metric && same(filter, insights.path_filter));
+      compare_group: args.compare_group ?? null, rank_dimension: args.rank_dimension ?? null});
+    check(insights.method_version === "1.1" && insights.metric === query.metric &&
+      insights.rank_dimension === query.rank_dimension && same(filter, insights.path_filter));
     payload.insights = insights;
   } else {
-    requireInput(!args.group_name && !args.compare_group && !args.path_filter && (!args.metric || args.metric === "both"),
+    requireInput(!args.group_name && !args.compare_group && !args.path_filter && !args.rank_dimension &&
+      (!args.metric || args.metric === "both"),
       "旧版地图只支持原有分组与款数摘要，无法核对指定条件。");
   }
   const content = ["suggestions-v1", "ConsumerMapData", payload, query, report, follow_ups, provenance.evidence];
@@ -225,6 +227,31 @@ function verifyInsights(page, insights, args) {
     check(sameSet(insights.filtered_union.skus, covered));
     verifyChannels(page, insights.filtered_union.channels, covered.size);
   }
+  if (args.rank_dimension) {
+    const axis = args.rank_dimension;
+    check(["audience","scene","concern"].includes(axis) && !args.path_filter && !page.selected_group);
+    table.clear();
+    for (const entry of insights.dimensions.filter(d => d.dimension === axis)) {
+      check(!table.has(entry.code));
+      table.set(entry.code, insights.dimension_markets[entry.market_index]);
+    }
+    const sample = insights.dimension_focus;
+    if (table.size) {
+      const lead = insights.market_examples.find(r => r.order.length &&
+        (insights.metric === "both" || insights.metric === r.metric));
+      check(sample && sample.code === (lead?.order[0].key ?? table.keys().next().value));
+      const pool = table.get(sample.code).skus;
+      check(pool.includes(sample.sku) && named(sample.node) && named(sample.model) &&
+        count(sample.unregistered) && Object.values(sample.brands).every(count) &&
+        Object.values(sample.brands).reduce((s, n) => s + n, sample.unregistered) === pool.length);
+      if (Object.hasOwn(page.members, sample.sku)) {
+        const p = page.members[sample.sku], n = p.needs.find(n => n.node === sample.node);
+        check(n?.factor === sample.factor && p.product.model === sample.model);
+        const tags = axis === "concern" ? common(n) : n[axis + "s"].flatMap(x => x.tags);
+        check(tags.some(t => t.code === sample.code));
+      }
+    } else check(sample === null);
+  } else check(insights.dimension_focus === null);
   check(insights.market_examples.length === page.category_channels.length * 2);
   for (const [n, list] of insights.market_examples.entries()) {
     const i = Math.floor(n / 2), base = page.category_channels[i], m = list.metric;
@@ -288,10 +315,12 @@ export function verify(data, {args}) {
   const items = data.insights.path_coverage;
   const lead = data.insights.market_examples.find(r => r.order.length &&
     (data.insights.metric === "both" || data.insights.metric === r.metric));
-  const focus = page.selected_group || !lead ? items.findIndex(t => t.example)
+  const axis = args.rank_dimension;
+  const focus = axis ? -1 : page.selected_group || !lead ? items.findIndex(t => t.example)
     : items.findIndex(t => t.key === lead.order[0].key);
   const pointers = ["/insights/market_examples"];
-  if (items.some(t => t.example)) {
+  if (data.insights.dimension_focus) pointers.push("/insights/dimension_focus");
+  else if (!axis && items.some(t => t.example)) {
     check(focus >= 0);
     pointers.push("/insights/path_coverage/" + focus);
   }
@@ -301,10 +330,12 @@ export function verify(data, {args}) {
     pointers.push(args.path_filter ? "/insights/path_coverage/" + i + "/filtered_market" : "/consumer_map/groups/" + i);
   check(pointers.length === rows.length);
   const add = pointer => pointers.push(pointer) - 1;
-  const market = [0, add("/consumer_map/category_channels"),
-    add(args.path_filter ? "/insights/path_coverage" : "/consumer_map/groups")];
+  const market = [0, add("/consumer_map/category_channels")];
+  if (axis) market.push(add("/insights/dimensions"), add("/insights/dimension_markets"));
+  else market.push(add(args.path_filter ? "/insights/path_coverage" : "/consumer_map/groups"));
   if (args.path_filter) market.push(add("/insights/filtered_union"));
-  const path = focus < 0 ? [] : [1, add("/insights/path_coverage/" + focus + "/example")];
+  const path = data.insights.dimension_focus ? [1, ...market.slice(2)] :
+    focus < 0 ? [] : [1, add("/insights/path_coverage/" + focus + "/example")];
   const ids = list => list.map(i => evidence[i].evidence_id);
   check(pointers.length === evidence.length && rows[0].detail === data.summary &&
     evidence.every((e, i) => e.field_path === pointers[i]) &&

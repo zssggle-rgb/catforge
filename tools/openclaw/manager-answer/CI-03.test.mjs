@@ -48,6 +48,29 @@ test("CI-03 never widens a filtered market or uses a layout query for one channe
   }
 });
 
+test("CI-03 separates single dimensions, a named filter, and quoted market names", async () => {
+  for (const [prompt, extra] of [
+    ["冰箱哪些客群已经有成交规模？", {rank_dimension: "audience"}],
+    ["冰箱哪些客群的成交规模最大？", {rank_dimension: "audience"}],
+    ["冰箱按消费人群看销量", {rank_dimension: "audience", metric: "units"}],
+    ["冰箱哪些场景有成交规模？", {rank_dimension: "scene"}],
+    ["冰箱需求地图，场景成交规模最大的是哪个？", {rank_dimension: "scene"}],
+    ["冰箱需求地图按场景看销售额", {rank_dimension: "scene", metric: "revenue"}],
+    ["冰箱哪个关注点成交最高？", {rank_dimension: "concern"}],
+    ["冰箱关注点“耗电量”的成交规模", {path_filter: {concern: "耗电量"}}],
+    ["冰箱场景“炎热天气”的成交规模", {path_filter: {scene: "炎热天气"}}],
+    ["冰箱哪些需求组合已形成规模？", {}],
+  ]) assert.deepEqual(study.args(ctx(prompt)), {...base, ...extra}, prompt);
+  for (const prompt of ["冰箱市场「客群」的成交规模", "冰箱市场「场景」的成交规模",
+    "冰箱市场「消费人群」的成交规模", "冰箱细分市场为“关注点”的销量", '冰箱基础市场 "需求组合" 销售额']) {
+    assert.equal(study.match(ctx(prompt)), 0, prompt);
+  }
+  for (const prompt of ["冰箱客群、场景的成交规模", "冰箱需求组“节能”按客群看销量",
+    "冰箱需求地图只看市场「客群」", "冰箱需求地图，场景“夏季”按关注点看销售额"]) {
+    assert.throws(() => study.args(ctx(prompt)), Clarify, prompt);
+  }
+});
+
 test("CI-03 leaves product demand, value, layout, competition, motivation and market attribution separate", () => {
   for (const prompt of ["我品冰箱满足了哪些需求组合？", "冰箱有哪些价值需求我们没有合适的产品覆盖？",
     "冰箱这款适合什么家庭，需求什么场景？", "冰箱产品现在主要在提供哪些价值？每种价值对应多大生意？",
@@ -86,7 +109,7 @@ function oldReceipt() {
 test("CI-03 legacy overview retains only verified coverage; no made-up paths or ranking", () => {
   const data = oldReceipt();
   assert.deepEqual(study.present(data,{args:base}).primary, data.report.findings);
-  for (const args of [{metric:"revenue"},{group_name:"节能"},{path_filter:{scene:"夏季"}}])
+  for (const args of [{metric:"revenue"},{group_name:"节能"},{path_filter:{scene:"夏季"}},{rank_dimension:"scene"}])
     assert.throws(() => study.verify(data,{args:{...base,...args}}), Clarify);
   for (const modify of [d=>d.consumer_map.members = {}, d=>d.consumer_map.weekly_edition.version = "old",
     d=>d.follow_ups[1].answer = "随意答", d=>d.gaps = [], d=>d.provenance.evidence[0].field_path = "/summary"]) {

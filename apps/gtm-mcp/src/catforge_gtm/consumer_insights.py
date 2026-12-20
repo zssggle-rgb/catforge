@@ -9,9 +9,10 @@ from pydantic import Field
 from .catalog import Digest, ProductScope, Record, Text, canonical_hash, require
 from .consumer_map import ConsumerMap, NeedGroup, NeedLink, NeedTotal, _basis, _market_size
 from .demand import Audience, ContextItem, Criterion, Need, Target
-from .market_size import MarketStudy, Totals, channel_sizes, observed_totals
+from .market_size import MarketStudy, Totals, channel_sizes
 
 Metric = Literal["units", "revenue", "both"]
+RankDimension = Literal["audience", "scene", "concern"]
 
 
 class PathFilter(Record):
@@ -33,6 +34,14 @@ class DimensionEntry(Record):
     questions: int
     links_sha256: Digest
     market_index: int
+
+
+class DimensionFocus(NeedLink):
+    code: Text
+    model: Text
+    factor: Text
+    brands: dict[Text, int]
+    unregistered: int
 
 
 class Witness(NeedLink):
@@ -72,6 +81,7 @@ class AdditionalCoverage(Record):
     additional_skus: tuple[Text, ...]
     current: Totals
     evidence_sha256: Digest
+    evidence_examples: tuple[Text, ...]
 
 
 class Increment(AdditionalCoverage):
@@ -99,6 +109,8 @@ class Pair(Record):
 class DemandInsights(Record):
     method_version: Literal["1.1"] = "1.1"
     metric: Metric
+    rank_dimension: RankDimension | None
+    dimension_focus: DimensionFocus | None
     path_filter: PathFilter | None
     roster: tuple[Text, ...]
     questions: int
@@ -134,9 +146,9 @@ def dimension_members(needs):
     return rows
 
 
-def _directory(needs, reach):
+def _directory(rows, reach):
     indices, entries = {}, []
-    for (dimension, code, name), refs in sorted(dimension_members(needs).items()):
+    for (dimension, code, name), refs in sorted(rows.items()):
         skus = tuple(sorted({s for s, _ in refs}))
         index = indices.setdefault(skus, len(indices))
         entries.append(DimensionEntry(dimension=dimension, code=code, name=name, questions=len(refs),
@@ -239,10 +251,7 @@ def trace_need_paths(result, group, needs, reach, path_filter):
     return trace, complete
 
 
-def _rank(study, groups, index, metric, denominator):
-    channel = denominator.channel
-    current = set(study.windows.current)
-    facts = [r for r in study.observations if r.channel == channel and r.week in current]
+def _rank(groups, index, metric, denominator, reach):
     known, unknown = [], []
     for key, group in groups.items():
         value = getattr(group.channels[index].current, metric)
@@ -250,23 +259,25 @@ def _rank(study, groups, index, metric, denominator):
             unknown.append(key)
         else:
             known.append((value, key))
-    def coverage(rank, skus):
-        rows = [row for row in facts if row.sku in skus]
-        return AdditionalCoverage(rank=rank, additional_skus=sorted(skus),
-                                  current=observed_totals(rows, len(skus) * len(current)),
-                                  evidence_sha256=canonical_hash([r.evidence_id for r in rows]))
+
+    def coverage(skus):
+        # Like PR-03, show current totals but bind the complete MR-04 comparison window.
+        extra = reach(skus)
+        row = extra.channels[index]
+        return dict(additional_skus=extra.skus, current=row.current, evidence_sha256=row.evidence_sha256,
+                    evidence_examples=row.evidence_examples)
 
     order, seen, tied_totals = [], set(), []
     for _, ties in groupby(sorted(known, key=lambda t: (-t[0], t[1])), key=lambda t: t[0]):
         rank, layer = len(order) + 1, set()
         for _, key in ties:
             extra = set(groups[key].skus) - seen
-            order.append(Increment(key=key, **coverage(rank, extra).model_dump()))
+            order.append(Increment(key=key, rank=rank, **coverage(extra)))
             layer.update(extra)
         if len(order) > rank:
-            tied_totals.append(coverage(rank, layer))
+            tied_totals.append(AdditionalCoverage(rank=rank, **coverage(layer)))
         seen.update(layer)
-    return Ranking(channel=channel, metric=metric, order=order, unranked=unknown, tied_totals=tied_totals)
+    return Ranking(channel=denominator.channel, metric=metric, order=order, unranked=unknown, tied_totals=tied_totals)
 
 
 def compare_group_coverage(groups, links, reach, *, explicit):
@@ -284,7 +295,8 @@ def compare_group_coverage(groups, links, reach, *, explicit):
 
 
 def analyze_demand(result: ConsumerMap, study: MarketStudy, groups, *, metric: Metric = "both",
-                   path_filter: PathFilter | None = None, explicit=False, clarification=None):
+                   path_filter: PathFilter | None = None, rank_dimension: RankDimension | None = None,
+                   explicit=False, clarification=None):
     catalog = {m.sku: m for m in study.market_map.members}
     require(result.version == study.market_map.version and result.weekly_edition == study.weekly_edition
             and study.market_map.scope.model_dump(include=set(ProductScope.model_fields)) == result.scope.model_dump()
@@ -315,12 +327,31 @@ def analyze_demand(result: ConsumerMap, study: MarketStudy, groups, *, metric: M
         links[g.key] = {(link.sku, link.node) for link in (trace.matching if path_filter else g.links)}
     if path_filter and not any(g.skus for g in selected.values()):
         clarification = "没有同题匹配这些条件的已核记录，请确认场景、客群或选择标准的登记全名。"
+    rows = dimension_members(needs)
+    dimensions, markets = _directory(rows, reach)
+    if rank_dimension:
+        # A single-dimension question includes orphan needs without a task or fallback group.
+        require(not path_filter and not explicit and groups == result.groups, "单维排序须使用完整品类")
+        selected, links = {}, {}
+        for entry in dimensions:
+            if entry.dimension == rank_dimension:
+                require(entry.code and entry.code not in selected, "通用维度编码或名称冲突")
+                selected[entry.code] = markets[entry.market_index]
+                links[entry.code] = rows[rank_dimension, entry.code, entry.name]
     leaders, pair = compare_group_coverage(selected, links, reach, explicit=explicit)
-    dimensions, markets = _directory(needs, reach)
     filtered = reach({s for g in selected.values() for s in g.skus}) if path_filter else None
-    rankings = [_rank(study, selected, i, m, c) for i, c in enumerate(result.category_channels)
+    rankings = [_rank(selected, i, m, c, reach) for i, c in enumerate(result.category_channels)
                 for m in ("units", "revenue")]
+    focus = None
+    if rank_dimension and selected:
+        code = next((r.order[0].key for r in rankings if r.order and metric in ("both", r.metric)), next(iter(selected)))
+        sku, node = min(links[code])
+        brands = Counter(result.members[s].product.brand for s in selected[code].skus)
+        unknown = brands.pop(None, 0)
+        focus = DimensionFocus(code=code, sku=sku, node=node, model=result.members[sku].product.model,
+                               factor=needs[sku, node].factor, brands=dict(brands), unregistered=unknown)
     return DemandInsights(metric=metric, path_filter=path_filter, roster=tuple(result.members), questions=len(needs),
+                          rank_dimension=rank_dimension, dimension_focus=focus,
                           grouped_questions=len(grouped), complete_questions=len(complete),
                           complete_skus=len({sku for sku, _ in complete}), path_coverage=traces,
                           dimensions=dimensions, dimension_markets=markets, filtered_union=filtered,
