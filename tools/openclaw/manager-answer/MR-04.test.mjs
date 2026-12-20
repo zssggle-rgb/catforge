@@ -38,6 +38,32 @@ test("preserve channel, endpoints, metric, dimensions and operation order", asyn
   assert.ok(!all.args.channel && !all.args.brand);
 });
 
+test("a point share uses all markets, while a named market's scale and brand mix stay scoped", async () => {
+  const full = { ...defaults, limit: 30 };
+  assert.deepEqual((await route("平台电商近四周多门冰箱占比多少")).args, full);
+  for (const prompt of ["冰箱市场多门冰箱销量占比下降最多吗", "冰箱市场中多门冰箱的销量份额",
+    "多门冰箱占冰箱市场份额多少", "冰箱市场「多门冰箱」的份额变了多少"]) {
+    const task = await route(prompt);
+    assert.equal(task.question, "MR-04");
+    assert.deepEqual(task.args, { category_code: "REFRIGERATOR", weeks: 1, view: "size", dimension: "market",
+      comparison_metric: prompt.includes("销量") ? "units" : "revenue", period_comparison: true, limit: 30 });
+    assert.equal(task.study.ctx.prompt, prompt);
+  }
+  const scoped = { ...defaults, market: "多门冰箱" };
+  assert.deepEqual((await route("平台电商近四周多门冰箱规模多大")).args, scoped);
+  assert.deepEqual((await route("近四周多门冰箱平台电商各品牌的销量份额")).args,
+    { ...scoped, dimension: "brand", comparison_metric: "units" });
+});
+
+test("separate catalog membership, market share changes and per-channel scale", async () => {
+  assert.deepEqual((await route("平台电商的冰箱，最近4周哪些细分市场占比升了？")).args, defaults);
+  const { channel, ...each } = defaults;
+  assert.deepEqual((await route("冰箱近四周按渠道看规模变化")).args, each);
+  assert.deepEqual((await route("冰箱近四周分渠道看各品牌的份额")).args, { ...each, dimension: "brand" });
+  for (const prompt of ["冰箱市场包含哪些细分市场？", "多门冰箱战场 M4-01 和 M4-04 交集有哪些机型？"])
+    assert.equal((await route(prompt)).question, "MR-03", prompt);
+});
+
 test("no read when qualifiers cannot be represented", async () => {
   for (const prompt of ["冰箱平台电商占全渠道份额多少", "冰箱市场渠道份额怎样变了", "冰箱市场排除多门冰箱的份额",
     "最近十四周冰箱市场份额", "近四周对比前两周冰箱市场份额", "上月冰箱市场份额", "冰箱市场份额只看容声",
@@ -46,7 +72,9 @@ test("no read when qualifiers cannot be represented", async () => {
     "冰箱市场26W02对26W03规模", "冰箱市场近四周26W08对26W07销量", "最近四周平台电商市场份额",
     "冰箱平台电商和专业电商市场规模", "冰箱各战场的规模", "多门冰箱战场M4-01与M4-02规模",
     "冰箱市场26W08和26W04占比", "冰箱市场25W53份额", "冰箱市场26W99份额", "冰箱市场26W00份额",
-    "冰箱市场中多门冰箱的销量份额", "多门冰箱占冰箱市场份额多少", "冰箱市场平台电商占比多少"]) {
+    "冰箱市场只看多门冰箱的销量份额", "冰箱市场平台电商占比多少", "冰箱近四周按渠道看份额",
+    "最近四周冰箱平台电商按渠道看销量和份额", "冰箱近四周分渠道看销量占比", "冰箱各渠道的份额怎么变了",
+    "近四周冰箱按 渠道 看份额", "冰箱未归属的销量份额"]) {
     await assert.rejects(dispatch(prompt, new AbortController().signal, {
       read: () => assert.fail("unexpected read"), pick: () => assert.fail("unexpected pick"),
       classify: () => assert.fail("unexpected classification"),

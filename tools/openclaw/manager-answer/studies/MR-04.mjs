@@ -1,17 +1,20 @@
 import { createHash } from "node:crypto";
 import { requireInput } from "../study-kit.mjs";
 
-const measure = /规模|市场容量|盘子|有多大|增长|增速|涨幅|降幅|份额|占比|销量|销额|销售额|量额|卖了多少|成交量|成交额|各占/;
+const measure = /规模|市场容量|盘子|有多大|增长|增速|涨幅|降幅|销量|销额|销售额|量额|卖了多少|成交量|成交额/;
 const other = /需求|消费者|价值地图|市场地位|市场位置|增长空间|机会|风险|竞争|集中度|分散|布局|优势|排名|第几|我品|我们|本品|降价|调价|策略|增长靠|产品结构|组合减量|如何选择|怎么选|先查自己|保住|多卖多少/;
 const fieldCode = /\bM\d+-\d+\b/gi;
 const quoted = /(?:基础市场|细分市场|市场)\s*[是为]?\s*[「“"]([^」”"]+)[」”"]/gu;
 const doors = /(?:单门与两门|多门|三门|对开门)冰箱/g;
 const dimensions = { market: "基础市场", sku: "机型", brand: "品牌", price_band: "价格带" };
+const share = /份额|占比|各占|占(?:了)?多少/;
+const maxPageSize = 30;
 
 function match({ prompt, models, category }) {
-  if (models.length || other.test(prompt) || !measure.test(prompt)) return 0;
+  if (models.length || other.test(prompt) || !(measure.test(prompt) || share.test(prompt)) ||
+    /款数|多少款|机型数|成员数/.test(prompt)) return 0;
   if (/市场|战场|哪块|品类|大盘|价带|价格带|品牌构成|各品牌|各机型|各款|平台电商|专业电商/.test(prompt)) return 2;
-  return category && /份额|占比|规模|盘子/.test(prompt) ? 2 : 0;
+  return category && (share.test(prompt) || /规模|盘子/.test(prompt)) ? 2 : 0;
 }
 
 const weekWords = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二", "十三"];
@@ -64,6 +67,13 @@ const mapWords = new RegExp([
   /还是|以及|和|与|及|的|了|有|没|吗|呢|在|里|中|内|从|是|都|[\s，,。！？?！、：:（）()]/,
 ].map(re => re.source).join("|"), "giu");
 
+// A named market may be the numerator. Filtering the denominator to this
+// same market before grouping would turn its share into a tautology.
+function namedShare(prompt, scope, dimension) {
+  return dimension === "market" && !scope.fields && !scope.coverage && share.test(prompt.replace(quoted, " "))
+    ? scope.market : undefined;
+}
+
 function args({ category, prompt, models, channel, channels = [], dimension }) {
   requireInput(category && !models.length && !dimension, "请给出一个授权品类，单一品牌或型号请另查市场地位。");
   requireInput(channels.length <= 1 && !/全渠道|跨渠道|渠道(?:间|占比|份额|构成)|占.{0,5}渠道|两个渠道|合计渠道|各渠道各占/.test(prompt),
@@ -80,7 +90,19 @@ function args({ category, prompt, models, channel, channels = [], dimension }) {
     .filter(([, pattern]) => pattern.test(rest));
   requireInput(selected.length <= 1 && !(selected.length && /按(?:细分|基础)?市场|各(?:细分|基础)市场/.test(rest)),
     "请一次选择一种构成维度，按基础市场、品牌、机型或价带查看。");
-  if (scope.market || scope.coverage) {
+  const grouping = selected[0]?.[0] ?? "market";
+  const target = namedShare(prompt, scope, grouping);
+  const plain = rest.replace(/\s/g, "");
+  const channelBreakdown = /(?:按|分|各|不同|每个)渠道|渠道的(?:销量|销额|销售额)?(?:份额|占比)/.test(plain);
+  const within = selected.length || /各(?:基础|细分)?市场|哪些(?:基础|细分)?市场|(?:基础|细分)市场(?:的)?(?:销量|销额)?(?:份额|占比)/.test(plain);
+  requireInput(!(share.test(plain) && channelBreakdown && !within),
+    "请说明要在各渠道内看基础市场、品牌、机型还是价带的份额。渠道本身占整体的份额尚不可核算。");
+  requireInput(!(scope.coverage && grouping === "market" && share.test(plain)),
+    "请说明要在这组机型内看哪种构成，或按整个品类查看基础市场份额。");
+  if (target) {
+    requireInput(!/只看|仅看|只查|仅查|限定/.test(rest),
+      "请明确是看该市场占品类的份额，还是只在该市场内查看品牌、机型或价带构成。");
+  } else if (scope.market || scope.coverage) {
     requireInput(!/占(?:了)?(?:整个|品类|冰箱|大盘|市场|基础市场)|(?:冰箱市场|品类|大盘)(?:中|里|内)/.test(rest),
       "指定市场或战场后只计算集合内的构成。请另按品类查看各基础市场份额。");
     rest = rest.replace(/只看|仅看|只查/g, " ");
@@ -89,8 +111,8 @@ function args({ category, prompt, models, channel, channels = [], dimension }) {
     "请用已发布市场全名和业务周说明范围。单品牌、额外规格或自定价档不能替代完整市场分母。");
   const units = /销量|成交量/.test(rest) && !/销额|销售额|成交额|量额/.test(rest);
   return { category_code: category, view: "size", period_comparison: true,
-    comparison_metric: units ? "units" : "revenue", dimension: selected[0]?.[0] ?? "market",
-    ...(channel && { channel }), ...time, ...scope };
+    comparison_metric: units ? "units" : "revenue", dimension: grouping,
+    ...(channel && { channel }), ...time, ...(target ? { limit: maxPageSize } : scope) };
 }
 
 function check(value) {
@@ -276,8 +298,10 @@ const questions = [
   ["两个战场合起来怎么算？", "两场限定同一基础市场，取并集后每款每周每渠道只计一次。", "/coverage"],
 ];
 
-function bind(data, { args: q }) {
+function bind(data, { args: q, prompt }) {
   const { selection: s, coverage, channels, provenance } = data;
+  const target = prompt && namedShare(prompt, selection(prompt), q.dimension);
+  if (target) check(!q.market && !q.fields && !q.coverage && !q.offset && q.limit === maxPageSize);
   check(q.view === "size" && q.period_comparison === true && !q.brand && !data.brand && !data.question_id &&
     !data.reply && data.method_version === "1.0" && data.dimension === q.dimension && data.version &&
     (!q.version || q.version === data.version) && data.scope.category_code === q.category_code &&
@@ -302,6 +326,9 @@ function bind(data, { args: q }) {
     verifyChannel(data, q, page);
     const c = page.comparison, name = page.channel, path = "/channels/" + i;
     check(name && c.members_sha256 === channels[0].comparison.members_sha256);
+    if (target) requireInput(c.rows.length === c.component_count &&
+      c.rows.filter(r => r.key === target && r.label === target).length === 1,
+      "当前页无法在完整品类中核对这个市场，请确认授权目录中的基础市场全名和份额分母。");
     primary.push(take(name + "规模与覆盖", path, "授权同渠道周成交 " + page.evidence_sha256));
     primary.push(take(name + "同款与覆盖贡献", path + "/comparison", "同款及逐指标分组 " + c.evidence_sha256));
     const metric = c.metric === "units" ? "销量" : "销额";
@@ -313,7 +340,8 @@ function bind(data, { args: q }) {
     for (const [j, row] of c.rows.entries()) {
       const item = take(name + dimensions[q.dimension] + "明细 · " + row.label,
         path + "/comparison/rows/" + j, "按组两期成交 " + row.evidence_sha256);
-      if (!c.leaders.some(r => r.evidence_sha256 === row.evidence_sha256)) optional.push(item);
+      if (!c.leaders.some(r => r.evidence_sha256 === row.evidence_sha256))
+        (target && row.key === target ? primary : optional).push(item);
     }
   }
   const roster = take("授权成员", "/coverage", "MR-03 冻结成员");
