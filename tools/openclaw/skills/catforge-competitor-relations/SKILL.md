@@ -1,9 +1,17 @@
 ---
 name: catforge-competitor-relations
-description: Answer CR-05 by looking up a product's directed competitors or reverse-checking which own SKUs list a competitor.
+description: 冰箱等产品的直接竞品、原竞品榜与反查。若问低价影响或销量冲击，直接读取竞品动态简报。
 ---
 
 # 双向竞品关系
+
+## 单款与竞品问答
+
+查静态关系用 both，从我品出发时改传 own。用户问低价、竞争压力、哪些产品销量受到影响或冲击时，第一步直接用 view=dynamics, compact=true，已有逐款关系、量价、市场基准和反例。
+
+优先调用 `analyze_new_competitor_impact`，参数为 `{"competitor":"用户提供的品牌及型号","view":"both","lookup":"model","compact":true}`。将示意文字换成原问题的产品名，保留完整后缀。不要预先猜编码、补品类或从目录枚举。
+
+简报模式读取 `manager_report` 即可回答，后文的明细步骤只在用户要追溯证据时使用。逐项核对品牌、型号、渠道、前后期和数字方向。看到 `choose_model` 保持多款独立，不能猜选或求和。收到简报就作答，缺少周记录时说明缺口并停止，不能循环查其他工具。调用错误只在确认参数修正后重试一次，不把调用失败当作资料缺失。
 
 当用户问「这款我品主要跟谁竞争」「竞品 X 进了哪些我品的竞品榜」时，确认品类、角色及完整型号。用 MCP `analyze_new_competitor_impact` 从 `own` 或 `competitor` 选一个起点。查榜时用 `view:"rankings"`，同时关心购买任务和原榜时用 `view:"both"`。完整型号传 `lookup:"model"`，保留后缀。
 

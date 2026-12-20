@@ -14,13 +14,16 @@ from .brand_report import BrandReport as BrandAudienceReport
 from .brand_report import BrandRequest, brand_profiles_available, get_brand_profile
 from .brand_risk_report import BrandRiskReport
 from .business_performance import BusinessReport
-from .categories import MONITOR, CategoryInput, MonitorRequest, MonitorResult, monitor, select
+from .categories import MONITOR, MonitorRequest, MonitorResult, monitor
 from .competitive_comparison import CompetitiveReport
 from .competitor_dynamics import DynamicsReport
 from .competitor_profile import CompetitorProfileReport
 from .competitor_strategy import StrategyReport
 from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, LayoutReport, consumer_map_handler
-from .impact_report import ChoiceReport, ImpactRequest, OwnCompetitorReport, RankingReport, explain_impact
+from .expert_dispatch import CategoryImpact, CategoryPair, CategoryPerformance, CategoryProfile, endpoint
+from .identity import Selection
+from .impact_report import ChoiceReport, OwnCompetitorReport, RankingReport
+from .manager_brief import ManagerBrief
 from .iteration_plan import IterationReport
 from .market import available as market_available
 from .market_competition_report import CompetitionReport
@@ -37,10 +40,10 @@ from .product_diagnosis import DiagnosisBrief, DiagnosisReport
 from .product_value import value_map_available
 from .product_value_report import BrandCapabilityReport, BrandValueReport, ValueMapReport, ValueMapRequest, get_product_value_map
 from .promotion_report import PromotionReport
-from .products import PairRequest, PerformanceRequest, ProductReport, compare, performance, resolve_short_name
+from .products import ProductReport
 from .profile import (
     BenchmarkReport, CampaignReport, ContentScriptReport, DemandReport, MessageReport, ProfileReport,
-    ProfileRequest, PurchaseDecisionReport, get_sku_profile,
+    PurchaseDecisionReport,
 )
 from .release import Snapshot, load_collection
 from .sample import sample
@@ -50,10 +53,10 @@ TOOL = types.Tool(
     name="analyze_new_competitor_impact",
     description="传 own 查询一款我品的竞品，或传 competitor 反查一款竞品涉及哪些我品。"
                 "可按双向选购关系、类型及购买条件查询，也可查品牌原榜。"
-                "view=dynamics 从竞品查看连续周成交、报价观察及关联我品。",
-    inputSchema=ImpactRequest.model_json_schema(),
+                "竞品低价对谁有影响、销量是否受冲击用 view=dynamics, compact=true。直接传竞品品牌及型号或冰箱容量简称，多款分开返回，按 manager_report 答复。",
+    inputSchema=CategoryImpact.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        ChoiceReport | RankingReport | OwnCompetitorReport | DynamicsReport).json_schema(mode="serialization")},
+        ChoiceReport | RankingReport | OwnCompetitorReport | DynamicsReport | ManagerBrief | Selection).json_schema(mode="serialization")},
     annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False),
 )
 
@@ -61,37 +64,36 @@ TOOL = types.Tool(
 PERFORMANCE = types.Tool(
     name="analyze_key_product_performance",
     description="复盘我品近期成交、渠道变化、卖点与同门差异。使用 own 指定我品，不接受 keyword。"
-                "指定 view=business_performance 查看单款近四周和近十三周量价、渠道及店铺报价。"
+                "指定 view=business_performance 及 compact=true 查单款近四周和近十三周量价、渠道及店铺报价。"
                 "问经营表现和要采取的措施，优先用 view=diagnosis、compact=true，返回多周期、固定样本份额、同门、竞品及行动依据。"
                 "冰箱可传 own=品牌加容量简称、lookup=model。多款时由用户选择。"
                 "view=price_adjustment 按指定渠道试算上调、维持、下调和恢复门槛。",
-    inputSchema=PerformanceRequest.model_json_schema(),
+    inputSchema=CategoryPerformance.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        ProductReport | BusinessReport | DiagnosisReport | DiagnosisBrief | PriceReport).json_schema(mode="serialization")},
+        ProductReport | BusinessReport | DiagnosisReport | DiagnosisBrief | PriceReport | ManagerBrief | Selection).json_schema(mode="serialization")},
     annotations=TOOL.annotations,
 )
 PAIR = types.Tool(
     name="compare_products",
     description="指定我品和竞品，对照产品配置、卖点和同周同渠道的成交量价。"
-                "view=competitive_comparison 可读选购问题、价值回应、近四周及十三周的可比成交和观察份额。"
+                "view=competitive_comparison, compact=true 可按双方品牌加型号读取选购问题、价值回应、近四周及十三周的可比成交和观察份额。"
                 "view=iteration_plan 指定渠道，查看冰箱迭代候选及样机验收条件。",
-    inputSchema=PairRequest.model_json_schema(),
+    inputSchema=CategoryPair.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
-        ProductReport | CompetitiveReport | IterationReport).json_schema(mode="serialization")},
+        ProductReport | CompetitiveReport | IterationReport | ManagerBrief | Selection).json_schema(mode="serialization")},
     annotations=TOOL.annotations,
 )
 PROFILE = types.Tool(
     name="get_sku_profile",
-    description="按我品或竞品准确编码或完整型号读取单款画像。默认 product_definition 查厂家定位、价值、卖点与配置。"
+    description="按我品或竞品编码、品牌加型号或冰箱简称读取单款画像。智能体传 compact=true。默认 product_definition 查厂家定位、价值、卖点与配置。"
                 "为谁解决什么问题、客群、使用场景、任务、关注点、标准及本款回应请指定 profile_type=consumer_demand。"
                 "冰箱同档配置及安装条件对照请指定 profile_type=product_benchmark 和已发布渠道。"
                 "用 purchase_decision 查入选与比较假设、可核验的消费者自述及具名取舍记录。"
                 "卖点调整方案用 message_strategy，宣传方案用 campaign_plan，内容脚本用 content_script。",
-    inputSchema=ProfileRequest.model_json_schema(),
+    inputSchema=CategoryProfile.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
         ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport | MessageReport | CampaignReport
-        | ContentScriptReport
-    ).json_schema(mode="serialization")},
+        | ContentScriptReport | ManagerBrief | Selection).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 
@@ -159,15 +161,15 @@ BRAND = types.Tool(
 
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):
     handlers = {}
+    snapshots = {snapshot.scope.category_code: snapshot}
     if snapshot.rankings or snapshot.choices:
-        handlers[TOOL.name] = TOOL, ImpactRequest, lambda q: explain_impact(snapshot, q)
+        handlers[TOOL.name] = endpoint(TOOL, CategoryImpact, snapshots)
     if snapshot.catalog.grant.evidence:
-        handlers[PERFORMANCE.name] = PERFORMANCE, PerformanceRequest, lambda q: performance(snapshot, q)
+        handlers[PERFORMANCE.name] = endpoint(PERFORMANCE, CategoryPerformance, snapshots)
         if snapshot.catalog.grant.competitors:
-            handlers[PAIR.name] = PAIR, PairRequest, lambda q: compare(snapshot, q)
+            handlers[PAIR.name] = endpoint(PAIR, CategoryPair, snapshots)
         if snapshot.catalog.grant.own:
-            handlers[PROFILE.name] = PROFILE, ProfileRequest, lambda q: get_sku_profile(
-                {snapshot.scope.category_code: snapshot}, q)
+            handlers[PROFILE.name] = endpoint(PROFILE, CategoryProfile, snapshots)
     if market_available(snapshot):
         handlers[MARKET.name] = MARKET, MarketRequest, lambda q: get_market_map(
             {snapshot.scope.category_code: snapshot}, q)
@@ -187,33 +189,9 @@ def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None 
     return create_app(token, workflows=handlers, check_current=snapshot.check_current, developer_grant=developer_grant)
 
 
-class CategoryImpact(ImpactRequest, CategoryInput):
-    pass
-
-
-class CategoryPerformance(PerformanceRequest, CategoryInput):
-    pass
-
-
-class CategoryPair(PairRequest, CategoryInput):
-    pass
-
-
 def collection_application(snapshots: dict[str, Snapshot], token: str, *, developer_grant: Path | None = None):
     if len(snapshots) == 1:
         return application(next(iter(snapshots.values())), token, developer_grant=developer_grant)
-
-    def routed(query, base, execute):
-        if isinstance(query, CategoryPerformance):
-            query = resolve_short_name(snapshots, query)
-        snapshot = select(snapshots, query)
-        original = base.model_validate(query.model_dump(exclude={"category_code"}))
-        return execute(snapshot, original)
-
-    def handler(tool, request, base, execute):
-        spec = tool.model_copy(update={"inputSchema": request.model_json_schema(),
-                                       "description": tool.description + " 可用 category_code 指定品类。"})
-        return spec, request, lambda q: routed(q, base, execute)
 
     def check_current():
         for snapshot in snapshots.values():
@@ -225,10 +203,10 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
         inputSchema=MonitorRequest.model_json_schema(), annotations=TOOL.annotations,
         outputSchema=MonitorResult.model_json_schema(mode="serialization"))
     handlers = {
-        TOOL.name: handler(TOOL, CategoryImpact, ImpactRequest, explain_impact),
-        PERFORMANCE.name: handler(PERFORMANCE, CategoryPerformance, PerformanceRequest, performance),
-        PAIR.name: handler(PAIR, CategoryPair, PairRequest, compare),
-        PROFILE.name: (PROFILE, ProfileRequest, lambda q: get_sku_profile(snapshots, q)),
+        TOOL.name: endpoint(TOOL, CategoryImpact, snapshots),
+        PERFORMANCE.name: endpoint(PERFORMANCE, CategoryPerformance, snapshots),
+        PAIR.name: endpoint(PAIR, CategoryPair, snapshots),
+        PROFILE.name: endpoint(PROFILE, CategoryProfile, snapshots),
     }
     if any(map(market_available, snapshots.values())):
         handlers[MARKET.name] = MARKET, MarketRequest, lambda q: get_market_map(snapshots, q)

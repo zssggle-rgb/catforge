@@ -1,9 +1,19 @@
 ---
 name: catforge-competitor-dynamics
-description: Answer CR-07 about a competitor's observed changes and linked own products that may warrant monitoring.
+description: 竞品低价、调价、竞争压力、影响哪些我品、销量有没有受到冲击。使用 CatForge 一次查询各款的关系、成交、份额和反例。
 ---
 
 # 竞品动态与影响清单
+
+## 单款与竞品问答
+
+首句保留简报给出的去重款数、末三周触发、未触发和不可判断组数。随后每行只写一组完整竞品型号、对应我品型号、同一渠道、前后四周双方销量和判断。禁止移动其他型号的渠道与数字。分开写本期四周与末周份额，不把末周回升说成整个期间未受损。不要拿机身宽度与厚度相减。
+
+完整简报已经包含反查、报价、周成交、份额和经营信号。多款时先分列每款和关联我品，再分渠道讲最有依据的信号与反例，最后请用户确认后缀或链接。不要把仅上榜的款写成确定受冲击。
+
+优先调用 `analyze_new_competitor_impact`，参数为 `{"competitor":"用户提供的品牌及型号或简称","view":"dynamics","lookup":"model","compact":true}`。将示意文字换成原问题的产品名，保留完整后缀。不要预先猜编码、补品类或从目录枚举。
+
+简报模式读取 `manager_report` 即可回答，后文的明细步骤只在用户要追溯证据时使用。逐项核对品牌、型号、渠道、前后期和数字方向。看到 `choose_model` 保持多款独立，不能猜选或求和。收到简报就作答，缺少周记录时说明缺口并停止，不能循环查其他工具。调用错误只在确认参数修正后重试一次，不把调用失败当作资料缺失。
 
 用 `analyze_new_competitor_impact` 的 `view:"dynamics"`，确认竞品身份和品类。可按责任 SKU 缩小范围，完整型号要保留后缀。
 

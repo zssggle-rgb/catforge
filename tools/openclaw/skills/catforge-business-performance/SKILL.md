@@ -5,6 +5,14 @@ description: 品牌经理问某款近期经营表现怎么样、销量为什么�
 
 # 单品经营表现
 
+## 单款与竞品问答
+
+仅问我品成交和店铺报价时使用。低报价和成交均价分别保留时期。问经营判断与措施仍选 diagnosis。竞品低价冲击直接用 analyze_new_competitor_impact 的 dynamics 简报。
+
+优先调用 `analyze_key_product_performance`，参数为 `{"own":"用户提供的品牌及型号","view":"business_performance","lookup":"model","compact":true}`。将示意文字换成原问题的产品名，保留完整后缀。不要预先猜编码、补品类或从目录枚举。
+
+简报模式读取 `manager_report` 即可回答，后文的明细步骤只在用户要追溯证据时使用。逐项核对品牌、型号、渠道、前后期和数字方向。看到 `choose_model` 保持多款独立，不能猜选或求和。收到简报就作答，缺少周记录时说明缺口并停止，不能循环查其他工具。调用错误只在确认参数修正后重试一次，不把调用失败当作资料缺失。
+
 ## 先回答品牌经理的经营决策
 
 第一步先看实际工具参数。单品经营分析示例为 `{"own":"品牌加型号","lookup":"model","view":"diagnosis","compact":true}`。不用 brand、product、weeks。后续请求只继承顶层 version，不能填 weekly_version。简报没有被截断时不要再用编码重查同一款。

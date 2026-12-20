@@ -5,6 +5,14 @@ description: 用 CatForge MCP 解读单款产品的消费者需求、场景、�
 
 # 消费者需求画像
 
+## 单款与竞品问答
+
+沿用图谱的目标人群、任务和同题回应。不能把设计目标写成买家统计。
+
+优先调用 `get_sku_profile`，参数为 `{"sku":"用户提供的品牌及型号","profile_type":"consumer_demand","lookup":"model","compact":true}`。将示意文字换成原问题的产品名，保留完整后缀。不要预先猜编码、补品类或从目录枚举。
+
+简报模式读取 `manager_report` 即可回答，后文的明细步骤只在用户要追溯证据时使用。逐项核对品牌、型号、渠道、前后期和数字方向。看到 `choose_model` 保持多款独立，不能猜选或求和。收到简报就作答，缺少周记录时说明缺口并停止，不能循环查其他工具。调用错误只在确认参数修正后重试一次，不把调用失败当作资料缺失。
+
 ## 品牌服务人群
 
 1. 用户问品牌服务了谁时，确认授权品类和登记品牌，调用 `get_brand_profile` 传 `category_code`、`brand`，读取 `structuredContent.brand_audience`。需要明细时用同版 `next_offset` 翻页，追问沿用原条件和 analysis_id。
