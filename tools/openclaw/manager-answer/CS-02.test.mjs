@@ -134,3 +134,68 @@ test("CS-02 honours the last qualification or clarifies before the first read", 
   assert.deepEqual(fallback.channels, [{ channel: "store", availability: "available",
     resources: ["素材许可", "资料核对表"], withdrawn: ["同款展机"] }]);
 });
+
+test("CS-02 preserves every declared condition across direct and group SKU choices", async () => {
+  const { dispatch } = await import("./dispatch.mjs");
+  const { createHandler } = await import("../feishu-expert/index.mjs");
+  const alias = "容声505";
+  const options = ["BCD-505A", "BCD-505Q50CZLBD"].map(model => ({
+    category_code: "REFRIGERATOR", brand: "容声", model, sku: model, version: "selection",
+  }));
+  const stop = new Error("checked request");
+  for (const type of ["direct", "group"]) {
+    for (const phrase of ["门店、短视频和详情页都可用，怎么组织一次传播？",
+      "门店可用，目标是合格咨询，有同款展机和素材许可，宣传方案怎么做？",
+      "门店可用，目标是合格咨询，有同款展机和素材许可，展机已被调走，宣传方案怎么做？"]) {
+      const calls = [];
+      const handler = createHandler({ agentId: "expert" }, {
+        ask: async (_, prompt, signal, resume) => {
+          try {
+            return await dispatch(prompt, signal, {
+              read: (_, args) => {
+                calls.push(args);
+                if (calls.length === 2) throw stop;
+                return { status: "choose_model", field: "sku", requested: alias, options };
+              },
+            }, resume);
+          } catch (error) {
+            if (error !== stop) throw error;
+            return { clarification: "止于读取前" };
+          }
+        },
+        send: async () => "om_choice",
+      });
+      const send = (text, id) => handler({ sendPolicy: "allow", ctx: {
+        Provider: "feishu", ChatType: type, SenderId: "test", To: "fixture", SessionKey: "agent:expert:feishu:" + type,
+        CommandBody: text, MessageSid: "om_" + id,
+      } }, { cfg: { channels: { feishu: {} } }, recordProcessed() {}, markIdle() {}, dispatcher: { sendFinalReply() {} } });
+      await send(alias + phrase, 1);
+      await send("2", 2);
+      assert.equal(calls.length, 2);
+      const [before, after] = calls;
+      assert.ok(before.campaign_brief.channels.every(row => row.availability === "available"));
+      assert.equal(before.campaign_brief.channels.length, phrase.includes("详情页") ? 3 : 1);
+      assert.deepEqual(after, { ...before, sku: options[1].model, version: options[1].version });
+    }
+  }
+  for (const prefix of ["不保证", "据说", "无法确认", "待核实"])
+    assert.notEqual(brief("，" + prefix + "门店可用").channels[0].availability, "available");
+});
+
+test("CS-02 cannot use a general licence for restricted footage or demonstrations", async () => {
+  const { dispatch } = await import("./dispatch.mjs");
+  const video = "短视频可用，目标是记住卖点，有同款样机和素材许可";
+  const store = "门店可用，目标是合格咨询，有同款展机和素材许可";
+  for (const [base, cases] of [
+    [video, ["不允许实拍", "实物拍摄暂时不允许", "不能录制样机", "禁止出镜", "拍摄待批", "只准用图片"]],
+    [store, ["只允许用核对表", "不允许现场演示", "展示暂停", "仅限文字说明", "只能用资料稿"]],
+  ]) {
+    assert.equal(brief(base).channels[0].resources.length, 2);
+    for (const phrase of cases) {
+      let read = false;
+      await assert.rejects(dispatch("容声505宣传方案怎么做，" + base + "，但" + phrase,
+        new AbortController().signal, { read: () => { read = true; } }), Clarify);
+      assert.equal(read, false);
+    }
+  }
+});

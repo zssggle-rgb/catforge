@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual as same } from "node:util";
-import { requireInput } from "../study-kit.mjs";
+import { modelText, requireInput } from "../study-kit.mjs";
 import strategy from "./CS-01.mjs";
 
 const labels = { short_video: "短视频", product_page: "商品详情页", livestream: "直播", store: "门店" };
@@ -190,6 +190,31 @@ function readApprovals(text) {
   return approvals.map(([key]) => key).filter(key => accepted.has(key));
 }
 
+// A chosen label is "brand full-code". Consume the subject as a whole only
+// at a clause boundary. Keep qualifiers such as 不保证 attached to the predicate.
+function withoutSubject(prompt, model) {
+  const text = modelText(prompt).replace(/\s/g, ""), code = modelText(model).replace(/\s/g, "");
+  const start = text.indexOf(code);
+  if (start < 0) return text;
+  const prefix = text.slice(0, start);
+  const label = /^[A-Z]+-\d/.test(code) && prefix.match(/(?:^|[,.!?;。、])(\p{Script=Han}{2,8}|[A-Z]{2,14})$/u)?.[1];
+  const trim = label && !/不|无|没|未|仅|只|待|禁止|暂|原来|据说|可能|能否|是否/.test(label) &&
+    ![...label.matchAll(media)].length && !resources.some(([, cue]) => cue.test(label));
+  return (trim ? prefix.slice(0, -label.length) : prefix) + text.slice(start + code.length);
+}
+
+function requireSupportedUse(text) {
+  // The brief has no per-shot or per-demonstration grants. A general
+  // material licence must never override a restriction on its use.
+  for (const part of clauses(text)) {
+    const use = part.replace(/拍摄授权/g, "素材许可");
+    const limited = /不|没|未|无|禁|暂缓|暂停|停止|取消|撤|限制|待|难以|避免|别|勿|仅|只|拒绝|存疑|不能|无法|可否|是否|能否/;
+    requireInput(!(/拍|录制|出镜|演示|展示|展出|试用|示范|摄像|录像|上镜|出样|实操/.test(use) && limited.test(use)) &&
+      !/(?:只|仅)(?:能|可|允许|准|限|用|做|给|有|支持|保留|提供|供).*(?:核对表|清单|文字|资料|图文|文案|图片|静态|纸质|说明书)/.test(use),
+    "请先明确哪些物料获准使用、能否拍摄或现场演示。存在用途限制时请单列允许的物料再查询。");
+  }
+}
+
 function args(ctx) {
   const { prompt, models } = ctx, text = prompt.replace(/\s/g, "");
   requireInput(models.length === 1, "请指定一款产品，再按同款主张和素材准备宣传方案。");
@@ -199,7 +224,9 @@ function args(ctx) {
   const choices = goals.filter(([, cue]) => cue.test(text));
   requireInput(choices.length <= 1 && !/销量|销售额|转化率|提高成交|促成下单|不(?:要|以|做|是).{0,4}(?:记住|比较|咨询|复述)/.test(text),
     "请先选一个主要行动，例如复述卖点、完成条件比较或产生合格咨询。");
-  const brief = { goal: choices[0]?.[0] ?? null, channels: readChannels(text.replace(models[0], "")) };
+  const declarationsText = withoutSubject(prompt, models[0]);
+  requireSupportedUse(declarationsText);
+  const brief = { goal: choices[0]?.[0] ?? null, channels: readChannels(declarationsText) };
   const checks = readApprovals(text);
   if (checks.length) brief.confirmed = checks;
   // Delegate customer constraints and the question-number lock to CS-01.
