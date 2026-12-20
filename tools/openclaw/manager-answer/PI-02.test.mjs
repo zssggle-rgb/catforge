@@ -44,18 +44,54 @@ test("PI-02 never replaces a cutout with a body dimension or drops extra restric
   await assert.rejects(ask("专业电商，容声505下一代怎么改？"), Clarify);
 });
 
+const comparisons = ["跟甲比，乙", "参考甲，乙", "对标甲，乙", "拿甲做对照，乙", "甲做对标款，乙",
+  "以甲为对标，乙", "与甲相比，升级乙", "甲用作参考，乙是我品", "乙对标甲", "乙参考甲", "乙是我品，甲是竞品"];
+const question = pair => "专业电商，" + pair + "下次迭代最应补什么？";
+
+test("PI-02 binds the upgrade target independently of a leading benchmark and brand", async () => {
+  const channel = "专业电商";
+  for (const phrase of comparisons) {
+    const short = question(phrase.replace("甲", "美菱502").replace("乙", "容声505"));
+    const models = short.indexOf("美菱") < short.indexOf("容声") ? ["美菱502", "容声505"] : ["容声505", "美菱502"];
+    const args = study.args({ prompt: short, models, channel, channels: [channel] });
+    assert.deepEqual([args.own, args.competitor], ["容声505", "美菱502"], short);
+    for (const branded of [true, false]) {
+      const text = question(phrase.replace("甲", branded ? "美菱 XY-502WW" : "XY-502WW")
+        .replace("乙", branded ? "容声 AB-505EX" : "AB-505EX"));
+      const task = await ask(text);
+      assert.deepEqual(task.args, { ...args, own: "AB-505EX", competitor: "XY-502WW" }, text);
+    }
+  }
+});
+
+test("PI-02 asks about conflicting role declarations before any read", async () => {
+  const signal = new AbortController().signal;
+  for (const pair of ["我品甲做对标款，乙", "参考甲，竞品乙", "跟我品甲比，乙", "甲做对照，乙也是竞品",
+    "甲是我品，乙是现款", "对标甲，乙做对照", "我品甲和我品乙", "竞品甲和竞品乙", "甲不是我品，乙", "甲和乙都是我品，"]) {
+    const text = question(pair.replace("甲", "美菱 XY-502WW").replace("乙", "容声 AB-505EX"));
+    await assert.rejects(dispatch(text, signal, { read: () => assert.fail(text) }),
+      e => e instanceof Clarify && e.question === "PI-02" && /我品.*竞品/.test(e.message), text);
+  }
+});
+
 test("PI-02 keeps two selected roles, suffix, channel and original limit", async () => {
   const options = (brand, prefix) => ["A", "B"].map(s => ({
     sku: prefix + s, brand, model: prefix + s, version: "v1", category_code: "REFRIGERATOR",
   }));
   const choose = (field, opts) => ({ read: () => ({ status: "choose_model", field, options: opts }) });
   const signal = new AbortController().signal;
-  const text = "专业电商，" + initial + "机身宽度不超过60cm";
-  const a = await dispatch(text, signal, choose("own", options("容声", "AB-505")));
-  const next = text.replace(a.requested, a.models[1]);
-  const b = await dispatch(next, signal, choose("competitor", options("美菱", "XY-502")), continueWith(a, a.models[1]));
-  const t = await plan(next.replace(b.requested, b.models[0]), undefined, continueWith(b, b.models[0]));
-  assert.equal(t.question, "PI-02");
-  assert.deepEqual(t.args, { own: "AB-505B", competitor: "XY-502A", lookup: "model", view: "iteration_plan",
-    version: "v1", channel: "专业电商", conditions: [{ metric: "body_width", maximum: "60", unit: "cm" }] });
+  const pairs = comparisons.map(phrase => phrase.replace("甲", " 美菱502 ").replace("乙", " 容声505 "));
+  for (const pair of ["容声505与美菱502相比，", "跟美菱502比，容声505", "美菱502做对标款，容声505", ...pairs]) {
+    const text = question(pair) + "机身宽度不超过60cm";
+    const a = await dispatch(text, signal, choose("own", options("容声", "AB-505")));
+    assert.equal(a.requested, "容声505", text);
+    const next = text.replace(a.requested, a.models[1]);
+    const b = await dispatch(next, signal, choose("competitor", options("美菱", "XY-502")), continueWith(a, a.models[1]));
+    assert.equal(b.requested, "美菱502", text);
+    const t = await plan(next.replace(b.requested, b.models[0]), undefined, continueWith(b, b.models[0]));
+    assert.equal(t.question, "PI-02");
+    assert.deepEqual(t.study.picks.map(p => [p.field, p.model]), [["own", "AB-505B"], ["competitor", "XY-502A"]]);
+    assert.deepEqual(t.args, { own: "AB-505B", competitor: "XY-502A", lookup: "model", view: "iteration_plan",
+      version: "v1", channel: "专业电商", conditions: [{ metric: "body_width", maximum: "60", unit: "cm" }] }, text);
+  }
 });

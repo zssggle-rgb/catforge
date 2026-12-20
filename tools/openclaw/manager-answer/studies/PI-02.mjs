@@ -13,23 +13,29 @@ function match({ prompt, models }) {
 
 const normalize = text => modelText(text).replace(/\s/g, "");
 
+// Before a choice the alias includes the brand. After a choice the same
+// brand can sit between a role marker and the full model code.
+const ownPrefix = /(?:我品|本品|我方|现款|要改|改进|改造|升级)(?:是|为|的)?:?(?:\p{Script=Han}{2,8}|[A-Z]{2,14})?$/u;
+const peerPrefix = /(?:竞品|对手|对标|参考|对照|参照)(?:款|机型)?(?:是|为|的)?:?(?:\p{Script=Han}{2,8}|[A-Z]{2,14})?$/u;
+const ownSuffix = /^(?:这款|这台|冰箱)?也?(?:作为|用作|当作|作|做|当|是|为)(?:我品|本品|我方|现款)/;
+const peerSuffix = /^(?:这款|这台|冰箱)?也?(?:作为|用作|当作|作|做|当|是|为)(?:竞品|对手|对标|参考|对照|参照|标杆)(?:款|机型)?/;
+
 function roles(prompt, models) {
   const [a, b] = models;
-  const text = normalize(prompt), first = text.indexOf(normalize(a)), second = text.indexOf(normalize(b));
-  requireInput(first >= 0 && second > first && a !== b, "请确认要迭代的现款和对标款。");
-  const before = text.slice(0, first), between = text.slice(first + normalize(a).length, second);
+  const text = normalize(prompt), first = text.indexOf(normalize(a)), afterA = first + normalize(a).length;
+  const second = text.indexOf(normalize(b), afterA);
+  requireInput(first >= 0 && second >= afterA && a !== b, "请确认要迭代的现款和对标款。");
+  const before = text.slice(0, first), between = text.slice(afterA, second);
   const end = text.slice(second + normalize(b).length);
-  // A brand may remain before a full code after selection. Never infer a role
-  // from the brand itself. MCP still resolves both against the grant.
-  const own = /(?:我品|本品|我方|现款|改进|改造|升级|要改)(?:是|为|的)?[:：]?(?:\p{Script=Han}{2,6})?$/u;
-  const other = /(?:竞品|对标款|参考款|对手)(?:是|为|的)?[:：]?(?:\p{Script=Han}{2,6})?$/u;
-  const swap = other.test(before) || own.test(between) || /^(?:作|作为|是|为)(?:对标|参考|竞品)/.test(between) ||
-    (/与|跟|和|对比|相比|比起|参照|对照/.test(before) && /^(?:相比|比较|对比|比起来|来比|,)/.test(between)) ||
-    /^(?:作为|是)(?:我品|本品|现款)/.test(end);
-  requireInput(!(swap && (own.test(before) || other.test(between))) &&
-    !(own.test(before) && own.test(between) || other.test(before) && other.test(between)),
-    "请分别说明哪款是要改的我品，哪款是对标竞品。");
-  return swap ? { own: b, competitor: a } : { own: a, competitor: b };
+  // A suffix belongs to A even without punctuation ("A 做对标款 B 是我品").
+  const beforeB = between.replace(ownSuffix, "").replace(peerSuffix, "");
+  const comparedToA = /(?:与|跟|和|对比|相比|比起|比较)(?:\p{Script=Han}{2,8}|[A-Z]{2,14})?$/u.test(before) &&
+    /^(?:相比|对比|来比|比|,)/.test(between);
+  const targetA = ownPrefix.test(before) || ownSuffix.test(between) || peerPrefix.test(beforeB) || peerSuffix.test(end);
+  const targetB = peerPrefix.test(before) || peerSuffix.test(between) || ownPrefix.test(beforeB) || ownSuffix.test(end) || comparedToA;
+  const ambiguous = /(?:非|(?<!分)别|不|都|均)(?:是|要|再|作为|当作|当|做|作)?(?:我品|本品|我方|现款|竞品|对手|对标|参考|对照|参照)/;
+  requireInput(!(targetA && targetB) && !ambiguous.test(text), "请分别说明哪款是要改的我品，哪款是对标竞品。");
+  return targetB ? { own: b, competitor: a } : { own: a, competitor: b };
 }
 
 function conditions(ctx) {
