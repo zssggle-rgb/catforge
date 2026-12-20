@@ -2,6 +2,7 @@
  * Pipe one JSON object per line: {id,prompt,question,version,source?}.
  * Joint cases also require source and ordered additional entries. Each is
  * {question,source} or {question,clarification} with the exact pre-read prompt.
+ * Optional selections are scripted user replies, never inferred by the agent.
  * Pass --live in an isolated unit using the same credentials as the expert worker.
  * Summary only on stdout. The private answers stay in memory.
  */
@@ -11,7 +12,50 @@ import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { managerCard } from "../feishu-expert/card.mjs";
+import { createHandler } from "../feishu-expert/index.mjs";
 import { loadRuntime } from "./runtime.mjs";
+
+// Keep candidate identity checks outside the runtime. Only the original
+// question and numbered replies enter the same handler used by chat.
+async function replaySelections(run, row, signal) {
+  const steps = row.selections;
+  if (!Array.isArray(steps) || !steps.length || steps.length > 2 ||
+      typeof row.source !== "string" || !row.source.trim() ||
+      !steps.every(s => Number.isInteger(s?.number) && s.number >= 1 && s.number <= 12 &&
+        [s.field, s.label, s.sku].every(v => typeof v === "string" && v.trim()))) return;
+  let answer, delivered, retried = false;
+  const handle = createHandler({ agentId: "replay" }, {
+    ask: async (_, prompt, abort, resume) => {
+      answer = await run(prompt, abort, resume);
+      retried ||= !!answer.retried;
+      return answer;
+    },
+    send: async (_, id) => { delivered = true; return id + "_card"; },
+    bind: () => ({ bound: false }),
+    follow: () => { throw Error("unexpected follow-up during selection"); },
+  });
+  const ctx = { cfg: { channels: { feishu: {} } }, abortSignal: signal, recordProcessed() {}, markIdle() {},
+    dispatcher: { sendFinalReply: () => false } };
+  for (let i = 0; i <= steps.length; i++) {
+    signal.throwIfAborted();
+    answer = undefined;
+    delivered = false;
+    await handle({ sendPolicy: "allow", ctx: {
+      Provider: "feishu", ChatType: "direct", SessionKey: "agent:replay:feishu:direct",
+      SenderId: "reader", To: "replay", MessageSid: "om_step_" + i,
+      CommandBody: i ? String(steps[i - 1].number) : row.prompt,
+    } }, ctx);
+    signal.throwIfAborted();
+    if (!delivered || !answer?.binding || answer.question !== row.question || answer.version !== row.version) return;
+    if (i === steps.length) {
+      if (!answer.models.length && answer.binding.via === "selection") return { ...answer, retried };
+      return;
+    }
+    const step = steps[i], index = step.number - 1;
+    if (answer.field !== step.field || !Array.isArray(answer.source) ||
+        answer.models[index] !== step.label || answer.source[index] !== step.sku) return;
+  }
+}
 
 function matchesAdditional(row, binding) {
   const { studies, additional } = binding;
@@ -36,11 +80,13 @@ function matchesAdditional(row, binding) {
 
 export async function measure(run, row, signal) {
   const started = performance.now();
-  const result = await run(row.prompt, signal);
+  const selected = row.selections !== undefined;
+  const result = selected ? await replaySelections(run, row, signal) : await run(row.prompt, signal);
   const ms = Math.round(performance.now() - started);
   const score = { id: row.id, ms, peakKiB: process.resourceUsage().maxRSS };
+  if (!result) return { ...score, status: "mismatch" };
   if (result.clarification || result.models.length) return { ...score, status: "clarify" };
-  managerCard(result);
+  if (!selected) managerCard(result); // Selection already rendered every card in the handler.
   const studies = result.binding.studies ?? [];
   const correct = result.question === row.question && result.version === row.version &&
     (!row.source || result.source === row.source) && matchesAdditional(row, result.binding);
