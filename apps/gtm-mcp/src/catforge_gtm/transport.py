@@ -85,7 +85,14 @@ def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[di
         try:
             if registry:
                 _, request, analyze = registry[name]
-                query = request.model_validate(arguments)
+                try:
+                    query = request.model_validate(arguments)
+                except ValidationError:
+                    if arguments.get("offset") and not arguments.get("version"):
+                        raise RoutingError("翻页请沿用上一页 version、原渠道与筛选条件，offset 取 next_offset。") from None
+                    if arguments.get("view") == "size" and arguments.get("brand") and arguments.get("dimension") == "sku":
+                        raise RoutingError("品牌贡献请用 view=brand_performance 并删除 dimension。单品请用经营诊断。") from None
+                    raise
                 result = await run_in_threadpool(analyze, query)
                 if isinstance(result, Presentation):
                     result = await personalize(server.request_context.session, result, query)

@@ -142,7 +142,7 @@ def main():
                                    help="配合 --own、竞品和 --channel 查看冰箱迭代方案")
     performance_views.add_argument("--price-adjustment", action="store_true", help="按 --own 和 --channel 试算调价情景")
     parser.add_argument("--sibling", help="在单款总览、诊断或调价中指定授权同门")
-    parser.add_argument("--price-step-pct", help="调价案上下调试算幅度，缺省为 5%")
+    parser.add_argument("--price-step-pct", help="调价案上下调试算幅度，缺省为 5%%")
     parser.add_argument("--report", action="store_true", help="打印中文简报和三组问答，省略技术回执")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--lookup", default="model", choices=["model", "sku"])

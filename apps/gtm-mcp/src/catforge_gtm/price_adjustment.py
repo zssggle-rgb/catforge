@@ -134,7 +134,7 @@ def build_price_adjustment(own: BusinessPerformance, channel: str, *, step_pct: 
         gaps.append("缺同一基础市场、同渠道同周窗的竞品成交均价，竞品仅供背景核对。")
     if not sibling_period or sibling_period.average_cny is None:
         gaps.append("缺同门成交基线，暂缺价序核对。")
-    checks = ("先维持当前可执行价格。若要测试，上线前核对同渠道当前到手价、库存、权益和可承受的毛利底线。",
+    checks = ("试行前核对同渠道当前到手价、库存、权益和可承受的毛利底线。",
               "保留同条件对照或基线，避免同时改变权益、库存口径和素材。记录本款与相邻型号的成交及价序。")
     rollback = ("连续四个完整业务周后，以同渠道同等长基线核对实际销额和销量。",
                 "若达到业务事先约定的毛利或价序警戒线，或四周销量低于对应方案的持平门槛，回到核准的原价并复核。",

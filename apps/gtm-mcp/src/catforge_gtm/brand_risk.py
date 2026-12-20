@@ -111,7 +111,7 @@ def _earlier(study):
     return tuple(labels[d] for d in basis) if all(d in labels for d in basis) else ()
 
 
-def _shares(rows: dict[tuple[str, str], Weekly], skus, brand_skus, windows) -> SharePath:
+def share_path(rows: dict[tuple[str, str], Weekly], skus, brand_skus, windows) -> SharePath:
     required = [week for window in windows for week in window]
     cohort = {sku for sku in skus if all((sku, w) in rows for w in required)} if all(windows) else set()
     selected = cohort & brand_skus
@@ -183,8 +183,8 @@ def read_brand_risk(snapshot: Snapshot, study: MarketStudy, brand: BrandPerforma
             if c.channel not in selected:
                 continue
             ledger = by_channel[c.channel]
-            pair = _shares(ledger, group.members, brand_skus, (prior, now))
-            three = _shares(ledger, group.members, brand_skus, (earlier, prior, now)) if earlier else None
+            pair = share_path(ledger, group.members, brand_skus, (prior, now))
+            three = share_path(ledger, group.members, brand_skus, (earlier, prior, now)) if earlier else None
             signals.append(_signal(group, c, pair, three))
     signals.sort(key=lambda row: ("persistent_share_loss" not in row.flags, "growing_scope" not in row.flags,
                                  "share_loss_watch" not in row.flags, -(row.market_weight_pct or 0),
