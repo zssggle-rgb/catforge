@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import comparison_evidence as ev
 import comparison_order as job
-from comparison_verify import verify
+from comparison_verify import readback, verify
 from run import digest, write_state
 
 
@@ -51,6 +51,7 @@ class EvidenceTest(TestCase):
             ev.compare(self.graph, "a", "a")
 
     def test_reverse_and_omission(self):
+        self.assertEqual(set(ev.trace_value(self.graph, "a", "one")), {"a/R1"})
         self.assertEqual(set(ev.lookup(self.graph, ["防水"])), {"a", "b"})
         with self.assertRaises(ValueError):
             ev.lookup(self.graph, "防水")
@@ -80,6 +81,16 @@ class EvidenceTest(TestCase):
         self.assertEqual(cat["pending"], [])
         self.assertEqual(cat["parts"]["one"], ["耳机防水","轻便"])
         self.assertEqual(len(ev.review(self.docs, self.claims, ev.reconcile(self.old, self.draft, cat))["b/E"]),1)
+
+    def test_business_readback_is_blind_and_rejects_ungrounded_quotes(self):
+        for text, result in (("耳机防水", "partial"), ("充电盒防水", "unknown")):
+            fn = Mock(return_value={"checks": {"1": ["partial", text, "仅有防水"]}})
+            report = readback(self.graph, self.old, fn)
+            self.assertEqual(report[0]["verdict"], result)
+            self.assertEqual(fn.call_args.args[2], {"1": ["耳机轻便又防水", ["耳机防水"]]})
+        self.assertEqual(readback(self.graph, self.old, None, exclude={"b"}), [])
+        with self.assertRaises(ValueError):
+            readback(self.graph, self.old, None, focus=[["b", "不存在", ""]])
 
     def test_tampering_and_scope(self):
         for edit in (
@@ -124,6 +135,13 @@ class EvidenceTest(TestCase):
                 replay("read", "updated", {})
             self.assertEqual(model.call_count, 2)
 
+    def test_optional_readback_fails_closed_and_respects_budget(self):
+        with TemporaryDirectory() as root, patch("model_api.deepseek", side_effect=ValueError()) as model:
+            ask = job.bounded("model", Path(root), 2)
+            self.assertEqual(ask("compare_readback", "test", {}), {})
+            self.assertEqual(ask("compare_readback", "test", {}), {})
+            self.assertEqual(model.call_count, 2)
+
     def test_registration_both_stages_refusal_and_replay(self):
         with TemporaryDirectory() as root:
             self.root = Path(root)
@@ -143,6 +161,7 @@ class EvidenceTest(TestCase):
                 job.execute(plan, digest(plan), None, self.root)
             with patch.object(job, "inputs", return_value=(self.docs, self.claims, graph, "model")), \
                  patch.object(job, "submit", side_effect=submit), \
+                 patch.object(job, "readback", return_value=[]), \
                  patch.object(ev, "dictionary", return_value=self.draft), \
                  patch.object(ev, "challenge", return_value=self.draft) as calls:
                 execute("pilot")

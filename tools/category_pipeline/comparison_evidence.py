@@ -119,7 +119,7 @@ def reconcile(old, draft, opinion):
                 terms.add(word)
         plans[title] = sorted(terms)
         guards[title] = {}
-        for word in terms - {title}:
+        for word in sorted(terms - {title}):
             for plan in (draft, opinion):
                 possible = [obj for obj, words in plan["bindings"].get(code, []) if word in words]
                 if possible:
@@ -209,12 +209,15 @@ def challenge(docs, claims, old, draft, ask, workers):
 
 def _prior(doc, sku, old):
     reasons = doc["groups"].get("reasons", {}).get("value", {}).get("whole", {})
+    points = doc["groups"].get("product", {}).get("value", {}).get("points", {})
     checks = {}
     for k, q in old["questions"].items():
         if k.partition("/")[0] != sku:
             continue
         direct = {r for refs in q.get("direct", {}).values() for r in refs}
         checks[k] = dict(source=q.get("source", {}), codes=q["codes"],
+                         lead={s: {r: doc["passages"][r][1] for r in points[s]["lead"]}
+                               for s in q.get("direct", {}) if points[s]["lead"]},
                          reasons={h: reasons[h] for h in q.get("whole", [])},
                          passages={r: doc["passages"][r][1] for r in sorted(direct)})
     return checks
@@ -324,3 +327,10 @@ def compare(graph, first, second):
         records[sku] = terms
     return {term: {s: record.get(term) for s, record in records.items()}
             for term in sorted(set().union(*records.values()))}
+
+
+def trace_value(graph, sku, code):
+    """Keep prior evidence accessible even when new search terms miss a paraphrase."""
+    product = graph["products"][sku]
+    record = product["drivers"].get(code, {})
+    return {k: product["questions"][k] for k in record.get("previous", [])}

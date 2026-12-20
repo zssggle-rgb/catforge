@@ -6,7 +6,7 @@ from threading import Lock
 import chain_order
 import claim_order
 import comparison_evidence as evidence
-from comparison_verify import verify
+from comparison_verify import readback, verify
 from intake import identifier, read, require
 from need_order import isolated
 from run import digest, fingerprint, write_state
@@ -74,7 +74,8 @@ def approved(cfg, pipeline, full, workspace):
             and set(rp["skus"]) < set(cfg["skus"]) and len(set(rp["skus"])) == order["count"]
             and rp["status"] == "candidate" and len(set(rp["brands"])) > 1, "版本或样本不符")
     require(read(workspace / (identifier(order["run_id"]) + "-ack.json")) == receipt(order, review["sha256"])
-            and digest(path.parent / "graph.json") == rp["graph_sha256"], "小样未核收或内容变化")
+            and digest(path.parent / "graph.json") == rp["graph_sha256"]
+            and digest(path.parent / "review.json") == rp["review_sha256"], "小样未核收或内容变化")
     return read(path.parent / "audit.json", rp["audit_sha256"]), rp
 
 
@@ -105,6 +106,8 @@ def bounded(model, folder, limit, prior=None):
             return entry["answer"]
         for attempt in range(2):
             with lock:
+                if available <= 0 and stage == "compare_readback":
+                    return {}
                 require(available > 0, "达到品类模型预算，停止封存")
                 available -= 1
             stats = {}
@@ -117,6 +120,8 @@ def bounded(model, folder, limit, prior=None):
             except (ValueError, TimeoutError, RuntimeError, KeyError) as exc:
                 write_state(pending, dict(record, error=type(exc).__name__))
                 if attempt:
+                    if stage == "compare_readback":
+                        return {}
                     raise
                 continue
             write_state(pending, dict(record, answer=answer, sha256=fingerprint(answer)))
@@ -144,9 +149,9 @@ def execute(plan, checksum, agent, workspace):
         chain_order._register(out, order)
         previous = out / "manifest.json"
         audit_path, graph_path = out / "audit.json", out / "graph.json"
+        used = sum(v for k, v in seed[1]["usage"]["calls"].items() if not k.endswith("_reused")) if seed else 0
+        ask = bounded(model, out / "calls", cfg["budget"] - used, cfg.get("prior"))
         if not audit_path.exists():
-            used = sum(v for k, v in seed[1]["usage"]["calls"].items() if not k.endswith("_reused")) if seed else 0
-            ask = bounded(model, out / "calls", cfg["budget"] - used, cfg.get("prior"))
             if seed:
                 draft, opinion = seed[0]["draft"], seed[0]["opinion"]
             else:
@@ -166,7 +171,13 @@ def execute(plan, checksum, agent, workspace):
         if not graph_path.exists():
             write_state(graph_path, graph)
         require(read(graph_path) == graph and program_hash() == cfg["program_sha256"], "复验或版本不一致")
+        review_path = out / "review.json"
+        samples = readback(graph, old, ask, cfg.get("focus", []), set(seed[1]["skus"]) if seed else ())
+        if not review_path.exists():
+            write_state(review_path, samples)
+        require(read(review_path) == samples, "独立抽检变化")
         rp = dict(order=order, scope=old["scope"], status="candidate", skus=sorted(docs),
+                  review_sha256=digest(review_path), reviewed=len(samples),
                   brands=sorted({d["identity"]["brand"] for d in docs.values()}), counts=counts,
                   graph_sha256=digest(graph_path), audit_sha256=digest(audit_path),
                   usage=claim_order.usage(out / "calls"))
