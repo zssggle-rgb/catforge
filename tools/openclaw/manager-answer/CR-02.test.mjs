@@ -27,12 +27,18 @@ test("CR-02 preserves the named brand, equal window length and specific channel"
     { ...base, weeks: 2, market: "多门冰箱" });
   assert.deepEqual((await route("海尔洗衣机近期的产品和价格策略变了吗？")).args,
     { ...base, category_code: "WASHER", brand: "海尔" });
+  assert.deepEqual((await route("最近四周内专业电商西门子多门冰箱的经营重点转移了吗？")).args,
+    { ...base, brand: "西门子", channel: "专业电商", market: "多门冰箱" });
+  assert.deepEqual((await route("上菱冰箱近期产品策略有变化吗")).args, { ...base, brand: "上菱" });
 });
 
 test("CR-02 never infers a brand, expands a filter, or reads a rejected scope", async () => {
   let reads = 0;
   const invalid = ["这家最近一直在推高价款吗", "冰箱这家最近一直在推高价款吗",
     "冰箱对手持续在哪些方向上新、改款、调价、调整卖点？哪些变化反映其经营重点转移？",
+    ...["内蒙", "自营", "厂商", "剔除", "除去", "旗下", "国补", "嵌入式", "店铺", "直营", "新品", "旗舰",
+      "中端", "大促", "上期", "上一期", "几台", "低价位", "大盘", "整体", "请比较", "高价", "已售", "包含"]
+      .map(s => s + "美菱冰箱近期的产品和价格策略变了吗"),
     ...["最近十四周美菱", "截至26W55美菱", "仅看美菱", "美菱和容声", "美菱、容声", "华南美菱",
       "美菱高端", "美菱旗舰款", "美菱全系", "美菱线上", "平台电商专业电商美菱", "双十一美菱", "美菱三款",
       "美菱部分", "去年美菱", "本周美菱", "某品牌", "这家", "该品牌", "品牌", "我们", "美菱仅限",

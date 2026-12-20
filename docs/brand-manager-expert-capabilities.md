@@ -175,7 +175,7 @@
 
 - **来源与时机**　用 CR-01 同版冰箱品牌画像选择市场和机型，CR-07 读取同条件采价与同源文案变化，另取已登记上线周。成交按同渠道比较三个窗口均报齐量额的同一组机型。
 - **调用与复用**　`get_market_size` 传 `{"category_code":"REFRIGERATOR","brand":"登记主品牌","view":"competitor_strategy","weeks":4}`。保存 `StrategyData 1.0` 和三个周窗、条件、动作证据及同成员分母。实际策略和配置历史作为待核项。
-- **本轮交付**　[三窗复核](../apps/gtm-mcp/src/catforge_gtm/strategy_checks.py)按品牌、观察周及渠道生成 `strategy_checks 1.1`，保留全样本和同款、前期权重价格项、销量结构项、大盘方向、移除并列首款、动作去重与时间边界。[分题入口](../tools/openclaw/manager-answer/studies/CR-02.mjs)和[补充 Skill](../tools/openclaw/skills/catforge-competitor-strategy/studies/CR-02.md)固定反例与原答。
+- **本轮交付**　[三窗复核](../apps/gtm-mcp/src/catforge_gtm/strategy_checks.py)按品牌、观察周及渠道生成 `strategy_checks 1.1`，保留全样本和同款、前期权重价格项、销量结构项、大盘方向、移除并列首款、动作去重与时间边界。[分题入口](../tools/openclaw/manager-answer/studies/CR-02.mjs)和[补充 Skill](../tools/openclaw/skills/catforge-competitor-strategy/studies/CR-02.md)保留完整品牌与门型，固定反例与原答。
 - **验收**　[本轮记录](expert-qa/delivery/CR-02.md)区分合成样本和待验实图。登记、采价和文案不能确认策略意图、权益或配置改版。旧版 [PR #236 · 8/10](https://github.com/zssggle-rgb/catforge/pull/236#issuecomment-7870377865) 已隔离合入 `ef922bc5fb7d`。
 
 ## CR-01
