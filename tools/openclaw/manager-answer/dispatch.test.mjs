@@ -109,6 +109,8 @@ test("selection cannot be replaced by transaction data. Require both parts of a 
   assert.equal(accept(both, { ...brief, focus: "comparison" }).focus, "comparison");
   const choice = await plan(models.join(" 和 ") + "如何选");
   assert.throws(() => accept(choice, { ...brief, focus: "transactions" }));
+  const bothParts = await plan(models.join(" 和 ") + "哪款好，谁卖得好？");
+  assert.throws(() => accept(bothParts, { ...brief, focus: "transactions" }));
 });
 
 test("two brands with the same capacity are not interchangeable", async () => {
@@ -124,7 +126,7 @@ test("two brands with the same capacity are not interchangeable", async () => {
 });
 
 test("no silent widening of time, platform exclusions or dimension scope", async () => {
-  for (const query of ["只看京东的成交", "只看平台电商，不要专业电商的销量", "上周销量",
+  for (const query of ["只看京东的成交", "只看平台电商，不要专业电商的销量", "只看专业电商，排除平台电商", "上周销量",
     "和XY-620B机身宽度75cm，高度180cm可以吗"]) {
     await assert.rejects(plan("AB-459XYZ " + query), Clarify);
   }

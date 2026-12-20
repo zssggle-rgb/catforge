@@ -16,7 +16,8 @@ export function explicitModels(text) {
 }
 
 const unique = items => [...new Set(items)];
-const shopping = /怎么选|如何选|选哪|取舍|符合|对比|比较|更适合|区别|差异|配置|机身|柜位|预留|更窄|宽度|深度|厚度|装下|哪款好/;
+const choice = /怎么选|如何选|选哪|取舍|更适合|哪款更?好|谁更好|卖点|配置|优缺点|功能/;
+const shopping = text => choice.test(text) || /符合|对比|比较|区别|差异|机身|柜位|预留|更窄|宽度|深度|厚度|装下/.test(text);
 const sales = /谁卖|卖得|卖的|销量|销售|销额|量价|份额|成交|增长|走势|业绩|环比/;
 const ranking = /竞品榜|榜单|上榜|原榜|排第|名次|排名|排在/;
 const rival = /(?:哪些|哪几|哪个|哪款|什么|主要|直接|谁是).{0,5}(?:竞品|竞争对手|对手|替代品)|竞品反查|直接竞争|争顾客|争夺|跟谁竞争|和谁竞争|哪些.{0,6}竞争|哪几款.{0,6}竞争|备选|替代谁/;
@@ -34,8 +35,8 @@ function intent(text, count) {
   if (/冲击|抢量|抢走|跟价|竞争压力|威胁|影响.{0,10}(?:产品|销量|我品|我们)|对手降价|低价.{0,16}影响/.test(text)) return "CR-07";
   if ((ranking.test(text) && !/销量排名|销售排名|市场排名/.test(text)) || rival.test(text)) return "CR-05";
   if (/先查谁|先看谁|复盘|复制|多款经营/.test(text)) return "BA-05";
-  if (price.test(text) && !shopping.test(text.replace(/价格差异|均价差异/g, "")) && !/谁卖|销量|份额/.test(text)) return "BA-05";
-  if (count === 2 && (shopping.test(text) || sales.test(text))) return "CR-06";
+  if (price.test(text) && !shopping(text.replace(/价格差异|均价差异/g, "")) && !/谁卖|销量|份额/.test(text)) return "BA-05";
+  if (count === 2 && (shopping(text) || sales.test(text))) return "CR-06";
   if (count === 1 && consumer.test(text)) return "CI-04";
   if (count === 1 && product.test(text)) return "PR-05";
   if (count === 1 && (sales.test(text) || /反弹|经营|报价|复苏|少卖|低价|恢复|价格|店铺|掉量/.test(text))) return "BA-05";
@@ -52,7 +53,7 @@ function businessFocus(text) {
 }
 
 function conditions(prompt) {
-  requireThat(!/(?:不要|只排除|不看|除去|剔除|去掉|排除掉|除了?)\s*(?:专业|平台)电商|(?:平台|专业)电商(?:除外|以外)/.test(prompt),
+  requireThat(!/(?:不要|不看|不含|不包含|除去|剔除|去掉|排除掉?|除了?)\s*(?:专业|平台)电商|(?:平台|专业)电商(?:除外|以外)/.test(prompt),
     "为避免混入排除项，请只写要查询的成交渠道。");
   requireThat(!/(?:京东|天猫|苏宁|拼多多|抖音|淘宝|快手|线下|自营店|旗舰店)/.test(prompt),
     "当前简报只能区分平台电商和专业电商，无法将某个店铺或平台当作成交渠道。");
@@ -113,8 +114,8 @@ async function identify(prompt, classify) {
 export async function plan(prompt, classify, resume) {
   requireThat(typeof prompt === "string" && prompt.trim() && prompt.length <= 1800);
   const constraints = conditions(prompt);
-  const choice = resume ? resumeChoice(prompt, resume) : await identify(prompt, classify);
-  const { question, models } = choice;
+  const identified = resume ? resumeChoice(prompt, resume) : await identify(prompt, classify);
+  const { question, models } = identified;
   const [tool, skill, output] = experts[question];
   const [first, second, ...others] = models;
   requireThat(first && models.length <= 6);
@@ -157,14 +158,14 @@ export async function plan(prompt, classify, resume) {
       Object.assign(args, { own: first, competitor: second, view: "competitive_comparison" });
       if (channel) args.channel = channel;
       if (sales.test(prompt)) required.push("成交");
-      if (/怎么选|如何选|取舍|选哪|更适合|卖点|配置|优缺点|功能/.test(prompt)) required.push("选购");
+      if (choice.test(prompt)) required.push("选购");
       if (constraints.dimension) required.push("尺寸");
     } else {
       requireThat(!second, "请一次指定一款产品，或说明两款如何比较。");
       Object.assign(args, { sku: first, profile_type: question === "CI-04" ? "consumer_demand" : "product_definition" });
     }
   }
-  return { ...choice, id: resume?.id ?? randomUUID(), prompt, tool, skill: "catforge-" + skill, required,
+  return { ...identified, id: resume?.id ?? randomUUID(), prompt, tool, skill: "catforge-" + skill, required,
     conditions: constraints, args };
 }
 
