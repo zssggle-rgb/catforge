@@ -2,8 +2,19 @@ import { createHash } from "node:crypto";
 
 import { requireInput } from "../study-kit.mjs";
 
-const audience = /(?:面向|针对|瞄准|主攻|服务|主打|适合|卖给|给|为).{0,6}(?:谁|(?:哪[些类种几]|什么).{0,4}(?:人|家庭|用户|客户|客群|消费者))|目标(?:人群|客群|用户|客户|顾客|受众)|(?:人群|客群|用户|受众)(?:画像|定位|有哪些|是谁|有谁|有何|有什么|的共同)|(?:哪[些类种几]|什么).{0,5}(?:人|家庭|用户|客户|客群).{0,4}(?:适合|用|考虑)|家庭.{0,28}家庭.{0,12}(?:共同|差异|区别|重叠|不同)/u;
-const adjacent = /洞察地图|市场空间|多大市场|成交规模|布局|竞争品牌|竞争对手|竞品|价值战场|卖点|脚本|促销|宣传|传播|文案|新品|迭代|买家|实际购买|购买者|为什么买|怎么选|品牌认知|评价|联想|满意度|这款|这台/u;
+// Use the same vocabulary to route, end the brand span and consume the
+// question. A generic 消费群体 must never become a named audience filter.
+const groups = /(?:(?:消费者?|用户|客户)?群体|消费人群|消费者|人群|客群|用户|客户|顾客|受众)/u.source;
+const directed = /(?:面向|针对|瞄准|主攻|服务|主打|适合|卖给)/u.source;
+const audience = new RegExp([
+  `(?:${directed}|给|为).{0,6}(?:谁|(?:哪[些类种几]|什么).{0,4}(?:人|家庭|${groups}))`,
+  `目标${groups}|${groups}(?:画像|定位|有哪些|是谁|有谁|有何|有什么|的共同)`,
+  `(?:哪[些类种几]|什么).{0,5}(?:人|家庭|${groups}).{0,4}(?:适合|用|考虑)`,
+  /家庭.{0,28}家庭.{0,12}(?:共同|差异|区别|重叠|不同)/u.source,
+].join("|"), "u");
+const brandEnd = new RegExp(`主要|到底|究竟|重点|${directed}|都?是给|目标|${groups}|[，,：:]`, "u");
+const buyerOrPerception = /买家|实际|真实|已购|购买者|购买群体|为什么买|品牌认知|品牌印象|品牌形象|评价|联想|满意度/u;
+const adjacent = /洞察地图|市场空间|多大市场|成交规模|布局|竞争品牌|竞争对手|竞品|价值战场|卖点|脚本|促销|宣传|传播|文案|新品|迭代|怎么选|这款|这台/u;
 const categoryWord = /电热水器|热水器|油烟机|烟机|洗衣机|冰箱|冰柜|冷柜|空调|彩电|电视机?|厨房电器/gu;
 const clean = text => text.normalize("NFKC").trim().toLowerCase();
 const named = text => typeof text === "string" && !!text.trim();
@@ -17,13 +28,24 @@ function brandQuery(prompt) {
     "本题按该品牌全部授权机型统计，不能只查指定款型。");
   // Consume the category connector before looking for the brand. In
   // “冰箱里的美的” the first 的 is a connector and the second belongs to the name.
-  const after = parts[1].replace(/^(?:这块|品类|市场|里面|里|中(?=的|[，,：:])|方面|品牌)?的?[，,：:]*/u, "");
-  const candidate = parts[0] || after.split(/主要|到底|重点|面向|服务|针对|瞄准|适合|都?是给|主打|目标|人群|客群|[，,]/u)[0];
+  // Only peel 上 as part of 市场上 or before an explicit separator.
+  // An incomplete remainder such as 菱 in 市场上菱 needs clarification.
+  const before = parts[0] === "在" ? "" : parts[0];
+  const after = parts[1].replace(/^(?:这块|(?:品类|市场)(?:上|里面|里|中)?|里面|里|[中上](?=的|[，,：:])|方面|品牌)?的?[，,：:]*/u, "");
+  const candidate = before || after.split(brandEnd, 1)[0];
   const brand = candidate.replace(/(?:这个)?品牌$/u, "").replace(/^(.{2,})的$/u, "$1");
+  const body = before ? after : after.slice(candidate.length);
+  if (!before) {
+    // In 上美菱 and 市场中科美菱 both cuts leave possible brand names.
+    // A lone character plus 的 before a noun can hide the same ambiguity.
+    const unclearPrefix = /^(?:上|(?:市场|品类)中)(?!的|[，,：:])/u.test(parts[1]) && brand.length > 2;
+    const unclearSuffix = /^(?:市场|品类)[上中](?!的|[，,：:])/u.test(parts[1]) &&
+      /^.的$/u.test(candidate) && /^(?:目标|消费|用户|人群|客群|群体|受众)/u.test(body);
+    requireInput(!unclearPrefix && !unclearSuffix, "请把品牌全名放在品类之前，以便区分品牌首字和品类后的连接词。");
+  }
   requireInput(/^[\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z0-9-]{1,31}$/u.test(brand) &&
     !/我们|我[方品家]|自家|本品|本品牌|这个|这牌子|哪些|什么|所有|该品牌|各个|品牌|全体|大家|主要|[和与及跟或]|对比|比较|还有|以及|分别|这款|哪类/u.test(brand),
   "请明确一个登记品牌和品类，例如“容声冰箱重点面向哪些家庭”。");
-  const body = parts[0] ? after : after.slice(candidate.length);
   requireInput(!/^(?:和|跟|与|还有|以及|或|及|、|\/)/u.test(body), "请一次只核对一个品牌的授权机型。");
   return {brand, names: requestedAudiences(body)};
 }
@@ -32,8 +54,8 @@ function brandQuery(prompt) {
 // must never broaden a subset or a second brand into a full-brand query.
 const questionWords = [
   /^(?:[，,。！？!?：:、；;]|麻烦|请问|请|帮我|看一下|看看|说说|讲讲|分析一下|了解一下|重点看|想了解|特别是|只关心|聚焦|关注的是)/u,
-  /^(?:重点|主要|到底|究竟|面向|针对|瞄准|主攻|服务|主打|适合|卖给|准备|设计|代表机型|代表款|代表型号|产品|全系|品牌|目标|定位|画像|包括|包含|覆盖|涉及)/u,
-  /^(?:哪些|哪几类|哪几种|哪几|哪种|哪类|什么样|什么|何种|几类|几种|人群|客群|家庭|用户|消费者|客户|顾客|受众|住户)/u,
+  new RegExp(`^(?:重点|主要|到底|究竟|${directed}|准备|设计|代表机型|代表款|代表型号|产品|全系|品牌|目标|定位|画像|包括|包含|覆盖|涉及)`, "u"),
+  new RegExp(`^(?:哪些|哪几类|哪几种|哪几|哪种|哪类|什么样|什么|何种|几类|几种|${groups}|家庭|住户)`, "u"),
   /^(?:比较|对比|大家|他们|这些|之间|各自|分别|相同|共同|共性|需求|任务|差异|区别|不同|重叠|交集|关注点|特点|特征|偏好|一样|适用|使用)/u,
   /^(?:是否|是不是|有没有|以及|还有|还是|有何|有(?!孩|小孩|老|幼|宠|娃|宝)|[中里的了在跟和与及都也是用看呢吗呀啊给为谁人更最啥])/u,
 ];
@@ -317,12 +339,12 @@ function audienceRows(data, args) {
 
 export default {
   match({prompt, models}) {
-    return !models.length && !adjacent.test(prompt) && audience.test(prompt) ? 2 : 0;
+    return !models.length && !adjacent.test(prompt) && !buyerOrPerception.test(prompt) && audience.test(prompt) ? 2 : 0;
   },
   args({prompt, models, category, channel, channels, dates, dimension}) {
     requireInput(!models.length && category, "请给出要查看服务人群的一个品牌和品类。");
-    requireInput(!channel && !channels.length && !dates.length && !dimension &&
-      !/渠道|电商|线上|门店|价位|价带|系列|跨品类|各品类|多品类|最近|去年|今年|上半年|下半年|季度|只看|仅看|排除|剔除|[0-9０-９]+(?:元|升|[Ll]|款|周)|占比|比例|买家|实际购买|销量|成交/u.test(prompt),
+    requireInput(!channel && !channels.length && !dates.length && !dimension && !buyerOrPerception.test(prompt) &&
+      !/渠道|电商|线上|门店|价位|价带|系列|跨品类|各品类|多品类|最近|去年|今年|上半年|下半年|季度|只看|仅看|排除|剔除|[0-9０-９]+(?:元|升|[Ll]|款|周)|占比|比例|销量|成交/u.test(prompt),
     "品牌画像仅统计同版授权品类下的产品覆盖，无法按时间、渠道或部分机型筛选，也无法推算买家构成。");
     const {brand, names} = brandQuery(prompt);
     return {category_code: category, brand, profile_type: "consumer_audience", limit: 5,

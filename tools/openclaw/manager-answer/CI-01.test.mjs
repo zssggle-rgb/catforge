@@ -34,10 +34,45 @@ test("CI-01 binds a registered brand, including colloquial requests and category
   assert.equal(study.args(context("海信电视适合谁？", {category: "TV"})).category_code, "TV");
 });
 
+test("CI-01 separates market connectors from brands and recognizes consumer groups as the whole audience", () => {
+  for (const [prompt, brand] of [
+    ["冰箱市场上美菱主要卖给谁？", "美菱"],
+    ["海尔冰箱主要服务哪些消费群体？", "海尔"],
+    ["容声冰箱主要服务哪些群体？", "容声"],
+    ["冰箱，容声的消费者画像", "容声"],
+    ["冰箱市场上的美的面向什么样的消费者？", "美的"],
+    ["冰箱市场里，海尔的目标消费群体有哪些？", "海尔"],
+    ["冰箱市场中容声卖给哪些群体？", "容声"],
+    ["冰箱，上菱的消费人群画像", "上菱"],
+    ["上菱冰箱的目标群体是谁？", "上菱"],
+    ["冰箱市场上，上菱主要服务哪些消费者群体？", "上菱"],
+    ["冰箱市场上的上海双鹿针对哪些家庭？", "上海双鹿"],
+    ["冰箱，上美菱的消费者画像", "上美菱"],
+    ["冰箱市场上美的卖给谁？", "美的"],
+    ["冰箱上菱主要服务哪些群体？", "上菱"],
+    ["在冰箱市场上上菱主要服务哪些家庭？", "上菱"],
+    ["在冰箱品类里，容声的消费者画像", "容声"],
+    ["冰箱市场上的上菱的消费者画像", "上菱"],
+    ["冰箱市场中，中科美菱的消费者画像", "中科美菱"],
+  ]) {
+    assert.equal(study.match(context(prompt)), 2, prompt);
+    assert.deepEqual(study.args(context(prompt)), {...args, brand}, prompt);
+  }
+  for (const prompt of ["冰箱市场上菱主要卖给谁？", "冰箱市场上主要卖给谁？",
+    "冰箱上美菱卖给谁？", "冰箱，消费者画像", "冰箱市场上的消费者画像", "冰箱市场上容声和美菱的消费者画像",
+    "冰箱市场上菱的消费者画像", "冰箱市场中科美菱主要服务哪些群体？",
+    "冰箱市场上美菱主要服务哪些消费群体，仅限三门款？"]) {
+    assert.equal(study.match(context(prompt)), 2, prompt);
+    assert.throws(() => study.args(context(prompt)), Clarify, prompt);
+  }
+});
+
 test("CI-01 leaves single products, buyer research, market maps, campaigns and rival strategy alone", () => {
   for (const prompt of ["这款冰箱适合谁", "美菱冰箱主要布局在哪些价带、面向谁？",
     "海尔冰箱用户怎么评价品牌？", "容声冰箱实际购买者有哪些人群？", "哪些冰箱需求组合已形成规模，谁在满足它们？",
     "容声冰箱谁在用？", "顾客怎样看容声冰箱", "容声冰箱面向谁做文案？",
+    "容声冰箱消费者画像和品牌认知", "实际购买海尔冰箱的消费群体有哪些？",
+    "容声冰箱的真实消费者画像", "冰箱市场上美菱实际卖给谁？", "容声冰箱消费者画像及品牌印象",
     "面向哪些家庭做容声冰箱的宣传方案", "容声冰箱主打哪些产品价值", "冰箱哪些价值战场竞争最集中？",
     "容声冰箱给哪些人做促销方案？", "冰箱里哪类人群有哪些需求，关联多大市场？"]) {
     assert.equal(study.match(context(prompt)), 0, prompt);
