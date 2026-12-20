@@ -15,7 +15,9 @@ function brandQuery(prompt) {
   requireInput(parts.length === 2, "请一次指定一个品牌和一个品类。");
   requireInput(!/限于|仅限|限[单两二三四五六多十]|对开门|[单双两二三四五六多十]门|款式|款型|高端款|入门款|旗舰款/u.test(text),
     "本题按该品牌全部授权机型统计，不能只查指定款型。");
-  const after = parts[1].replace(/^(?:这块|品类|市场|里|中|方面|品牌|[，,：:])+/u, "");
+  // Consume the category connector before looking for the brand. In
+  // “冰箱里的美的” the first 的 is a connector and the second belongs to the name.
+  const after = parts[1].replace(/^(?:这块|品类|市场|里面|里|中(?=的|[，,：:])|方面|品牌)?的?[，,：:]*/u, "");
   const candidate = parts[0] || after.split(/主要|到底|重点|面向|服务|针对|瞄准|适合|都?是给|主打|目标|人群|客群|[，,]/u)[0];
   const brand = candidate.replace(/(?:这个)?品牌$/u, "").replace(/^(.{2,})的$/u, "$1");
   requireInput(/^[\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z0-9-]{1,31}$/u.test(brand) &&
