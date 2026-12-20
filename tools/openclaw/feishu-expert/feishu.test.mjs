@@ -24,6 +24,8 @@ function setup(ask = async () => fixture(), send) {
   const cards = [], warnings = [], requests = [];
   let time = 0, n = 0;
   const h = createHandler(cfg, { ask: async (_, text) => { requests.push(text); return ask(text); },
+    bind: async () => ({ bound: true }),
+    follow: async (_, _scope, _card, { number }) => fixture().followUps[number - 1],
     send: send ?? (async (_, id, card) => { cards.push(card); return "om_response_" + id; }),
     now: () => time });
   const call = (text, c = {}, e = {}) => h({
