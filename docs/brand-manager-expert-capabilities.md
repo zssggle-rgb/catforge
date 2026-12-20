@@ -91,6 +91,7 @@
 | [CR-01 竞争品牌画像](#cr-01) | 仅在能够完整解释指定品牌的布局时保留原渠道与周期 | [分流规则](expert-qa/delivery-contract.md#竞争品牌布局与品类范围) |
 | [MR-03 市场地图](#mr-03) | 查品类战场与目录成员，登记市场名不作品牌请求 | [市场名称用例](../tools/openclaw/manager-answer/study.test.mjs) |
 | [PR-04 产品布局](#pr-04) | 我方覆盖需确认渠道，不接受被拒的竞争品牌条件 | [我方与对手对照](../tools/openclaw/manager-answer/study.test.mjs) |
+| [BA-03 经营环境变化](#ba-03) | 指定某一战场查变化时保留市场、编号、渠道和周窗。另问成员组成需要确认 | [与市场地图的分工](expert-qa/delivery-contract.md#指定战场看经营变化) |
 
 ## PR-05
 
