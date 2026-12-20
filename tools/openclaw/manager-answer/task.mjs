@@ -120,7 +120,8 @@ async function identify(prompt, classify) {
 /** @returns {Promise<Task>} */
 export async function plan(prompt, classify, resume) {
   requireThat(typeof prompt === "string" && prompt.trim() && prompt.length <= 1800);
-  requireThat(!/[A-Z]{2,}-\d{2,}[0-9A-Z-]*(?:\s+\([A-Z0-9]|\([A-Z0-9]+(?![A-Z0-9)]))/.test(modelText(prompt)),
+  // A separated or incomplete variant must not quietly resolve to its base SKU.
+  requireThat(!/[A-Z]{2,}-\d{2,}[0-9A-Z-]*(?!\([A-Z0-9]+\))\s*\(\s*[A-Z0-9]/.test(modelText(prompt)),
     "请确认完整型号及括号中的后缀。");
   const constraints = conditions(prompt);
   const identified = resume ? resumeChoice(prompt, resume) : await identify(prompt, classify);

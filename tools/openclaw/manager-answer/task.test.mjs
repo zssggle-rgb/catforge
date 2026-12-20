@@ -72,6 +72,8 @@ test("a full-width suffix stays bound through routing, classification and select
   assert.equal((await plan(q, null, { ...t, version: "v2" })).args.own, a);
   await assert.rejects(route("XX-654QR（B 最近销量"), Clarify);
   await assert.rejects(route("XX-654QR (B) 最近销量"), Clarify);
+  await assert.rejects(route("ＸＸ－６５４ＱＲ（ Ｂ）最近销量如何？"), Clarify);
+  await assert.rejects(route("XX-654QR（B ）最近销量"), Clarify);
 });
 
 test("a leading brand and capacity go to the graph without selecting a variant", async () => {
