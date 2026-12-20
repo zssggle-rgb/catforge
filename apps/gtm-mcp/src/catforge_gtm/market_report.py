@@ -216,6 +216,8 @@ def _segments(w, page, pool):
                    f"{m.count - m.with_fields} 款仅有基础市场归属。")
         if m.specs:
             content += "规格组合为" + "、".join("＋".join(v) for v in m.specs) + "。"
+        if q.market and not q.fields and q.coverage == "all" and m.fields:
+            content += "战场包括" + "、".join(f"{f.code} {_short(f.name, m.name)}" for f in m.fields) + "。"
         if m.labels and m.cuts_cny:
             content += "价格带（元）为" + "、".join(m.labels) + "。"
         if m.priced is not None:
