@@ -14,28 +14,45 @@ const goals = new Map([
 // Only strip a complete, independent hold-revenue trial from the purchase
 // question. Do not strip a customer condition, a prior action, a shared
 // channel or a fragment attached to another clause with a comma.
-const revenueTrial = /^(?:另外|同时|还有|再)?(?:若|如果|假如|要是)?(?:在?(?:专业|平台)电商)?(?:试算|试)?(?:降价?|涨价?|下调|上调)\d+(?:\.\d+)?%[,，]?(?:需要|要|需)?多卖多少台?(?:才|才能|能)?保(?:住|持|持住)?(?:销额|销售额)$/u;
+const revenueTrial = /^(?:另外|同时|还有|再)?(?:若|如果|假如|要是)?(?<scope>(?:(?:在?(?:专业|平台)电商|(?:最近|近|过去)(?:四|4)周),?){0,2})(?:试算|试)?(?:降价?|涨价?|下调|上调)\d+(?:\.\d+)?%,?(?:需要|要|需)?多卖多少台?(?:才|才能|能)?保(?:住|持|持住)?(?:销额|销售额)$/u;
 
 // Match goals in the same order irrespective of the length of a chosen SKU.
 // The actual prompt and the independently bound model never use this copy.
 const intentText = (ctx, prompt) => modelText(prompt).replaceAll(modelText(ctx.models[0]), "本款");
 
-function purchaseInput(ctx) {
+function trialInputs(ctx) {
   const subject = modelText(ctx.models[0]);
-  let removed = 0;
-  const prompt = ctx.prompt.replace(/[^。？?！!；;]+/gu, sentence => {
+  let trial;
+  for (const { 0: sentence, index } of ctx.prompt.matchAll(/[^。？?！!；;]+/gu)) {
     // Preserve the literal subject and any preceding qualification, including
     // channels placed before the SKU. Only the entire suffix may be a trial.
     const at = modelText(sentence).indexOf(subject);
     const start = at < 0 ? 0 : at + subject.length;
     const suffix = sentence.slice(start).normalize("NFKC").replace(/\s+/gu, "");
-    if (!revenueTrial.test(suffix)) return sentence;
-    removed++;
-    return sentence.slice(0, start);
-  });
-  if (removed !== 1 || !goals.get("CI-05").test(intentText(ctx, prompt))) return;
-  const channels = Object.freeze(ctx.channels.filter(channel => prompt.includes(channel)));
-  return { originalPrompt: ctx.prompt, prompt, channels, channel: channels[0] };
+    const match = revenueTrial.exec(suffix);
+    if (!match) continue;
+    const { scope } = match.groups;
+    if (trial || /周.*周|电商.*电商/u.test(scope)) return {};
+    trial = { before: ctx.prompt.slice(0, index + start), after: ctx.prompt.slice(index + sentence.length), scope };
+  }
+  const inputs = {};
+  if (!trial) return inputs;
+  const { before, after, scope } = trial;
+  const prompt = before + after;
+  const originalPrompt = ctx.prompt;
+  const window = scope.match(/(?:最近|近|过去)(?:四|4)周/u)?.[0];
+  // The position still needs the time and channel. Only the arithmetic
+  // belongs exclusively to PS-01. Its adapter always receives the full text.
+  if (window) inputs["MR-05"] = { originalPrompt, prompt: before + scope + after };
+  if (goals.get("CI-05").test(intentText(ctx, prompt))) {
+    const channels = Object.freeze(ctx.channels.filter(channel => prompt.includes(channel)));
+    // A second date, including a repeated four-week filter on the purchase
+    // clause, must still reach CI-05 and trigger its normal clarification.
+    const dates = window && ctx.dates.length === 1 && ctx.dates[0] === window && !prompt.includes(window)
+      ? Object.freeze([]) : ctx.dates;
+    inputs["CI-05"] = { originalPrompt, prompt, channels, channel: channels[0], dates };
+  }
+  return inputs;
 }
 
 // Two explicit questions may use wording known to the individual studies
@@ -75,8 +92,9 @@ export function jointOrder(matches, ctx) {
   const trial = matches.some(row => row.id === "PS-01");
   if (trial && (!/保(?:住|持|持住)?(?:销额|销售额)|持平|需要多卖|要多卖|试算|要不要降|有用吗/u.test(ctx.prompt) ||
     [...ctx.prompt.matchAll(/(?:降|涨|下调|上调)(?:价|低)?\s*\d+(?:\.\d+)?\s*[%％]/gu)].length > 1)) return;
+  const inputs = trial ? trialInputs(ctx) : {};
   return ordered.sort((a, b) => a.index - b.index).map(({ row }) =>
-    trial && row.id === "CI-05" ? { ...row, input: purchaseInput(ctx) } : row);
+    inputs[row.id] ? { ...row, input: inputs[row.id] } : row);
 }
 
 const fields = ["instance", "source_id", "project_id", "category_code", "snapshot", "fact_manifest_hash"];
