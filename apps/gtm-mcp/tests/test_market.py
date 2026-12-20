@@ -60,16 +60,46 @@ def test_reusable_map_and_overlap(snap):
     assert read_market_map(snap, MarketFilter(coverage="unassigned")).matches == 2
 
 
+def test_whole_selection_before_paging(snap):
+    def read(**args):
+        return get_market_map({"REFRIGERATOR": snap}, MarketRequest(category_code="REFRIGERATOR", limit=1, **args))
+
+    first = read()
+    counts = first.market_map.participation
+    assert not first.market_map.members[0].fields
+    assert (counts.with_fields, counts.multiple, counts.max_fields, counts.links) == (1, 1, 2, 2)
+    assert (counts.supplement, counts.graph_only_base, counts.unassigned, counts.conflicts) == (1, 1, 2, 0)
+    assert read(offset=1, version=first.version).market_map.participation == counts
+    assert "单款最多参与 2 个战场" in first.text() and "厨房选购示例" in first.text()
+    assert "1 款仅有补充市场资料" in first.text() and "1 款有基础归属但缺直接战场关系" in first.text()
+    paths = {e.field_path for e in first.provenance.evidence}
+    assert {"/market_map/markets", "/market_map/participation", "/market_map/markets/0/fields/0"} <= paths
+    base = read(coverage="base_only")
+    assert base.market_map.matches == 2 and base.market_map.participation.links == 0
+    assert "单款最多" not in base.text() and "选购示例" not in base.text()
+    assert read(sku="X").market_map.participation is None
+    both = dict(market="厨房", fields=["M1", "M2"])
+    assert read(**both).market_map.participation.multiple == 1
+    empty = read(**both, operation="left_only")
+    assert empty.market_map.matches == empty.market_map.participation.max_fields == 0
+    assert "没有匹配机型" in empty.text() and "单款最多" not in empty.text()
+
+
 def test_missing_and_conflicting_links(snap):
     x = snap.knowledge.profiles["X"]
     x.memberships.append(Membership(sku="X", market="客厅", node="another"))
     issue = read_market_map(snap, MarketFilter(coverage="conflict"))
     assert issue.conflicts == 1 and issue.members[0].market is None
     assert issue.markets[0].count == 2 and not issue.markets[0].fields
+    args = MarketRequest(category_code="REFRIGERATOR")
+    assert get_market_map({"REFRIGERATOR": snap}, args).market_map.participation.conflicts == 1
     x.memberships.pop()
     x.relations[:] = [r for r in x.relations if r.name != "购买问题支持入场"]
     report = get_market_map({"REFRIGERATOR": snap}, MarketRequest(category_code="REFRIGERATOR", sku="X"))
     assert "具体选购问题待核" in report.text()
+    missing = get_market_map({"REFRIGERATOR": snap}, args)
+    assert missing.market_map.participation.missing_questions == 2
+    assert "2 条关系的具体选购问题待核" in missing.text() and "选购示例" not in missing.text()
     x.memberships.append(x.memberships[1].model_copy(update={"market": "客厅"}))
     assert read_market_map(snap).conflicts == 1
 

@@ -70,9 +70,24 @@ class SpaceReport(SpaceData, Presentation):
     pass
 
 
+class ParticipationCounts(Record):
+    """All matches before paging, including other fields of the selected SKUs."""
+
+    with_fields: int
+    multiple: int
+    max_fields: int
+    links: int
+    missing_questions: int
+    supplement: int
+    graph_only_base: int
+    unassigned: int
+    conflicts: int
+
+
 class MarketPage(MarketMap):
     offset: int
     next_offset: int | None
+    participation: ParticipationCounts | None = None
 
 
 class MarketData(Record):
@@ -98,6 +113,50 @@ class MarketReport(MarketData, Presentation):
 
 def _short(name, market):
     return name.removeprefix(market + " · ")
+
+
+def _participation_counts(result: MarketMap) -> ParticipationCounts:
+    rows = result.members
+    counts = [len(row.fields) for row in rows]
+    return ParticipationCounts(
+        with_fields=sum(n > 0 for n in counts), multiple=sum(n > 1 for n in counts),
+        max_fields=max(counts, default=0), links=sum(counts),
+        missing_questions=sum(not field.questions for row in rows for field in row.fields),
+        supplement=sum(row.source == "supplement" for row in rows),
+        graph_only_base=sum(row.source == "graph" and not row.fields for row in rows),
+        unassigned=sum(row.source == "unassigned" for row in rows),
+        conflicts=sum(row.source == "conflict" for row in rows),
+    )
+
+
+def _membership_findings(w, page):
+    q, counts = page.selection, page.participation
+    if not q.market and q.coverage == "all" and page.markets:
+        groups = "、".join(f"{m.name} {m.count} 款" for m in page.markets)
+        total = sum(len(m.fields) for m in page.markets)
+        w.add("基础市场", f"按已确认归属每款只列一次。{groups}。各市场共 {total} 个价值战场。",
+              "/market_map/markets", "授权基础市场及其战场目录", "coverage")
+    if not page.matches:
+        w.gaps.append("本次条件下没有匹配机型，仅能核对授权目录。")
+        return
+    text = (f"符合条件的机型中，{counts.with_fields} 款有直接战场关系，"
+            f"其中 {counts.multiple} 款参与多个战场。")
+    if counts.with_fields:
+        text += f"单款最多参与 {counts.max_fields} 个战场，共有 {counts.links} 条机型与战场关系。"
+    if q.fields:
+        text += "这里保留入选机型参与的其他战场。"
+    if counts.missing_questions:
+        text += f"其中 {counts.missing_questions} 条关系的具体选购问题待核。"
+    missing = []
+    if counts.supplement:
+        missing.append(f"{counts.supplement} 款仅有补充市场资料")
+    if counts.graph_only_base:
+        missing.append(f"{counts.graph_only_base} 款有基础归属但缺直接战场关系")
+    if counts.unassigned or counts.conflicts:
+        missing.append(f"未归属 {counts.unassigned} 款、归属冲突 {counts.conflicts} 款单列")
+    if missing:
+        text += "，".join(missing) + "。缺少关联不能说明产品不具备相应能力。"
+    w.add("战场覆盖", text, "/market_map/participation", "筛选后全部机型的直接关系，按款去重", "coverage")
 
 
 def _describe(w, page, pool):
@@ -170,12 +229,19 @@ def _segments(w, page, pool):
             ref = w.cite(f"{lead} {high} 款。", path + "/fields", "同一基础市场授权机型数")
             pool.offer("reach", 3, f"{m.name}中，哪个选购方向关联的机型最多？",
                        f"{lead} {high} 款。机型覆盖数不能代表消费者偏好强弱。", ref)
-        if q.market:
+        if q.market and q.coverage == "all":
             for j, f in enumerate(m.fields):
                 if q.fields and f.code not in q.fields:
                     continue
-                detail = f"市场内共 {f.count} 款。" + (f"选购问题示例为“{f.example.question}”" if f.example else "")
+                detail = f"{f.code} 在全市场授权范围关联 {f.count} 款。"
+                detail += f"选购问题示例为“{f.example.question}”" if f.example else "具体选购问题待核。"
                 w.add(_short(f.name, m.name), detail, f"{path}/fields/{j}", "授权战场成员和选购问题")
+        elif not q.sku and not q.market and q.coverage == "all" and m.fields:
+            j, field = max(enumerate(m.fields), key=lambda pair: (pair[1].example is not None, pair[1].count))
+            if field.example:
+                detail = (f"「{_short(field.name, m.name)}」关联 {field.count} 款。"
+                          f"其中一款的选购问题是“{field.example.question}”")
+                w.add(m.name + "选购示例", detail, f"{path}/fields/{j}", "战场成员数与示例机型的直接问题")
         if m.supplement:
             pool.offer("extra", 2, f"{m.name}有多少款只有补充市场资料？",
                        f"{m.supplement} 款。仅计入基础市场，不推断其参与的战场。",
@@ -275,11 +341,14 @@ def get_market_map(snapshots: dict[str, Snapshot], query: MarketRequest) -> Mark
     start, stop = query.offset, query.offset + query.limit
     if start and start >= result.matches:
         raise RoutingError("该页超出查询范围。")
-    page = MarketPage(**result.model_dump(exclude={"members"}), members=result.members[start:stop],
+    counts = None if query.sku else _participation_counts(result)
+    page = MarketPage(**result.model_dump(exclude={"members"}), members=result.members[start:stop], participation=counts,
                       offset=start, next_offset=stop if stop < result.matches else None)
     w = Writer()
     pool = Suggestions(query.displayed_summary or "")
     summary = _describe(w, page, pool)
+    if not query.sku:
+        _membership_findings(w, page)
     _segments(w, page, pool)
     coverage = f"本品类授权 {page.authorized} 款，未归属 {page.unassigned} 款，归属冲突 {page.conflicts} 款。"
     ref = w.add("查询范围", coverage, "/market_map", "品类授权范围", "coverage")
