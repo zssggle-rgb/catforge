@@ -7,12 +7,14 @@ import { modelText, requireInput } from "./study-kit.mjs";
 /**
  * @typedef {{sku:string, brand:string, model:string, role:"own", requested:string}} Pick
  * @typedef {{question:string, scope:object, version:string, weekly_version:string,
- *   request:object, members:Pick[], remove_skus?:[string]}} Participants
+ *   request:object, members:Pick[], remove_skus?:[string],
+ *   roster?:{sku:string, brand:string, model:string}[], weeks?:string[]}} Participants
  * request retains confirmed filters and terms before category/version injection.
  * remove_skus is the local single-removal selection from a full PI-03 report.
  * Joint removal uses request.portfolio_trial: {remove_skus:string[]} exclusively.
  * PS-02 selection uses request.promotion_selection: {brand:string,
  *   objective:"traffic"|"inventory"|"volume"} and has no picked members.
+ * Its independent BA-04 roster is used only to verify the full partition.
  */
 const views = { "PS-02": "promotion_plan", "PS-03": "pricing_ladder", "PI-03": "portfolio_plan" };
 const special = ["promotion_selection", "promotion_brief", "pricing_trial", "portfolio_trial"];
@@ -209,7 +211,12 @@ function participants(question, args, ctx) {
   requireInput(sameSet(models, auth.members.map(p => p.requested)) && unique(auth.members.map(p => clean(p.model))),
     "请逐一确认点名的完整型号，不能重复或遗漏。");
   const skus = [...picks.keys()];
-  if (option === "promotion_brief") {
+  if (option === "promotion_selection") {
+    requireInput(Array.isArray(auth.roster) && auth.roster.length && auth.roster.every(row =>
+      text(row?.sku) && text(row.model) && row.brand === args.promotion_selection.brand) &&
+      unique(auth.roster.map(row => row.sku)), "请核对本次选款品牌在授权本品中的完整名单。");
+    fourWeeks(auth.weeks);
+  } else if (option === "promotion_brief") {
     const rows = brief(args.promotion_brief).items;
     const involved = rows.flatMap(row => row.sibling === null ? [row.sku] : [row.sku, row.sibling]);
     check(sameSet(skus, [...new Set(involved)]));
@@ -237,15 +244,19 @@ function checkPeriod(period, weeks) {
   check(period?.expected_weeks === 4 && period.first_week === weeks[0] && period.last_week === weeks[3]);
 }
 
-function promotion(plan, args, picks) {
+function promotion(plan, args, picks, auth) {
+  if (auth?.weeks) check(Array.isArray(plan.weekly_edition.weeks) &&
+    equal(auth.weeks, plan.weekly_edition.weeks.slice(-4)));
   if (args.promotion_selection) {
-    // This only verifies partition consistency. Selection cannot authorize an
-    // offer: each SKU needs a separate trusted lookup before a brief is built.
+    // The returned candidates and exclusions must exhaust an independent list.
+    // This set never authorizes an offer in another request.
     const { brand, objective } = args.promotion_selection;
     const { members, candidate_skus, excluded_skus } = plan;
+    const roster = new Map(auth.roster.map(row => [row.sku, row.model]));
     check(plan.brand === brand && plan.objective === objective && Array.isArray(members) &&
       Array.isArray(candidate_skus) && Array.isArray(excluded_skus) &&
-      members.every(m => m.role === "own" && m.brand === brand && text(m.sku) && text(m.model)) &&
+      members.length === roster.size && members.every(m => m.role === "own" && m.brand === brand &&
+        text(m.model) && roster.get(m.sku) === m.model) &&
       sameSet(members.map(m => m.sku), [...candidate_skus, ...excluded_skus]));
     return;
   }
@@ -394,7 +405,7 @@ export function verifyParticipants(task, data) {
     report.scope?.category_code === (args.category_code ?? ctx.category) && text(weekly) &&
     data.provenance?.weekly_version === weekly && data.provenance.snapshot_id === report.scope.snapshot);
   if (auth) check(equal(auth.scope, report.scope) && auth.version === data.version && auth.weekly_version === weekly);
-  if (question === "PS-02") promotion(report, args, picks);
+  if (question === "PS-02") promotion(report, args, picks, auth);
   if (question === "PS-03") pricing(report, data.pricing_review, args, picks);
   if (question === "PI-03") portfolio(report, data.coverage_review, args, picks, auth);
   return new Map([...picks.values()].map(p => [p.model, p.brand + " " + p.model]));

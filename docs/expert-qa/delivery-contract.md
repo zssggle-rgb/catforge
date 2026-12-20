@@ -64,7 +64,14 @@ export default {
 
 <a id="选款的授权边界"></a>
 
-**选款的授权边界。** `ctx.participants` 只允许调度程序从独立的授权查询或同版复读取得，不能由分题参数、模型或待验回执反建。缺少授权名单时拒绝点名试算。候选筛选和联合移除仍需分别接入，不共用价格试算的授权。
+**选款的授权边界。** `ctx.participants` 只允许调度程序从独立的授权查询或同版复读取得，不能由分题参数、模型或待验回执反建。缺少授权名单时拒绝点名试算。促销选款和试算分别确认，均不能借用价格体系或联合移除的授权。
+
+**PS-02 的促销选款与试算。** [内部调度](../../tools/openclaw/manager-answer/dispatch.mjs)用 `dispatchConfirmedPromotion(prompt, signal, ops, confirmation)`。只接收可信调用方确认的 `question=PS-02`、原问、授权范围、周版和完整请求。请求固定品类、图版、主渠道、`view=promotion_plan` 和 `weeks=4`。用同一授权连接先查 BA-04 最新四周完整本品名册。活动周数另列，不能改变历史窗口。
+
+- 选款用 `promotion_selection`，指定事实主品牌和目标。按独立名册核对该品牌所有本品。候选与排除两组不得交叠，合起来必须逐款对上授权 SKU、品牌和型号。缺款、空名单、换型号或换周不出结果。选款不能生成下一次试算的凭证。
+- 试算用 `promotion_brief`，重新核对每行参加款与对照款的完整型号和授权编码。重复对照只算一个对象，各行关系仍保留。分题按原问核对目标、角色与优惠，调度验证原请求后再发出。原预算为零时不得改为未知。
+
+两种参数互斥。没有分题、授权场景或兼容服务时，普通聊天不能自行启用新参数。[合成验证](../../tools/openclaw/manager-answer/confirmed-pricing.test.mjs)与真实业务验收分开记录。
 
 **PS-03 的内部试价入口。** [dispatchConfirmedPricing](../../tools/openclaw/manager-answer/dispatch.mjs) 单独接收原问、取消信号、受信运行时和业务方已确认的条件。最后一项包括 `question=PS-03`、逐字原问 `prompt`、独立确认的 `scope` 和 `weekly_version`、完整 `request`。请求含图版 `version`、冰箱品类、价格体系视图、主渠道、单周和一至两款的 `pricing_trial.items`。只接明确完整型号、同品牌和同一基础市场的假设，不接来源未经重读的外部编号。调用方须先核实分题服务支持试价。普通聊天、选款续答和 Skill 没有该入口。
 

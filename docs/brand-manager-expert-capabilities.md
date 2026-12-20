@@ -389,6 +389,8 @@
 
 ## PS-02
 
+[促销选款与试算的独立名单](expert-qa/delivery-contract.md#选款的授权边界)按[实施前设计](https://github.com/zssggle-rgb/catforge/issues/189#issuecomment-7893950779)绑定 BA-04 四周全量本品。候选清单只用于筛选，计算活动条件时重新核对参加款和对照款。
+
 **单渠道促销方案**　[单题验收](expert-qa/PS-02.md) · [调用说明](../apps/gtm-mcp/promotion-plan.md) · [分析程序](../apps/gtm-mcp/src/catforge_gtm/promotion_plan.py)
 
 - **来源与方法**　选定本品、渠道和优惠后，用 BA-04 同版组合与 PS-01 单品成交基线，试算活动到手价、销额持平销量、预算用量及同门价序。分别保留标价、常规及活动到手价与观察成交。Skill 指导核对叠加规则、资源和停止条件。
