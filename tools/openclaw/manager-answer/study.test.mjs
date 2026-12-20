@@ -218,6 +218,56 @@ test("selecting a candidate changes only the subject and locks the same version 
   }
 });
 
+const priceRelation = "品牌、系列、型号和渠道之间的价格关系怎么定？";
+const tierValue = "不同系列的价格档位怎么划，相邻型号多提供什么价值才值得拉开价差？常规价和活动价如何衔接？";
+
+test("only incidental price and value matches yield to a ladder question", async () => {
+  const ladder = one("PS-03", { args: ctx => ({ view: "pricing_ladder", channel: ctx.channel }) });
+  const price = one("PS-01", { match: ({prompt}) => /价格.{0,6}怎么定|试价/u.test(prompt) ? 2 : 0 });
+  const brand = one("PR-01", { match: ({prompt}) => /价值/u.test(prompt) ? 2 : 0 });
+  const map = one("PR-03", { match: ({prompt}) => /什么价值|价值地图/u.test(prompt) ? 2 : 0 });
+  const entries = [...ladder, ...price, ...brand, ...map];
+  const prefix = "甲牌冰箱专业电商";
+  for (const order of [entries, entries.toReversed()]) {
+    for (const part of [priceRelation, tierValue, priceRelation + tierValue]) {
+      const prompt = prefix + part;
+      const task = await route(prompt, new Map(order));
+      assert.deepEqual(task.study.sequence, ["PS-03"]);
+      assert.equal(task.prompt, prompt);
+    }
+  }
+  for (const part of [priceRelation + "怎么试价？", tierValue + "产品价值地图呢？",
+    tierValue + "品牌还有什么价值？", "相邻型号多提供什么价值？价差怎么定？",
+    "容声505" + priceRelation, "市场「" + priceRelation + "」的价格体系"]) {
+    await assert.rejects(route(prefix + part, new Map(entries)), /先了解/, part);
+  }
+  await assert.rejects(route(prefix + tierValue, new Map([...entries, ...market])), /先了解/);
+});
+
+if (existsSync(new URL("./studies/PS-03.mjs", import.meta.url))) {
+  test("installed ladder keeps the original channel direction, week and brand, or asks for them", async () => {
+    const direct = text => plan(text, () => assert.fail("unexpected classifier"));
+    for (const [base, compare] of [["专业电商", "平台电商"], ["平台电商", "专业电商"]]) {
+      for (const part of [priceRelation, tierValue]) {
+        const prompt = "冰箱以" + base + "为基准，对照" + compare + "，" + part;
+        const task = await direct(prompt);
+        assert.equal(task.prompt, prompt);
+        assert.deepEqual(task.args, {category_code: "REFRIGERATOR", channel: base,
+          compare_channel: compare, view: "pricing_ladder", weeks: 1});
+        for (const prefix of ["", "冰箱", "冰箱专业电商和平台电商"]) {
+          await assert.rejects(direct(prefix + part), error => error.question === "PS-03" &&
+            error.message.includes(prefix ? "基准" : "品类"));
+        }
+      }
+      await assert.rejects(direct("冰箱" + base + priceRelation), /基准/);
+      const scoped = await direct("甲牌冰箱" + base + "26W50" + tierValue);
+      assert.deepEqual(scoped.args, {category_code: "REFRIGERATOR", brand: "甲牌", channel: base,
+        week: "26W50", view: "pricing_ladder", weeks: 1});
+      await assert.rejects(direct("冰箱" + base + tierValue + "如果直减200元呢？"), Clarify);
+    }
+  });
+}
+
 test("brand and category value collisions require exactly one complete interpretation", async () => {
   const prompt = "甲牌冰箱主打哪些产品价值";
   const brand = one("PR-01", { args: ctx => {

@@ -32,6 +32,7 @@ from .portfolio_plan_report import PortfolioPlanReport, describe_portfolio_plan
 from .portfolio_report import ContributionReport, PortfolioReport, contribution_report, portfolio_report
 from .pricing_ladder import read_pricing_ladder
 from .pricing_ladder_report import PricingLadderReport, pricing_ladder_report
+from .pricing_trial import PricingTrial, authorize_trial
 from .promotion_plan import PromotionInput, read_promotion_plan
 from .promotion_report import PromotionReport, promotion_report
 from .release import Snapshot
@@ -78,12 +79,15 @@ class PricingInput(OperatingInput):
         "brand_risk", "competitor_profile", "competitor_strategy", "pricing_ladder",
     ] = "size"
     compare_channel: Text | None = Field(None, description="仅价格体系可选其他已发布成交渠道，按同款同周对照")
+    pricing_trial: PricingTrial | None = Field(None, description="仅冰箱价格体系，需固定授权版本与已确认的试价假设")
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         data = handler(self)
         if self.compare_channel is None:
             data.pop("compare_channel", None)
+        if self.pricing_trial is None:
+            data.pop("pricing_trial", None)
         return data
 
 
@@ -153,11 +157,13 @@ class SizingRequest(PricingInput, LandscapeOptions):
             require(self.channel and not self.offset and not self.fields and self.coverage == "all"
                     and self.dimension == "market", "布局方案按品类或基础市场和单渠道返回完整本品分工")
         if self.view == "pricing_ladder":
+            require(not self.pricing_trial or self.version, "试算需固定已授权版本")
             require(self.channel and self.category_code == "REFRIGERATOR" and self.weeks == 1 and not self.compare_week
                     and not self.market and not self.fields and self.coverage == "all" and self.dimension == "market"
                     and not self.offset, "冰箱价格体系按整类授权范围、单周和指定渠道读取")
         else:
             require(self.compare_channel is None, "对照渠道仅适用于价格体系")
+            require(self.pricing_trial is None, "试价条件仅适用于价格体系")
         if self.view == "promotion_plan":
             require(self.promotion_brief is not None and self.channel and not self.market and not self.fields
                     and not self.offset and not self.week and not self.compare_week and self.weeks in (1, 4)
@@ -374,6 +380,7 @@ def get_market_size(
     if query.view == "opportunity":
         return _opportunity_report(study, query)
     if query.view == "pricing_ladder":
+        authorize_trial(snapshot, study, query)
         data = read_pricing_ladder(snapshot, study, channel=query.channel, brand=query.brand,
                                   compare_channel=query.compare_channel)
         return pricing_ladder_report(data, PricingInput.model_validate(query.model_dump(exclude={"rules"})))
@@ -385,7 +392,7 @@ def get_market_size(
         prior_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
         if query.view == "competitor_strategy":
             return competitor_strategy_report(read_competitor_strategy(snapshot, study, data), prior_query)
-        return competitor_profile_report(data, prior_query)
+        return competitor_profile_report(data, prior_query, study)
     if query.view == "brand_performance":
         result = read_brand_performance(snapshot, study, query.brand, market=query.market, channel=query.channel)
         return brand_performance_report(result, OperatingInput.model_validate(query.model_dump(exclude={"rules"})))

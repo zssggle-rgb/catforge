@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { plan, Clarify } from "./task.mjs";
-import { dispatch, dispatchConfirmedPricing } from "./dispatch.mjs";
+import { dispatch, dispatchConfirmedPricing, dispatchConfirmedPromotion } from "./dispatch.mjs";
 import { captureReceipt } from "./follow-binding.mjs";
-import { pricingTicket } from "./confirmed-pricing.mjs";
+import { pricingTicket, promotionTicket } from "./confirmed-pricing.mjs";
+import { verifyParticipants } from "./study-participants.mjs";
 
 const signal = new AbortController().signal;
 const prompt = "甲牌冰箱专业电商 XA-305Z(E) 和 XB-400X 活动后价序会倒挂吗";
@@ -23,7 +24,7 @@ function confirmation() {
       pricing_trial: { items } } };
 }
 
-// Synthetic single-week portfolio with no observations. Exercise the full
+// Synthetic portfolio with no observations. Exercise the full
 // BA-04 verifier including its page/roster identities, not a mock verifier.
 function hash(value) {
   const sorted = (_, v) => v && typeof v === "object" && !Array.isArray(v) ?
@@ -31,18 +32,19 @@ function hash(value) {
   return createHash("sha256").update(JSON.stringify(value, sorted)).digest("hex");
 }
 
-function portfolio() {
+function portfolio(current = ["26W50"], rows = members) {
   const totals = expected_cells => ({ expected_cells, observed_cells: 0, observed_skus: 0,
     units_cells: 0, revenue_cells: 0, units: null, revenue: null });
-  const sum = { channel, current: totals(2), previous: totals(0), evidence_sha256: hash([]), growth: { matched_skus: 0 } };
-  const products = members.map(({ sku }) => ({ sku, evidence_ids: [] }));
-  const page = { channel, own: sum, market: sum, product_count: 2, products, next_offset: null, band_changes: null,
+  const sum = { channel, current: totals(rows.length * current.length), previous: totals(0),
+    evidence_sha256: hash([]), growth: { matched_skus: 0 } };
+  const products = rows.map(({ sku }) => ({ sku, evidence_ids: [] }));
+  const page = { channel, own: sum, market: sum, product_count: rows.length, products, next_offset: null, band_changes: null,
     previous_units_share_pct: null, previous_revenue_share_pct: null, current_units_share_pct: null, current_revenue_share_pct: null,
     order: products.map(p => ({ sku: p.sku, product_sha256: hash(p), evidence_sha256: hash([]),
       first_positive_week: null, first_positive_evidence_id: null, units_delta: null, revenue_delta: null })),
     reporting_groups: ["matched", "current_only", "previous_only", "incomplete", "unseen"].map(status => ({
-      status, skus: status === "unseen" ? members.map(m => m.sku) : [], previous: totals(0),
-      current: totals(status === "unseen" ? 2 : 0), evidence_sha256: hash([]) })),
+      status, skus: status === "unseen" ? rows.map(m => m.sku) : [], previous: totals(0),
+      current: totals(status === "unseen" ? rows.length * current.length : 0), evidence_sha256: hash([]) })),
     drivers: ["units", "units", "revenue", "revenue"].map((metric, i) => ({ metric, channel,
       direction: i % 2 ? "up" : "down", matched_skus: 0, net: null, gross: null, leaders: [], participants: 0 })) };
   const labels = ["名册", ...["增减与覆盖", "销量减量", "销量增量", "销额减量", "销额增量", "上线和首见",
@@ -53,13 +55,13 @@ function portfolio() {
       i < 6 ? "齐报本品同向贡献" : "同一可比组分维度对账" }));
   const report = { findings: evidence.map(e => ({ label: e.excerpt, detail: e.excerpt, evidence_refs: [e.evidence_id] })) };
   const selection = { market: null, fields: [], operation: "intersection", coverage: "all" };
-  const coverage = { members: 2 };
+  const coverage = { members: rows.length };
   const payload = { scope, version, question_id: "BA-04", method_version: "1.1", selection, brand: null,
-    portfolio_focus: "overview", limitations: [], limit: 5, offset: 0, windows: { current: ["26W50"], previous: [] },
-    weekly_edition: { version: weekly_version, weeks: ["26W50"] }, market_members_sha256: hash(members),
+    portfolio_focus: "overview", limitations: [], limit: 5, offset: 0, windows: { current, previous: [] },
+    weekly_edition: { version: weekly_version, weeks: current }, market_members_sha256: hash(rows),
     portfolio_coverage: coverage, market_coverage: coverage, category_coverage: coverage,
-    members, channels: [page], roster: members.map(m => ({ ...m, member_sha256: hash(m) })) };
-  const query = { ...selection, week: null, weeks: 1, compare_week: null, channel, category_code, dimension: "market",
+    members: rows, channels: [page], roster: rows.map(m => ({ ...m, member_sha256: hash(m) })) };
+  const query = { ...selection, week: null, weeks: current.length, compare_week: null, channel, category_code, dimension: "market",
     offset: 0, limit: 5, view: "portfolio", brand: null, portfolio_focus: "overview", displayed_summary: null };
   const follow_ups = [{}, {}, {}];
   return structuredClone({ ...payload, schema_version: "1.2", generation: "rules", gaps: [], report, follow_ups,
@@ -102,7 +104,7 @@ test("independent roster must match the scope, version, full models, role and qu
     change(input);
     await assert.rejects(issue(input));
   }
-  await assert.rejects(issue(confirmation(), portfolio), Clarify);
+  await assert.rejects(issue(confirmation(), () => portfolio()), Clarify);
   await assert.rejects(issue(confirmation(), (tool, args) => read(tool, { ...args, brand: "甲牌" })));
   await assert.rejects(issue(confirmation(), (tool, args) => {
     const data = read(tool, args);
@@ -157,4 +159,99 @@ test("aborted confirmation does not read or forward participants", async () => {
   stop.abort();
   await assert.rejects(dispatchConfirmedPricing(prompt, stop.signal, { read: assert.fail }, confirmation()),
     { name: "AbortError" });
+});
+
+const weeks = ["26W47", "26W48", "26W49", "26W50"];
+const promotionPrompt = "甲牌冰箱专业电商做促销，目标冲量，选哪几款？";
+const offerPrompt = "甲牌冰箱专业电商 XY-900Z、XA-305Z(E) 参加，XB-400X 作对照，试算两周促销";
+const offerRows = [...members, { sku: "sku-2", brand: "甲牌", model: "XY-900Z" }];
+const shortlist = () => ({ question: "PS-02", prompt: promotionPrompt, scope, weekly_version,
+  request: { category_code, view: "promotion_plan", channel, version, weeks: 4,
+    promotion_selection: { brand: "甲牌", objective: "volume" } } });
+function offers() {
+  const { promotion_selection, ...request } = shortlist().request;
+  const items = ["sku-0", "sku-2"].map(sku => ({ sku, sibling: "sku-1", can_stack: false,
+    regular_hand_price_cny: "3000", discounts: [{ mechanism: "shop_coupon", amount_cny: "80", seller_cny: "0" }] }));
+  return { ...shortlist(), prompt: offerPrompt, request: { ...request,
+    promotion_brief: { items, seller_budget_cny: "0", duration_weeks: 2, objective: "volume" } } };
+}
+const promoModules = (change = () => {}) => new Map([["PS-02", { match: () => 2, args(ctx) {
+  const { version, ...request } = structuredClone(ctx.participants.request);
+  change(request);
+  return request;
+} }]]);
+const rosterReader = rows => (tool, args) => captureReceipt(tool, args, portfolio(weeks, rows));
+
+test("promotion selection independently verifies every authorized brand member including exclusions", async () => {
+  const rows = [...members, { sku: "z", model: "OTHER-200", brand: "乙牌" }];
+  const ticket = await promotionTicket(promotionPrompt, signal, rosterReader(rows), shortlist());
+  const task = await use(ticket, promoModules(), promotionPrompt);
+  assert.deepEqual(task.models, []);
+  assert.deepEqual(task.study.ctx.participants.members, []);
+  assert.equal(task.study.ctx.participants.roster.length, 2);
+  const data = { version, provenance: { snapshot_id: scope.snapshot, weekly_version },
+    promotion_selection: { version, scope, channel, question_id: "PS-02", weekly_edition: { version: weekly_version, weeks },
+      ...task.args.promotion_selection, members: members.toReversed().map(m => ({ ...m, role: "own" })),
+      candidate_skus: ["sku-1"], excluded_skus: ["sku-0"] } };
+  assert.equal(verifyParticipants(task, data).size, 0);
+  data.promotion_selection.members.pop();
+  data.promotion_selection.excluded_skus = [];
+  assert.throws(() => verifyParticipants(task, data), /participants/);
+  await assert.rejects(use(ticket, promoModules(), promotionPrompt), Clarify);
+});
+
+test("promotions bind separate four-week selection and offers, retaining shared controls and zero budgets", async () => {
+  for (const input of [shortlist(), offers()]) {
+    const calls = [];
+    const ops = { modules: promoModules(), classify: assert.fail, pick: assert.fail, read(tool, args) {
+      calls.push(args);
+      if (args.view === "portfolio") return rosterReader(offerRows)(tool, args);
+      throw Error("stop at planned query");
+    } };
+    await assert.rejects(dispatchConfirmedPromotion(input.prompt, signal, ops, input), /stop at planned query/);
+    assert.deepEqual(calls, [{ category_code, version, channel, view: "portfolio", portfolio_focus: "overview", weeks: 4 },
+      input.request]);
+    await assert.rejects(dispatchConfirmedPricing(input.prompt, signal, ops, input), Clarify);
+    assert.equal(calls.length, 2);
+  }
+});
+
+test("a shortlist cannot be reused as an offer, widened, renamed, or passed across studies", async () => {
+  for (const change of [f => f.request.weeks = 1, f => f.request.week = "26W50",
+    f => f.request.promotion_selection.brand = "乙牌", f => f.request.promotion_selection.objective = "unknown",
+    f => f.request.promotion_brief = offers().request.promotion_brief, f => f.prompt += " XA-305Z(E)",
+    f => f.request.channel = "平台电商", f => f.request.market = "多门冰箱"]) {
+    const input = shortlist();
+    change(input);
+    await assert.rejects(promotionTicket(input.prompt, signal, assert.fail, input), Clarify);
+  }
+  await assert.rejects(promotionTicket(promotionPrompt, signal, read, shortlist()));
+  await assert.rejects(promotionTicket(promotionPrompt, signal, rosterReader([]), shortlist()), Clarify);
+  const different = members.map(m => ({ ...m, brand: "乙牌" }));
+  await assert.rejects(promotionTicket(promotionPrompt, signal, rosterReader(different), shortlist()), Clarify);
+  const untrusted = new Map([["PS-02", { match: () => 2, args: () => ({
+    channel, view: "promotion_plan", weeks: 4, promotion_selection: shortlist().request.promotion_selection,
+  }) }]]);
+  await assert.rejects(dispatch(promotionPrompt, signal, {
+    modules: untrusted, read: assert.fail, classify: assert.fail, participants: shortlist(),
+  }), /授权/);
+  const token = await promotionTicket(promotionPrompt, signal, rosterReader(members), shortlist());
+  await assert.rejects(use(token, modules(), promotionPrompt), Clarify);
+  const rename = await promotionTicket(promotionPrompt, signal, rosterReader(members), shortlist());
+  await assert.rejects(use(rename, promoModules(r => r.promotion_selection.brand = "乙牌"), promotionPrompt), /participants/);
+  for (const change of [r => r.promotion_brief.duration_weeks = 4, r => delete r.promotion_brief.seller_budget_cny,
+    r => r.promotion_brief.items[1].sibling = "sku-0", r => r.promotion_brief.items[0].discounts[0].seller_cny = "40"]) {
+    const ticket = await promotionTicket(offerPrompt, signal, rosterReader(offerRows), offers());
+    await assert.rejects(use(ticket, promoModules(change), offerPrompt), /participants/);
+  }
+});
+
+test("named participant and control must both resolve uniquely from the independent portfolio", async () => {
+  for (const rows of [members, [...offerRows, { ...members[0], sku: "duplicate" }],
+    offerRows.map(row => row.sku === "sku-1" ? { ...row, model: "XB-400Y" } : row)]) {
+    await assert.rejects(promotionTicket(offerPrompt, signal, rosterReader(rows), offers()), Clarify);
+  }
+  const input = offers();
+  input.prompt = input.prompt.replace("XA-305Z(E)", "甲牌305");
+  await assert.rejects(promotionTicket(input.prompt, signal, assert.fail, input), Clarify);
 });
