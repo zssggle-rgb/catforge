@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -95,6 +95,43 @@ function ensureScope(args, ctx) {
   requireInput(!ctx.dimension || args.conditions?.length, "该问题无法直接套用尺寸条件，请单独确认尺寸范围。");
 }
 
+// Compare the actual requests across a numbered reply. Hide the values in
+// the picker binding. The model in each role may become a full identifier,
+// but its position in the question, and all business conditions, must stay.
+function scopeDigest(primary, version, index, task) {
+  const question = primary.study.sequence[index];
+  const args = task ? { ...task.args } : null;
+  if (args) {
+    delete args.version;
+    for (const role of ["sku", "own", "competitor", "sibling"]) {
+      if (args[role]) args[role] = task.models.indexOf(args[role]);
+    }
+  }
+  const request = JSON.stringify([primary.id, version, index, question, catalog[question].tool, args], (_, value) =>
+    value && typeof value === "object" && !Array.isArray(value) ?
+      Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+  return createHash("sha256").update(request).digest("hex");
+}
+
+export function selectionScopes(primary, version) {
+  return [primary, ...(primary.additional ?? []).map(item => item.task)]
+    .map((task, index) => scopeDigest(primary, version, index, task));
+}
+
+function checkSelection(primary, resume) {
+  const saved = resume.studyScopes, current = selectionScopes(primary, resume.version);
+  requireInput(Array.isArray(saved) && saved.length === current.length && saved[0] === current[0],
+    "选款前后的查询条件不一致，请用完整型号和原条件重新提问。");
+  for (const [i, item] of (primary.additional ?? []).entries()) {
+    // A newly resolved alias can make a previously incomplete request valid.
+    // A new clarification needs no read. Preserve either adapter decision.
+    if (!item.task || saved[i + 1] === current[i + 1] ||
+        saved[i + 1] === scopeDigest(primary, resume.version, i + 1)) continue;
+    primary.additional[i] = { title: item.title,
+      missing: "选款前后这项研究的条件不一致，已保留主答，请带完整型号和原条件单独核对。" };
+  }
+}
+
 export function planStudy(prompt, constraints, originalIntent, resume, modules = available) {
   if (!modules.size) return;
   const { ctx, scope } = context(prompt, constraints);
@@ -112,8 +149,7 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
     sequence.every((id, i) => id === resume.studySequence[i]), "选款前后的研究问题发生变化，请重新查询。");
   const primary = prepare(selected, ctx, constraints, resume);
   primary.study.sequence = sequence;
-  if (!order) return primary;
-  primary.additional = order.slice(1).map(row => {
+  if (order) primary.additional = order.slice(1).map(row => {
     const title = catalog[row.id].title;
     try {
       return { title, task: prepare(row, ctx, constraints) };
@@ -122,6 +158,7 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
       return { title, missing: error.message };
     }
   });
+  if (resume) checkSelection(primary, resume);
   return primary;
 }
 

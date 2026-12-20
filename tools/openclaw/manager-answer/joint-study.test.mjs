@@ -287,6 +287,55 @@ test("the same purchase and trial survive substitution of a long complete model"
   assert.equal(next.additional[0].task.study.ctx.prompt, nextText);
 });
 
+test("a changed trial after selection suppresses only the affected study before any trial read", async () => {
+  const bundle = modules("BA-06", "PS-01");
+  const trial = bundle.get("PS-01"), original = trial.args;
+  trial.args = ctx => ({ ...original(ctx), price_step_pct: ctx.models[0] === model ? 8 : 5 });
+  const options = [model, "XY-618B"].map((name, i) => ({ model: name, sku: i ? "B" : "A",
+    version: "v1", brand: "样牌", category_code: "REFRIGERATOR" }));
+  const picker = await dispatch(prompt.replace("样牌 XY-618A", "样牌618"), signal, { modules: bundle,
+    read: () => ({ status: "choose_model", field: "own", options }) });
+  const resume = continueWith(picker, picker.models[0]);
+  const reads = [];
+  const answer = await dispatch(prompt, signal, { modules: bundle,
+    read: (_, args) => {
+      reads.push(args.view);
+      return receipt(args.view === "diagnosis" ? "BA-06" : "PS-01");
+    }, pick: () => "PICK 0 1 1" }, resume);
+  assert.deepEqual(reads, ["diagnosis"]);
+  assert.deepEqual(answer.binding.studies.map(part => part.question), ["BA-06"]);
+  assert.match(answer.report, /选款.*条件/);
+  assert.ok(!answer.report.includes(labels["PS-01"]));
+  assert.equal(replayPassed(await measure(() => answer, replay, signal)), false);
+});
+
+test("a previously unavailable supplement must belong to this picker and still pass its own checks", async () => {
+  const bundle = modules("BA-06", "PS-01");
+  const trial = bundle.get("PS-01"), original = trial.args;
+  trial.args = ctx => {
+    if (ctx.models[0] !== model) throw new Clarify("请补充完整型号。");
+    return { ...original(ctx), price_step_pct: 5 };
+  };
+  const options = [model, "XY-618B"].map((name, i) => ({ model: name, sku: i ? "B" : "A",
+    version: "v1", brand: "样牌", category_code: "REFRIGERATOR" }));
+  const select = async () => {
+    const picker = await dispatch(prompt.replace("样牌 XY-618A", "样牌618"), signal, { modules: bundle,
+      read: () => ({ status: "choose_model", field: "own", options }) });
+    return continueWith(picker, picker.models[0]);
+  };
+  const resume = await select();
+  const next = await plan(prompt, undefined, resume, bundle);
+  assert.equal(next.additional[0].task.args.price_step_pct, 5);
+  for (const bad of [null, "", resume.studyScopes[0], (await select()).studyScopes[1]]) {
+    const result = await plan(prompt, undefined, { ...resume, studyScopes: [resume.studyScopes[0], bad] }, bundle);
+    assert.equal(result.additional[0].task, undefined);
+    assert.match(result.additional[0].missing, /选款.*条件/);
+  }
+  trial.args = ctx => ({ ...original(ctx), channel: "平台电商" });
+  const rejected = await plan(prompt, undefined, resume, bundle);
+  assert.match(rejected.additional[0].missing, /渠道/);
+});
+
 test("a price trial never erases shared, ambiguous or consumer-specific constraints", async () => {
   for (const condition of ["专业电商", "上周", "宽最多70厘米", "3000元以下", "降价5%后"]) {
     const text = "样牌 XY-618A " + condition + "的购买理由是什么？专业电商降5%要多卖多少才能保住销额？";
