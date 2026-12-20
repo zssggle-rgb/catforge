@@ -93,6 +93,22 @@ test("request verbs are complete on both brands and an exclusion never reaches r
     {...base,brand:"美的"});
 });
 
+test("origin, rank or negation on either brand cannot become part of a name", async () => {
+  for (const prefix of ["非","头部","国产","进口","原装进口","合资","海外","国内","尾部","前两名","热卖",
+    "外销","主销","中端","活跃","现货","上架","长尾","一线","高配","指定","入门","同门","柜位"]) {
+    for (const text of ["专业电商"+prefix+"容声冰箱和美菱冰箱相比，哪些能力更突出？",
+      "平台电商核查海信冰箱和"+prefix+"美的冰箱谁更强？"]) {
+      await assert.rejects(dispatch(text,new AbortController().signal,{
+        classify:()=>assert.fail(text),read:()=>assert.fail(text)
+      }),Clarify,text);
+    }
+  }
+  for (const verb of ["请帮忙比较","查看","核实","先查一查","再看下","对一下","想知道"]) {
+    const task = await route("专业电商"+verb+"卡萨帝冰箱和西门子冰箱相比，哪些能力更突出？");
+    assert.deepEqual(task.args,{...pair,brand:"卡萨帝",compare_brand:"西门子"});
+  }
+});
+
 test("neighboring studies and a market label are not brand strength", () => {
   for (const prompt of ["容声冰箱的产品价值画像","容声冰箱主打什么产品价值？","冰箱有哪些价值需求我们没有合适的产品覆盖？",
     "容声冰箱的市场份额如何","容声冰箱在哪些市场最有优势，哪些市场偏弱？","冰箱市场：「产品能力」的规模",
