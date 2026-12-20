@@ -29,7 +29,8 @@ from .opportunity_brief import opportunity_findings
 from .opportunity_review import OpportunityReview, prioritize_opportunities
 from .portfolio import read_portfolio
 from .portfolio_contributions import PortfolioFocus
-from .portfolio_plan import read_portfolio_plan
+from .portfolio_coverage_review import PortfolioTrial, review_coverage
+from .portfolio_plan import read_plan_sources
 from .portfolio_plan_report import PortfolioPlanReport, describe_portfolio_plan
 from .portfolio_report import ContributionReport, PortfolioReport, contribution_report, portfolio_report
 from .pricing_ladder import read_pricing_ladder
@@ -114,6 +115,7 @@ class SizingRequest(PricingInput, LandscapeOptions):
     rules: OpportunityRules | None = Field(None, description="品牌增长机会比较阈值，用于 opportunity")
     opportunity_review: bool = Field(False, strict=True, description="按同款分解品牌变化，给出增长候选、覆盖敏感性及反例")
     promotion_brief: PromotionInput | None = None
+    portfolio_trial: PortfolioTrial | None = Field(None, description="仅产品线布局中已确认的多款联合移除假设")
     promotion_selection: SelectionInput | None = Field(None, description="促销选款按事实品牌和目标核查，与已选款简报互斥")
     portfolio_focus: PortfolioFocus | None = Field(None, description="仅 portfolio 的组合增减贡献、系列、新老款或换档")
     period_comparison: bool = Field(False, strict=True, description="按完整成员对照两期观察与同款构成")
@@ -134,7 +136,7 @@ class SizingRequest(PricingInput, LandscapeOptions):
         require(self.period_comparison or self.comparison_metric == "revenue", "优先指标需开启两期构成")
         require(not self.offset or (self.version and (self.channel or self.brand)),
                 "翻页需固定原版本，市场构成翻页还需指定渠道")
-        require(not self.brand or (self.view in ("size", "opportunity", "portfolio", "brand_performance", "brand_risk",
+        require(not self.brand or (self.view in ("size", "opportunity", "portfolio", "portfolio_plan", "brand_performance", "brand_risk",
                                                  "competitor_profile", "competitor_strategy", "pricing_ladder")
                                    and not self.fields and self.coverage == "all"
                                    and self.dimension == "market"),
@@ -162,6 +164,10 @@ class SizingRequest(PricingInput, LandscapeOptions):
         if self.view == "portfolio_plan":
             require(self.channel and not self.offset and not self.fields and self.coverage == "all"
                     and self.dimension == "market", "布局方案按品类或基础市场和单渠道返回完整本品分工")
+            require(not self.portfolio_trial or self.version and self.weeks == 4 and not self.week
+                    and not self.compare_week, "联合移除须固定授权版本与最新四周")
+        else:
+            require(self.portfolio_trial is None, "移除假设仅用于产品线布局")
         if self.view == "pricing_ladder":
             require(not self.pricing_trial or self.version, "试算需固定已授权版本")
             require(self.channel and self.category_code == "REFRIGERATOR" and self.weeks == 1 and not self.compare_week
@@ -189,6 +195,8 @@ class SizingRequest(PricingInput, LandscapeOptions):
                 data.pop(key, None)
         if self.portfolio_focus is None:
             data.pop("portfolio_focus", None)
+        if self.portfolio_trial is None:
+            data.pop("portfolio_trial", None)
         if not self.opportunity_review:
             data.pop("opportunity_review", None)
         if not self.period_comparison:
@@ -198,7 +206,7 @@ class SizingRequest(PricingInput, LandscapeOptions):
             data.pop("promotion_brief", None)
         if self.promotion_selection is None:
             data.pop("promotion_selection", None)
-        if self.view == "promotion_plan":
+        if self.view in ("promotion_plan", "portfolio_plan"):
             data.pop("rules", None)
         return data
 
@@ -446,6 +454,15 @@ def get_market_size(
             detail = ContributionInput.model_validate(query.model_dump(exclude={"rules"}))
             return contribution_report(snapshot, study, portfolio, detail)
         return portfolio_report(portfolio, OperatingInput.model_validate(query.model_dump(exclude={"rules"})))
+    if query.view == "portfolio_plan":
+        sources = read_plan_sources(snapshot, study, market=query.market, channel=query.channel, brand=query.brand)
+        # Build the independent BA-04 overview from the same frozen source. It
+        # remains traceable even if no price partition can support a trial.
+        detail = ContributionInput.model_validate({**query.model_dump(exclude={"portfolio_trial", "rules"}),
+                                                   "view": "portfolio", "portfolio_focus": "overview"})
+        basis = contribution_report(snapshot, study, sources.plan.business, detail)
+        review = review_coverage(study, sources, basis.analysis_id, query.portfolio_trial)
+        return describe_portfolio_plan(sources.plan, query, review)
     if query.brand:
         return _brand_report(study, query)
     if query.view == "environment":
@@ -453,10 +470,6 @@ def get_market_size(
         environment_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
         return environment_report(read_environment(snapshot, study, consumer, selection, channel=query.channel),
                                   environment_query)
-    if query.view == "portfolio_plan":
-        plan_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
-        return describe_portfolio_plan(read_portfolio_plan(snapshot, study, market=query.market,
-                                                          channel=query.channel), plan_query)
     members = market_members(study, selection)
     channels = []
     for result in channel_sizes(study, members):
