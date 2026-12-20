@@ -47,6 +47,24 @@ test("PI-01 keeps an open audience question separate from naming an existing aud
   assert.equal(adapter.match({...ctx,prompt:"冰箱的目标客群是谁？"}),0);
 });
 
+test("PI-01 separates a proposed audience from actual buyers before reading the graph", async () => {
+  const design = "请定义一款新冰箱，目标客群是谁？";
+  const prefix = "专业电商，基础市场「多门冰箱」，";
+  for (const buyer of ["卖给实际购买者？","真实买家是谁？","已购家庭有哪些？","哪些人实际下单？","谁会买单？",
+    "为什么买？","购买动机是什么？","真实用户为什么购买？"]) {
+    for (const prompt of [prefix + design + buyer, prefix + buyer + design]) {
+      const ctx = {prompt,models:[]};
+      assert.equal(adapter.match(ctx),2,prompt);
+      assert.throws(() => adapter.args(ctx), e => e instanceof Clarify && /实际购买者或购买动机/.test(e.message));
+      await assert.rejects(dispatch(prompt,signal,{read:() => assert.fail(prompt), classify:() => assert.fail(prompt)}),
+        e => e instanceof Clarify && (e.question === "PI-01" ? /实际购买者或购买动机/.test(e.message) :
+          /买单|为什么买|购买动机|为什么购买/.test(buyer) && /产品定义/.test(e.message)),prompt);
+    }
+  }
+  for (const prompt of ["新冰箱怎么购买","消费者为什么买新品","新款冰箱的购买动机是什么","下款冰箱值得买吗"])
+    assert.equal(adapter.match({prompt, models:[]}),0,prompt);
+});
+
 test("PI-01 rejects unrepresentable scopes and leaves redesign, pricing and selling points alone", async () => {
   for (const extra of ["最近四周","另一个市场「客厅」","华南地区","京东","平台电商","检查旗舰店",
     "高价带","要低于4000元","26W02和26W03","26W00","指定品牌","只看小厨房","战场M2",
