@@ -97,7 +97,7 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 | [MR-03 市场地图](#mr-03) | 查品类战场与目录成员，登记市场名不作品牌请求 | [市场名称用例](../tools/openclaw/manager-answer/study.test.mjs) |
 | [CR-04 战场强弱](#cr-04) | 在同一战场内比较双方。另问成员或品牌地位时分开确认 | [强弱判断与目录](expert-qa/delivery-contract.md#战场强弱与目录) |
 | [PR-04 产品布局](#pr-04) | 我方覆盖需确认渠道，不接受被拒的竞争品牌条件 | [我方与对手对照](../tools/openclaw/manager-answer/study.test.mjs) |
-| [BA-03 经营环境变化](#ba-03) | 指定某一战场查变化时保留市场、编号、渠道和周窗。另问成员组成需要确认 | [与市场地图的分工](expert-qa/delivery-contract.md#指定战场看经营变化) |
+| [BA-03 经营环境变化](#ba-03) | 指定战场和“只看平台电商”时保留市场、编号、渠道和周窗。另问成员组成需确认 | [与市场地图的分工](expert-qa/delivery-contract.md#指定战场看经营变化) |
 
 ## PR-05
 
