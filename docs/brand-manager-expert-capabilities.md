@@ -33,7 +33,7 @@
 | 编号与 Issue | 领域与层次 | 研究成果 | 批次 | 交付进度 | MCP 工具及类型 | Skill |
 | --- | --- | --- | --- | --- | --- | --- |
 | [PR-01](https://github.com/zssggle-rgb/catforge/issues/153) | 产品研究 · 品牌 | 品牌价值与产品依据对照表 | 第4批 | [分题开发与待验项](expert-qa/delivery/PR-01.md) | [get_product_value_map](../apps/gtm-mcp/brand-product-value.md) · brand | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/PR-01.md) |
-| [PR-02](https://github.com/zssggle-rgb/catforge/issues/154) | 产品研究 · 品牌 | 品牌产品能力对比表 | 第5批 | [冰箱隔离验证](#pr-02) | [get_product_value_map](../apps/gtm-mcp/brand-capability.md) · capabilities | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md#品牌产品优势与短板) |
+| [PR-02](https://github.com/zssggle-rgb/catforge/issues/154) | 产品研究 · 品牌 | 品牌产品优势与短板 | 第4批 | [具名双方与同档全体](#pr-02) | [get_product_value_map](../apps/gtm-mcp/brand-capability.md) · capabilities | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/studies/PR-02.md) |
 | [PR-03](https://github.com/zssggle-rgb/catforge/issues/155) | 产品研究 · 品类 | 产品价值地图与去重成交 | 第3批 | [全图及交并核对](#pr-03) | [get_product_value_map](../apps/gtm-mcp/product-value-map.md) | [catforge-market-map 分题](../tools/openclaw/skills/catforge-market-map/studies/PR-03.md) |
 | [PR-04](https://github.com/zssggle-rgb/catforge/issues/156) | 产品研究 · 品类 | 产品布局、价值覆盖与空缺 | 第3批 | [分题研究与验收](#pr-04) | [get_consumer_map](../apps/gtm-mcp/product-layout.md) · view=layout | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/PR-04.md) |
 | [PR-05](https://github.com/zssggle-rgb/catforge/issues/157) | 产品研究 · SKU | 单款产品定义画像 | 第1批 | [已隔离验证](#pr-05) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [get_sku_profile](../apps/gtm-mcp/product-definition.md) · product_definition | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) · [经理简报 1.3](expert-qa/four-brief.md) · [任务分流](expert-qa/task-routing.md) |
@@ -289,11 +289,11 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 ## PR-02
 
-**品牌产品能力对比表**　[原问题](https://github.com/zssggle-rgb/catforge/issues/154) · [程序与调用](../apps/gtm-mcp/brand-capability.md) · [冰箱隔离验收](expert-qa/PR-02.md)
+**品牌产品优势与短板**　[原问题](https://github.com/zssggle-rgb/catforge/issues/154) · [程序与调用](../apps/gtm-mcp/brand-capability.md) · [旧版记录](expert-qa/PR-02.md) · [本轮交付](expert-qa/delivery/PR-02.md)
 
-- **来源与方法**　固定同一品类、渠道、业务周和安装条件，按 PR-01 品牌范围逐款取 PR-06 同档结果。按确认系列显示实例、证据覆盖和无法比较的分母，明确使用限制与相对短板分别依据。缺明示旗舰归属时保留待核。
-- **调用与复用**　`read_brand_capability` 或对应 CLI 返回 BrandCapability 1.0。MCP 复用 `get_product_value_map` 的 `view=capabilities` 查看汇总与分页，`get_sku_profile` 的同档画像回查详细原文。授权程序可保存并按同版 PR-01/PR-06 结构重读。
-- **交付边界**　冰箱品类隔离验证。单款明确超限支持验证动作，系列或旗舰优势随授权资料覆盖变化。独立评审、部署、实机及业务验收分别跟踪。
+- **来源与方法**　查询时按同版 PR-01 主品牌和确认系列取授权冰箱，核 PR-06 本款原文及同档全体其他款等级。指定对手另在同渠道、业务周、基础市场和共同档逐项计算双方已知数、未知项影响范围、单款依赖及反向档。系列样例和旗舰归属分别判断。
+- **调用与复用**　原 `read_brand_capability`、CLI 和 MCP 单品牌 1.0 保留。`get_product_value_map` 的 `view=capabilities` 启用 `capability_insights` 返回 [CapabilityReview 1.1](../apps/gtm-mcp/src/catforge_gtm/capability_comparison_report.py)。可选 `compare_brand` 锁定对手。按授权、数据版本、品牌顺序、渠道、条件和页保存与重读。[小奥分题](../tools/openclaw/manager-answer/studies/PR-02.mjs)核验后由分题 Skill 选择补充、行动建议与原答次序。
+- **交付边界**　整版缺价带时保留登记成员与可证使用限制，撤回比较分母和相对判断。配置只描述登记。系列、旗舰、安装表现和业务验收须分别取得依据。
 
 ## PR-04
 
