@@ -255,3 +255,24 @@ test("CS-02 stops before a licence restricted by use, channel or recipient can b
   assert.deepEqual(expired.resources, ["同款样机"]);
   assert.deepEqual(expired.withdrawn, ["素材许可"]);
 });
+
+test("neither campaign nor script can treat conditional publication as general approval", async () => {
+  const { dispatch } = await import("./dispatch.mjs");
+  const signal = new AbortController().signal;
+  const unexpected = () => assert.fail("no tool or model before clarification");
+  const general = "短视频可用，有同款样机和素材许可，目标是合格咨询";
+  for (const request of ["宣传方案怎么做", "帮我写短视频口播"]) {
+    for (const restriction of ["对外发布须另行审批", "公开发布需要重新获批", "转发需再授权", "需单独取得投放许可",
+      "素材授权不包括短视频", "许可不覆盖线上", "版权不涵盖线上", "未包含投流授权", "素材授权排除了直播",
+      "禁止投放广告", "不得投放广告", "使用前要征得同意", "视频投放另审", "外发要另获批准", "需另行审批"]) {
+      for (const parts of [restriction + "，" + general, general + "，但" + restriction]) {
+        const q = "甲牌505" + request + "？" + parts;
+        await assert.rejects(dispatch(q, signal, { read: unexpected, pick: unexpected, classify: unexpected }),
+          e => e instanceof Clarify && /使用|发布|许可/.test(e.message), q);
+      }
+    }
+  }
+  const scope = brief(general + "，产品审核已通过，不投放门店");
+  assert.deepEqual(scope.confirmed, ["review"]);
+  assert.deepEqual(scope.channels.map(row => row.availability), ["available", "unavailable"]);
+});

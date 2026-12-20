@@ -495,6 +495,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 ## CS-02
 
+**素材用途**　与 [CS-03](#cs-03) 共用[用途核对](../tools/openclaw/manager-answer/studies/CS-02.mjs)。渠道选择可以保留，内审、禁止广告、授权排除和另行审批等限制不得被一般许可覆盖。
+
 **单款宣传方案**　[单题验收](expert-qa/CS-02.md) · [调用说明](../apps/gtm-mcp/campaign.md) · [分析程序](../apps/gtm-mcp/src/catforge_gtm/campaign.py)
 
 - **本轮交付**　[开发证据](expert-qa/delivery/CS-02.md) · [分题程序](../tools/openclaw/manager-answer/studies/CS-02.mjs) · [Skill 增补](../tools/openclaw/skills/catforge-product-definition/studies/CS-02.md)。按原问传入 `message_focus` 取得 1.1。同版 CS-01 核实首位后，`build_campaign` 按目标、实物和使用许可生成共用资料、渠道任务、待补项、相对顺序和观察停止条件。`review_asset` 在下游复用前用同版原件和最新资源声明重算，撤证或撤展机则旧方案失效。`measure_campaign` 仅供已有合规观察样本的离线口径核对。没有效果反馈不评价成效。
@@ -504,6 +506,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 - **交付边界**　仅在冰箱快照验证，实际资源、预算、日期和传播结果须由品牌经理另行确认。主干、部署、OpenClaw 实机和业务验收状态单列。
 
 ## CS-03
+
+**制作许可**　短视频、口播、详情页和导购稿沿用 [CS-02 的渠道及用途核对](#cs-02)。用途未对齐时先厘清许可范围，不生成对外制作安排。
 
 **按客群、场景及渠道出内容脚本**　[单题验收](expert-qa/CS-03.md) · [调用说明](../apps/gtm-mcp/content-script.md) · [分析程序](../apps/gtm-mcp/src/catforge_gtm/content_script.py)
 
