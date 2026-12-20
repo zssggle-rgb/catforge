@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { checkChannelScope, confirmChannelRequest, hasUnresolvedVariant, Clarify, explicitModels, modelText } from "./study-kit.mjs";
+import { checkChannelScope, confirmChannelRequest, hasUnresolvedVariant, Clarify, explicitModels, modelText,
+  weakSalesContext } from "./study-kit.mjs";
 import { planStudy, studyCatalog } from "./study.mjs";
 export { Clarify, explicitModels };
 
@@ -129,6 +130,10 @@ export async function plan(prompt, classify, resume, modules, pricing) {
     requireThat(!resume, "该项研究已变更，请重新提出完整问题。");
   }
   requireThat(!store, channelMessage);
+  // A restricted diagnosis and trial may be declined by both studies.
+  // A generic performance lookup would silently drop the requested scope.
+  requireThat(weakSalesContext(prompt) === undefined,
+    "请分开说明要核对的销量变化和拟议降价，保留渠道及活动条件。");
   const identified = selection || await identify(prompt, classify);
   confirmChannelRequest(prompt, identified);
   const { question, models } = identified;
