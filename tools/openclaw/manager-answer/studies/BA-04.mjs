@@ -1,16 +1,17 @@
 import { requireInput } from "../study-kit.mjs";
 import { monday, verify } from "./BA-04-verify.mjs";
+import { marketName, portfolio } from "./market-scope.mjs";
 
-const portfolio = /组合|产品线|同门|新老款|新[品款].*老[品款]|老[品款].*新[品款]|各系列.*贡献/;
 const change = /贡献|拖累|增减|增量|减量|减额|增额|掉量|起量|放量|走弱|下降|下滑|跌|涨|增长|增加|减少|补回|抵消|对冲|少卖|多卖|拉动|带动|首见|首次有量|缺报|换档|跨档|迁移|经营表现|销量|销额|销售额|量额|替代|蚕食/;
 const adjacent = /价格体系|倒挂|降价|调价|试算|保住|促销|补位|去留|合并|保留|撤掉|下架|淘汰|布局|选购|顾客|竞品|对手|风险|增长靠|原因诊断|战场竞争|产品定义/;
 // Sales may describe the market served by a combination of needs or audiences.
 // Those groups have no implied own-product roster, even with explicit business weeks.
 const consumerGroup = /需求|消费群体|消费者|消费洞察|客群|人群|场景|关注点|用户任务|偏好|这组|两组|task:|concern:/iu;
 function match({ prompt, models }) {
-  if (models.length || adjacent.test(prompt) || consumerGroup.test(prompt) || !change.test(prompt)) return 0;
-  return portfolio.test(prompt) || /我品|本品|自家|我们/.test(prompt) &&
-    /哪几款|哪些款|哪款|机型|各款|新款|老款|系列|价档/.test(prompt) ? 2 : 0;
+  const subject = prompt.replace(marketName, " ");
+  if (models.length || adjacent.test(subject) || consumerGroup.test(subject) || !change.test(subject)) return 0;
+  return portfolio.test(subject) || /我品|本品|自家|我们/.test(subject) &&
+    /哪几款|哪些款|哪款|机型|各款|新款|老款|系列|价档/.test(subject) ? 2 : 0;
 }
 
 const duration = /(最近|近|过去|前)?(\d+|[零一二两三四五六七八九十]+)周/gu;
@@ -33,7 +34,6 @@ function windows(prompt) {
   return { weeks, ...(ends[0] && { week: ends[0] }), ...(ends[1] && { compare_week: ends[1] }) };
 }
 
-const marketName = /(?:基础市场|细分市场|市场)\s*[为是]?\s*[「“"]([^」”"]+)[」”"]/gu;
 const door = /(?:单门与两门|多门|三门|对开门)冰箱/g;
 const categories = /冰箱|空调|彩电|电视|洗衣机|油烟机|电热水器|冰柜|REFRIGERATOR|FREEZER|WASHER|RANGE_HOOD|ELECTRIC_WATER_HEATER|\bTV\b|\bAC\b/gi;
 const fillers = new RegExp([
@@ -75,25 +75,28 @@ const axes = [
 function focus(prompt) {
   const axis = axes.find(([, pattern]) => pattern.test(prompt));
   if (axis) return axis[0];
-  const revenue = /销额|销售额|增额|减额|元/.test(prompt) && !/销量|增量|减量|掉量|台/.test(prompt);
+  // 增量 and 减量 specify direction. An explicit 销售额 still sorts by money.
+  const revenue = /销额|销售额|增额|减额|元/.test(prompt) && !/销量|掉量|台/.test(prompt.replaceAll("平台电商", " "));
   const down = /拖累|减量|减额|下降|减少|下滑|跌|少卖|掉量|抵消|对冲/.test(prompt);
   const up = /增量|增额|增长|增加|涨|多卖|拉动|带动|补回/.test(prompt);
   return !down && !up && !revenue ? "overview" : (revenue ? "revenue" : "units") + (down || !up ? "_down" : "_up");
 }
 
 function args({ prompt, category, channel, channels = [], models, dimension }) {
+  const subject = prompt.replace(marketName, " ");
   requireInput(category && !models.length && !dimension, "请指定一个品类。单款请另查该型号的经营表现。");
-  requireInput(channels.length <= 1 && !/跨渠道|全渠道|合并渠道|两个渠道|所有渠道合计/.test(prompt),
+  requireInput(channels.length <= 1 && !/跨渠道|全渠道|合并渠道|两个渠道|所有渠道合计/.test(subject),
     "请指定一个已发布渠道，或分渠道查看组合，渠道之间不能直接相加。");
-  return { category_code: category, view: "portfolio", portfolio_focus: focus(prompt),
-    ...(channel && { channel }), ...windows(prompt), ...scope(prompt) };
+  return { category_code: category, view: "portfolio", portfolio_focus: focus(subject),
+    ...(channel && { channel }), ...windows(subject), ...scope(prompt) };
 }
 
 function present(data, { prompt = "" } = {}) {
   const rows = data.report.findings;
   const groups = data.channels.map((_, i) => rows.slice(1 + i * 8, 9 + i * 8));
   const axis = { turn: 5, series: 6, band: 7 }[data.portfolio_focus];
-  const selected = axes.flatMap(([, pattern], i) => pattern.test(prompt) ? [5 + i] : []);
+  const subject = prompt.replace(marketName, " ");
+  const selected = axes.flatMap(([, pattern], i) => pattern.test(subject) ? [5 + i] : []);
   if (!selected.length) selected.push(axis ?? 5);
   const primary = [...groups.map(group => group[0]), ...selected.flatMap(i => groups.map(group => group[i])), rows[0]];
   const optional = groups.flatMap(group => [

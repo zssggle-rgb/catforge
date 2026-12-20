@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { capacityMentions, Clarify, explicitModels, modelText, requireInput, subjectPrefix } from "./study-kit.mjs";
 import { jointOrder } from "./joint-study.mjs";
 import { checkParticipants } from "./study-participants.mjs";
+import { marketName } from "./studies/market-scope.mjs";
 
 // Only locally reviewed modules may supply intent, query and presentation code.
 // No part of the question, history or model output participates in file lookup.
@@ -147,7 +148,22 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
   if (resume) requireInput(selected.id === resume.question && Array.isArray(resume.studySequence) &&
     sequence.length === resume.studySequence.length &&
     sequence.every((id, i) => id === resume.studySequence[i]), "选款前后的研究问题发生变化，请重新查询。");
-  const primary = prepare(selected, ctx, constraints, resume);
+  let primary;
+  try {
+    primary = prepare(selected, ctx, constraints, resume);
+  } catch (error) {
+    // Only an unambiguous first request can offer a one-field correction.
+    // The worker must re-plan each candidate before offering it to the user.
+    if (!order && !resume && error instanceof Clarify && error.question === selected.id) {
+      const count = ctx.models.length;
+      if (selected.id === "MR-05" && count === 1 && !ctx.category)
+        error.missing = { models: ctx.models, values: Object.keys(labels) };
+      if (!ctx.channels.length && ((selected.id === "PR-06" && count === 1) ||
+          (selected.id === "PI-02" && count === 2)))
+        error.missing = { models: ctx.models, values: ["专业电商", "平台电商"] };
+    }
+    throw error;
+  }
   primary.study.sequence = sequence;
   if (order) primary.additional = order.slice(1).map(row => {
     const title = catalog[row.id].title;
@@ -165,6 +181,14 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
 function prepare(selected, ctx, constraints, resume) {
   const { prompt } = ctx;
   const { id: question, adapter } = selected;
+  // Only these studies bind a literal market name. Do not strip anything
+  // from the request sent to their parsers or from another study's scope.
+  if ((question === "BA-04" || question === "MR-04") && ctx.channels.length) {
+    const outside = prompt.replace(marketName, " ");
+    const channels = Object.freeze(ctx.channels.filter(name => outside.includes(name)));
+    ctx = { ...ctx, channels, channel: channels.length === 1 ? channels[0] : undefined };
+    constraints = { ...constraints, channels };
+  }
   const { skill, title, tool } = catalog[question];
   if (resume) requireInput(ctx.models.length === resume.models.length &&
     ctx.models.every((m, i) => m === resume.models[i]), "选款与原问不符，请重新提供完整型号。");
