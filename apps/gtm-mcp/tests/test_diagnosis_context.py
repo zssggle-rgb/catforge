@@ -6,7 +6,7 @@ from jsonschema import FormatChecker, validate
 from catforge_gtm.catalog import OfferDetail
 from catforge_gtm.categories import RoutingError
 from catforge_gtm.diagnosis_context import benchmark
-from catforge_gtm.product_diagnosis import read_diagnosis
+from catforge_gtm.product_diagnosis import read_diagnosis, review_window
 from catforge_gtm.products import PerformanceRequest, resolve_short_name
 from catforge_gtm.sample import sample
 from test_business_performance import offer
@@ -14,6 +14,11 @@ from test_knowledge import bundle
 from test_market import snap
 from test_market_size import sized
 from test_product_diagnosis import OWN, with_history
+
+
+def test_cross_year_with_and_without_iso_week_53():
+    assert review_window("26W50") == ("26W51", "26W52", "26W53", "27W01")
+    assert review_window("25W52")[0] == "26W01"
 
 
 def test_gap_uses_unrounded_share_and_growth_excludes_subject():

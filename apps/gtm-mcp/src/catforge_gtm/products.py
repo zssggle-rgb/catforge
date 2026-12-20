@@ -20,7 +20,7 @@ from .knowledge import read_t7
 from .observations import CopyRevision, Feedback, PriceChoice, Window
 from .price_adjustment import read_price_adjustment
 from .price_adjustment_report import price_report
-from .product_diagnosis import diagnosis_report, read_diagnosis
+from .product_diagnosis import concise, diagnosis_report, read_diagnosis
 from .release import Snapshot
 from .recommendations import Suggestions
 from .retail import Difference, Series, WeeklyEdition, compare_series, monday, series
@@ -39,6 +39,7 @@ class ProductRequest(Options):
 
 
 class PerformanceRequest(ProductRequest):
+    compact: bool = Field(False, strict=True, description="仅 diagnosis 可用。智能体优先传 true，返回诊断与引用，省略原始明细。")
     sibling: Text | None = Field(default=None, max_length=256, description="可选的同门我品，使用相同查找方式")
     view: Literal["overview", "business_performance", "diagnosis", "price_adjustment"] = Field(
         default="overview", description="按视图选择单款总览、量价、经营诊断或调价试算")
@@ -48,6 +49,7 @@ class PerformanceRequest(ProductRequest):
 
     @model_validator(mode="after")
     def price_inputs(self):
+        require(not self.compact or self.view == "diagnosis", "compact 仅适用于经营诊断")
         if self.view == "price_adjustment":
             require(self.channel, "调价案需指定已发布成交渠道")
         else:
@@ -57,6 +59,8 @@ class PerformanceRequest(ProductRequest):
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         data = handler(self)
+        if not self.compact:
+            data.pop("compact", None)
         if self.view != "price_adjustment":
             data.pop("competitor", None)
             data.pop("price_step_pct", None)
@@ -456,7 +460,7 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=(), place
 
 
 def resolve_short_name(snapshots, query: PerformanceRequest):
-    """Only expand an authorized refrigerator's brand + BCD numeric model prefix."""
+    """Only expand an authorized refrigerator's brand + numeric model prefix."""
     code = getattr(query, "category_code", None)
     if code not in (None, "REFRIGERATOR") or "REFRIGERATOR" not in snapshots:
         return query
@@ -471,7 +475,7 @@ def resolve_short_name(snapshots, query: PerformanceRequest):
     catalog = snapshots["REFRIGERATOR"].catalog
     options = [catalog.products[s] for s in sorted(catalog.grant.own)]
     hits = [p for p in options if normalized(p.brand or "") == brand
-            and re.match(rf"^bcd-{prefix}(?!\d)", normalized(p.model))]
+            and re.match(rf"^[a-z]+-{prefix}(?!\d)", normalized(p.model))]
     if not hits:
         return query
     if len(hits) > 1:
@@ -499,7 +503,8 @@ def performance(snapshot: Snapshot, query: PerformanceRequest):
     if query.view == "diagnosis":
         sibling = query.selector(query.sibling) if query.sibling else None
         data = read_diagnosis(snapshot, query.selector(query.own), sibling, channel=query.channel, version=query.version)
-        return diagnosis_report(data, query)
+        report = diagnosis_report(data, query.model_copy(update={"compact": False}))
+        return concise(report) if query.compact else report
     sibling = (query.selector(query.sibling),) if query.sibling else ()
     result = read_t7(snapshot, query.selector(query.own), portfolio=sibling, version=query.version)
     require(len(result.products) == 1 + len(sibling), "请指定不同的同门型号")

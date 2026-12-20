@@ -73,6 +73,14 @@ def test_diagnosis_mcp_keeps_views_and_followups(sized):
             data = first.structuredContent
             validate(data, tool.outputSchema)
             assert data["question_id"] == "BA-06" and data["sibling"]["sku"] == "B"
+            brief = await session.call_tool(tool.name, dict(request, compact=True))
+            short = brief.structuredContent
+            validate(short, tool.outputSchema)
+            assert short["analysis_id"] == data["analysis_id"] and short["report"] == data["report"]
+            assert "own" not in short and short["identity"]["sku"] == "A"
+            for item in short["provenance"]["evidence"]:
+                finding = short["report"]["findings"][int(item["field_path"].split("/")[3])]
+                assert finding["detail"] == item["excerpt"]
             q = data["follow_ups"][0]
             follow = await session.call_tool(tool.name, dict(request, version=data["version"], follow_up=dict(
                 analysis_id=data["analysis_id"], question=q["question"])))

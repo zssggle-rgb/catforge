@@ -66,6 +66,29 @@ class DiagnosisReport(Diagnosis, Presentation):
     pass
 
 
+class DiagnosisBrief(Presentation):
+    """Same immutable report as the full view, without the raw ledger."""
+    question_id: Literal["BA-06"]
+    method_version: Literal["1.1"]
+    compact: Literal[True] = True
+    version: Text
+    scope: ProductScope
+    identity: Product
+    summary: Text
+    investigate_channels: tuple[Text, ...]
+    largest_unit_gaps: tuple[Text, ...]
+
+
+def concise(report: DiagnosisReport) -> DiagnosisBrief:
+    values = {key: getattr(report, key) for key in DiagnosisBrief.model_fields if key not in {"identity", "compact"}}
+    # Preserve pointers to the full report inside source and use locally resolvable pointers here.
+    refs = tuple(e.model_copy(update={"field_path": f"/report/findings/{i}/detail",
+                                      "source": f"{e.source}（同版完整报告 {e.field_path}）"})
+                 for i, e in enumerate(report.provenance.evidence))
+    values["provenance"] = report.provenance.model_copy(update={"evidence": refs})
+    return DiagnosisBrief(identity=report.own.identity, **values)
+
+
 def _peers(snapshot, own_sku, channel):
     relations = read_own_competitors(snapshot, own=own_sku, lookup="sku", view="both", top_n=3)
     candidates = {}
@@ -255,16 +278,18 @@ def _market_text(m):
 def _brand_text(brand):
     if not brand:
         return ""
-    body = f"{brand.name}品类可比销额份额{_fmt(brand.category_revenue_share_delta_pp, '个百分点', True)}。"
+    body = (f"{brand.name}品类可比销额{_pct(brand.category_revenue_growth_pct)}，"
+            f"销额份额{_fmt(brand.category_revenue_share_delta_pp, '个百分点', True)}。")
     if brand.product_decline_rank:
         body += (f"本款在品牌内按可比销额减少额排第{brand.product_decline_rank}，"
                  f"占全部减量款降额{_fmt(brand.decline_contribution_pct, '%')}。")
     fields = [f for f in brand.fields if f.brand_revenue_delta_pp is not None and f.product_revenue_delta_pp is not None]
     if fields:
-        field = max(fields, key=lambda f: (f.brand_revenue_delta_pp * f.product_revenue_delta_pp < 0,
-                                           abs(f.brand_revenue_delta_pp - f.product_revenue_delta_pp)))
-        body += (f"{field.label}销额份额变动，品牌{_fmt(field.brand_revenue_delta_pp, '个百分点', True)}，"
-                 f"本款{_fmt(field.product_revenue_delta_pp, '个百分点', True)}。战场有重叠。")
+        for field in sorted(fields, key=lambda f: (f.role != "核心选购因素", f.role != "重点比较因素",
+                                                   f.brand_revenue_delta_pp, f.label))[:2]:
+            body += (f"{field.label}销额份额变动，品牌{_fmt(field.brand_revenue_delta_pp, '个百分点', True)}，"
+                     f"本款{_fmt(field.product_revenue_delta_pp, '个百分点', True)}。")
+        body += "战场有重叠。"
     return body
 
 
@@ -273,7 +298,7 @@ def _peer_text(data, channel):
     for p in data.peers:
         t = p.trends.get(channel.channel)
         label = "原榜对照" if p.relation == "published_rank" else "直接竞品"
-        name = f"{label}{p.identity.brand or ''} {p.identity.model}"
+        name = f"{label}{p.identity.brand or ''} {p.identity.model}（{p.identity.sku}）"
         if _deltas(t) is None:
             parts.append(f"{name}缺完整周记录。")
             continue
@@ -287,9 +312,17 @@ def _peer_text(data, channel):
     return "".join(parts)
 
 
+def review_window(week: str) -> tuple[str, ...]:
+    end = monday(week)
+    return tuple(f"{year % 100:02d}W{number:02d}" for year, number, _ in
+                 ((end + timedelta(weeks=i)).isocalendar() for i in range(1, 5)))
+
+
 def diagnosis_report(data: Diagnosis, query: Options) -> DiagnosisReport:
     writer = Writer()
-    focus = ("下一周用相同机型名单复查份额与成交均价，随后对照完整四周。先核在售、库存和活动记录。"
+    weeks = review_window(data.weekly_edition.weeks[-1]) if data.weekly_edition else ()
+    period = f"下一完整四周为{'、'.join(weeks)}。" if weeks else ""
+    focus = (period + "下一周用相同机型名单复查份额与成交均价，随后对照完整四周。先核在售、库存和活动记录。"
              "考虑调价时按渠道试算保销额所需销量，另核成本、毛利和同门价序。")
     refs = []
     rivals = []
@@ -297,7 +330,8 @@ def diagnosis_report(data: Diagnosis, query: Options) -> DiagnosisReport:
         t = data.own.channel_trends[c.channel]
         pointer = c.channel.replace("~", "~0").replace("/", "~1")
         refs.append(writer.add(c.channel, _trend_text(t), f"/own/channel_trends/{pointer}", "周成交与覆盖"))
-        detail = _market_text(c.market) + _brand_text(c.brand)
+        market_name = data.position.product.market if data.position else None
+        detail = (f"{market_name}。" if market_name else "") + _market_text(c.market) + _brand_text(c.brand)
         if c.sibling:
             detail += (f"指定同门{data.sibling.model}销量{_pct(c.sibling.units_growth_pct)}，"
                        f"销额{_pct(c.sibling.revenue_growth_pct)}。")
@@ -319,7 +353,7 @@ def diagnosis_report(data: Diagnosis, query: Options) -> DiagnosisReport:
         answer(f"{top.channel if top else '本款'}和市场相比，差距有多大？",
                _market_text(top.market if top else None), *refs),
         answer(f"{rivals[0][0] if rivals else '同渠道'}哪些竞品值得进一步对照？",
-               rivals[0][1] if rivals else "需补同渠道竞品关系和周成交，不能据此排除竞争。", *refs),
+               rivals[0][1][:1200] if rivals else "需补同渠道竞品关系和周成交，不能据此排除竞争。", *refs),
         answer("下一周看什么，何时才考虑调价？", focus, *refs),
     )
     return DiagnosisReport(**data.model_dump(), **writer.finish(

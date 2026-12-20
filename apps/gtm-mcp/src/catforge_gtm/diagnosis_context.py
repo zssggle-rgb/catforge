@@ -24,6 +24,7 @@ class Benchmark(Record):
 
 class FieldChange(Record):
     label: Text
+    role: Text | None
     comparable_skus: int
     brand_skus: int
     brand_revenue_delta_pp: Decimal | None
@@ -35,6 +36,7 @@ class BrandChange(Record):
     name: Text
     category_skus: int
     brand_skus: int
+    category_revenue_growth_pct: Decimal | None
     category_revenue_share_delta_pp: Decimal | None
     product_decline_rank: int | None
     decline_contribution_pct: Decimal | None
@@ -127,11 +129,12 @@ def brand_change(study: MarketStudy, position: ProductPosition, channel: BrandPe
         own = share_path(ledger, codes, {product.sku}, windows)
         if brand.market_skus < 2 or not own.brand_skus:
             continue
-        fields.append(FieldChange(label=field.name, comparable_skus=brand.market_skus,
+        fields.append(FieldChange(label=field.name, role=known(field.role), comparable_skus=brand.market_skus,
                                   brand_skus=brand.brand_skus, evidence_sha256=brand.evidence_sha256,
                                   brand_revenue_delta_pp=_difference(*reversed(brand.share_pct)),
                                   product_revenue_delta_pp=_difference(*reversed(own.share_pct))))
     return BrandChange(name=product.brand, category_skus=channel.matched.market_skus,
+                       category_revenue_growth_pct=channel.matched.revenue_growth_pct,
                        brand_skus=channel.matched.brand_skus,
                        category_revenue_share_delta_pp=channel.matched.revenue_share_delta_pp,
                        product_decline_rank=rank, decline_contribution_pct=share(loss, sum(decreases.values())),
