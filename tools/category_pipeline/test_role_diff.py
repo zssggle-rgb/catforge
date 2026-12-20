@@ -81,11 +81,24 @@ class TestDifference(TestCase):
             self.assertFalse(build.review(self.data, self.keys, 1, Mock(return_value=output)))
         self.assertFalse(build.review(self.data, self.keys, 1, Mock(side_effect=TimeoutError)))
 
+    def test_only_unambiguous_rebinding(self):
+        source = self.data["facts"]
+        first = next(build.batches(self.data, ["a"], 1))[0]
+        s, t, h = first[0]
+        source["products"][s]["comparisons"][t]["reasons"][h].update(state="保留", refs=["r"])
+        source["index"]["c"]["passages"]["r"]["text"] = "使用另一种方式"
+        self.data["core"]["products"][s]["main"] = [t, "c"]
+        items = [((s, "c", h), [1, "", first[1][2], ["使用另一种方式"]]), first]
+        source["products"][s]["comparisons"]["c"] = deepcopy(source["products"][s]["comparisons"][t])
+        self.assertEqual(t, build._bind(self.data, items, 1, "电动控制", "手动调节")[1])
+        source["index"]["c"]["passages"]["r"]["text"] = "手动调节"
+        self.assertIsNone(build._bind(self.data, items, 1, "电动控制", "手动调节"))
+
     def test_counter_evidence_and_abstention(self):
         for reply in (None, {}, {"rows": [[1, 2], [1, 1]]}, {"rows": [[0, 0], [3, 2], [1, True]]}):
             self.assertFalse(audit.alternate_methods(self.data, self.votes, Mock(return_value=reply)))
         self.assertFalse(audit.alternate_methods(self.data, self.votes, Mock(side_effect=TimeoutError)))
-        ok = Mock(return_value={"rows": [[1, 1]]})
+        ok = Mock(return_value={"rows": [[1, "电动", "手动", 1]]})
         self.assertEqual(self.votes, audit.alternate_methods(self.data, self.votes, ok))
         texts = ["新型多段温控阀自动30°C", "30°C多段温控阀调节"]
         for k, text in zip("ab", texts):

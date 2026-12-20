@@ -116,6 +116,34 @@ def batches(data, keys, limit):
         yield batch
 
 
+def _bind(data, batch, i, l, r):
+    key, (_, _, a, b) = batch[i - 1]
+    left, right = excerpts(data, key)
+    x = next((ref for ref, text in zip(left, a) if l in text), None)
+    if not x:
+        return None
+    y = next((ref for ref, text in zip(right, b) if r in text), None)
+    if y:
+        return [*key, [l, r], x, y]
+    # A misplaced row number may be resolved by an exact, unique *reviewed* quote
+    # on the same anchor and buying reason. Never infer a target by similarity.
+    s, _, h = key
+    hits = {}
+    for target in data["core"]["products"][s]["main"]:
+        passages = data["facts"]["index"][target]["passages"]
+        found = {k for k, v in passages.items() if r in v["text"]}
+        if found:
+            hits[target] = found
+    if len(hits) != 1:
+        return None
+    t, matched = next(iter(hits.items()))
+    trial = data["facts"]["products"][s]["comparisons"][t]["reasons"][h]
+    reviewed = matched.intersection(trial["refs"])
+    if trial["state"] in {"保留", "收窄"} and len(reviewed) == 1 and any(k == (s, t, h) for k, _ in batch):
+        return [s, t, h, [l, r], x, reviewed.pop()]
+    return None
+
+
 def review(data, keys, limit, ask):
     def one(batch):
         try:
@@ -132,13 +160,11 @@ def review(data, keys, limit, ask):
             if (not 1 <= i <= len(batch) or counts[i] != 1
                     or not all(isinstance(x, str) and 3 <= len(x.strip()) <= 120 for x in (l, r))):
                 continue
-            key, (_, _, a, b) = batch[i - 1]
-            left, right = excerpts(data, key)
-            x = next((ref for ref, text in zip(left, a) if l.strip() in text), None)
-            y = next((ref for ref, text in zip(right, b) if r.strip() in text), None)
-            if x and y:
-                result.append([*key, [l.strip(), r.strip()], x, y])
-        return result
+            row = _bind(data, batch, i, l.strip(), r.strip())
+            if row:
+                result.append(row)
+        seen = Counter(tuple(r[:3]) for r in result)
+        return [r for r in result if seen[tuple(r[:3])] == 1]
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         return sorted(v for group in pool.map(one, batches(data, keys, limit)) for v in group)
