@@ -51,7 +51,7 @@ def _summary(profile, comparison, category):
     first = comparison.groups[0]
     tie = len(comparison.groups) > 1 and comparison.groups[1].rank == 1
     lead += f"{_label(first, comparison)}在已知款中{'并列' if tie else ''}覆盖最多（{first.coverage}/{k}），"
-    lead += f"放到全系为 {first.coverage}/{n}。"
+    lead += f"放到全部授权款中为 {first.coverage}/{n}。"
     if first.breadth == "single":
         return lead + "只有单款线索，不能推及全品牌。"
     if first.breadth == "broad":
@@ -105,7 +105,7 @@ def _pair_detail(profile, comparison):
                 item = entries[code]
                 detail += f"两组中仅{name}记录{label}「{item.target.name}」（{len(item.skus)} 款）。"
         if not one or not two:
-            detail += f"{label}资料不足，缺记录不能排除需求。"
+            detail += f"通用{label}的跨组依据不足，缺记录不能排除需求。"
         elif not contrast.left_only and not contrast.right_only:
             detail += f"已归类的{label}相同。"
     return detail
@@ -130,9 +130,10 @@ def _overlap(comparison):
 
 
 def _risk(comparison):
-    if len(comparison.groups) > 1 and comparison.groups[1].rank == 1:
-        return "已有客群并列首位，不能指定唯一主打人群。"
     second = comparison.groups[1].coverage if len(comparison.groups) > 1 else 0
+    if second == comparison.groups[0].coverage:
+        return (f"已有客群并列首位。若未归类款全归入其中一组，该组可从 {second} 款增至 "
+                f"{comparison.challenger_ceiling} 款，不能指定唯一主打人群。")
     effect = "足以追平或超过" if comparison.lead_at_risk else "仍少于"
     return (f"若把未归类款全算给另一组，最多从 {second} 款增至 {comparison.challenger_ceiling} 款，"
             f"{effect}首组的 {comparison.groups[0].coverage} 款。")

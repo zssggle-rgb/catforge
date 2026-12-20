@@ -15,6 +15,8 @@ function brandFrom(prompt) {
   requireInput(parts.length === 2, "请一次指定一个品牌和一个品类。");
   // Bind the entire name next to the category. Never infer ownership or aliases.
   const after = parts[1].replace(/^(?:这块|品类|市场|里|中|方面|品牌|[，,：:])+/u, "");
+  requireInput(!parts[0] || !/^(?:和|跟|与|还有|以及|或|及|、|\/)/u.test(after),
+    "请一次只核对一个品牌的授权机型。");
   const candidate = parts[0] || after.split(/主要|到底|重点|面向|服务|针对|瞄准|适合|都?是给|主打|的?目标|人群|客群|[，,]/u)[0];
   const brand = candidate.replace(/(?:这个)?品牌$/u, "").replace(/^(.{2,})的$/u, "$1");
   requireInput(/^[\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z0-9-]{1,31}$/u.test(brand) &&
@@ -27,7 +29,8 @@ function brandFrom(prompt) {
 function requestedAudiences(prompt) {
   const quoted = [...prompt.matchAll(/[“「"]([^”」"\n]{1,48})[”」"]/gu)].map(m => m[1]);
   const pair = prompt.match(/(?:冰箱|电视|洗衣机|空调|冰柜|品类|[，。？,?])(?:的|中|里|比较|对比|面向|针对|看|想看|重点看)*([^，。？,?和与、]{1,20}家庭)[和与、]([^，。？,?和与、]{1,20}家庭)/u);
-  const names = quoted.length ? quoted : pair?.slice(1) ?? [];
+  const single = prompt.match(/(?:重点看|只关心|请看|聚焦|关注的是|想了解|特别是)([^，。？,?和与、]{1,20}家庭)/u);
+  const names = quoted.length ? quoted : pair?.slice(1) ?? single?.slice(1) ?? [];
   requireInput(names.length <= 2 && names.length === new Set(names).size &&
     (!/家庭.{0,16}家庭/u.test(prompt) || names.length === 2),
   "请用引号注明要核对的一至两个不同客群的登记全名。");
@@ -86,6 +89,9 @@ function verifyPage(data, args) {
   }
   verify(unique(p.no_common_audience_skus) && missing.size + counts.size === p.total_skus &&
     unique(p.no_question_skus) && p.no_question_skus.every(s => missing.has(s)));
+  verify(p.local_audiences.every(c => Object.hasOwn(p.members, c.sku) && named(c.question_node) && named(c.local)) &&
+    Number.isSafeInteger(p.total_local_audiences) && p.total_local_audiences >= p.local_audiences.length &&
+    (size !== p.total_skus || p.total_local_audiences === p.local_audiences.length));
   for (const [sku, {product, role}] of members) {
     verify(product.sku === sku && clean(product.brand) === clean(p.brand) && named(product.model) &&
       ["own", "competitor"].includes(role) && (counts.has(sku) || missing.has(sku)));
@@ -190,6 +196,10 @@ function audienceRows(data, args) {
     verify(!args.audience_names?.length && !data.presentation_digest && !data.audience_focus &&
       report.findings.length === groups.size + 1);
     const coverage = finding("资料覆盖", "/brand_audience/no_common_audience_skus");
+    const missing = page.no_common_audience_skus.length;
+    verify(coverage.detail === missing + " 款缺通用客群依据，" + page.no_question_skus.length + " 款缺选购问题。" &&
+      data.summary === page.brand + "在本品类有 " + page.total_skus + " 款授权机型，" +
+        (page.total_skus - missing) + " 款有通用客群依据。");
     const rows = page.audiences.map((g, i) => {
       const row = finding(g.audience.name, "/brand_audience/audiences/" + i);
       verify(row.detail.startsWith("涉及 " + g.skus.length + " 款。"));

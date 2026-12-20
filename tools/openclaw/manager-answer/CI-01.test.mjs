@@ -37,7 +37,8 @@ test("CI-01 leaves single products, buyer research, market maps, campaigns and r
 
 test("CI-01 never drops requested restrictions or guesses a brand", () => {
   for (const prompt of ["冰箱主要面向谁", "这个牌子的冰箱主要给谁用", "我们冰箱适合谁", "海尔和美菱冰箱的目标人群", "美的冰箱和空调面向哪些家庭",
-    "容声冰箱线上用户画像", "海尔冰箱只看高端系列，卖给谁", "容声冰箱3000元以内主要面向谁", "容声冰箱主要面向哪些家庭，海尔呢"]) {
+    "容声冰箱和海尔重点面向哪些家庭？", "容声冰箱线上用户画像", "海尔冰箱只看高端系列，卖给谁",
+    "容声冰箱3000元以内主要面向谁", "容声冰箱主要面向哪些家庭，海尔呢"]) {
     assert.throws(() => study.args(context(prompt)), Clarify, prompt);
   }
   for (const fields of [{category: undefined}, {channels: ["平台电商", "专业电商"]}, {dates: ["最近四周"]},
@@ -52,6 +53,7 @@ test("CI-01 keeps one or two explicit audience names without turning them into b
     assert.deepEqual(study.args(context(prompt)), {...args, audience_names: ["囤货家庭", "保鲜家庭"]});
   }
   assert.deepEqual(study.args(context("容声冰箱的目标客群中重点看「囤货家庭」")).audience_names, ["囤货家庭"]);
+  assert.deepEqual(study.args(context("容声冰箱的目标客群，重点看囤货家庭")).audience_names, ["囤货家庭"]);
   assert.throws(() => study.args(context("容声冰箱的目标客群，比较“甲”“乙”“丙”")), Clarify);
 });
 
@@ -78,7 +80,7 @@ function receipt({empty = false, legacy = false} = {}) {
   const page = {brand: "容声", question_id: "CI-01", method_version: "1.0", source_methods: {"CI-04": "1.0"},
     basis: "authorized_category_models", scope: {category_code: "REFRIGERATOR", snapshot: "s"},
     buyer_profile_status: "unavailable", version: "v", offset: 0, next_offset: null, total_skus: 2,
-    members: {A: member("A", "型号甲"), B: member("B", "型号乙")},
+    members: {A: member("A", "型号甲"), B: member("B", "型号乙")}, local_audiences: [], total_local_audiences: 0,
     audiences: codes.map(code => ({audience: target(code), skus: ["B"], cases: [structuredClone(example.case)],
       tasks: [], concerns: []})), no_common_audience_skus: empty ? ["A", "B"] : ["A"], no_question_skus: ["A"]};
   const contrast = {shared: null, left_only: null, right_only: null};
@@ -96,12 +98,13 @@ function receipt({empty = false, legacy = false} = {}) {
     data.provenance.evidence.push({evidence_id: id, field_path, excerpt: detail});
     data.report.findings.push({label, detail, evidence_refs: [id]});
   }
-  add("资料覆盖", legacy ? "/brand_audience/no_common_audience_skus" : "/coverage_comparison", "资料不足");
+  add("资料覆盖", legacy ? "/brand_audience/no_common_audience_skus" : "/coverage_comparison",
+    legacy ? "1 款缺通用客群依据，1 款缺选购问题。" : "资料不足");
   for (const [i, code] of codes.entries()) {
     if (legacy) add("家庭", "/brand_audience/audiences/" + i, "涉及 1 款。");
     else add("家庭（" + code + "）", "/coverage_comparison/groups/" + i, "单款线索");
   }
-  if (legacy) return data;
+  if (legacy) return {...data, summary: "容声在本品类有 2 款授权机型，1 款有通用客群依据。"};
   if (!empty) {
     add("两组需求", "/coverage_comparison/pair", "共标一款。");
     add("补齐会改判吗", "/coverage_comparison/challenger_ceiling", "可能改判。");

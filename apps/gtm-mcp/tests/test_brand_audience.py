@@ -127,6 +127,40 @@ def test_breadth_counts_missing_models_and_checks_loss_of_one_supporter(snap):
             brand_audience.compare_audience_coverage(full.model_copy(update={"no_common_audience_skus": ("A",)}))
 
 
+@pytest.mark.parametrize("total,covered,second,level", [
+    (32, 7, 5, "repeated"), (94, 50, 4, "broad"), (1, 1, 0, "single"),
+])
+def test_unknowns_and_overlap_change_the_message(snap, total, covered, second, level):
+    # Synthetic counts exercise the boundary without using any private graph records.
+    _brand(snap, "A", "样例")
+    profile = brand_audience.read_brand_audience(snap, "样例")
+    skus = [f"S{i:02}" for i in range(total)]
+    sample = profile.members["A"]
+    members = {s: sample.model_copy(update={"product": sample.product.model_copy(update={"sku": s, "model": s})})
+               for s in skus}
+    groups = []
+    for group, n in zip(profile.audiences, (covered, second), strict=True):
+        if n:
+            cases = [group.cases[0].model_copy(update={"sku": s}) for s in reversed(skus[:n])]
+            groups.append(brand_audience._group_audience(group.audience, cases))
+    study = profile.model_copy(update={"audiences": tuple(reversed(groups)), "members": members,
+                                       "no_common_audience_skus": tuple(skus[covered:])})
+    table = brand_audience.compare_audience_coverage(study)
+    first = table.groups[0]
+    assert first.breadth == level and first.coverage == covered
+    assert len(first.exclusive_skus) == covered - second
+    assert table.challenger_ceiling == second + total - covered
+    assert table.lead_at_risk is (total == 32)
+    headline = brand_report._summary(study, table, "冰箱")
+    assert f"{covered}/{covered}" in headline and f"{covered}/{total}" in headline
+    if total == 32:
+        assert "未过半" in headline and "30 款" in brand_report._risk(table)
+    elif total == 94:
+        assert "主打候选" in headline and "仍少于" in brand_report._risk(table)
+    else:
+        assert "单款线索" in headline and "暂未看到" in brand_report._overlap(table)
+
+
 def test_representative_follows_most_supported_task_without_mixing_questions(snap):
     _brand(snap, "A", "样例")
     profile = brand_audience.read_brand_audience(snap, "样例")
