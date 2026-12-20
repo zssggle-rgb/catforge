@@ -81,6 +81,18 @@ class TestDifference(TestCase):
             self.assertFalse(build.review(self.data, self.keys, 1, Mock(return_value=output)))
         self.assertFalse(build.review(self.data, self.keys, 1, Mock(side_effect=TimeoutError)))
 
+    def test_counter_evidence_and_abstention(self):
+        for reply in (None, {}, {"rows": [[1, 2], [1, 1]]}, {"rows": [[0, 0], [3, 2], [1, True]]}):
+            self.assertFalse(audit.alternate_methods(self.data, self.votes, Mock(return_value=reply)))
+        self.assertFalse(audit.alternate_methods(self.data, self.votes, Mock(side_effect=TimeoutError)))
+        ok = Mock(return_value={"rows": [[1, 1]]})
+        self.assertEqual(self.votes, audit.alternate_methods(self.data, self.votes, ok))
+        texts = ["新型多段温控阀自动30°C", "30°C多段温控阀调节"]
+        for k, text in zip("ab", texts):
+            self.data["facts"]["index"][k]["passages"]["r"]["text"] = text
+        self.votes[0][3] = texts
+        self.assertFalse(audit.screen(self.data, self.votes))
+
     def test_reject_altered_result(self):
         graph = build.generate(self.data, self.keys, self.votes)
         for route, value in [("fields.q.lead", []), ("fields.q.emphasis", ["b"]),

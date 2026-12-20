@@ -112,7 +112,7 @@ def execute(plan, checksum, agent, workspace):
         ask = comparison_order.bounded(data["model"], out / "calls", budget, cfg.get("prior"))
         proposed = builder.review(data, unreviewed, limit, ask)
         vetted = audit.screen(data, proposed)
-        votes = sorted(vetted + accepted)
+        votes = sorted(audit.alternate_methods(data, vetted, ask) + accepted)
         graph = builder.generate(data, keys, votes)
         counts = audit.verify(graph, data, keys, votes)
         if pilot:

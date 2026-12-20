@@ -130,7 +130,7 @@ def review(data, keys, limit, ask):
         result = []
         for i, l, r in valid:
             if (not 1 <= i <= len(batch) or counts[i] != 1
-                    or not all(isinstance(x, str) and 3 <= len(x.strip()) <= 40 for x in (l, r))):
+                    or not all(isinstance(x, str) and 3 <= len(x.strip()) <= 120 for x in (l, r))):
                 continue
             key, (_, _, a, b) = batch[i - 1]
             left, right = excerpts(data, key)
@@ -168,7 +168,10 @@ def readings(node, refs):
 def common_subject(x, y):
     # A literal local measurement noun is a minimum requirement for a numeric lead.
     grams = lambda text: set(re.findall(r"(?=([一-鿿]{3}))", text))
-    common = grams(x) & grams(y)
+    def near(text):
+        match = RATE.search(text)
+        return grams(text[max(0, match.start()-6):match.start()]) | grams(text[match.end():match.end()+6])
+    common = near(x) & near(y)
     return sorted(common)[0] if common else None
 
 
