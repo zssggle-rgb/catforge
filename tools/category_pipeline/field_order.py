@@ -91,7 +91,7 @@ def execute(plan, checksum, agent, workspace):
         request = submit(agent, workspace, folder, run, "order", order, task=TASK)
         require(read(request) == order, "登记不一致")
         chain_order._register(out, order)
-        ask = comparison_order.bounded(data["model"], out / "calls", cfg["budget"] - used)
+        ask = comparison_order.bounded(data["model"], out / "calls", cfg["budget"] - used, cfg.get("prior"))
         if seed:
             data["accepted"] = seed["audit"]
         graph = field_links.generate(data, ask, cfg["workers"])

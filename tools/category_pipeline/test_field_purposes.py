@@ -11,9 +11,11 @@ import field_verify
 
 
 def answer(stage, prompt, data):
+    if stage == "field_boundaries":
+        return {"items": {"1": {"contrast": "不拆", "jobs": []}}}
     if stage == "field_discovery":
         return {"purposes": [dict(name=name, question=name, compare=name, drivers=[1], signals=signal)
-                             for name, signal in (("安静聆听", [1]), ("出行续航", []))]}
+                             for name, signal in (("安静聆听", ["P1"]), ("出行续航", []))]}
     if stage == "field_members":
         ids = {name: str(i) for i, name, _ in data["purposes"]}
         return {"rows": [str(i) + " " + " ".join(ids.get(w, "0") for w in text.split())
