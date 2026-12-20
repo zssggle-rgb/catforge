@@ -12,6 +12,11 @@
 
 ## 调用索引
 
+| 共用入口 | 分流与补问 | 验证方式 |
+| --- | --- | --- |
+| [MR-03 市场地图](#mr-03) | 查市场划分、成员与交集，另问产品缺位时先澄清 | [范围对照](expert-qa/delivery-contract.md#市场范围与产品布局) |
+| [PR-04 产品布局](#pr-04) | “哪些市场已有方案而我方缺位”查产品布局，单独补渠道后沿用原问的周和视图 | [模拟私聊与群聊](../tools/openclaw/feishu-expert/clarification.test.mjs) |
+
 工作台通过已有凭据访问 `/mcp/gtm`，以 `tools/list` 实际返回的工具为准。OpenClaw 可加载对应 Skill 了解何时调用和怎样表达。内部研究程序直接复用同版结构化成果。仅有已有工具的行表示发现了可复用入口，仍按原题验收。
 
 | 编号与 Issue | 领域与层次 | 研究成果 | 批次 | 交付进度 | MCP 工具及类型 | Skill |
@@ -202,6 +207,8 @@
 
 ## MR-03
 
+[市场范围与产品布局](expert-qa/delivery-contract.md#市场范围与产品布局)区分市场成员和我方产品缺位，分别使用对应的研究程序。
+
 **品类市场地图**　[单题验收与 PR](https://github.com/zssggle-rgb/catforge/issues/161) · [接口与样例](../apps/gtm-mcp/market-map.md) · [报告程序](../apps/gtm-mcp/src/catforge_gtm/market_report.py) · [测试](../apps/gtm-mcp/tests/test_market.py)
 
 - **来源与方法**　按需从 T2 读基础市场规格、直接战场关系和本款选购问题，另取已发布补充市场、指标图分界和同周同渠道成交。按授权机型去重，分开统计补充、仅基础市场、未归属及冲突。Skill 指导调用和解读，无需模型重新分类。
@@ -246,6 +253,8 @@
 - **交付边界**　冰箱品类隔离验证。单款明确超限支持验证动作，系列或旗舰优势随授权资料覆盖变化。独立评审、部署、实机及业务验收分别跟踪。
 
 ## PR-04
+
+[市场范围与产品布局](expert-qa/delivery-contract.md#市场范围与产品布局)规定品类已明确时如何接续单渠道查询。分题未安装时不提供此接续。
 
 **产品布局与覆盖表**　[问题范围](https://github.com/zssggle-rgb/catforge/issues/156) · [调用说明](../apps/gtm-mcp/product-layout.md) · [隔离验收](expert-qa/PR-04.md)
 
