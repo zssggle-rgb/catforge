@@ -181,13 +181,13 @@ def _pairs(graph, main, counts):
 
 def verify(graph, data, votes):
     require(set(graph) == {"schema", "scope", "source", "review_status", "confidence", "drivers",
-                           "products", "pairs", "reverse"} and graph["schema"] == "category-driver-evidence-v1"
+                           "products", "pairs", "reverse", "measures"} and graph["schema"] == "category-driver-evidence-v1"
             and graph["scope"] == data["scope"] and graph["source"] == data["source"]
             and graph["review_status"] == "candidate" and graph["confidence"] == "source_paths_only",
             "范围错或越权给出结论")
     drivers, products = data["drivers"], graph["products"]
     require(sorted(products) == sorted(data["skus"]) and graph["drivers"].keys() == drivers.keys()
-            and len(votes) == 2 and all(v.keys() == drivers.keys() for v in votes), "范围或目录不完整")
+            and len(votes) == 3 and all(v.keys() == drivers.keys() for v in votes), "范围或目录不完整")
     names = {v["name"]: k for k, v in drivers.items()}
     require(len(names) == len(drivers), "同名因素不能反查")
     counts = Counter(skus=len(products), drivers=len(drivers))
@@ -195,10 +195,10 @@ def verify(graph, data, votes):
     for code in drivers:
         views = [set(v[code]) for v in votes]
         require(set.union(*views) <= data["topics"].keys(), "目的越界")
-        allowed[code] = set.intersection(*views)
         union[code] = set.union(*views)
+        allowed[code] = {q for q in union[code] if sum(q in v for v in views) > 1}
         counts["agreed"] += len(allowed[code])
-        counts["disputed"] += len(views[0] ^ views[1])
+        counts["disputed"] += len(union[code] - allowed[code])
     for sku in sorted(products):
         item = products[sku]
         _paths(data, sku, item, names, allowed, union, counts)
@@ -207,9 +207,16 @@ def verify(graph, data, votes):
         for q, field in item["fields"].items():
             for c in field["paths"]:
                 fields[c][q].append(sku)
+    subjects = graph["measures"]
+    require(subjects == data["measures"] and set(subjects.values()) <= {"whole", "other", "unknown"}
+            and set(subjects) == {z["title"] for item in products.values() for z in item["conflicts"]},
+            "规格对象遗漏或越界")
+    for kind in ("whole", "other", "unknown"):
+        counts["measure_" + kind] = sum(any(subjects[z["title"]] == kind for z in item["conflicts"])
+                                        for item in products.values())
     counts["linked"] = len(fields)
     for c, v in drivers.items():
-        disputed = (set(votes[0][c]) | set(votes[1][c])) - allowed[c]
+        disputed = union[c] - allowed[c]
         require(graph["drivers"][c] == dict(name=v["name"], agreed=sorted(allowed[c]), review=sorted(disputed),
                 products=used[c], by_purpose=fields[c]), "因素目录或正反查错误")
     _pairs(graph, data["main"], counts)

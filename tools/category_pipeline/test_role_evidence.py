@@ -30,6 +30,7 @@ def fixture():
     drivers = {c: dict(name=title, members=[s + "/r" for s in docs] if c == "w" else [])
                for c, title in zip("wsu", ("light", "strong", "other"))}
     return dict(skus=list(docs), scope={"version": "v"}, source={}, drivers=drivers, docs=docs,
+                measures={"12kg": "unknown"},
                 market=dict(capacity_field="size", capacity_unit="kg"), nodes={s: dict(segment=None) for s in docs},
                 topics={q: dict(name=q, question=q, compare=q) for q in ("carry", "life")},
                 comparison=dict(products=products), purposes=dict(products=links),
@@ -37,6 +38,8 @@ def fixture():
 
 
 def ask(stage, instruction, data):
+    if stage == "compare_readback":
+        return {}
     assert set(data) == {"purposes", "factors"}
     return dict(rows={k: [int(i) for i, row in data["purposes"].items()
                           if {"light": "carry", "strong": "life"}.get(title) == row[0]]
@@ -62,6 +65,7 @@ class Grounding(unittest.TestCase):
 
     def test_disagreement_and_no_quote(self):
         self.votes[0]["s"] = []
+        self.votes[2]["s"] = []
         self.data["comparison"]["products"]["a"]["questions"]["a/r"]["source"]["refs"] = []
         graph = build.generate(self.data, self.votes)
         self.assertEqual(graph["drivers"]["s"]["review"], ["life"])
@@ -76,6 +80,7 @@ class Grounding(unittest.TestCase):
             self.assertEqual(audit.verify(graph, self.data, self.votes)["unknown"], 1)
             self.assertFalse(graph["products"]["b"]["conflicts"])
         self.data["market"] = {}
+        self.data["measures"] = {}
         graph = build.generate(self.data, self.votes)
         self.assertEqual(audit.verify(graph, self.data, self.votes)["conflict_skus"], 0)
 
@@ -104,6 +109,7 @@ class Grounding(unittest.TestCase):
                                              ("clear bright", "clear", "bright panel", True)]:
             self.assertEqual(build.echoes(title, text, quote), decision)
         self.votes[0]["w"] = []
+        self.votes[2]["w"] = []
         self.data["comparison"]["products"]["a"]["evidence"]["light"] = [
             dict(ref="x", slot="e", evidence_id="a", object_match=True, claims=[0], quote="light")]
         graph = build.generate(self.data, self.votes)
@@ -115,6 +121,12 @@ class Grounding(unittest.TestCase):
             job.approved({}, dict(stage="full"), None, self.data)
         with self.assertRaises(ValueError):
             job.approved({"pilot": True}, dict(stage="pilot"), None, self.data)
+
+    def test_subject_fallback_and_freeze(self):
+        self.assertEqual(build.review_measures(self.data, ask, {}), {"12kg": "unknown"})
+        self.assertEqual(build.review_measures(self.data, None, {"12kg": "other"}), {"12kg": "other"})
+        self.assertEqual(build.review_measures(self.data, lambda *a: {"rows": {"0": "whole"}}, {}),
+                         {"12kg": "whole"})
 
     def test_different_factors_on_same_axis(self):
         links = self.data["purposes"]["products"]

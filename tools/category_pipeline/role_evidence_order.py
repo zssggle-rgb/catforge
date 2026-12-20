@@ -85,7 +85,9 @@ def approved(cfg, order, workspace, data):
             "小样批次、程序或范围不符")
     votes = read(path.parent / "votes.json", report["files"]["votes"])
     sample = read(path.parent / "graph.json", report["files"]["graph"])
-    require(audit.verify(sample, dict(data, skus=keys), votes) == report["counts"], "小样独立核查异常")
+    measures = read(path.parent / "measures.json", report["files"]["measures"])
+    require(audit.verify(sample, dict(data, skus=keys, measures=measures), votes) == report["counts"],
+            "小样独立核查异常")
     return votes, sample
 
 
@@ -112,10 +114,12 @@ def execute(plan, checksum, agent, workspace):
         request = submit(agent, workspace, folder, run, "order", order, task=TASK)
         require(read(request) == order, "登记不符")
         chain_order._register(out, order)
+        ask = comparison_order.bounded(data["model"], out / "calls", 2 if sample else 6, cfg.get("prior"))
         if votes is None:
-            ask = comparison_order.bounded(data["model"], out / "calls", 4, cfg.get("prior"))
             votes = builder.propose(data, ask)
         files = dict(votes=seal(out / "votes.json", votes))
+        data["measures"] = builder.review_measures(data, ask, sample["measures"] if sample else {})
+        files["measures"] = seal(out / "measures.json", data["measures"])
         graph = builder.generate(data, votes)
         counts = audit.verify(graph, data, votes)
         if sample:
@@ -124,7 +128,8 @@ def execute(plan, checksum, agent, workspace):
                             for k, row in peers.items()), "全量改变了验收过的依据")
         files["graph"] = seal(out / "graph.json", graph)
         usage = claim_order.usage(out / "calls")
-        require(program_hash() == cfg["program_sha256"] and (not sample or not usage["calls"]), "程序或预算变化")
+        require(program_hash() == cfg["program_sha256"] and (not sample or all(
+            k.startswith("compare_readback") for k in usage["calls"])), "程序或预算变化")
         report = dict(order=order, scope=data["scope"], status="candidate", skus=data["skus"],
                       pilot=cfg.get("pilot"), source=data["source"], files=files, counts=counts, usage=usage)
         ack = comparison_order.receipt(order, seal(out / "manifest.json", report))
