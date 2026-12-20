@@ -6,7 +6,8 @@ from jsonschema import validate
 
 from catforge_gtm.catalog import Selector, Weekly
 from catforge_gtm.cli import PERFORMANCE, application
-from catforge_gtm.product_diagnosis import read_diagnosis
+from catforge_gtm.brief import Options
+from catforge_gtm.product_diagnosis import diagnosis_report, read_diagnosis
 from catforge_gtm.retail import WeeklyEdition
 from catforge_gtm.sample import sample
 from test_knowledge import bundle
@@ -54,6 +55,7 @@ def test_ranked_peer_pressure_and_missing_week():
     assert peer.relation == "published_rank" and peer.relation_evidence_ids
     assert peer.dynamics["电商"].pressure == "watch"
     assert result.channels[0].peer_alignment["X"].status == "counterexample"
+    assert "反向变化" in diagnosis_report(result, Options()).text()
     assert next(c for c in result.channels[0].checks if c.factor == "competition").status == "supports"
     snapshot.catalog.retail["X"] = tuple(r for r in snapshot.catalog.retail["X"] if r.week != "26W07")
     unavailable = read_diagnosis(snapshot, OWN)
@@ -78,6 +80,8 @@ def test_diagnosis_mcp_keeps_views_and_followups(sized):
             validate(short, tool.outputSchema)
             assert short["analysis_id"] == data["analysis_id"] and short["report"] == data["report"]
             assert "own" not in short and short["identity"]["sku"] == "A"
+            assert "销额4,000.00元→3,520.00元" in brief.content[0].text
+            assert "没有可展示的对照机型" in brief.content[0].text
             for item in short["provenance"]["evidence"]:
                 finding = short["report"]["findings"][int(item["field_path"].split("/")[3])]
                 assert finding["detail"] == item["excerpt"]

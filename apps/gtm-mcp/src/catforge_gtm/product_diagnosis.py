@@ -253,14 +253,24 @@ def _pct(value):
     return _fmt(value, "%", True)
 
 
+def _amount(value):
+    return f"{value / 10000:,.2f}万元" if value is not None and value >= 10000 else _fmt(value, "元")
+
+
 def _trend_text(t):
     r, w = t.recent, t.latest
-    return (f"近13周对前13周销量{_pct(t.long_term.units_growth_pct)}。"
-            f"{r.current.first_week}至{r.current.last_week}对比{r.previous.first_week}至{r.previous.last_week}，"
+    coverage = ""
+    if None in (r.previous.units, r.previous.revenue, r.current.units, r.current.revenue):
+        coverage = (f"前期、当期有销量记录的周数分别为{r.previous.reported_volume_weeks}/4、"
+                    f"{r.current.reported_volume_weeks}/4，销额分别为{r.previous.reported_revenue_weeks}/4、"
+                    f"{r.current.reported_revenue_weeks}/4。缺期指标不得补零或反推。")
+    return (f"近13周对前13周销量{_pct(t.long_term.units_growth_pct)}。{coverage}"
+            f"前期{r.previous.first_week}至{r.previous.last_week}→本期{r.current.first_week}至{r.current.last_week}，"
             f"销量{_fmt(r.previous.units)}→{_fmt(r.current.units)}台（{_pct(r.units_growth_pct)}），"
-            f"销额{_fmt(r.current.revenue, '元')}（{_pct(r.revenue_growth_pct)}），"
+            f"销额{_amount(r.previous.revenue)}→{_amount(r.current.revenue)}（{_pct(r.revenue_growth_pct)}），"
             f"均价{_fmt(r.previous.average_cny)}→{_fmt(r.current.average_cny)}元。"
             f"末两周销量{_fmt(w.previous.units)}→{_fmt(w.current.units)}台（{_pct(w.units_growth_pct)}），"
+            f"均价{_fmt(w.previous.average_cny)}→{_fmt(w.current.average_cny)}元。"
             f"末周占四周{_fmt(t.latest_units_weight_pct, '%')}。")
 
 
@@ -303,7 +313,10 @@ def _peer_text(data, channel):
             parts.append(f"{name}缺完整周记录。")
             continue
         aligned = channel.peer_alignment[p.identity.sku].status
-        contrast = "与本款有反向变化，优先对照。" if aligned == "counterexample" else ""
+        contrast = {"counterexample": "与本款有反向变化，优先对照。",
+                    "supports": "与本款销量、销额均同向。",
+                    "unknown": "本款缺可比记录，不判相对走势。",
+                    "inconclusive": "部分指标持平。"}[aligned]
         dynamic = p.dynamics.get(channel.channel)
         if dynamic and dynamic.pressure == "watch":
             contrast += "存在连续周价量差信号，需复核。"

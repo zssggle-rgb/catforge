@@ -468,14 +468,18 @@ def resolve_short_name(snapshots, query: PerformanceRequest):
     if any(s.catalog.matching(query.selector(query.own)) for s in selected):
         return query
     name = re.sub(r"\s+", "", normalized(query.own))
-    match = re.fullmatch(r"(.+?)([1-9]\d{1,3})(?:l|升)?(?:冰箱)?", name)
-    if not match:
-        return query
-    brand, prefix = match.groups()
     catalog = snapshots["REFRIGERATOR"].catalog
     options = [catalog.products[s] for s in sorted(catalog.grant.own)]
-    hits = [p for p in options if normalized(p.brand or "") == brand
-            and re.match(rf"^[a-z]+-{prefix}(?!\d)", normalized(p.model))]
+    hits = []
+    for product in options:
+        brand = normalized(product.brand or "").strip()
+        if not brand or not name.startswith(brand):
+            continue
+        suffix = name[len(brand):].removesuffix("冰箱")
+        model = normalized(product.model)
+        number = re.fullmatch(r"([1-9]\d{1,3})(?:l|升)?", suffix)
+        if suffix == model or (number and re.match(rf"^[a-z]+-{number[1]}(?!\d)", model)):
+            hits.append(product)
     if not hits:
         return query
     if len(hits) > 1:
@@ -489,6 +493,8 @@ def resolve_short_name(snapshots, query: PerformanceRequest):
 
 
 def performance(snapshot: Snapshot, query: PerformanceRequest):
+    if query.version and query.version != snapshot.version:
+        raise RoutingError("请使用原结果顶层 version，不能用周表版本或 analysis_id 代替。版本切换后重新查询。")
     query = resolve_short_name({snapshot.scope.category_code: snapshot}, query)
     if query.view == "price_adjustment":
         peer = query.selector(query.competitor, "competitor") if query.competitor else None

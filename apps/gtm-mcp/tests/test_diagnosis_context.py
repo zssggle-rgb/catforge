@@ -91,6 +91,8 @@ def test_name_is_scoped_and_ambiguity_never_guesses():
     query = PerformanceRequest(own="试验 405L", lookup="model")
     assert resolve_short_name({"TV": snapshot}, query) == query
     assert resolve_short_name({"REFRIGERATOR": snapshot}, query).own == "BCD-405A"
+    full = PerformanceRequest(own="试验 BCD-405A", lookup="model")
+    assert resolve_short_name({"REFRIGERATOR": snapshot}, full).own == "BCD-405A"
     products["B"] = products["B"].model_copy(update={"model": "BCD-405B"})
     with pytest.raises(RoutingError, match="多款") as err:
         resolve_short_name({"REFRIGERATOR": snapshot}, query)
