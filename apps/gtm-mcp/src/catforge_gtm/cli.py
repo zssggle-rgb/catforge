@@ -60,7 +60,7 @@ TOOL = types.Tool(
 
 PERFORMANCE = types.Tool(
     name="analyze_key_product_performance",
-    description="复盘我品近期成交、渠道变化、卖点与同门差异。"
+    description="复盘我品近期成交、渠道变化、卖点与同门差异。使用 own 指定我品，不接受 keyword。"
                 "指定 view=business_performance 查看单款近四周和近十三周量价、渠道及店铺报价。"
                 "问经营表现和要采取的措施，优先用 view=diagnosis、compact=true，返回多周期、固定样本份额、同门、竞品及行动依据。"
                 "冰箱可传 own=品牌加容量简称、lookup=model。多款时由用户选择。"

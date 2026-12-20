@@ -39,6 +39,7 @@ class ProductRequest(Options):
 
 
 class PerformanceRequest(ProductRequest):
+    own: Text = Field(max_length=256, description="必填。授权我品编码，或 lookup=model 时传完整型号、冰箱品牌加容量简称")
     compact: bool = Field(False, strict=True, description="仅 diagnosis 可用。智能体优先传 true，返回诊断与引用，省略原始明细。")
     sibling: Text | None = Field(default=None, max_length=256, description="可选的同门我品，使用相同查找方式")
     view: Literal["overview", "business_performance", "diagnosis", "price_adjustment"] = Field(

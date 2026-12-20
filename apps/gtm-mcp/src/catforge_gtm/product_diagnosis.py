@@ -234,7 +234,7 @@ _SIGNALS = {
 
 def _summary(subject, channels, priority, volume):
     if priority:
-        focus = "量额份额双降且末周未完全恢复，按销额差距先查" + priority[0] + "。"
+        focus = f"先查{priority[0]}的在售、库存和到手价。该渠道量额份额双降，末周未完全恢复，按销额差距优先。"
         if len(priority) > 1:
             focus += "随后核查" + "、".join(priority[1:]) + "。"
     elif any(c.market and c.market.signal == "mixed" for c in channels):
@@ -246,6 +246,10 @@ def _summary(subject, channels, priority, volume):
         focus = "各渠道相对份额守住基线，复盘可持续的做法。"
     else:
         focus = "先补齐渠道或可比基线，暂不判断优先级。"
+    if priority:
+        for c in channels:
+            if c.market and c.market.signal == "rebound":
+                focus += f"{c.channel}末周量额份额均回到基线以上或持平，先跟踪能否持续。"
     if volume:
         focus += "按原销量份额折算，已可比渠道中销量缺口最大的是" + "、".join(volume) + "。"
     return f"{subject.identity.brand or ''} {subject.identity.model}。{focus}"
@@ -263,6 +267,10 @@ def _pct(value):
 
 def _amount(value):
     return f"{value / 10000:,.2f}万元" if value is not None and value >= 10000 else _fmt(value, "元")
+
+
+def _count(value):
+    return f"{value:,.0f}" if value == int(value) else f"{value:,}"
 
 
 def _trend_text(t):
@@ -350,10 +358,10 @@ def _channel_lines(data, c):
     lines = [
         f"**{c.channel}**　{_SIGNALS[m.signal] if m else '市场可比样本不足，暂不判断份额'}。",
         f"- 近13周较前13周销量{_pct(t.long_term.units_growth_pct)}。近4周较前4周销量"
-        f"{r.previous.units:,}→{r.current.units:,}台（{_pct(r.units_growth_pct)}），"
+        f"{_count(r.previous.units)}→{_count(r.current.units)}台（{_pct(r.units_growth_pct)}），"
         f"销额{_amount(r.previous.revenue)}→{_amount(r.current.revenue)}（{_pct(r.revenue_growth_pct)}），"
         f"均价{_fmt(r.previous.average_cny)}→{_fmt(r.current.average_cny)}元。",
-        f"- {w.previous.last_week}→{w.current.last_week}销量{w.previous.units:,}→{w.current.units:,}台"
+        f"- {w.previous.last_week}→{w.current.last_week}销量{_count(w.previous.units)}→{_count(w.current.units)}台"
         f"（{_pct(w.units_growth_pct)}），均价{_fmt(w.previous.average_cny)}→{_fmt(w.current.average_cny)}元，"
         f"末周占近4周{_fmt(t.latest_units_weight_pct, '%')}。",
     ]
@@ -378,14 +386,19 @@ def _channel_lines(data, c):
                      f"销额{_pct(c.sibling.revenue_growth_pct)}。")
     for peer in data.peers:
         change = peer.trends.get(c.channel)
-        if _deltas(change) is None:
+        dynamic = peer.dynamics.get(c.channel)
+        watch = dynamic and dynamic.pressure == "watch"
+        if not watch and _deltas(change) is None:
             continue
         role = "原榜对照" if peer.relation == "published_rank" else "直接竞品"
         note = {"counterexample": "量或额与本款反向，值得核查", "supports": "量额与本款同向",
                 "inconclusive": "有指标持平", "unknown": "方向待核"}[c.peer_alignment[peer.identity.sku].status]
-        lines.append(f"- {role}{peer.identity.brand or ''} {peer.identity.model}近4周销量"
-                     f"{_pct(change.units_growth_pct)}，均价{_fmt(change.previous.average_cny)}→"
-                     f"{_fmt(change.current.average_cny)}元，{note}。")
+        name = f"- {role}{peer.identity.brand or ''} {peer.identity.model}"
+        fact = (f" 近4周销量{_pct(change.units_growth_pct)}，均价{_fmt(change.previous.average_cny)}→"
+                f"{_fmt(change.current.average_cny)}元，{note}。" if _deltas(change) is not None else " 四周缺记录。")
+        if watch:
+            fact += "最近三周均价差和销量差连续向对手有利方向变化，复核实际权益与可售状态。"
+        lines.append(name + fact)
     return lines
 
 
@@ -399,8 +412,7 @@ def _manager_report(data: DiagnosisReport) -> str:
         lines.append("\n".join(_channel_lines(data, c)))
     if any(_deltas(c.own) is not None for c in data.channels):
         lines.extend(data.gaps)
-        lines.append("现有成交不能单独支持调价。若量额份额均回到基线，转为跟踪。若仍落后，核对同渠道竞品权益。"
-                     + data.report.focus)
+        lines.append(data.report.focus)
     else:
         lines.append("可比成交不足，暂停判断增减、市场影响及调价，补齐缺周后再比较。")
     lines.append("你可能还想问\n" + "\n".join(f"{i}. {q.question}" for i, q in enumerate(data.follow_ups, 1)))
@@ -411,8 +423,13 @@ def diagnosis_report(data: Diagnosis, query: Options) -> DiagnosisReport:
     writer = Writer()
     weeks = review_window(data.weekly_edition.weeks[-1]) if data.weekly_edition else ()
     period = f"下一完整四周为{'、'.join(weeks)}。" if weeks else ""
-    focus = (period + "下一周用相同机型名单复查份额与成交均价，随后对照完整四周。先核在售、库存和活动记录。"
-             "考虑调价时按渠道试算保销额所需销量，另核成本、毛利和同门价序。")
+    action = "若量额份额持续不低于基线，跟踪即可。若任一项跌破基线，再查可售情况和竞品权益。"
+    if data.investigate_channels:
+        action = "若量额份额均回到基线，转为跟踪。若仍落后，核对同渠道竞品权益。"
+        r = data.channels[0].own.current
+        action = f"对照{r.first_week}起前三周与{r.last_week}的在售、库存和活动记录。" + action
+    focus = ("现有成交不能单独支持调价。" + action + "下一周用相同名单复查份额和成交均价。" + period
+             + "考虑调价时按渠道试算保销额所需销量，另核成本、毛利和同门价序。")
     refs = []
     rivals = []
     for i, c in enumerate(data.channels):
