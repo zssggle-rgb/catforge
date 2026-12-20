@@ -455,6 +455,16 @@ if (existsSync(new URL("./studies/CR-04.mjs", import.meta.url))) {
         assert.equal(t.args.market, undefined);
       }
     }
+    for (const tail of ["我们有哪些优势和弱点，在哪些战场？", "我们的优势和弱点分别在哪些战场？",
+      "我方弱点在哪些战场", "优势在哪些战场？", "强弱在哪些战场？", "我们在哪些战场有哪些优势和弱点？"]) {
+      for (const channel of ["", "平台电商", "专业电商"]) {
+        const text = "冰箱" + channel + "最近4周，" + tail;
+        const t = await plan(text);
+        assert.equal(t.question, "CR-04", text);
+        assert.equal(t.args.channel, channel || undefined);
+        assert.equal(t.args.weeks, 4);
+      }
+    }
     for (const prefix of ["平台电商", "专业电商", ""]) {
       const t = await plan(prefix + "最近四周多门冰箱战场M4-01我品在哪个价位更占优");
       assert.deepEqual(t.args, { category_code: "REFRIGERATOR", view: "battlefield_strength", limit: 15,
@@ -463,7 +473,8 @@ if (existsSync(new URL("./studies/CR-04.mjs", import.meta.url))) {
     for (const p of ["冰箱有哪些战场？哪些价位有优势？", "冰箱战场M4-01优势在哪", "容声冰箱战场强弱如何",
       "多门冰箱战场M4-01容声在哪个价位更占优", "冰箱战场M4-01有哪些机型，战场强弱如何？",
       "冰箱哪些战场我们强，顺便列出成员", "冰箱战场强弱如何，仅看高端", "华东冰箱战场强弱如何",
-      "冰箱战场强弱如何，战场有哪些", "冰箱哪些战场？哪些价位更强？"]) {
+      "冰箱战场强弱如何，战场有哪些", "冰箱哪些战场？哪些价位更强？", "冰箱战场有哪些？哪些我们更占优？",
+      "冰箱哪些战场更强，分别有哪些成员？", "冰箱弱点在哪些战场？还有哪些战场？"]) {
       await assert.rejects(plan(p), Clarify, p);
     }
     assert.equal((await plan("多门冰箱战场M4-01有哪些机型")).question, "MR-03");
