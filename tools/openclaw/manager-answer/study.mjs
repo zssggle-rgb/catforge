@@ -250,29 +250,6 @@ function uniqueScopeTask(matches, ctx, constraints) {
   return choice;
 }
 
-// A category reply must never turn a partially parsed compound question
-// into a single study. Keep only distinct position and choice sentences,
-// optionally with a separately recognized hold-revenue trial.
-function positionSupplement(order, ctx) {
-  const key = order.map(row => row.id).join(",");
-  if (!["MR-05,CI-05", "MR-05,CI-05,PS-01", "MR-05,PS-01,CI-05"].includes(key) ||
-      ctx.prompt.split(/[。？?！!；;]/u).filter(part => part.trim()).length !== order.length) return;
-  const trial = order.find(row => row.id === "PS-01");
-  if (!trial) return { key };
-  if (!order.find(row => row.id === "CI-05").input?.originalPrompt) return;
-  if (ctx.channels.length) return { key };
-  // Check the trial itself before allowing the missing-channel notice.
-  // No tentative channel or computed arguments leave this preflight.
-  try {
-    for (const channel of ["专业电商", "平台电商"])
-      trial.adapter.args({ ...ctx, channel, channels: [channel] });
-  } catch (failure) {
-    if (failure instanceof Clarify) return;
-    throw failure;
-  }
-  return { key, pendingTrial: true };
-}
-
 export function planStudy(prompt, constraints, originalIntent, resume, modules = available, pricing) {
   const participants = pricing && consumePricingTicket(pricing, prompt);
   if (!modules.size && !participants) return;
@@ -381,4 +358,27 @@ function prepare(selected, ctx, constraints, resume) {
   return { question, models: ctx.models, via: resume ? "selection" : "rule", prompt, tool, skill,
     id: resume?.id ?? randomUUID(), required: [title], conditions: constraints, args,
     study: { adapter, picks: structuredClone(picks), ctx: Object.freeze({ ...input, args }) } };
+}
+
+// A category reply must never turn a partially parsed compound question
+// into a single study. Keep only distinct position and choice sentences,
+// optionally with a separately recognized hold-revenue trial.
+function positionSupplement(order, ctx) {
+  const key = order.map(row => row.id).join(",");
+  if (!["MR-05,CI-05", "MR-05,CI-05,PS-01", "MR-05,PS-01,CI-05"].includes(key) ||
+      ctx.prompt.split(/[。？?！!；;]/u).filter(part => part.trim()).length !== order.length) return;
+  const trial = order.find(row => row.id === "PS-01");
+  if (!trial) return { key };
+  if (!order.find(row => row.id === "CI-05").input?.originalPrompt) return;
+  if (ctx.channels.length) return { key };
+  // Check the trial itself before allowing the missing-channel notice.
+  // No tentative channel or computed arguments leave this preflight.
+  try {
+    for (const channel of ["专业电商", "平台电商"])
+      trial.adapter.args({ ...ctx, channel, channels: [channel] });
+  } catch (failure) {
+    if (failure instanceof Clarify) return;
+    throw failure;
+  }
+  return { key, pendingTrial: true };
 }
