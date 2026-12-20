@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { requireInput } from "../study-kit.mjs";
+import { marketName } from "./market-scope.mjs";
 
 // Use the same vocabulary to route, end the brand span and consume the
 // question. A generic 消费群体 must never become a named audience filter.
@@ -344,7 +345,10 @@ function audienceRows(data, args) {
 
 export default {
   match({prompt, models}) {
-    return !models.length && !adjacent.test(prompt) && !buyerOrPerception.test(prompt) && audience.test(prompt) ? 2 : 0;
+    // A catalog name can contain “谁” after the market marker “为”.
+    // Mask it only for intent. All filters still reach args verbatim.
+    const subject = prompt.replace(marketName, " ");
+    return !models.length && !adjacent.test(subject) && !buyerOrPerception.test(subject) && audience.test(subject) ? 2 : 0;
   },
   args({prompt, models, category, channel, channels, dates, dimension}) {
     requireInput(!models.length && category, "请给出要查看服务人群的一个品牌和品类。");

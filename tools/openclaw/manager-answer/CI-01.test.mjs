@@ -280,3 +280,21 @@ test("CI-01 also checks released 1.0 evidence, answers and the local task links"
     assert.throws(() => study.verify(legacy, {args}), /回执/);
   }
 });
+
+
+test("CI-01 only masks complete market names when matching audience language", () => {
+  for (const name of ["品牌份额谁领先", "面向谁", "目标人群", "消费者画像", "适合哪些家庭"]) {
+    for (const marker of ["", "为", "是", "：", ": "]) {
+      assert.equal(study.match(context("冰箱市场" + marker + "「" + name + "」的份额")), 0, name);
+    }
+  }
+  const outside = "容声冰箱主要服务哪些人群？仅限市场为「价值战场」";
+  assert.equal(study.match(context(outside)), 2);
+  assert.throws(() => study.args(context(outside)), Clarify);
+  assert.equal(study.match(context(outside, {models: ["BCD-500"]})), 0);
+  assert.equal(study.match(context("容声冰箱市场为「适合谁」的真实购买者画像")), 0);
+  assert.equal(study.match(context("冰箱市场为「品牌份额谁领先")), 2);
+  assert.throws(() => study.args(context("容声冰箱主要服务哪些家庭？", {channels: ["平台电商"]})), Clarify);
+  assert.deepEqual(study.args(context("容声冰箱的消费者画像，重点看“家庭用户”")),
+    {...args, audience_names: ["家庭用户"]});
+});
