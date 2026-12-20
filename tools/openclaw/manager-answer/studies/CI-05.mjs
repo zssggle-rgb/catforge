@@ -21,8 +21,24 @@ const actualChoice = /具名(?:选择|取舍)|选择记录|实际选|最后选�
 const noInference = /(?:只|仅)(?:看|问|要|给|查|讲).{0,8}(?:买家|原话|原评|自述|取舍记录)|不要(?:推断|假设)/;
 const rawBuyer = /(?:买家|顾客|消费者|用户).{0,6}(?:原话|原评|自述|亲述|自己说)|(?:原话|原评).{0,5}(?:下单|购买|选择|放弃)/;
 const decision = /备选|候选|门槛|入选|入围|可能|图什么|图啥/;
-const competitor = /(?:与|跟|和)([\p{Script=Han}A-Za-z0-9()_-]{2,32}?)(?:之间|对比|相比|比较|二选一)|(?:对比|对手[为是]|对照款[为是]|而不是|没选|未选|不选|而选择?了?|改选了?|放弃了?)([\p{Script=Han}A-Za-z0-9()_-]{2,32}?)(?=时|后|而|这款|那款|的(?:原话|记录)|[，。？！、,!?\s]|$)/gu;
+const competitor = /(?:与|跟|和)([\p{Script=Han}A-Za-z0-9()_-]{1,32}?)(?:之间|对比|相比|比较|二选一|比)|(?:对比|而不是|没选|未选|不选|而选择?了?|改选了?|放弃了?)([\p{Script=Han}A-Za-z0-9()_-]{1,32}?)(?=时|后|而|这款|那款|的(?:原话|记录)|[，。？！、,!?\s]|$)/gu;
+const named = /(?:对手|对照款|对照品牌|竞品|对比品牌)(?:为|是|:)?([^,。;!?、]*?)(?=的(?:原话|记录|买家|具名|选择)|(?:相?比|比较|对比)?(?:[,。;!?、]|$))/gu;
+const limited = /(?:限定|仅限于|专看|针对|(?:只|仅)(?:想|需要)?(?:看|问|关心|考虑|在意|查|限|给|讲|认))([^,。;!?]*)/gu;
+const attributed = /(?:^|[,。;!?])(?:关于|查一下|查|看)?([^,。;!?]+?)的(?:具名选择|具名取舍|选择记录|买家原话)/gu;
+const exclude = /(?:不关心|不考虑|不用管|不看|不问|忽略|不在意|排除|剔除|不含|除外|不需要|无需|不要求|不关注|不重视)[^,。;!?]*?(?=只|仅|[,。;!?]|$)/gu;
 const payment = /支付意愿|愿意多(?:花|付)|愿付|愿意加价/;
+
+function positiveScope(prompt) {
+  const full = prompt.normalize("NFKC").replace(/\s+/gu, "");
+  requireInput(!/(?:上|下|前|后)半年|半年度?|[一二三四1-4上下本这每]季度?|[今去明前本]年|年初|年底|年末|近[一二三四五六七八九十\d]+[周年天月日]|[上下本这当]个?[月周]|[一二三四五六七八九十\d]+月份?/.test(full),
+    "购买决策只支持已授权的完整资料窗口，不能按指定时期筛选，请确认是否查看完整窗口。");
+  const positive = full.replace(exclude, "");
+  const removed = full.match(exclude) ?? [];
+  requireInput(!removed.length || ([...positive.matchAll(limited)].some(m => topics.some(t => t.test(m[1]))) &&
+    !topics.some(t => t.test(positive) && removed.some(part => t.test(part)))),
+    "请直接说明希望核对的选购任务，暂不支持单独排除或相互矛盾的条件。");
+  return positive;
+}
 
 function focus(factors, prompt, terms) {
   if (!terms.length) return factors.filter(({ need }) => [need.factor, ...need.tasks.map(t => t.name)]
@@ -52,39 +68,80 @@ function priority(a, b) {
   return first(a) - first(b) || a.need.number.localeCompare(b.need.number, "zh", { numeric: true });
 }
 
-function buyerRows({ selected, reviews }, prompt, terms, { product, scope }) {
+function constraints(prompt, selected, { product, scope }) {
+  const terms = topics.filter(t => t.test(prompt));
+  const others = selected.map(x => x.other).filter(Boolean);
+  const matches = (p, name) => [p.brand, p.model, p.brand + p.model].includes(name);
   const names = new Set();
-  for (const match of prompt.matchAll(competitor)) {
-    const name = (match[1] ?? match[2]).replace(/冰箱$/u, "");
-    if (!name || name === product.brand || sameModel(name, product, scope.category_code)) continue;
-    if (/^(?:本款|这款|它|另一款|对手|竞品|原因|理由|条件|原话|了吗|购买|什么|哪些|满足|记录|的是|的原因|的理由|的条件)/.test(name) ||
-        terms.some(t => t.test(name))) continue;
+  const main = name => name === product.brand || sameModel(name, product, scope.category_code);
+  const unclear = "没有与指定对手身份、条件一致的具名选择原话。请核对对手完整型号和同次选择记录。";
+  for (const [, raw] of prompt.matchAll(named)) {
+    const name = raw.replace(/冰箱$/u, "");
+    requireInput(name && !main(name), unclear);
     names.add(name);
   }
+  for (const match of prompt.matchAll(competitor)) {
+    const name = (match[1] ?? match[2]).replace(/^(?:对手|竞品|对照款)[:为是]?/u, "").replace(/冰箱$/u, "");
+    if (!name || main(name)) continue;
+    if (!match[1] && (/^(?:本款|这款|它|另一款|原因|理由|条件|原话|了?吗|购买|什么|哪些|满足|记录|的是|的原因|的理由|的条件)$/.test(name) ||
+        terms.some(t => t.test(name)))) continue;
+    names.add(name);
+  }
+  // An explicit restriction must be accounted for in full. Unrecognized
+  // product conditions must occur literally on the same task or buyer row.
+  const limits = [...prompt.matchAll(limited)];
+  for (const match of prompt.matchAll(attributed)) {
+    if (![...match[1].matchAll(limited)].length) limits.push(match);
+  }
+  for (const [, raw] of limits) {
+    const clause = raw.split(/为什么|为何|为啥|怎么会/u)[0]
+      .replace(named, "").replace(competitor, "").replace(/^(?:关于|查一下|查|看)/u, "")
+      .replace(/的?(?:消费者|购买理由|买家|真实|顾客|客户|本款|这款|原话|原评|亲述|自述|具名|选择记录|取舍记录|取舍|选择|入选|入围|吗|呢|:)/gu, "");
+    for (let item of clause.split(/和|与|以及|同时|还要|并且|又要|、|及/u).filter(Boolean)) {
+      if (main(item)) continue;
+      if (others.some(p => matches(p, item))) {
+        names.add(item);
+        continue;
+      }
+      for (const term of topics) item = item.replace(term, "");
+      item = item.replace(/^的$/u, "");
+      if (!item) continue;
+      requireInput(!actualChoice.test(raw) && !/对手|对照|竞品/.test(raw), unclear);
+      terms.push({ test: text => text.includes(item) });
+    }
+  }
   requireInput(names.size <= 1, "一次只能核实一个对手与本款的同次取舍，请明确对照对象。");
-  const [target] = names;
+  const [name] = names;
+  const targets = new Set(others.filter(p => matches(p, name)).map(p => p.sku));
+  requireInput(!name || targets.size === 1, unclear);
+  return { terms, target: [...targets][0] };
+}
+
+function buyerRows({ selected, reviews }, prompt, terms, target) {
   const relevant = x => terms.every(t => t.test(x.topic));
   const order = (a, b) => Number(b.counter) - Number(a.counter) ||
     (b.day ?? "").localeCompare(a.day ?? "") || (a.id ?? "").localeCompare(b.id ?? "");
   const quotesOnly = /原话|原评|自述|亲述|亲口/.test(prompt);
-  const choices = selected.filter(x => relevant(x) && (!quotesOnly || x.other) && (!payment.test(prompt) || x.stated) && (!target || x.other &&
-    [x.other.brand, x.other.model, x.other.brand + x.other.model].includes(target))).sort(order);
+  const choices = selected.filter(x => relevant(x) && (!quotesOnly || x.other) && (!payment.test(prompt) || x.stated) &&
+    (!target || x.other?.sku === target)).sort(order);
   if (target) requireInput(choices.length, "没有与指定对手身份、条件一致的具名选择原话。请核对对手完整型号和同次选择记录。");
   if (payment.test(prompt)) requireInput(choices.length, "暂缺同次同权益报价及买家明确表达的支付意愿，不能由成交价差推断。");
   const accounts = target || actualChoice.test(prompt) || payment.test(prompt) ? [] : reviews.filter(relevant).sort(order);
-  return { target, groups: tradeoff.test(prompt) || target ? [choices, accounts] : [accounts, choices] };
+  return tradeoff.test(prompt) || target ? [choices, accounts] : [accounts, choices];
 }
 
 function pickRows(data, rows, prompt) {
   const { factors, missing } = rows;
-  const positive = prompt.replace(/(?:不关心|不考虑|不用管|不看|不问|忽略|不在意|排除)[^，,。；;！？]*?(?=只看|只问|只关心|[，,。；;！？]|$)/gu, "");
-  const terms = topics.filter(t => t.test(positive));
-  const { target, groups: evidence } = buyerRows(rows, positive, terms, data.purchase_decision);
+  const positive = positiveScope(prompt);
+  const { terms, target } = constraints(positive, rows.selected, data.purchase_decision);
+  const evidence = buyerRows(rows, positive, terms, target);
   const directOnly = !!target || noInference.test(prompt) || actualChoice.test(prompt) || payment.test(prompt) ||
     (rawBuyer.test(prompt) && !/(?:以及|还想|同时|另外|再看|并列|也要)/.test(prompt)) ||
     ((direct.test(prompt) || rawBuyer.test(prompt)) && !decision.test(prompt));
   const needs = !directOnly && factors.length ? focus(factors, positive, terms).sort(priority) : [];
   const first = evidence.map(items => items[0]?.row).filter(Boolean);
+  requireInput(!terms.length || needs.length || first.length || data.status === "unavailable" || directOnly,
+    "没有与指定条件相符的选购问题或购买证据，请核实资料范围。");
   const more = evidence.flatMap(items => items.slice(1).map(item => item.row));
   const noEvidence = !rows.reviews.length && !rows.selected.some(s => s.other);
   if (directOnly && !first.length && missing && (noEvidence ||
@@ -124,8 +181,7 @@ export default {
     requireInput(models.length === 1, "购买决策按单款查同次选择记录。请先指定主查款的品牌和型号，两款条件比较请单独核对。");
     requireInput(!/(?:放弃|没选|不选|未选)/.test(models[0]),
       "未能分清主查款与选择方向，请把主查款的完整型号放在问句开头。");
-    requireInput(!/(?:排除|不看|不考虑|剔除|不含|除外|不关心|不问|忽略|不在意)/.test(prompt) ||
-      /(?:只看|只问|只关心)/.test(prompt), "请直接说明希望核对的选购任务，暂不支持单独排除条件。");
+    positiveScope(prompt);
     requireInput(!channel && !channels.length && !dates.length && !dimension &&
       !/\d\s*(?:元|块钱|厘米|毫米|cm|mm|%|折)|限定渠道|仅看线上|线下门店|最近[一二三四五六七八九十\d]+[周天月]|京东|天猫|拼多多/i.test(prompt),
       "购买决策画像无法按指定渠道、时期、价格或尺寸筛选。请先核对本款选购条件。");

@@ -32,7 +32,9 @@ test("use the full profile only, request clarification before dropping an explic
   assert.equal(Object.hasOwn(study.args({ ...ctx, category: undefined }), "category_code"), false);
   for (const change of [{ models: [] }, { models: ["a", "b"] }, { channels: ["平台电商", "专业电商"] },
     { channel: "专业电商" }, { dates: ["近四周"] }, { dimension: { axis: "宽" } }, { prompt: "预算3000元" },
-    { prompt: "不看嵌入" }, { prompt: "为什么放弃小美372", models: ["放弃小美372"] }]) {
+    { prompt: "不看嵌入" }, { prompt: "为什么放弃小美372", models: ["放弃小美372"] },
+    { prompt: "消费者不需要安装，为什么会买" }, { prompt: "上半年有买家原话吗" },
+    { prompt: "三季度的具名取舍" }, { prompt: "近半年的购买理由" }]) {
     assert.throws(() => study.args({ ...ctx, ...change }), Clarify);
   }
 });
@@ -49,7 +51,7 @@ function sign(data) {
   return data;
 }
 
-function sample({ buyer = false, empty = false } = {}) {
+function sample({ buyer = false, empty = false, second = false } = {}) {
   const scope = { project_id: "p", instance: "i", category_code: category, source_id: "s", snapshot: "snap",
     fact_manifest_hash: "a".repeat(64) };
   const summary = buyer ? "有已核原评和具名记录。" : "暂无购买理由原评和具名选择记录。";
@@ -103,14 +105,16 @@ function sample({ buyer = false, empty = false } = {}) {
       .push(cite(source.quote, "direct/reasons/0/sources/0", "已核购买原话"));
     participants.a = { ...product, role: "own" };
     participants.b = { node: "competitor", sku: "b", brand: "小冰", model: "AB-100", role: "competitor" };
-    for (const chosen of ["a", "b"]) {
+    if (second) participants.c = { ...participants.b, node: "other", sku: "c", model: "AB-200" };
+    for (const chosen of Object.keys(participants)) {
+      const competitor = chosen === "a" ? "b" : chosen;
       const choice_quote = "选" + participants[chosen].model;
-      const quote = model + " 与 AB-100 对照，" + choice_quote;
-      choices.push({ own: "a", competitor: "b", quote, choice_quote, chosen, evidence_id: chosen,
+      const quote = model + " 与 " + participants[competitor].model + " 对照，" + choice_quote;
+      choices.push({ own: "a", competitor, quote, choice_quote, chosen, evidence_id: chosen,
         day: "2026-05-01", event: "evt" + chosen, source: "fixture" });
       const refs = add("具名选择记录", (chosen === "a" ? "选择本款" : "选择记录中的另一款") + quote,
         "direct/choices/" + (choices.length - 1), "同次比较的选择原句");
-      for (const key of ["a", "b"]) refs.push(cite(participants[key].model, "direct/participants/" + key, "授权型号"));
+      for (const key of ["a", competitor]) refs.push(cite(participants[key].model, "direct/participants/" + key, "授权型号"));
     }
   } else if (!empty) {
     add("直接证据覆盖", summary, "direct", "授权原评及选择记录覆盖", "coverage");
@@ -177,6 +181,31 @@ test("buyer records respect competitor, contrary choice and intent", () => {
   assert.throws(() => present(data, "老年人为什么会买"), Clarify);
 });
 
+const restrictedBuyers = ["只看大冰的具名选择记录", "和大冰比，买家原话", "买家原话只看对手大冰",
+  "买家原话只看竞品大冰", "只看大冰的买家原话", "买家原话只看对手：大冰",
+  "大冰的具名选择记录", "和对手大冰比，买家原话"];
+const restrictedNeeds = ["只看底部散热，顾客为什么会买？", "只看安装和底部散热，顾客为什么会买？",
+  "消费者不需要安装，为什么会买？", "上半年有买家原话吗", "只看底部散热的买家原话"];
+
+test("do not substitute another buyer, task or interval when a filter cannot be bound", () => {
+  const data = sample({ buyer: true });
+  const declined = data.report.findings.at(-1);
+  for (const prompt of restrictedBuyers) {
+    assert.throws(() => present(data, prompt), Clarify, prompt);
+    assert.deepEqual(present(data, prompt.replace("大冰", "小冰")).primary, [declined], prompt);
+  }
+  for (const prompt of restrictedNeeds) assert.throws(() => present(data, prompt), Clarify, prompt);
+  assert.throws(() => present(sample({ buyer: true, second: true }), "只看小冰的具名选择记录"), Clarify);
+  assert.throws(() => present(data, "不需要安装，只看安装的买家原话"), Clarify);
+  assert.throws(() => present(data, "不需要安装，只看买家原话"), Clarify);
+  assert.throws(() => present(data, "买家原话只看对手"), Clarify);
+  assert.deepEqual(present(data, "和小冰比，只看小冰的具名选择记录").primary, [declined]);
+  assert.equal(present(data, "不需要安装，只看串味，为什么会买").primary[0].detail, "双系统");
+  assert.equal(present(data, "只看安装和嵌入，顾客为什么会买").primary[0].detail, "嵌入橱柜");
+  assert.equal(present(data, "只看安装的买家原话").primary[0].label, "消费者自述购买理由");
+  assert.equal(present(data, "只看具名选择记录").primary[0], declined);
+});
+
 test("reject mismatches including re-signed invalid business records", () => {
   for (const sku of ["小美37", "小美3720", "小王372", "XX-372A", "XX-372A(X)"]) {
     assert.throws(() => present(sample(), ctx.prompt, { ...args, sku }), /回执/);
@@ -226,6 +255,7 @@ test("route the original request, bind the card and reject unsupported PICK text
   skip: !existsSync(new URL("./study-receipt.mjs", import.meta.url)) && "requires the shared #252 entry",
 }, async () => {
   const { plan } = await import("./task.mjs");
+  const { dispatch } = await import("./dispatch.mjs");
   const { acceptStudy } = await import("./study-receipt.mjs");
   const { renderAnswer } = await import("./contract.mjs");
   const { managerCard } = await import("../feishu-expert/card.mjs");
@@ -235,6 +265,15 @@ test("route the original request, bind the card and reject unsupported PICK text
   const compared = acceptStudy(await plan("为什么选小美372而不是小冰？"), sample({ buyer: true }));
   assert.match(compared.report, /选择记录中的另一款/);
   assert.doesNotMatch(compared.report, /不能装|嵌入橱柜/);
+  const run = prompt => dispatch("小美372，" + prompt, new AbortController().signal, {
+    modules: new Map([["CI-05", study]]), read: async () => sample({ buyer: true }), pick: async () => "PICK 0 1 1",
+  });
+  for (const prompt of [...restrictedBuyers, ...restrictedNeeds]) await assert.rejects(run(prompt), Clarify, prompt);
+  for (const prompt of restrictedBuyers) {
+    const result = await run(prompt.replace("大冰", "小冰"));
+    assert.match(result.report, /AB-100/);
+    assert.doesNotMatch(result.report, /不能装|嵌入橱柜/);
+  }
   const data = sample();
   const inferred = acceptStudy(await plan("顾客为什么会把小美372列入备选？"), data);
   const answer = renderAnswer(inferred, "PICK 9 9 9");
