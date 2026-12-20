@@ -133,11 +133,14 @@ function checkSelection(primary, resume) {
   }
 }
 
-// The brand study and the category map share a tool and much of the wording.
-// Validate the untouched request with both parsers, before any data access.
-function uniqueValueTask(matches, ctx, constraints) {
+// Each reviewed pair shares a tool and has complementary scope parsers.
+// Validate the untouched request with both before any data access.
+const scopePairs = [["PR-01", "PR-03"], ["MR-01", "MR-04"]];
+function uniqueScopeTask(matches, ctx, constraints) {
   if (!ctx.category || ctx.models.length || matches.length !== 2 ||
-      !matches.every(m => m.priority === 2 && (m.id === "PR-01" || m.id === "PR-03"))) return;
+      !scopePairs.some(pair => matches.every(m => m.priority === 2 && pair.includes(m.id)))) return;
+  // Neither study can turn an exclusion or unassigned subset into a brand.
+  if (/不看|不要|排除|除外|剔除|不含|未归属|未归类|未分类|未分配|未识别/u.test(ctx.prompt)) return;
   const tasks = [];
   for (const match of matches) {
     try {
@@ -157,8 +160,8 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
   if (!resume && matches[0].priority === 1 && originalIntent(prompt, ctx.models.length)) return;
   requireInput(scope.length <= 1, "一次只能研究一个品类，请明确需要分析的品类。");
   const order = jointOrder(matches, ctx);
-  const valueTask = !order && !resume ? uniqueValueTask(matches, ctx, constraints) : undefined;
-  const selected = order?.[0] ?? valueTask?.match ?? (matches.length === 1 && matches[0]);
+  const scoped = !order && !resume ? uniqueScopeTask(matches, ctx, constraints) : undefined;
+  const selected = order?.[0] ?? scoped?.match ?? (matches.length === 1 && matches[0]);
   requireInput(selected, "请明确要先了解哪一项研究，可选" +
     matches.map(x => catalog[x.id].title).join("、") + "。");
   const sequence = order?.map(row => row.id) ?? [selected.id];
@@ -167,7 +170,7 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
     sequence.every((id, i) => id === resume.studySequence[i]), "选款前后的研究问题发生变化，请重新查询。");
   let primary;
   try {
-    primary = valueTask?.task ?? prepare(selected, ctx, constraints, resume);
+    primary = scoped?.task ?? prepare(selected, ctx, constraints, resume);
   } catch (error) {
     // Only an unambiguous first request can offer a one-field correction.
     // The worker must re-plan each candidate before offering it to the user.

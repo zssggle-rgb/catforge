@@ -241,6 +241,40 @@ if (existsSync(new URL("./studies/PR-01.mjs", import.meta.url)) &&
   });
 }
 
+test("only reviewed brand/category pairs can resolve overlapping strong matches", async () => {
+  const prompt = "甲牌冰箱市场份额多少";
+  const reject = { args: () => { throw new Clarify("范围不符"); } };
+  const brand = one("MR-01", { args: () => ({ brand: "甲牌", brand_landscape: true, view: "size" }) });
+  const task = await route(prompt, new Map([...one("MR-04", reject), ...brand]));
+  assert.deepEqual(task.study.sequence, ["MR-01"]);
+  for (const text of ["冰箱市场里不看三门冰箱的份额", "冰箱未归属的销量份额"]) {
+    await assert.rejects(route(text, new Map([...one("MR-04", reject), ...brand])), /先了解/);
+  }
+  await assert.rejects(route(prompt, new Map([...brand, ...one("PR-03", reject)])), /先了解/);
+  await assert.rejects(route(prompt, new Map([...brand, ...one("MR-04")])), /先了解/);
+});
+
+if (existsSync(new URL("./studies/MR-01.mjs", import.meta.url)) &&
+    existsSync(new URL("./studies/MR-04.mjs", import.meta.url))) {
+  test("share questions retain the named brand and channel or the category breakdown", async () => {
+    const direct = text => plan(text, () => assert.fail("unexpected classifier"));
+    for (const channel of [undefined, "专业电商", "平台电商"]) {
+      const task = await direct(channel ? "容声冰箱在" + channel + "的销量份额多少？" : "容声冰箱市场份额多少？");
+      assert.equal(task.question, "MR-01");
+      assert.equal(task.args.brand, "容声");
+      assert.equal(task.args.channel, channel);
+    }
+    for (const [prompt, dimension] of [["冰箱各品牌份额如何？", "brand"], ["多门冰箱占比多少？", "market"]]) {
+      const task = await direct(prompt);
+      assert.equal(task.question, "MR-04");
+      assert.equal(task.args.dimension, dimension);
+    }
+    for (const text of ["容声冰箱在专业电商旗舰店的销量份额多少？", "容声和海尔冰箱市场份额多少？"]) {
+      await assert.rejects(direct(text), Clarify, text);
+    }
+  });
+}
+
 test("only a clarification raised by the selected study is attributed to it", async () => {
   const module = one("MR-05", { args: () => { throw new Clarify("请提供品类和完整型号。"); } });
   await assert.rejects(route("甲牌505的市场位置", module), e =>

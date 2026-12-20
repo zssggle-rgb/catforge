@@ -62,12 +62,14 @@
 | [EV-03](https://github.com/zssggle-rgb/catforge/issues/196) | 经营效果验证 | 其他产品、产品组合及品牌整体影响分析 | 待数据 | 待数据 | — | — |
 | [EV-04](https://github.com/zssggle-rgb/catforge/issues/197) | 经营效果验证 | 继续、调整或停止的建议及依据 | 待数据 | 待数据 | — | — |
 
-### 产品价值查询范围
+### 产品价值与市场份额查询范围
 
 | 共用入口 | 研究范围 | 验证方式 |
 | --- | --- | --- |
 | [PR-01 品牌产品价值](#pr-01) | 研究指定品牌的跨款支撑，保留品牌和价值编码 | [品牌与品类分流](expert-qa/delivery-contract.md#品牌与品类分流) |
 | [PR-03 产品价值地图](#pr-03) | 研究品类供给与覆盖生意，保留目录原名和查询周期 | [原问及冲突用例](../tools/openclaw/manager-answer/study.test.mjs) |
+| [MR-01 品牌市场地位](#mr-01) | 查看一个主品牌对整个品类的份额，保留所选渠道 | [品牌与品类分流](expert-qa/delivery-contract.md#品牌与品类分流) |
+| [MR-04 市场容量与份额](#mr-04) | 按品牌或细分市场查看构成，使用同一范围分母 | [品牌与市场对照](../tools/openclaw/manager-answer/study.test.mjs) |
 
 ## PR-05
 
@@ -313,6 +315,7 @@
 - **独立复核**　[PR #222 · 9/10](https://github.com/zssggle-rgb/catforge/pull/222#issuecomment-7870733835)，隔离合入 `7826a32b4ef8`。
 
 ## MR-01
+[共用分流](expert-qa/delivery-contract.md#品牌与品类分流)保留单品牌的查询范围和原渠道，不改读全部品牌构成。
 
 **品牌市场地位图**　[冰箱验收](expert-qa/MR-01.md) · [调用说明](../apps/gtm-mcp/market-size.md#mr-01-品牌市场地位)
 
@@ -338,6 +341,7 @@
 - **交付边界**　冰箱品牌回放。整体渠道可加性、跨品类组合、实际消费者偏好、动作及收益独立核证，保留未知并给出下一窗口核查条件。
 
 ## MR-04
+[共用分流](expert-qa/delivery-contract.md#品牌与品类分流)保留各品牌构成与细分市场份额问法。
 
 **市场规模、结构与份额表**　[验收记录](expert-qa/MR-04.md) · [调用说明](../apps/gtm-mcp/market-size.md)
 
