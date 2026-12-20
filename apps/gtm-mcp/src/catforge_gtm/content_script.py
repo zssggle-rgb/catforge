@@ -2,9 +2,12 @@
 
 from typing import Literal
 
-from .campaign import CampaignMessage, CampaignPlan, Channel, ChannelPlan, Goal
-from .catalog import Material, Product, ProductScope, Record, Text, known, require
-from .message_strategy import MessageStrategy
+from pydantic import Field
+
+from .campaign import CampaignBrief, CampaignMessage, CampaignPlan, Channel, ChannelPlan, Goal, build_campaign
+from .catalog import Digest, Material, Product, ProductScope, Record, Text, known, require
+from .message_strategy import ClaimReview, MessageFocus, MessageStrategy
+from .script_copy import Mode, ScriptClaim, bind_script_claims, check_shot_resources, closing, compose
 
 CLOSING: dict[Goal, str] = {
     "recall": "记住这一项选购关注点，下次对照机型时可以先核对它。",
@@ -68,11 +71,24 @@ class ScriptSection(Record):
     wording: Text
     editorial: Text
     references: tuple[Text, ...] = ()
+    resources: tuple[Text, ...] = ()
+
+
+class ScriptReview(Record):
+    message_focus: MessageFocus
+    campaign_brief: CampaignBrief
+    campaign_binding: Digest
+    selection: Literal["selected", "choose", "missing"]
+    lead: ClaimReview | None
+    mode: Mode
+    limits: Text
+    claims: tuple[ScriptClaim, ...]
+    fact_count: int
 
 
 class ContentScript(Record):
     question_id: Literal["CS-03"] = "CS-03"
-    method_version: Literal["1.0"] = "1.0"
+    method_version: Literal["1.0", "1.1"] = "1.0"
     source_methods: dict[str, Text]
     version: Text
     scope: ProductScope
@@ -87,13 +103,16 @@ class ContentScript(Record):
     message: CampaignMessage | None
     sources: dict[str, Material]
     sections: tuple[ScriptSection, ...]
+    preview_sections: tuple[ScriptSection, ...] = ()
+    closing_options: dict[Goal, Text] = Field(default_factory=dict)
+    review: ScriptReview | None = None
     gaps: tuple[Text, ...]
 
 
-def _select(options, code, error):
+def _select(options, code, error, *, key="code"):
     if code is None:
         return options[0] if len(options) == 1 else None
-    matches = [item for item in options if item.code == code]
+    matches = [item for item in options if getattr(item, key) == code]
     require(len(matches) == 1, error)
     return matches[0]
 
@@ -119,6 +138,8 @@ def build_content_script(strategy: MessageStrategy, campaign: CampaignPlan, brie
     require(strategy.scope == campaign.scope and strategy.version == campaign.version
             and strategy.product == campaign.product and strategy.focus_need == campaign.focus_need
             and strategy.method_version == campaign.source_method_version, "卖点与宣传方案的范围、机型或版本不一致")
+    if strategy.message_focus is not None or campaign.delivery is not None:
+        return _reviewed_script(strategy, campaign, brief)
     message = campaign.message
     audiences, scenes = (), ()
     if message:
@@ -159,3 +180,98 @@ def build_content_script(strategy: MessageStrategy, campaign: CampaignPlan, brie
                          audiences=audiences, scenes=scenes,
                          channels=campaign.channels, message=message, sources=campaign.sources, sections=sections,
                          gaps=tuple(dict.fromkeys(gaps)))
+
+
+
+def _context(message):
+    if message is None:
+        return (), ()
+    route = message.route
+    people = tuple(route.local_audiences.items()) or tuple((a.local, a.name) for a in route.audiences)
+    audiences = tuple(ScriptOption(code=code, label=label) for code, label in people)
+    scenes = tuple(ScriptOption(code=s.code, label=s.name) for s in route.scenes)
+    for options in (audiences, scenes):
+        require(len({o.code for o in options}) == len(options), "同题候选编号冲突，请核对原始选购资料")
+    return audiences, scenes
+
+
+def _script_lines(campaign, channel, audience, scene, claim, mode):
+    key = channel.channel
+    lines, comparison, end = compose(campaign.message, key, campaign.product.model, audience.label, scene.label,
+                                     claim, mode)
+    refs = (claim.evidence_id,)
+    required = () if mode == "preview" else channel.task.required
+    sections = tuple(ScriptSection(label=FORMAT_SECTIONS[key][i][0], wording=line, editorial=notes,
+                                   references=refs if i == 2 else (), resources=required)
+                     for i, (line, notes) in enumerate(lines))
+    resources = channel.resources if mode != "preview" else ()
+    if not campaign.brief.goal:
+        return (), sections, {goal: closing(goal, comparison, resources) for goal in campaign.goal_options}
+    last = ScriptSection(label=FORMAT_SECTIONS[key][3][0], editorial=end, resources=required,
+                         wording=closing(campaign.brief.goal, comparison, resources))
+    return (*sections, last), (), {}
+
+
+def _reviewed_script(strategy, campaign, brief):
+    delivery = campaign.delivery
+    require(delivery and delivery.binding and strategy.message_focus
+            and campaign.model_dump(mode="json") == build_campaign(strategy, campaign.brief).model_dump(mode="json"),
+            "同题主张、物料或许可已经变化，请重新核对本次宣传方案")
+    if brief.audience or brief.scene:
+        require(strategy.focus_need, "请同时给出本款选购问题编号，不能跨题沿用客群或场景编号")
+    audiences, scenes = _context(campaign.message)
+    audience = _select(audiences, brief.audience, "客群需要来自本款同题选择标准")
+    scene = _select(scenes, brief.scene, "场景需要来自本款同题选购问题")
+    excluded = brief.channel in delivery.excluded
+    channel = None if excluded else _select(
+        campaign.channels, brief.channel, "指定渠道需要来自本次宣传方案", key="channel")
+    selection = ScriptBrief(channel=channel.channel if channel else None,
+                            audience=audience.code if audience else None, scene=scene.code if scene else None)
+    state = "unavailable" if strategy.status == "unavailable" else "partial"
+    mode, claims, sections, preview, options = "preview", (), (), (), {}
+    gaps = []
+    channel_gap = ("指定渠道已排除，撤下旧稿。请重新确认使用渠道。" if excluded else
+                   "请选择一种本次可用的稿型，逐项核实该渠道的使用条件。")
+    if not campaign.message:
+        gaps.append(delivery.core)
+    if not channel:
+        gaps.append(channel_gap)
+    if campaign.message and not (audience and scene):
+        gaps.append("请在本款同一选购问题下选定一组客群和场景。")
+    if channel and audience and scene:
+        claim = bind_script_claims(campaign.message, campaign.sources, scene.code)
+        if claim:
+            mode = check_shot_resources(channel)
+            claims = (claim,)
+            sections, preview, options = _script_lines(campaign, channel, audience, scene, claim, mode)
+            if mode != "preview":
+                state = "draft"
+            if preview:
+                gaps.append("目标未定，前三段供讨论。请只选一个收尾再审稿。")
+            if mode == "preview":
+                gaps.append("仅作文字预览，不拍摄、制作或发布。")
+        else:
+            gaps.append("未找到能保留完整条件的同题厂家原句，暂停出稿。")
+    if channel:
+        task = channel.task
+        limits = task.restriction if claims else "未能选定同题可用原文，暂停制作。"
+        if channel.origin == "option":
+            limits += "渠道仅备选。"
+        elif channel.availability != "available":
+            limits += "渠道筹备中。" if channel.availability == "planned" else "渠道可用性待核。"
+        if task.withdrawn:
+            limits += f"已撤下{'、'.join(task.withdrawn)}。"
+        if task.missing:
+            limits += f"尚缺{'、'.join(task.missing)}。"
+    else:
+        limits = channel_gap
+    review = ScriptReview(message_focus=strategy.message_focus, campaign_brief=campaign.brief,
+                          campaign_binding=delivery.binding, selection=delivery.selection, lead=delivery.claim,
+                          mode=mode, claims=claims, fact_count=len(claims), limits=limits)
+    gaps.append("厂家资料仅供核对，实际使用效果和发布许可仍需审核。素材或依据变化后停用旧稿。")
+    return ContentScript(method_version="1.1", version=campaign.version, scope=campaign.scope, product=campaign.product,
+                         source_methods={"CS-01": strategy.method_version, "CS-02": campaign.method_version},
+                         focus_need=campaign.focus_need, brief=brief, selection=selection, state=state,
+                         audiences=audiences, scenes=scenes, channels=campaign.channels,
+                         message=campaign.message, sources=campaign.sources, sections=sections,
+                         preview_sections=preview, closing_options=options, review=review, gaps=tuple(gaps))

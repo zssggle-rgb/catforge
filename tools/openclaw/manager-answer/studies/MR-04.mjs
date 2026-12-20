@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { requireInput } from "../study-kit.mjs";
 import { marketName as quoted, portfolio } from "./market-scope.mjs";
+import { competitionGoals } from "./CR-03-intent.mjs";
 
 const measure = /规模|市场容量|盘子|有多大|增长|增速|涨幅|降幅|销量|销额|销售额|量额|卖了多少|成交量|成交额/;
 const other = /市场地位|市场位置|增长空间|机会|风险|竞争|集中度|分散|布局|优势|排名|第几|我品|我们|本品|降价|调价|策略|增长靠|产品结构|组合减量|如何选择|怎么选|先查自己|保住|多卖多少/;
@@ -15,7 +16,10 @@ function match({ prompt, models, category }) {
   // Mask only the catalog name. A demand or product qualifier outside it
   // still changes the population, even when the question mentions a market.
   const subject = prompt.replace(quoted, " ");
-  if (models.length || portfolio.test(subject) || other.test(subject) ||
+  if (models.length || portfolio.test(subject)) return 0;
+  const goals = competitionGoals(prompt);
+  if (goals) return goals.size ? 2 : 0;
+  if (other.test(subject) ||
     !(measure.test(subject) || share.test(subject)) || /款数|多少款|机型数|成员数/.test(subject)) return 0;
   if (demand.test(subject) || /价值(?!战场)|共同卖点|通用卖点/.test(subject)) return 0;
   if (/市场|战场|哪块|品类|大盘|价带|价格带|品牌构成|各品牌|各机型|各款|平台电商|专业电商/.test(prompt)) return 2;

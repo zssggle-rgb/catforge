@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
-import { Clarify } from "./task.mjs";
 import study from "./studies/MR-03.mjs";
+import { Clarify } from "./task.mjs";
 
 const prompt = "冰箱市场分成哪些细分市场？同一款能同时进几个价值战场？";
 const ctx = { prompt, models: [], category: "REFRIGERATOR" };
@@ -207,4 +207,19 @@ test("bind ordered questions, raw rows, limits and version to the original analy
     assert.throws(() => study.verify(data, request), /市场地图/);
   }
   assert.throws(() => study.verify(receipt(), { ...request, args: { ...args, version: "other" } }), /市场地图/);
+});
+
+
+test("field codes alone do not request membership in a competition question", () => {
+  for (const text of ["冰箱哪些战场一家独大", "多门冰箱 M4-01 的 HHI", "冰箱哪些战场有多少实力接近的对手",
+    "冰箱哪些价值战场一枝独秀", "三门冰箱 M2-03 的冠亚差"]) {
+    assert.equal(study.match({ ...ctx, prompt: text }), 0, text);
+  }
+  for (const name of ["HHI", "一家独大", "领先", "份额集中度", "竞争格局", "品牌份额谁领先"]) {
+    for (const marker of ["", "为", "是", ": ", "："]) {
+      const text = "冰箱市场" + marker + "「" + name + "」有哪些机型？";
+      assert.equal(study.match({ ...ctx, prompt: text }), 2, text);
+      assert.equal(query(text).market, name, text);
+    }
+  }
 });

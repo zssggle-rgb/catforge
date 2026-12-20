@@ -12,6 +12,7 @@ from .catalog import Record, Text, canonical_hash, require
 from .categories import LABELS, RoutingError
 from .consumer_insights import DemandInsights, Metric, PathFilter, RankDimension, analyze_demand, dimension_members
 from .consumer_map import ConsumerMap, _basis, project_consumer_map
+from .layout_findings import read_layout_study
 from .market_size import SizingFilter, read_market_study
 from .product_layout import read_product_layout
 from .product_layout_report import LayoutReport, LayoutSection, describe_layout
@@ -23,6 +24,7 @@ class ConsumerMapRequest(Options, SizingFilter):
     view: Literal["demand", "layout"] = "demand"
     channel: Text | None = Field(None, max_length=128)
     section: LayoutSection = "coverage"
+    layout_insights: bool = Field(False, strict=True, description="布局视图按同一问题和直接原文核对供给、角色成交及待核项")
     version: Text | None = None
     group: Text | None = Field(None, max_length=256)
     group_name: Text | None = Field(None, max_length=128)
@@ -43,6 +45,7 @@ class ConsumerMapRequest(Options, SizingFilter):
                     and not (self.group_name or self.compare_group or self.path_filter) and self.metric == "both",
                     "布局需要已发布渠道与单一业务周，并使用 section 分页")
         else:
+            require(not self.layout_insights, "产品供给分析须使用布局视图")
             require(not (self.group and self.group_name) and (not self.compare_group or self.group or self.group_name),
                     "请选择一个需求分组，比较时再指定另一组")
             require(not self.path_filter or any(self.path_filter.model_dump().values()), "请指定要核查的同题条件")
@@ -53,6 +56,8 @@ class ConsumerMapRequest(Options, SizingFilter):
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         data = handler(self)
+        if not self.layout_insights:
+            data.pop("layout_insights", None)
         if self.view == "demand":
             for field in ("view", "channel", "section"):
                 data.pop(field, None)
@@ -163,8 +168,9 @@ def _selection(groups, query):
 def consumer_map_handler(snapshots: dict[str, Snapshot]):
     # Bind the cache to this server's immutable scoped snapshots and authorization.
     @lru_cache(maxsize=4)
-    def layout_reader(category, channel, week, version):
-        return read_product_layout(snapshots[category], channel, week=week, version=version)
+    def layout_reader(category, channel, week, version, detailed):
+        read = read_layout_study if detailed else read_product_layout
+        return read(snapshots[category], channel, week=week, version=version)
 
     return lambda query: get_consumer_map(snapshots, query, layout_reader=layout_reader)
 
@@ -178,9 +184,12 @@ def get_consumer_map(snapshots: dict[str, Snapshot], query: ConsumerMapRequest, 
         snapshot.check_current()
         if query.version not in (None, snapshot.version):
             raise RoutingError("布局版本已切换，请重新查询。")
-        result = (layout_reader(query.category_code, query.channel, query.week, snapshot.version)
-                  if layout_reader else read_product_layout(snapshot, query.channel, week=query.week, version=query.version))
+        read = read_layout_study if query.layout_insights else read_product_layout
+        result = (layout_reader(query.category_code, query.channel, query.week, snapshot.version, query.layout_insights)
+                  if layout_reader else read(snapshot, query.channel, week=query.week, version=query.version))
         snapshot.check_current()
+        if query.layout_insights:
+            return describe_layout(result.layout, query, result.analysis)
         return describe_layout(result, query)
     window = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
     study = read_market_study(snapshot, window, version=query.version)

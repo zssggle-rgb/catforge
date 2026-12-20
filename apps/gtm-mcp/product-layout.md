@@ -28,3 +28,16 @@ PYTHONPATH=.:src python -B -m catforge_gtm.product_layout --release 受权快照
 ```
 
 `structuredContent.product_layout` 内含全局覆盖状态、授权成员数、未知范围和当前专题的分页记录。三个专题全部翻页后可重建 ProductLayout 1.0。通过同版 `get_product_value_map` 的 `value_code` 和 `view=members` 回查产品原文，通过需求地图查同款问题，通过 `get_market_size` 核对价格分档及量额。PI-01、PI-03、PS-03 可复用授权环境中保存的结构和未知范围。
+
+## 分角色核查与优先项
+
+```json
+{"name":"get_consumer_map","arguments":{"category_code":"REFRIGERATOR","view":"layout","channel":"专业电商","section":"coverage","layout_insights":true}}
+```
+
+授权品类全表先核查，明细按专题分页。一次只传一个周表渠道与一个业务周，周省略时用最新周。不接受指定组、多周或对比周。缺价带时允许读取已发布周表渠道，保留量额缺报和同题供给，停止判断同档缺位及定位重合。
+
+- `analysis` 为 LayoutAnalysis 1.1。按 `roster` 核对身份、系列登记、归属及价格证据。用 `groups[].own/reference` 作下标读取 `observations` 中的机型集合、当前量额、各自覆盖和 MR-04 证据摘要。`authorized_market` 是本次授权分母，`supply_union`、`priority_union`、`unlinked_demand` 各指独立去重集合，彼此可能重叠。
+- `groups` 先按原覆盖表给同档组合，再列 `unbanded` 同题画像。后者不进价带状态统计。`priority` 按有共同条件的参考机型销额降序，并列同基准扣除前序并集。`checks` 列待核本品、相关组合及仅余该款待核的数量。`cases` 可反查问题、选择标准、直接卖点节点、同栏原文及逐款核查理由。`overlap` 给交并比最高的同档本品对、各自独有及扣除其余同档本品后可能失去的组合。
+- 用 `product_layout_report.collect_layout_pages(first, query, fetch, limit=150)` 分别校验三个专题。传首页 LayoutReport、原 ConsumerMapRequest 和同授权读取函数。固定版本与条件，按每次返回的 `next_offset` 继续，允许切换页长。缺页、错版、错序或回执摘要不符时停止。
+- 默认不请求扩展字段，保留原请求及回执结构。推荐追问沿用原查询、版本、`analysis_id` 与问题全文，更换条件须重查。
