@@ -32,7 +32,7 @@ function match({ prompt, models }) {
 }
 
 const terms = new RegExp([
-  /最近|近期|过去|近来|一直|持续|连续|三期|三段|三个窗口|分渠道|各渠道|按渠道|渠道|目前|现在|品牌|竞争|对手|竞品|市场|主力款|主销款|主推方向|主推|方向|产品组合|产品线|产品|结构|布局|销售|成交|销量|价格|均价|报价|经营|重点|重心|变化|变动|改变|策略|战略|移到|转移|转向|转了|上新|新品|新款|改款|换代|调价|降价|提价|涨价|推高价款|调整|卖点|文案|动作|趋势|上市|登记|渠道|最新|业务周/,
+  /最近|近期|过去|近来|一直|持续|连续|三期|三段|三个窗口|分渠道|各渠道|按渠道|渠道|目前|现在|品牌|竞争|对手|竞品|市场|主推方向|主推|方向|产品组合|产品线|产品|结构|布局|销售|成交|销量|价格|均价|报价|经营|重点|重心|变化|变动|改变|策略|战略|移到|转移|转向|转了|上新|改款|换代|调价|降价|提价|涨价|推高价款|调整|卖点|文案|动作|趋势|上市|登记|渠道|最新|业务周/,
   /想知道|相比|以前|有何|没有|是否|还是|是不是|哪些|哪几|哪里|哪个|怎么样|怎样|如何|怎么|什么|是不是|真的|到底|情况|发生|开始|明显|反映|有没有|以下|过|吗|呢|了|变|没|有|的|是|做|把|在|上|下|和|与|跟|及|或|都|又|还|换|新|对|看|[，,。？?！!、：:；;（）()\s]/,
 ].map(x => x.source).join("|"), "gu");
 
@@ -58,6 +58,10 @@ function args({ prompt, category, models, channel, channels = [], dimension }) {
     /(?:变化|变动|趋势|情况|动作)如何(?=$|[，,。！？?!])|(?:怎么|如何)(?:变化|变动|变了)/gu, " ");
   requireInput(!/如何|怎么|要不要|该不该|试算|试价|打算|准备|建议|如果|假如|计划|下一步|下周|未来/u.test(intent),
     "请明确是查该品牌已经发生的变化，还是询问下一步怎样调整。");
+  // A new registration or the removal of a leader is an observation, not a roster filter.
+  const scope = text.replace(/(?:有没有|有无|是否有)(?:推[出过]?|上[市过]?)?(?:新品|新款)(?:上市|登记)?(?:吗|呢)?[。！？?!\s]*$/u, "上新");
+  requireInput(!/主力款|主销款|新品|新款/u.test(scope.replace(/\s+/gu, "")),
+    "当前按完整品牌或指定基础市场核查，不能只查新品、新款、主销款或主力款。请明确是否查看整个范围。");
   const markets = [...prompt.matchAll(marketName)].map(m => m[1].trim()).concat(text.match(doors) ?? []);
   requireInput(category && !dimension && !models.length && !unsupported.test(text.normalize("NFKC")) &&
     markets.length <= 1 && !markets.includes("") && channels.length <= 1 && (!channel || text.includes(channel)),
@@ -67,7 +71,7 @@ function args({ prompt, category, models, channel, channels = [], dimension }) {
   const weeks = n ? Number(n) || numbers.indexOf(n) : 4;
   requireInput(dates.length <= 1 && spans.length <= 1 && weeks >= 1 && weeks <= 13 &&
     (!dates.length || Number.isFinite(weekStart(dates[0]))), "请明确一个观察末周，每期一至十三周。");
-  const { brand, rest } = subject(text);
+  const { brand, rest } = subject(scope);
   requireInput(brand && /^[\p{L}][\p{L}\p{N}·-]{1,31}$/u.test(brand) && !banned.test(brand) &&
     rest && !rest.replace(terms, "") && !/^(?:和|跟|与|或|、|以及)/u.test(rest),
   "请明确一个竞争品牌的登记全名，例如“美菱冰箱近期的产品和价格策略变了吗”。不能将样本子集当成全品牌。");

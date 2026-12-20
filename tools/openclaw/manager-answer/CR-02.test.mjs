@@ -33,6 +33,23 @@ test("CR-02 preserves the named brand, equal window length and specific channel"
   assert.deepEqual((await route("上菱冰箱近期产品策略有变化吗")).args, { ...base, brand: "上菱" });
 });
 
+test("CR-02 treats a product subset as a filter and a launch question as an action", async () => {
+  for (const p of ["美菱冰箱近期有没有上新", "美菱冰箱最近有没有新品？", "美菱冰箱最近是否有新款上市？",
+    "美菱冰箱最近一直在推高价款吗"]) assert.deepEqual((await route(p)).args, base);
+  for (const p of ["美菱冰箱的新品最近两周有调价吗？", "美菱冰箱主力款最近两周有调价吗？",
+    "美菱冰箱最近两周的主销款有调价吗？", "美菱冰箱最近两周有调价吗？重点看主销款。",
+    "美菱冰箱新款近期卖点有调整吗？", "美菱冰箱主销款的产品和价格策略变了吗？",
+    "美菱冰箱近期的产品和价格策略变了吗，重点看新品", "美菱冰箱主 力 款最近两周有调价吗",
+    "美菱冰箱最近有没有新品调价", "美菱冰箱近期上新了吗，看看主力款"]) {
+    let calls = 0;
+    assert.throws(() => adapter.args({ prompt: p, category: base.category_code, models: [] }), Clarify, p);
+    await assert.rejects(dispatch(p, new AbortController().signal, {
+      read: () => { calls++; }, classify: () => { calls++; }, pick: () => { calls++; },
+    }), Clarify, p);
+    assert.equal(calls, 0, p);
+  }
+});
+
 test("CR-02 never infers a brand, expands a filter, or reads a rejected scope", async () => {
   let reads = 0;
   const invalid = ["这家最近一直在推高价款吗", "冰箱这家最近一直在推高价款吗",
