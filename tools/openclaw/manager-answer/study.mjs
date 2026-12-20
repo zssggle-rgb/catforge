@@ -250,6 +250,40 @@ function uniqueScopeTask(matches, ctx, constraints) {
   return choice;
 }
 
+// "哪些战场我们强" asks about relative strength; a field ID by itself is
+// not a second request for the roster. Validate the unmodified question
+// before masking these cues for the two neighboring matchers only.
+function strengthScope(matches, ctx, constraints) {
+  const match = matches.find(row => row.id === "CR-04");
+  if (!match || ctx.models.length || matches.some(row => row.priority !== 2 ||
+      !["CR-04", "MR-01", "MR-03"].includes(row.id))) return;
+  const text = ctx.prompt.replace(marketName, " ");
+  // “有哪些战场更有优势” is one request. A question mark or the
+  // end of the sentence immediately after 战场 leaves a catalog goal.
+  const remainder = text
+    .replace(/(?:哪些|哪几[个块]?)(?:价值)?战场(?=[^，,。？?；;]{0,12}(?:强|弱|优|劣|吃亏))/gu, " ")
+    // Postposed location: “优势和弱点，分别在哪些战场？” Keep an
+    // independent “有哪些战场？” or a separate sentence intact.
+    .replace(/(强弱|弱点|薄弱点?|优势|劣势|短板|强项|弱项|吃亏|占优|更强|更弱)[，,\s]*(?:分别|主要|都)?在\s*(?:哪些|哪几[个块]?)(?:价值)?战场/gu, "$1 ");
+  const roster = /市场地图|成员|名单|清单|交集|归属|多少款|哪些(?:机型|型号|产品(?!组合))|(?:列出|分成|有几|多少个).{0,5}(?:市场|战场)/u;
+  const listing = /(?:(?:哪些|哪几[个块]?)(?:价值)?战场|(?:战场|市场)有哪些)\s*(?:[？?，,；;。]|$)/u;
+  requireInput(!roster.test(text) && !listing.test(remainder),
+    "请明确要先查战场目录和成员，还是查看战场内的竞争强弱。");
+  if (matches.length === 1 || !ctx.category) return;
+  const task = prepare(match, ctx, constraints);
+  const { view, market, field } = task.args;
+  const names = [...ctx.prompt.matchAll(marketName)].map(m => m[1].trim())
+    .concat(text.match(/(?:单门与两门|多门|三门|对开门)冰箱/gu) ?? []);
+  const codes = text.match(/\bM\d+(?:-\d+)?\b/giu) ?? [];
+  if (view !== "battlefield_strength" || names.length > 1 || market !== names[0] ||
+      codes.length > 1 || field !== codes[0]?.toUpperCase() || (field && !market)) return;
+  const prompt = remainder.replace(/\bM\d+(?:-\d+)?\b/giu, " ")
+    .replace(/强弱|强势/gu, " ");
+  const rest = Object.freeze({ ...ctx, prompt });
+  if (prompt !== text && matches.every(row => row === match || row.adapter.match(rest) === 0))
+    return { match, task };
+}
+
 export function planStudy(prompt, constraints, originalIntent, resume, modules = available, pricing) {
   const participants = pricing && consumePricingTicket(pricing, prompt);
   if (!modules.size && !participants) return;
@@ -261,7 +295,8 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
   if (!resume && matches[0].priority === 1 && originalIntent(prompt, ctx.models.length)) return;
   requireInput(scope.length <= 1, "一次只能研究一个品类，请明确需要分析的品类。");
   const order = jointOrder(matches, ctx);
-  const scoped = !order && !resume ? uniqueScopeTask(matches, ctx, constraints) : undefined;
+  const scoped = !order && !resume
+    ? strengthScope(matches, ctx, constraints) ?? uniqueScopeTask(matches, ctx, constraints) : undefined;
   const selected = order?.[0] ?? scoped?.match ?? (matches.length === 1 && matches[0]);
   requireInput(selected, "请明确要先了解哪一项研究，可选" +
     matches.map(x => catalog[x.id].title).join("、") + "。");
@@ -307,7 +342,7 @@ function prepare(selected, ctx, constraints, resume) {
   // Only studies binding a literal market may treat a channel as part of
   // its label. Never edit the original prompt or another study's scope.
   let quotedMarkets;
-  if (["BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03"].includes(question) && ctx.channels.length) {
+  if (["BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03", "CR-04"].includes(question) && ctx.channels.length) {
     const outside = prompt.replace(marketName, " ");
     const channels = Object.freeze(ctx.channels.filter(name => outside.includes(name)));
     if (channels.length !== ctx.channels.length)
