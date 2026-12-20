@@ -1,6 +1,6 @@
 import { requireInput } from "../study-kit.mjs";
 import { monday, verify as verifyDemand } from "./CI-03-verify.mjs";
-import { wantsCoverage } from "./demand-coverage.mjs";
+import { coverageScope, wantsCoverage } from "./demand-coverage.mjs";
 import { verifyCoverage } from "./demand-coverage-verify.mjs";
 
 const adjacent = /这款|这台|单款|单品|我品|我方|自家|我们|本品|布局|补位|空缺|缺口|机会|竞品|对手|竞争|战场|价带|产品价值地图|宣传|文案|脚本|为什么买|购买原因|满意度|用户评价|新品|应该开发/u;
@@ -62,13 +62,11 @@ function args({prompt, category, channels = [], channel, models, dimension: size
     const text = prompt.normalize("NFKC").replace(/\s+/gu, "");
     const time = period(text);
     const named = text.match(/专业电商|平台电商/gu) ?? [];
-    const rest = text.replace(endRE, " ").replace(weeksRE, " ")
-      .replace(/(?:只看|仅看)?(?:专业电商|平台电商)(?:渠道)?|按渠道分别|分渠道|各渠道|按渠道|本期|当周/gu, " ")
-      .replace(/我们(?:的)?|我品|我方|本品|自家|对方|竞争对手|对手|竞品|被|由|占据|占了|占着|接住|承接|已在卖|在卖|只有|仅有|有了/gu, " ");
+    const rest = text.replace(endRE, " ").replace(weeksRE, " ");
     requireInput(named.length <= 1 && channels.length === named.length && channel === named[0] &&
       !(channel && /分渠道|各渠道|按渠道/u.test(text)) &&
       !/合计|汇总|相加|合起来|加起来|全渠道|跨渠道|对比|比较|相比|份额|占比|按销量|按成交量|按品牌|只看(?!专业电商|平台电商)/u.test(text)
-      && !time.compare_week && (text.match(weeksRE) ?? []).length <= 1 && !rest.replace(words, ""),
+      && !time.compare_week && (text.match(weeksRE) ?? []).length <= 1 && coverageScope(rest),
     "请按完整品类看同题需求，渠道分列或只点名一个，不能合计或另限品牌、市场、价带和机型。");
     return {category_code: category, view: "demand_coverage", limit: 5, ...time, ...(channel && {channel})};
   }
