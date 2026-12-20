@@ -75,8 +75,13 @@ function positionClause(part) {
   return part;
 }
 
-function args({ prompt, models, category, channel, channels = [], dimension }) {
-  const text = modelText(prompt).replaceAll(modelText(models[0] ?? "本款"), " 本款 ");
+function args({ prompt, models, category, channel, channels = [], dimension, selectedLabel }) {
+  // A selected brand can contain position words such as 小 or 的. Mask
+  // the bound label as a unit, leaving every surrounding qualifier intact.
+  const label = typeof selectedLabel === "string" ? modelText(selectedLabel) : "";
+  const selected = /^(?:\p{Script=Han}{2,8}|[A-Z]{2,14}) [A-Z]{2,}-/u.test(label) &&
+    label.slice(label.indexOf(" ") + 1) === models[0];
+  const text = modelText(prompt).replaceAll(selected ? label : modelText(models[0] ?? "本款"), " 本款 ");
   const time = timing(text);
   const range = (time.week ? "截至" + time.week : "最近") + (time.weeks === 4 ? "四" : time.weeks) +
     "周对比" + (time.compare_week ? "截至" + time.compare_week + "的等长窗口" : "前一等长窗口");

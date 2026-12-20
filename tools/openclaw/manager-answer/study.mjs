@@ -250,6 +250,29 @@ function uniqueScopeTask(matches, ctx, constraints) {
   return choice;
 }
 
+// A category reply must never turn a partially parsed compound question
+// into a single study. Keep only distinct position and choice sentences,
+// optionally with a separately recognized hold-revenue trial.
+function positionSupplement(order, ctx) {
+  const key = order.map(row => row.id).join(",");
+  if (!["MR-05,CI-05", "MR-05,CI-05,PS-01", "MR-05,PS-01,CI-05"].includes(key) ||
+      ctx.prompt.split(/[。？?！!；;]/u).filter(part => part.trim()).length !== order.length) return;
+  const trial = order.find(row => row.id === "PS-01");
+  if (!trial) return { key };
+  if (!order.find(row => row.id === "CI-05").input?.originalPrompt) return;
+  if (ctx.channels.length) return { key };
+  // Check the trial itself before allowing the missing-channel notice.
+  // No tentative channel or computed arguments leave this preflight.
+  try {
+    for (const channel of ["专业电商", "平台电商"])
+      trial.adapter.args({ ...ctx, channel, channels: [channel] });
+  } catch (failure) {
+    if (failure instanceof Clarify) return;
+    throw failure;
+  }
+  return { key, pendingTrial: true };
+}
+
 export function planStudy(prompt, constraints, originalIntent, resume, modules = available, pricing) {
   const participants = pricing && consumePricingTicket(pricing, prompt);
   if (!modules.size && !participants) return;
@@ -276,11 +299,13 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
   } catch (error) {
     // Only an unambiguous first request can offer a one-field correction.
     // The worker must re-plan each candidate before offering it to the user.
-    if (!order && !resume && error instanceof Clarify && error.question === selected.id) {
+    if (!resume && error instanceof Clarify && error.question === selected.id) {
       const count = ctx.models.length;
-      if (selected.id === "MR-05" && count === 1 && !ctx.category)
-        error.missing = { models: ctx.models, values: Object.keys(labels) };
-      if (!ctx.channels.length && ((["PR-02", "PR-04"].includes(selected.id) && ctx.category && count === 0) ||
+      if (selected.id === "MR-05" && count === 1 && !ctx.category) {
+        const joint = order && positionSupplement(order, ctx);
+        if (!order || joint) error.missing = { models: ctx.models, values: Object.keys(labels), joint };
+      }
+      if (!order && !ctx.channels.length && ((["PR-02", "PR-04"].includes(selected.id) && ctx.category && count === 0) ||
           (selected.id === "PR-06" && count === 1) ||
           (selected.id === "PI-02" && count === 2)))
         error.missing = { models: ctx.models, values: ["专业电商", "平台电商"] };
@@ -321,7 +346,9 @@ function prepare(selected, ctx, constraints, resume) {
   const input = Object.freeze({ ...ctx, ...selected.input, question });
   let args;
   try {
-    args = adapter.args(input);
+    const picked = resume?.studyPicks?.[0];
+    args = question === "MR-05" && picked?.field === "sku" && picked.model === ctx.models[0]
+      ? adapter.args({ ...input, selectedLabel: picked.label }) : adapter.args(input);
     if (quotedMarkets) {
       requireInput(quotedMarkets.length && quotedMarkets.every(name =>
         name && !/^(?:平台|专业)电商$/u.test(name) && args?.market === name),
