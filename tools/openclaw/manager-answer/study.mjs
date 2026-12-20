@@ -200,6 +200,17 @@ const observed = new RegExp([
   "卖点(?:有(?:没有)?|是否)调整",
 ].join("|"), "gu");
 
+// Mixed requests may be declined by every adapter. Do not let the fallback
+// classifier turn two questions into a claim about a single brand.
+function checkHistoryConflict(ctx) {
+  if (!ctx.category || ctx.models.length) return;
+  const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
+  const other = /(?:我们|我方|我品|我司|自家)(?:也|是否|要不要|该不该|需要|打算|计划|有|跟着)*(?:调价|跟价|定价|涨价|降价)|(?:怎么|如何)定价/gu;
+  const rest = text.replace(other, " ");
+  requireInput(rest === text || rest.search(observed) < 0,
+    "请分开查询竞争品牌已发生的动作和我方价格问题。");
+}
+
 function historyScope(matches, ctx, constraints) {
   const match = matches.find(m => m.id === "CR-02");
   if (!match || !ctx.category || ctx.models.length ||
@@ -286,6 +297,7 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
   const participants = pricing && consumePricingTicket(pricing, prompt);
   if (!modules.size && !participants) return;
   const { ctx, scope } = context(prompt, constraints);
+  if (modules.has("CR-02")) checkHistoryConflict(ctx);
   const matches = candidates(ctx, modules);
   if (participants) requireInput(!resume && matches.length === 1 && matches[0].priority === 2 &&
     matches[0].id === participants.question, "请单独确认本次价格或促销研究，暂未执行。");

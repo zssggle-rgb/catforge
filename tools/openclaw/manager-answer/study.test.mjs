@@ -43,6 +43,15 @@ test("only historical brand actions can disambiguate a price or selling point re
   await assert.rejects(route(text, new Map([...history(), ...price, ...one("MR-04")])), Clarify);
 });
 
+test("declined mixed history and pricing questions never reach classification", async () => {
+  const declined = one("CR-02", { match: () => 0 });
+  const history = "乙牌冰箱近期有没有调整卖点";
+  for (const other of ["我们调价了吗", "我们也打算跟价", "怎么定价", "我方该如何定价"]) {
+    await assert.rejects(route(history + "？" + other, declined), Clarify);
+    await assert.rejects(route(other + "？" + history, declined), Clarify);
+  }
+});
+
 if (existsSync(new URL("./studies/CR-02.mjs", import.meta.url))) {
   test("installed CR-02 distinguishes changes already observed from a proposed SKU action", async () => {
     const unavailable = () => assert.fail("unexpected read, classification or selection");
@@ -60,7 +69,7 @@ if (existsSync(new URL("./studies/CR-02.mjs", import.meta.url))) {
           assert.deepEqual(task.args, { category_code: "REFRIGERATOR", view: "competitor_strategy",
             brand, market: "多门冰箱", weeks: question.includes("两周") ? 2 : 4, ...(channel && { channel }) });
           for (const limit of ["，只查华东", "，排除旗舰店", "，专业电商和平台电商", "，另外要不要调价",
-            "，调整卖点", "？降价", "，调整文案"])
+            "，调整卖点", "？降价", "，调整文案", "？我们调价了吗", "？我们也打算跟价", "？怎么定价"])
             await reject(text + limit);
         }
       }
