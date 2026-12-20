@@ -33,7 +33,8 @@ from .portfolio_report import ContributionReport, PortfolioReport, contribution_
 from .pricing_ladder import read_pricing_ladder
 from .pricing_ladder_report import PricingLadderReport, pricing_ladder_report
 from .promotion_plan import PromotionInput, read_promotion_plan
-from .promotion_report import PromotionReport, promotion_report
+from .promotion_report import PromotionReport, promotion_report, selection_report
+from .promotion_selection import SelectionInput, select_candidates
 from .release import Snapshot
 from .retail import WeeklyEdition
 from .semantic import Edition
@@ -106,6 +107,7 @@ class SizingRequest(PricingInput, LandscapeOptions):
     ] = "size"
     rules: OpportunityRules | None = Field(None, description="品牌增长机会比较阈值，用于 opportunity")
     promotion_brief: PromotionInput | None = None
+    promotion_selection: SelectionInput | None = Field(None, description="促销选款按事实品牌和目标核查，与已选款简报互斥")
     portfolio_focus: PortfolioFocus | None = Field(None, description="仅 portfolio 的组合增减贡献、系列、新老款或换档")
     period_comparison: bool = Field(False, strict=True, description="按完整成员对照两期观察与同款构成")
     comparison_metric: Literal["units", "revenue"] = Field("revenue", description="两期构成重点按销量或销额份额选择")
@@ -159,11 +161,14 @@ class SizingRequest(PricingInput, LandscapeOptions):
         else:
             require(self.compare_channel is None, "对照渠道仅适用于价格体系")
         if self.view == "promotion_plan":
-            require(self.promotion_brief is not None and self.channel and not self.market and not self.fields
+            require((self.promotion_brief is not None) != (self.promotion_selection is not None),
+                    "促销选款与已定款试算必须二选一")
+            require(not self.promotion_selection or self.version and self.weeks == 4, "选款须固定授权版本与四周口径")
+            require(self.channel and not self.market and not self.fields
                     and not self.offset and not self.week and not self.compare_week and self.weeks in (1, 4)
-                    and self.dimension == "market" and self.coverage == "all", "促销试算需最新四周、单一渠道及促销简报")
+                    and self.dimension == "market" and self.coverage == "all", "促销试算需最新四周、单一渠道")
         else:
-            require(self.promotion_brief is None, "促销简报仅用于促销方案")
+            require(self.promotion_brief is None and self.promotion_selection is None, "促销选款或简报仅用于促销方案")
         return self
 
     @model_serializer(mode="wrap")
@@ -179,7 +184,9 @@ class SizingRequest(PricingInput, LandscapeOptions):
             data.pop("comparison_metric", None)
         if self.promotion_brief is None:
             data.pop("promotion_brief", None)
-        else:
+        if self.promotion_selection is None:
+            data.pop("promotion_selection", None)
+        if self.view == "promotion_plan":
             data.pop("rules", None)
         return data
 
@@ -378,6 +385,8 @@ def get_market_size(
                                   compare_channel=query.compare_channel)
         return pricing_ladder_report(data, PricingInput.model_validate(query.model_dump(exclude={"rules"})))
     if query.view == "promotion_plan":
+        if query.promotion_selection:
+            return selection_report(select_candidates(snapshot, study, query.channel, query.promotion_selection), query)
         return promotion_report(read_promotion_plan(snapshot, study, query.channel, query.promotion_brief), query)
     if query.view in ("competitor_profile", "competitor_strategy"):
         data = read_competitor_profile(snapshot, study, window, brand=query.brand,
