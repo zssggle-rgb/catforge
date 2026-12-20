@@ -87,7 +87,9 @@ function ladderScope(ctx, leaders) {
 }
 
 const newProduct = new RegExp("下一?[款台代]|新(?:产品|款|" + Object.keys(labels).join("|") + ")", "u");
-const targetAudience = /(^|[，,、：:]|新产品|新款)(?:主要|优先|应该|要|该)?(?:(?:服务|面向|针对)(?:谁|哪[些类]人群?)|目标(?:客群|人群)(?:是谁|有哪些)?)(?=[，,。？?；;、]|$)/u;
+// Leave the actual audience, conditions and any other clause for the two
+// adapters to check. Do not consume "容声服务谁" as a question about a new SKU.
+const targetAudience = /(^|[，,、：:]|新产品|新款)(?:主要|重点|优先|应该|应当|要|该){0,2}(?:(?:服务|面向|针对|适合|主攻|卖给|瞄准|给|为)(?=谁|哪|什么)|目标(?:客群|人群|消费者|用户|客户|顾客|受众|家庭|群体)(?=是|有|[，,。？?；;、]|$))/u;
 
 // Only recheck the competing profile without the proposed audience or sales
 // role. The design adapter must still validate the whole original question.

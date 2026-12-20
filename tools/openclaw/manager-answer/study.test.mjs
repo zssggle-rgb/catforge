@@ -417,7 +417,9 @@ test("a design audience or proposed lead role is not a second request for a bran
     "哪些型号负责主销、升级或补位，哪些应当合并或退出？";
   for (const [id, other, queries, params, separate] of [
     ["PI-01", "CI-01", [market + "下款冰箱应该优先定义什么产品，服务谁？",
-      market + "请定义一款新冰箱，面向哪些人，解决什么问题？", market + "新产品如何设计，目标客群是谁？"],
+      market + "请定义一款新冰箱，面向哪些人，解决什么问题？", market + "新产品如何设计，目标客群是谁？",
+      market + "下款冰箱怎么定义，重点面向什么样的消费者？", market + "请定义一款新冰箱，主要服务哪几类家庭？",
+      market + "下一款冰箱怎么定义，为哪些人解决什么问题？"],
     { view: "new_product", market: "多门冰箱", weeks: 1 }, "容声冰箱主要服务哪些人？"],
     ["PI-03", "CR-01", ["容声冰箱专业电商，" + portfolio],
     { view: "portfolio_plan", brand: "容声", weeks: 4 }, "美菱冰箱主销哪些价位？"],
@@ -449,6 +451,8 @@ test("a design audience or proposed lead role is not a second request for a bran
 test("the local product action cannot silence an independent brand or competitor clause", async () => {
   for (const [id, profile, prompt] of [
     ["PI-01", "CI-01", "新冰箱怎么定义？容声冰箱服务谁？"],
+    ["PI-01", "CI-01", "请定义一款新冰箱，容声服务哪些人群？"],
+    ["PI-01", "CI-01", "新冰箱怎么定义，面向哪些人？美菱冰箱目标客群是谁？"],
     ["PI-01", "CI-01", "新冰箱怎么定义？另外，目标客群是谁？"],
     ["PI-01", "CI-01", "基础市场「下款产品定义」，服务谁？"],
     ["PI-03", "CR-01", "竞争品牌在什么价位负责主销、升级或补位，哪些合并或退出？"],
