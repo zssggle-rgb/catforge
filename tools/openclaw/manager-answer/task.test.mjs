@@ -49,3 +49,11 @@ test("model provides only source spans and allowlisted intent, never a fabricate
   for (const invalid of [{ cue: "捏造" }, { question: "__proto__" }, { models: [a] }, { models: [] }])
     await assert.rejects(plan(q, () => ({ ...suggest, ...invalid })), Clarify);
 });
+
+test("a leading brand and capacity go to the graph without selecting a variant", async () => {
+  const impact = await route("样牌620价格很低，对我们哪些产品有影响？销量受到冲击吗？");
+  assert.equal(impact.question, "CR-07");
+  assert.equal(impact.args.competitor, "样牌620");
+  assert.equal(impact.args.own_skus, undefined);
+  assert.equal((await route("品牌甲 410 适合哪些家庭？")).args.sku, "品牌甲 410");
+});

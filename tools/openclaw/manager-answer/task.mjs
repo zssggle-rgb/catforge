@@ -77,6 +77,13 @@ async function identify(prompt, classify) {
   const uncertain = !exact.length || alias.test(rest);
   const fixed = intent(prompt, uncertain ? 0 : exact.length);
   if (fixed && !uncertain) return { question: fixed, models: exact, via: "rule" };
+  // A short, leading brand + capacity is an exact lookup span, not an
+  // authorization or a full SKU. Let MCP decide whether to ask for a choice.
+  const leading = prompt.match(/^([\p{Script=Han}]{2,4}\s*[1-9]\d{2}(?:[lL升])?)(?![0-9A-Z]|元|台|毫米|厘米)/iu)?.[1];
+  if (!exact.length && leading && !alias.test(rest.slice(leading.length))) {
+    const question = intent(prompt, 1);
+    if (question) return { question, models: [leading], via: "rule" };
+  }
   const suggestion = await classify(prompt);
   requireThat(suggestion && Array.isArray(suggestion.models) && typeof suggestion.cue === "string" &&
     suggestion.cue.trim() && prompt.includes(suggestion.cue) && Object.hasOwn(experts, suggestion.question),
