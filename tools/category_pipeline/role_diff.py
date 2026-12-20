@@ -245,7 +245,10 @@ def _reason(data, s, t, h, votes):
     proposal = None
     if vote:
         quotes, i, j = vote
-        proposal = dict(left=i, right=j, quotes=quotes)
+        # The comparison and the independent read must point to the same counterclaim.
+        # Other statements in a slot stay visible but cannot establish a difference.
+        status = "paired" if j in shared else "unconfirmed"
+        proposal = dict(left=i, right=j, quotes=quotes, status=status)
     paths = {}
     for q, field in left["fields"].items():
         other = right["fields"].get(q)
@@ -259,7 +262,7 @@ def _reason(data, s, t, h, votes):
     metrics = rates(left, right, h)
     if metrics:
         decision = "reported_rate"
-    elif proposal:
+    elif proposal and proposal["status"] == "paired":
         decision = "route_candidate"
     elif state == "保留":
         decision = "common"

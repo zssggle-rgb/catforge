@@ -69,7 +69,13 @@ class TestDifference(TestCase):
         self.assertEqual([], audit.screen(self.data, [["a", "b", "h", "路", "r", "ghost"]]))
         self.assertFalse(audit.screen(self.data, [["a", "b", "h", ["输出速率", "输出速率"], "r", "r"]]))
         node["passages"]["r"]["text"] = "手动调节输出速率7kg"
+        row = self.data["facts"]["products"]["a"]["comparisons"]["b"]["reasons"]["h"]
+        row.update(state="收窄", refs=["r"])
         self.assertEqual("route_candidate", self.checked()["reasons"]["h"]["decision"])
+        row.update(state="待核", refs=[])
+        actual = self.checked()["reasons"]["h"]
+        self.assertNotEqual("route_candidate", actual["decision"])
+        self.assertEqual("unconfirmed", actual["review"]["status"])
 
     def test_pair_survives_abstention(self):
         prior = self.data["facts"]["products"]["a"]["comparisons"]["b"]["reasons"]["h"]

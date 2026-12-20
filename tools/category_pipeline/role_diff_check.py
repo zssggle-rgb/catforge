@@ -181,8 +181,11 @@ def _trial(facts, s, t, h, ballot):
         decision = "common" if before == "保留" else "partial"
     if ballot:
         quotes, left, right = ballot
-        accepted = dict(left=left, right=right, quotes=quotes)
-        decision = "route_candidate"
+        corroborated = evidence and any(item["ref"] == right for item in evidence["right"])
+        accepted = dict(left=left, right=right, quotes=quotes,
+                        status="paired" if corroborated else "unconfirmed")
+        if corroborated:
+            decision = "route_candidate"
     rates = _metrics(source, target, h)
     return dict(inherited=before, shared_refs=refs, evidence_pair=evidence,
                 review=accepted, rates=rates, context_leads=context, standards=paths,
@@ -228,7 +231,7 @@ def verify(graph, data, keys, votes):
             "候选角色、来源或范围错误")
     ballots = {(s, t, h): v for s, t, h, *v in votes}
     require(len(ballots) == len(votes) and sorted(votes) == screen(data, votes), "复核证据越界")
-    counts = Counter(products=len(keys), accepted=len(votes))
+    counts = Counter(products=len(keys), nominations=len(votes))
     for s in keys:
         node = facts["index"][s]
         rows = facts["products"][s]["comparisons"]
@@ -244,6 +247,8 @@ def verify(graph, data, keys, votes):
                     results[h] = record
                     counts[record["decision"]] += 1
                     counts["evidence_pairs"] += int(bool(record["evidence_pair"]))
+                    if record["review"] and record["review"]["status"] == "unconfirmed":
+                        counts["unconfirmed"] += 1
             peers[t] = dict(relation=relation, registration=config, reasons=results)
             counts.update(peers=1, registrations=len(config), comparisons=len(results),
                           parallel=sum(bool(v["parallel"]) for v in config.values()))
