@@ -239,7 +239,6 @@
 - **交付边界**　冰箱全品类隔离回放。方案沿用有据的单款表述，近义方案归并需要业务复核。渠道量额是同范围观察结果，用户偏好和价值的实际贡献待独立验证。
 
 ## PR-01
-
 [品牌与品类分流](expert-qa/delivery-contract.md#品牌与品类分流)只在品牌与品类两题均已安装时生效。具体品牌仍由本题校验。
 
 **品牌价值与产品依据对照表**　[问题范围](https://github.com/zssggle-rgb/catforge/issues/153) · [调用说明](../apps/gtm-mcp/brand-product-value.md) · [验收](expert-qa/PR-01.md)
