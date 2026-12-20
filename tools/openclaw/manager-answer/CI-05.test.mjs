@@ -53,7 +53,7 @@ function sign(data) {
   return data;
 }
 
-function sample({ buyer = false, empty = false, second = false } = {}) {
+function sample({ buyer = false, empty = false, second = false, outcomes } = {}) {
   const scope = { project_id: "p", instance: "i", category_code: category, source_id: "s", snapshot: "snap",
     fact_manifest_hash: "a".repeat(64) };
   const summary = buyer ? "有已核原评和具名记录。" : "暂无购买理由原评和具名选择记录。";
@@ -108,7 +108,7 @@ function sample({ buyer = false, empty = false, second = false } = {}) {
     participants.a = { ...product, role: "own" };
     participants.b = { node: "competitor", sku: "b", brand: "小冰", model: "AB-100", role: "competitor" };
     if (second) participants.c = { ...participants.b, node: "other", sku: "c", model: "AB-200" };
-    for (const chosen of Object.keys(participants)) {
+    for (const chosen of outcomes ?? Object.keys(participants)) {
       const competitor = chosen === "a" ? "b" : chosen;
       const choice_quote = "选" + participants[chosen].model;
       const quote = model + " 与 " + participants[competitor].model + " 对照，" + choice_quote;
@@ -164,14 +164,14 @@ test("buyer records respect competitor, contrary choice and intent", () => {
   const data = sample({ buyer: true });
   const [review, accepted, declined] = data.report.findings.slice(-3);
   const { primary, optional } = present(data, "消费者原话提到为什么放弃了吗");
-  assert.deepEqual(primary, [declined, review]);
-  assert.deepEqual(optional, [accepted]);
+  assert.deepEqual(primary, [declined]);
+  assert.deepEqual(optional, []);
   assert.equal(present(data, "购买理由").primary[2], review);
   assert.deepEqual(present(data, "关于安装的买家原话").primary, [review]);
   assert.deepEqual(present(data, "与小冰相比，买家原话").primary, [declined]);
-  assert.deepEqual(present(data, "为什么买小美372而不是小冰冰箱？").primary, [declined]);
-  assert.deepEqual(present(data, "为什么选小美372而没选小冰？").primary, [declined]);
-  assert.deepEqual(present(data, "为什么选小美372，没选小冰？").primary, [declined]);
+  assert.deepEqual(present(data, "为什么买小美372而不是小冰冰箱？").primary, [accepted]);
+  assert.deepEqual(present(data, "为什么选小美372而没选小冰？").primary, [accepted]);
+  assert.deepEqual(present(data, "为什么选小美372，没选小冰？").primary, [accepted]);
   assert.deepEqual(present(data, "为什么放弃小美372而选择小冰？").primary, [declined]);
   assert.throws(() => present(data, "为什么放弃小美372而选择别家？"), Clarify);
   assert.throws(() => present(data, "为什么选小美372，没选小冰，也没选其他牌？"), Clarify);
@@ -189,7 +189,33 @@ const restrictedBuyers = ["只看大冰的具名选择记录", "和大冰比，�
 const restrictedNeeds = ["只看底部散热，顾客为什么会买？", "只看安装和底部散热，顾客为什么会买？",
   "消费者不需要安装，为什么会买？", "上半年有买家原话吗", "只看底部散热的买家原话",
   "不想安装，为什么入选？", "并不打算安装，为什么入选？", "顾客在乎底部散热，为什么会买？",
+  "买家为什么为了底部散热下单？",
   ...["仅关注", "只重视", "只在乎", "仅掂量", "只细究"].map(s => "顾客" + s + "底部散热，为什么买？")];
+
+const directed = [
+  ["顾客没选小冰的原话", "顾客放弃小冰的原因是什么？", "买家选择本款的原话",
+    "顾客没有选择小冰的原话", "买家选中这款的原话", "顾客放弃小冰而选了本款的原话"],
+  ["用户放弃小美372的原因是什么？", "顾客选择小冰的原话", "买家没选本款的原话",
+    "买家选择另一款的原话", "顾客舍弃本款的原话", "顾客改选小冰的原话"],
+];
+
+test("bind the object of choosing or rejecting before selecting any buyer record", () => {
+  const data = sample({ buyer: true });
+  directed.forEach((prompts, i) => {
+    const expected = data.report.findings.at(-2 + i);
+    for (const prompt of prompts) {
+      const result = present(data, prompt);
+      assert.deepEqual(result.primary, [expected], prompt);
+      assert.deepEqual(result.optional, [], prompt);
+    }
+  });
+  for (const prompt of ["买家没选大冰的原话", "买家放弃本款又选择本款的原话", "顾客与小冰相比，选它的原话"]) {
+    assert.throws(() => present(data, prompt), Clarify, prompt);
+  }
+  assert.throws(() => present(sample({ buyer: true, outcomes: ["a"] }), "顾客选择小冰的原话"), Clarify);
+  assert.throws(() => present(sample({ buyer: true, outcomes: ["b"] }), "顾客没选小冰的原话"), Clarify);
+  assert.throws(() => present(sample({ buyer: true, outcomes: ["b"] }), "买家选择本款的原话"), Clarify);
+});
 
 test("a buyer or rejection motive needs evidence of that direction, never a shortlist hypothesis", () => {
   const buying = "买小美372的人看中它什么？", abandoning = "用户放弃小美372的原因是什么？";
@@ -312,12 +338,23 @@ test("route the original request, bind the card and reject unsupported PICK text
     assert.doesNotMatch(JSON.stringify(managerCard(answer)), /嵌入橱柜|除菌|双系统/);
   }
   const compared = acceptStudy(await plan("为什么选小美372而不是小冰？"), sample({ buyer: true }));
-  assert.match(compared.report, /选择记录中的另一款/);
+  assert.match(compared.report, /选择本款/);
+  assert.doesNotMatch(compared.report, /选择记录中的另一款/);
   assert.doesNotMatch(compared.report, /不能装|嵌入橱柜/);
   const run = prompt => dispatch("小美372，" + prompt, new AbortController().signal, {
     modules: new Map([["CI-05", study]]), read: async () => sample({ buyer: true }), pick: async () => "PICK 0 1 1",
   });
   for (const prompt of [...restrictedBuyers, ...restrictedNeeds]) await assert.rejects(run(prompt), Clarify, prompt);
+  for (const [index, prompts] of directed.entries()) {
+    for (const prompt of prompts) {
+      const answer = await run(prompt);
+      const card = JSON.stringify(managerCard(answer));
+      const chosen = [/选择本款/, /选择记录中的另一款/];
+      assert.match(answer.report, chosen[index], prompt);
+      assert.doesNotMatch(answer.report + card, chosen[1 - index], prompt);
+      assert.doesNotMatch(answer.report + card, /不能装|嵌入橱柜/, prompt);
+    }
+  }
   for (const prompt of restrictedBuyers) {
     const result = await run(prompt.replace("大冰", "小冰"));
     assert.match(result.report, /AB-100/);
