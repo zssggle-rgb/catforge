@@ -1,0 +1,68 @@
+"""Deterministic, non-category fixtures. No evaluation labels enter generation."""
+from copy import deepcopy
+from unittest import TestCase
+
+import role_evidence as build
+import role_evidence_check as check
+from test_role_evidence import fixture, ask
+import value_facets as facets
+
+
+class Comparison(TestCase):
+    def setUp(self):
+        self.data = fixture()
+        self.data.update(review_limit=2, local={s: {} for s in self.data["skus"]})
+        self.votes = build.propose(self.data, ask)
+        self.old = build.generate(self.data, self.votes)
+
+    def model(self, stage, instruction, payload):
+        if stage == "benefit_catalogue":
+            return dict(topics={"1": [["portable", ["light"]]], "2": [["durable", ["strong"]]]})
+        return dict(rows={str(i): [1] for group in payload for i, *_ in group["rows"]})
+
+    def test_joint_reverse_and_freeze(self):
+        plan = facets.review(self.data, self.old, self.model)
+        graph = build.generate(self.data, self.votes, plan)
+        counts = check.verify(graph, self.data, self.votes, plan)
+        self.assertEqual(graph["products"], self.old["products"])
+        self.assertEqual(counts["axes"], 2)
+        self.assertEqual(graph["benefits"]["products"]["a"]["reasons"], ["h"])
+        self.assertEqual(len(graph["benefits"]["products"]["a"]["fields"]), 2)
+        self.assertEqual(facets.review(self.data, self.old, None, plan), plan)
+        self.data["skus"].reverse()
+        self.assertEqual(build.generate(self.data, self.votes, plan), graph)
+
+    def test_no_auto_upgrade(self):
+        def incomplete(stage, instruction, payload):
+            if stage == "benefit_check":
+                return dict(rows={"1": [True], "2": [99]})
+            return self.model(stage, instruction, payload)
+        plan = facets.review(self.data, self.old, incomplete)
+        graph = build.generate(self.data, self.votes, plan)
+        check.verify(graph, self.data, self.votes, plan)
+        self.assertFalse(any(graph["benefits"]["by_axis"].values()))
+        with self.assertRaises(ValueError):
+            facets.catalogue(self.data, graph, lambda *args: {"topics": {}})
+
+    def test_reject_misplaced_evidence(self):
+        plan = facets.review(self.data, self.old, self.model)
+        graph = build.generate(self.data, self.votes, plan)
+        for edit in (lambda v: v["products"]["a"]["fields"]["life"]["paths"].clear(),
+                     lambda v: v["products"]["a"]["fields"]["life"]["proposals"].clear(),
+                     lambda v: v["products"]["a"]["reasons"].append("h"),
+                     lambda v: v["pairs"]["a"]["b"].update(ghost=["x"]),
+                     lambda v: v["by_axis"].clear(),
+                     lambda v: v["products"]["b"].update(local={"a/r": {}})):
+            broken = deepcopy(graph)
+            edit(broken["benefits"])
+            with self.assertRaises(ValueError):
+                check.verify(broken, self.data, self.votes, plan)
+
+    def test_unrelated_passage_is_separate(self):
+        original = self.old["products"]["a"]["reasons"]["h"]
+        original["refs"] = ["x"]
+        plan = facets.review(self.data, self.old, self.model)
+        build.project_benefits(self.old, self.data, plan)
+        links = self.old["benefits"]["products"]["a"]["fields"]["life"]["paths"]
+        self.assertEqual(next(iter(links.values()))["basis"], "elsewhere")
+        self.assertFalse(next(iter(links.values()))["reasons"])

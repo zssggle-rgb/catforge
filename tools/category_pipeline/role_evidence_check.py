@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 import re
 
 from intake_check import require
+import value_facets_check
 
 
 def _conflicts(doc, params, market):
@@ -179,9 +180,11 @@ def _pairs(graph, main, counts):
     require(reverse == graph["reverse"], "反查主榜错误")
 
 
-def verify(graph, data, votes):
+def verify(graph, data, votes, decisions=None):
+    extra = {"benefits"} if decisions is not None else set()
+    schema = "category-driver-evidence-v2" if extra else "category-driver-evidence-v1"
     require(set(graph) == {"schema", "scope", "source", "review_status", "confidence", "drivers",
-                           "products", "pairs", "reverse", "measures"} and graph["schema"] == "category-driver-evidence-v1"
+                           "products", "pairs", "reverse", "measures"} | extra and graph["schema"] == schema
             and graph["scope"] == data["scope"] and graph["source"] == data["source"]
             and graph["review_status"] == "candidate" and graph["confidence"] == "source_paths_only",
             "范围错或越权给出结论")
@@ -220,4 +223,6 @@ def verify(graph, data, votes):
         require(graph["drivers"][c] == dict(name=v["name"], agreed=sorted(allowed[c]), review=sorted(disputed),
                 products=used[c], by_purpose=fields[c]), "因素目录或正反查错误")
     _pairs(graph, data["main"], counts)
+    if decisions is not None:
+        value_facets_check.verify(graph, data, decisions, counts)
     return dict(counts)
