@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { managerCard, followCard } from "./card.mjs";
 import plugin, { createHandler } from "./index.mjs";
 import { askWorker, replyCard } from "./transport.mjs";
-import { createWorker } from "./worker.mjs";
+import { analyze, createWorker } from "./worker.mjs";
 
 function fixture(models = [], version = "current") {
   const report = "末三周无持续信号。\n\n优先核查 A。去重关联2款我品。末三周（01–03）共4组。\n\n" +
@@ -35,6 +35,31 @@ function setup(ask = async () => fixture(), send) {
   return { cards, warnings, requests, call, expire: () => { time = 910000; } };
 }
 const question = "品牌502价格这么低，有什么影响？";
+
+test("rejected receipt may reread only once with original question and isolated state", async () => {
+  const calls = [];
+  const rejected = Object.assign(Error("no unique receipt"), { code: 42 });
+  const signal = new AbortController().signal;
+  const acceptSecond = async (_, args, options) => {
+    calls.push([args.at(-1), options.env.OPENCLAW_STATE_DIR, options.env.CATFORGE_RECEIPT_RETRY]);
+    if (calls.length === 1) throw rejected;
+    return { stdout: JSON.stringify(fixture()) };
+  };
+  const answer = await analyze(question, signal, acceptSecond);
+  assert.equal(answer.retried, true);
+  assert.equal(answer.report, fixture().report);
+  assert.deepEqual(calls.map(x => x[0]), [question, question]);
+  assert.notEqual(calls[0][1], calls[1][1]);
+  assert.deepEqual(calls.map(x => x[2]), ["0", "1"]);
+  for (const [code, aborted, expected] of [[42, false, 2], [42, true, 1], [1, false, 1]]) {
+    let count = 0;
+    await assert.rejects(analyze(question, aborted ? AbortSignal.abort() : signal, async () => {
+      count++;
+      throw Object.assign(Error("no delivery"), {code});
+    }));
+    assert.equal(count, expected);
+  }
+});
 
 test("register only the reply hook", () => {
   const names = [];
