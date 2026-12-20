@@ -152,7 +152,9 @@ def competitor_profile_report(data: CompetitorProfile, query: Options,
                               study: MarketStudy | None = None) -> CompetitorProfileReport:
     if study is not None:
         comparison = rank_brand_layouts(data, study)
-        analysis = ProfileAnalysis(**data.model_dump(), layout_comparison=comparison)
+        scope = f"基础市场「{data.market}」" if data.market else "全品类"
+        summary = f"{scope}，观察周{'、'.join(data.windows.current)}。" + data.summary
+        analysis = ProfileAnalysis(**data.model_dump(exclude={"summary"}), summary=summary, layout_comparison=comparison)
         analysis = analysis.model_copy(update={"number_literals": dict(_literals(analysis.model_dump(mode="json")))})
         return CompetitorProfileReport(**analysis.model_dump(), **describe_layouts(analysis, query))
     # Old saved profiles have no weekly rows. Do not infer battlefield turnover from a market total.

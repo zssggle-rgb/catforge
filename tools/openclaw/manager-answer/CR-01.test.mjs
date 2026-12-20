@@ -9,6 +9,9 @@ const original = "美菱冰箱在哪些价带和战场重点布局？";
 const args = { category_code: "REFRIGERATOR", view: "competitor_profile", brand: "美菱", weeks: 1 };
 
 test("CR-01 binds brand, observation window and exact market without guessing a price tier", async () => {
+  const ctx = { prompt: "美菱冰箱产品布局如何", category: "REFRIGERATOR", models: [] };
+  assert.equal(adapter.match(ctx), 2);
+  assert.deepEqual(adapter.args(ctx), args);
   for (const prompt of [original, "美菱冰箱主要铺在哪一档？", "冰箱，美菱主要在哪些价格带布局？",
     "美菱冰箱去掉主力款后，价带和战场布局还成立吗？", "竞争品牌美菱冰箱争取哪些人群、主打哪些价值？重点放在哪些系列和价格带？"]) {
     const result = await route(prompt);
@@ -24,6 +27,9 @@ test("CR-01 binds brand, observation window and exact market without guessing a 
 });
 
 test("ambiguous brand, extra restrictions or unsupported fields stop before any read", async () => {
+  for (const prefix of ["今年以来", "自营店", "东北", "西南", "部分", "在售的", "这两款", "仅考虑", "我的那台", "两款", "同门"]) {
+    assert.throws(() => adapter.args({prompt: prefix + original, models: [], category: "REFRIGERATOR"}), Clarify);
+  }
   for (const prompt of ["对手主要铺在哪一档", "冰箱在哪些价带和战场重点布局", "美菱和容声冰箱在哪些价带布局",
     "美菱冰箱重点布局哪些价位，只看高端", "美菱冰箱重点布局哪些战场，限 M4-01", "广东美菱冰箱重点布局哪些战场",
     "美菱冰箱最近十四周重点布局哪些价位", "美菱冰箱26W55的战场布局", "美菱冰箱专业电商和平台电商的价带布局",

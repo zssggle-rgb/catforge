@@ -16,6 +16,10 @@ const weekNames = ["零", "一", "二", "三", "四", "五", "六", "七", "八"
 function match({ prompt, models }) {
   const text = prompt.replace(marketName, " ");
   if (models.length || adjacent.test(text)) return 0;
+  if (/产品布局/u.test(text)) {
+    const parts = text.replace(/在?(?:专业|平台)电商/gu, "").replace(request, "").split(categoryWord);
+    if (parts.length === 2 && namedBrand(parts[0].trim())) return 2;
+  }
   if (rival.test(text) && /定位|画像|人群|客群|布局|铺|价值|主打|主攻/.test(text)) return 2;
   return focus.test(text) && (layout.test(text) || /品牌定位|移去|去掉|拿掉|靠哪|哪款支撑/.test(text)) ? 2 : 0;
 }
@@ -27,6 +31,12 @@ const terms = new RegExp([
   /的|及|还有|还|在|有哪些|有|里|中|上|按|和|与|以及|各|都|更|几|最|了|是|否|能|吗|呢|一|[\s，,：:、。.!！?？；;]/,
 ].map(r => r.source).join("|"), "gu");
 const restriction = /(?:只看|仅看|仅限|只要|指定|限定|部分|在售|品牌|除开|除去|不要|除了|不含|不算|排除|以外|市场|品类|地区|广东|东北|西南|华[东西南北中]|门店|店|平台|专业|电商|线上|线下|京东|天猫|渠道|销售|高端|低端|价格|价带|以上|以下|元|最近|此前|今年|去年|周|月|季度|系列|[一二单双两三四多十]门|和|与|跟|还是|对比|相比|其他|所有|我们|我品|本品|咱们|自家|这家|这个|哪个|什么|某个|主要|重点|各个|主攻|主打|代表款|主力|布局|对手|竞品|竞争)/u;
+
+function namedBrand(brand) {
+  return brand && /^[\p{L}][\p{N}\p{L}·-]{1,31}$/u.test(brand) && !restriction.test(brand) &&
+    !/^(?:在|的|哪|怎么|有|都|去掉|拿掉|移去|我|你|您|他|她|它|这|那|该|本公司|某|咱|此|各|整个|当前|最新|授权|目前|现在|全部|到底|部分|同门|自有|同品牌)/u.test(brand) &&
+    !/的.|[零一二两三四五六七八九十几双多单数\d][台款件种个]|对开门|十字门|旗舰款|单品|型号|机型|仅|只|除|自营|直营|区域|[省市]|[东西][南北]|[南北]方|北京|上海|浙江|江苏|山东|福建|四川|河南|\d+升|在售|上架/u.test(brand);
+}
 
 function args({ prompt, category, models, channel, channels = [], dimension }) {
   requireInput(category && !models.length && !dimension && channels.length <= 1,
@@ -50,9 +60,7 @@ function args({ prompt, category, models, channel, channels = [], dimension }) {
   const prefix = tail.match(/^([\p{L}][\p{N}\p{L}·-]{1,31}?)(?=的|在哪|在|主要|主攻|布局|重点|主打|定位|画像|铺|靠|[，,：:\s])/u);
   const brand = before && before !== "在" ? before : prefix?.[1];
   const rest = before && before !== "在" ? tail : tail.slice(brand?.length ?? 0);
-  requireInput(brand && /^[\p{L}][\p{N}\p{L}·-]{1,31}$/u.test(brand) && !restriction.test(brand) &&
-    !/^(?:在|的|哪|怎么|有|都|去掉|拿掉|移去)/u.test(brand) && !/^.{2,}的./u.test(brand) &&
-    rest && !rest.replace(terms, "") && !/^(?:和|跟|与|或|、|以及)/.test(rest),
+  requireInput(namedBrand(brand) && rest && !rest.replace(terms, "") && !/^(?:和|跟|与|或|、|以及)/.test(rest),
   "请明确一个授权竞争品牌的登记全名。可以问“美菱冰箱在哪些价带和战场重点布局”。");
   return { category_code: category, view: "competitor_profile", brand, weeks, ...(channel && { channel }),
     ...(markets.length && { market: markets[0] }), ...(ends.length && { week: ends[0].toUpperCase() }) };

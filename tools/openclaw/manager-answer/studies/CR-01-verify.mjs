@@ -219,7 +219,8 @@ function checkReferences(d) {
   let i = 0;
   function take(label, path) {
     const row = d.report.findings[i++];
-    check(row.label === label && same(paths(row), [path]) && refs.get(row.evidence_refs[0]).excerpt === row.detail);
+    check(row.label === label && same(paths(row), Array.isArray(path) ? path : [path]) &&
+      refs.get(row.evidence_refs[0]).excerpt === row.detail);
     return refs.get(row.evidence_refs[0]);
   }
   const root = "/layout_comparison", locations = [];
@@ -228,7 +229,17 @@ function checkReferences(d) {
     take(c.channel + "布局与删款", path);
     locations.push(path);
   }
-  take("客群、价值与系列", root);
+  const best = d.layout_comparison.shared[0];
+  if (best) {
+    const j = d.members.findIndex(m => m.market.sku === best.example);
+    const k = d.audience_groups.findIndex(g => g.code === best.audience);
+    const proof = d.members[j].values[best.value][best.proof_index];
+    const ids = d.report.findings[i].evidence_refs;
+    take("客群、价值与系列", [root, "/series_groups",
+      "/members/" + j + "/values/" + escape(best.value) + "/" + best.proof_index, "/audience_groups/" + k + "/evidence"]);
+    check(refs.get(ids[2]).excerpt === proof.quote && refs.get(ids[2]).source === "同款方案原栏 " + proof.source.evidence_id &&
+      refs.get(ids[3]).excerpt === best.question_node);
+  } else take("客群、价值与系列", root);
   for (const v of d.value_groups.slice(0, 2)) {
     const j = d.members.findIndex(m => m.market.sku === v.skus[0]);
     const e = take("价值举例 · " + v.name, "/members/" + j + "/values/" + escape(v.code) + "/0");

@@ -73,7 +73,9 @@ def test_brand_winner_outside_band_and_tied_models(mixed):
     rows(mixed, "A", 90, 1)
     rows(mixed, "B", 90, 1)
     rows(mixed, "X", 150, 1)
-    channel, = report(mixed, channel="电商").layout_comparison.channels
+    first = report(mixed, channel="电商")
+    assert "不在首档" in first.follow_ups[0].answer
+    channel, = first.layout_comparison.channels
     assert channel.leaders == ("X",)
     assert channel.bands[0].leaders == ("A", "B")
     assert [t.sku for t in channel.removals] == ["A", "B", "X"]
@@ -171,6 +173,12 @@ def test_sdk_layout_identity_card_and_follow_ups(mixed):
         profile = read_competitor_profile(mixed, study, SizingFilter(), brand="甲甲")
         legacy = competitor_profile_report(profile, OperatingInput(**args))
         saved.append([args, legacy.model_dump(mode="json")])
+        x = next(m for m in profile.members if m.market.sku == "X")
+        e = AudienceEvidence(sku="X", question_node=x.market.fields[0].questions[0].node, evidence_ids=("a:1",))
+        group = AudienceGroup(code="tag", name="家庭", skus=("X",), evidence=(e,))
+        paired = profile.model_copy(update={"audience_groups": (group,), "no_common_audience_skus": ("A", "B", "Z")})
+        linked = competitor_profile_report(paired, OperatingInput(**args), study)
+        saved.append([args, linked.model_dump(mode="json")])
         return saved
 
     script = """

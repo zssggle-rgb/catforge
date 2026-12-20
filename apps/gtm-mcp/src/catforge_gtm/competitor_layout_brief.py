@@ -21,8 +21,8 @@ def _rank(groups, ranking):
 
     lead = groups[ranking.first[0]]
     first = tier(ranking.first, ranking.first_pct)
-    size = f"例中首项{len(lead.skus)}款，{len(lead.positive_skus)}款有正销额"
-    other = "，次档" + tier(ranking.second, ranking.second_pct) if ranking.second else "，没有更低的正额组"
+    size = f"首项覆盖{len(lead.skus)}款，其中{len(lead.positive_skus)}款有正销额"
+    other = "，次位为" + tier(ranking.second, ranking.second_pct) if ranking.second else "，没有次位可比"
     return f"{first}，{size}{other}"
 
 
@@ -33,8 +33,10 @@ def _leader(ch, models):
     note = f"等{len(ch.leaders)}款并列" if len(ch.leaders) > 1 else ""
     sku = ch.leaders[0]
     bands = [f"{b.market}·{b.name}" for b in ch.bands if sku in b.skus]
-    return f"{ch.channel}品牌销额首款为{names}{note}。{models[sku]}" + (
-        "有记录落在" + _short(bands) + "。" if bands else "没有已分档记录。")
+    outside = ch.band_ranking.first and not any(sku in ch.bands[i].skus for i in ch.band_ranking.first)
+    return f"{ch.channel}销额最高的是{names}{note}。{models[sku]}" + (
+        "有记录落在" + _short(bands) + "。" if bands else "没有已分档记录。") + (
+        "该款不在首档。" if outside else "")
 
 
 def _effect(ch, kind, noun, models):
@@ -89,6 +91,8 @@ def _channel(layout, ch, n, models):
         text += "没有同版可分档记录，价带重点待核。"
     if ch.unpriced_skus:
         text += f"{len(ch.unpriced_skus)}款有未分档记录或未报。"
+        if ch.unpriced_revenue is not None:
+            text += f"未分档观察销额{ch.unpriced_revenue:f}元。"
     if ch.fields:
         width = max(len(g.skus) for g in ch.fields)
         names = _short(f"{g.market}·{g.name}" for g in ch.fields if len(g.skus) == width)
@@ -150,6 +154,16 @@ def describe_layouts(data, query):
     roles = f"所选范围含我品{own}款、竞品{len(models) - own}款。"
     scope = w.add("客群、价值与系列", roles + _proof(data) + series, root, "同款同题与唯一登记系列", "conditional")
     series_ref = w.cite(series, "/series_groups", "登记系列与待核名单")
+    if c.shared:
+        best = c.shared[0]
+        j = next(i for i, m in enumerate(data.members) if m.market.sku == best.example)
+        p = data.members[j].values[best.value][best.proof_index]
+        code = best.value.replace("~", "~0").replace("/", "~1")
+        path = f"/members/{j}/values/{code}/{best.proof_index}"
+        ref = w.cite(p.quote, path, "同款方案原栏 " + p.source.evidence_id)
+        k = next(i for i, g in enumerate(data.audience_groups) if g.code == best.audience)
+        target = w.cite(best.question_node, f"/audience_groups/{k}/evidence", "同款客群选购问题")
+        w.findings[-1] = w.findings[-1].model_copy(update={"evidence_refs": (scope, series_ref, ref, target)})
     for i, v in enumerate(data.value_groups[:2]):
         sku = v.skus[0]
         index = next(j for j, m in enumerate(data.members) if m.market.sku == sku)

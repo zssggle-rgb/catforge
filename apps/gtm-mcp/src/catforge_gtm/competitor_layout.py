@@ -4,7 +4,7 @@ from collections import defaultdict
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from .catalog import Record, Text, Weekly, require
+from .catalog import ProductScope, Record, Text, Weekly, require
 from .market_size import MarketStudy, channel_sizes, composition, share
 from .retail import price_band
 
@@ -221,6 +221,8 @@ def rank_brand_layouts(data: "CompetitorProfile", study: MarketStudy) -> LayoutC
     products = {m.market.sku: m.market for m in data.members}
     expected = {m.sku: m for m in catalog.members if m.brand == data.brand and (not data.market or m.market == data.market)}
     require(products and products == expected and len(products) == len(data.members)
+            and data.scope.model_dump(include=set(ProductScope.model_fields)) ==
+            catalog.scope.model_dump(include=set(ProductScope.model_fields))
             and study.windows == data.windows and data.version == catalog.version
             and data.weekly_edition == study.weekly_edition, "竞争品牌成员或版本不一致")
     rules = {m.name: BandRule(cuts=m.cuts_cny, labels=m.labels) for m in catalog.markets
