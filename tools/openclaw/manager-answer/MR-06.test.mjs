@@ -102,6 +102,12 @@ test("installed share and price studies keep target share and price step on sepa
     ["按目标份额0%，能增加多少销额？", "0", "revenue"],
     ["如果销量份额达到15%，能多卖多少台？", "15", "units"],
     ["如果份额提高到15%，还能多卖多少台？", "15", "units"],
+    ["如果销量份额达到15.25%，预计可新增多少销额？", "15.25", "revenue"],
+    ["如果销量份额达到15.25%，预计能多卖多少台？", "15.25", "units"],
+    ["如果销量份额达到15.25%，新增金额多少？", "15.25", "revenue"],
+    ["按目标销量份额15.25%，补多少台？", "15.25", "units"],
+    ["按目标销量份额15.25%，大约还差多少台？", "15.25", "units"],
+    ["如果销量份额达到15.25%，能新增多少元？", "15.25", "revenue"],
   ]) {
     const own = "冰箱容声505";
     const single = await route(own + share);
@@ -157,7 +163,9 @@ test("the selected SKU binds both percentages and refuses a changed share or pri
   }
   for (const invalid of ["当前份额达到15%了吗？", "按销额目标份额15%，还有多少可争取空间？",
     "按目标销量份额120%，能多卖多少台？", "按目标份额10%或15%，还有多少可争取空间？",
-    "按目标销量份额15%，在城南店能多卖多少台？", "按目标销量份额15%再提高5个百分点，能多卖多少台？"]) {
+    "按目标销量份额15%，在城南店能多卖多少台？", "按目标销量份额15%再提高5个百分点，能多卖多少台？",
+    "如果销量份额达到15.25%，预计旗舰店可新增多少销额？", "按目标销量份额15.25%，上周补多少台？",
+    "如果销量份额达到15.25%，补贴多少台？", "按目标销量份额15.25%，补100元？"]) {
     for (const text of [invalid + hold, hold + invalid])
       await assert.rejects(route("冰箱样牌618" + text), Clarify, text);
   }
