@@ -53,7 +53,7 @@ TOOL = types.Tool(
     name="analyze_new_competitor_impact",
     description="传 own 查询一款我品的竞品，或传 competitor 反查一款竞品涉及哪些我品。"
                 "可按双向选购关系、类型及购买条件查询，也可查品牌原榜。"
-                "竞品低价对谁有影响、销量是否受冲击用 view=dynamics, compact=true。直接传竞品品牌及型号或冰箱容量简称，多款分开返回，按 manager_report 答复。",
+                "竞品低价对谁有影响、销量是否受冲击用 view=dynamics, compact=true。直接传竞品品牌及型号或冰箱容量简称，多款分开返回。原样输出 manager_report，另起一段照录 next_checks 的一项，不作其他改写。",
     inputSchema=CategoryImpact.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
         ChoiceReport | RankingReport | OwnCompetitorReport | DynamicsReport | ManagerBrief | Selection).json_schema(mode="serialization")},

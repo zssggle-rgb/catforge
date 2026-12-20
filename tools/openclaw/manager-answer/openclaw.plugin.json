@@ -1,0 +1,10 @@
+{
+  "id": "catforge-manager-answer",
+  "name": "CatForge manager answer",
+  "description": "Bind a local CatForge answer to the accepted turn's MCP result.",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}

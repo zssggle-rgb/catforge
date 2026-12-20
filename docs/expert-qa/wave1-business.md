@@ -21,7 +21,18 @@
 - [竞争动态](../../apps/gtm-mcp/src/catforge_gtm/competition_review.py) 使用末三周的我品减竞品销量差连续缩小、竞品减我品均价差连续下降作为观察信号。三周缺观测时保留未知。前后各四周另用同基础市场、同渠道、连续八周量额齐备的固定成员对比量额份额，单列末周和维持前期份额的差额。双方须在样本内。三周与四周判断可以不同，差额不能当作竞品抢走的销量。双品比较按当期观察口径单独标注。
 - [简报](../../apps/gtm-mcp/src/catforge_gtm/competition_brief.py) 同行绑定竞品、我品与渠道。优先核查有选购依据且量额份额双降、末周仍未完全恢复的组合。同渠道其他直接竞品降价放量可以作为核查线索。不能仅凭同时变化推断消费者转单。
 
-## 验收方法与范围
+## 经理简报的交付与复验
+
+本轮代码文件集摘要为 `9d7c1107a8e61d31e2a5ceb300be1c9e4ccf787d11bc20a5d27c82434cc1a0fb`，覆盖 GTM 源码、运维脚本、Skill 和本地交付客户端。沿用下文冰箱图包，单独记录本轮数据。
+
+1. 六题共用简报 1.2。页面直接展示本次 `structuredContent.manager_report` 的纯文本。需要下一步时，在同次 `next_checks` 中选一条。追问继续展示 `reply`，没有供本客户端交付的建议。竞品多款预览保留所有候选编号、同版号和分款缺报，不赋予单款编号。
+2. 在 [OpenClaw 本地插件](../../tools/openclaw/manager-answer/index.mjs) 中用 `before_agent_finalize` 读取本轮实际工具结果。按会话、已接受的回答摘要关联一次性回执。仅接受指定服务、工具和题号的结构化字段。多个结果须同版，竞品影响题优先取唯一 CR-07，其他场景须有唯一简报。更换工具别名或调用封装要先复验。
+3. [本地单轮客户端](../../tools/openclaw/manager-answer/ask.mjs) 只把用户原问题交给 OpenClaw 自选 Skill 和工具。最终正文直接取回执，末尾建议须与候选逐字相符，否则用首条并在审计中标记 `default`。回执冲突、缺失或工具失败无法取得简报时停止交付。客户端保证选中简报的内容完整，工具路由、证据是否足够和建议是否合适仍需独立验收。
+4. 使用受限的专用 OpenClaw 配置，MCP 别名为 `catforge`，仅加载受信任的工具和本仓库 Skill。将仓库内 `tools/openclaw/manager-answer` 的绝对路径追加至 `plugins.load.paths`，启用 `plugins.entries.catforge-manager-answer.enabled` 及该项的 `hooks.allowConversationAccess`。如启用允许列表，加入插件 ID。该权限能读取对话，限用于授权的隔离工作区。未修改共享网关。
+5. 从仓库根目录运行 `node tools/openclaw/manager-answer/ask.mjs '竞品完整型号近期价格有变化吗，对我们哪些产品有影响？这些产品的销量有没有受到冲击？'`。将“竞品完整型号”替换为实际品牌和型号。仅在私有验收环境于问题前加 `--audit`，取得草稿、正文、建议来源和版本。会话本身遵循 OpenClaw 留存策略。临时回执使用独立目录，用后清理。普通 `openclaw agent` 的草稿仍可能失真。
+6. 使用 `node --test tools/openclaw/manager-answer/*.test.mjs` 检查误写、缺证、跨轮和冲突。业务验收将五个原问题按轮交错，各开三个独立会话。分别比较工具选择、型号及版本、原稿逐字一致率、最终正文与 SDK 独立调用的逐字一致率及实际建议来源。按末三周、前后四周和独立重算结果判读业务含义。验收统计见 [PR #244](https://github.com/zssggle-rgb/catforge/pull/244)，未公开原始经营数据。
+
+## 上一版验收方法与范围
 
 从 `codex/expert-152` 的 `0f23d6fb` 出发。奥维 A 仅使用独立测试账号与冰箱图包副本，入口摘要 `1728bc530a90`，周成交摘要 `f1297f24a7d4`。服务、运维脚本与 Skill 文件集 SHA-256 为 `79cad197749110ea044170de269587b6aa62d75d1314b98f6bec5480b4c337ca`。不切换线上服务。
 

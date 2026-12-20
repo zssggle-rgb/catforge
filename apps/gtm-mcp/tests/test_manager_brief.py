@@ -98,6 +98,8 @@ def test_compact_views_and_continuations(sized):
                 d = r.structuredContent
                 validate(d, tool.outputSchema, format_checker=FormatChecker())
                 assert d["question_id"] == code and d["manager_report"] == r.content[0].text
+                assert d["method_version"] == "1.2" and d["next_checks"]
+                assert all(line.startswith("建议") for line in d["next_checks"])
                 if code in ("BA-05", "CR-06"):
                     assert "80台→18台" in d["manager_report"]
                 full = (await session.call_tool(tool.name, args)).structuredContent
@@ -105,6 +107,7 @@ def test_compact_views_and_continuations(sized):
                 for q in d["follow_ups"]:
                     f = dict(analysis_id=d["analysis_id"], question=q["question"])
                     res = await session.call_tool(tool.name, dict(args, compact=True, version=d["version"], follow_up=f))
+                    assert res.structuredContent["next_checks"] == []
                     assert res.structuredContent["reply"] == q and res.content[0].text == q["answer"]
     asyncio.run(run())
 
@@ -119,12 +122,16 @@ def test_impact_aliases_and_pressure(release):
     assert isinstance(options, Selection) and "不能自行选款" in options.text()
     assert "共2款候选" in options.text() and "去重关联2款我品" in options.text()
     assert "优先核查 电商" in options.text() and "不能排出哪款最低" in options.text()
+    assert options.next_checks and "销量不合并" in options.manager_report
+    assert "按型号对和渠道" in options.text()
     for which in ("both", "dynamics"):
         item = dispatch(mapping, CategoryImpact(competitor="样牌 BCD-405X", view=which, compact=True))
         brief = item.brief(item.original)
         assert "样牌 BCD-405X" in brief.text()
         assert "选购图两向已查" in brief.text() and "该竞品将1款我品列为备选" in brief.text()
+        assert brief.next_checks and all(line.startswith("建议") for line in brief.next_checks)
         if which == "dynamics":
+            assert "不能据此确认转单" in brief.text() and "量差" in brief.next_checks[0]
             assert "三周连续压力信号" in brief.text() and "26W08 我品减竞品" in brief.text()
             assert "竞品样牌 BCD-405X 销量" in brief.text()
             assert "0台→18台（基数不足）" in brief.text()

@@ -18,6 +18,7 @@ class Selection(Record):
     status: Literal["choose_model"] = "choose_model"
     field: Text
     options: tuple[Option, ...]
+    next_checks: tuple[Text, ...] = ()
     manager_report: Text
 
     def text(self):

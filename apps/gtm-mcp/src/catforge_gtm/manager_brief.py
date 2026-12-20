@@ -7,10 +7,21 @@ from .catalog import Record, Text
 from .categories import RoutingError
 
 
+# Only a next check is delegated to the agent. Its choice does not change the facts.
+CHECKS = {
+    "CR-05": ("建议核对双向选购条件与未覆盖的榜单。", "建议按使用场景复核能否相互替代。"),
+    "BA-05": ("建议核对缺报周、在售情况和活动权益。", "建议分渠道追踪下周销量与成交均价。"),
+    "PR-05": ("建议核对标称性能的测试条件。", "建议回看厂家规格和功能启用前提。"),
+    "CI-04": ("建议以实际访谈验证购买动机。", "建议按选购问题逐项核对产品回应。"),
+    "CR-06": ("建议优先核对双方可比的选购条件。", "建议按同渠道同周期跟踪成交差距。"),
+}
+
+
 class ManagerBrief(Record):
     compact: Literal[True] = True
     question_id: Literal["PR-05", "CI-04", "BA-05", "CR-05", "CR-06", "CR-07"]
-    method_version: Literal["1.1"] = "1.1"
+    method_version: Literal["1.2"] = "1.2"
+    next_checks: tuple[Text, ...] = ()
     manager_report: Text
     version: Text
     analysis_id: Text
@@ -30,11 +41,13 @@ class Delivery:
     original: Presentation
     question_id: str
     report: str
+    checks: tuple[str, ...] = ()
 
     def brief(self, full):
         # The original version and analysis_id also resolve the unabridged evidence.
         refs = {r for a in (*full.follow_ups, full.reply) if a for r in a.evidence_refs}
         return ManagerBrief(question_id=self.question_id, manager_report=self.report, version=full.version,
+                            next_checks=() if full.reply else self.checks or CHECKS[self.question_id],
                             category_code=full.scope.category_code, snapshot=full.scope.snapshot,
                             analysis_id=full.analysis_id, follow_ups=full.follow_ups, reply=full.reply,
                             evidence_paths={e.evidence_id: e.field_path for e in full.provenance.evidence
@@ -91,9 +104,11 @@ def quote(p, *, single=True):
         return "缺少可核对的链接到手报价。"
     run = max(listing.low_runs, key=lambda r: r.observed_days)
     label = "最低采样到手报价" if single else "本款链接采样到手报价"
+    observed = (f"{run.start}当日命中" if run.observed_days == 1
+                else f"{run.start}至{run.end}连续{run.observed_days}个采样日命中")
     return (f"{label}{num(listing.low_cny)}元，{listing.platform}·{listing.shop or '店铺待核'}，"
             f"链接{listing.goods_id or listing.platform_sku}，"
-            f"{run.start}至{run.end}连续{run.observed_days}个采样日命中。"
+            f"{observed}。"
             "权益、可购条件和持续性另核，不代表成交均价。")
 
 
