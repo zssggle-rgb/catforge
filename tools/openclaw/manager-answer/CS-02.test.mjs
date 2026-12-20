@@ -219,3 +219,39 @@ test("CS-02 cannot use a general licence for restricted footage or demonstration
     }
   }
 });
+
+test("CS-02 stops before a licence restricted by use, channel or recipient can become a general grant", async () => {
+  const { dispatch } = await import("./dispatch.mjs");
+  const signal = new AbortController().signal;
+  const unexpected = () => assert.fail("restricted materials must be clarified before a read or model call");
+  const ops = { read: unexpected, classify: unexpected, pick: unexpected };
+  const campaign = "甲牌505宣传方案怎么做？";
+  const video = "短视频可用，有同款样机和素材许可";
+  const store = "门店可用，有同款展机和素材许可";
+  for (const [base, restrictions] of [
+    [video, ["仅限内部", "只用于培训", "只允许在南京使用", "素材许可仅用于门店", "仅线下", "只对门店开放",
+      "不可商用", "授权只给经销商", "不允许公开", "使用范围待确认", "禁止发布", "限于试用",
+      "素材限门店使用", "限经销商使用", "授权不含广告", "未获使用许可", "不能用于广告", "禁止在电商使用"]],
+    [store, ["仅供经销商培训", "仅限某渠道", "仅限新品", "只做线上", "仅限内审", "内部专用",
+      "不得外发", "仅限本店使用", "不能对外投放", "用途受限", "非商用", "只能内部看",
+      "许可未获批准", "不得转发", "禁止转授权", "使用需另行授权", "素材受限"]],
+  ]) {
+    for (const phrase of restrictions) {
+      for (const question of [phrase + "，" + base, base + "。但" + phrase, base + "，" + phrase + "，产品审核已通过"]) {
+        await assert.rejects(dispatch(campaign + question, signal, ops),
+          error => error instanceof Clarify && /使用|发布/.test(error.message), question);
+      }
+    }
+  }
+  const normal = brief("仅门店可用，有同款展机和素材许可");
+  assert.deepEqual(brief("仅限门店可用，有同款展机和素材许可"), normal);
+  assert.deepEqual(brief("只做门店，有同款展机和素材许可").channels[0].resources, normal.channels[0].resources);
+  assert.deepEqual(brief("只讲小厨房，" + store), normal);
+  assert.deepEqual(brief("宣传方案只做门店").channels.map(row => row.channel), ["store"]);
+  assert.equal(brief("只要顾客记住卖点").goal, "recall");
+  assert.deepEqual(brief("厨房空间有限，" + store), normal);
+  assert.deepEqual(brief("短视频可用，只有同款样机").channels[0].resources, ["同款样机"]);
+  const expired = brief(video + "，素材使用权已过期").channels[0];
+  assert.deepEqual(expired.resources, ["同款样机"]);
+  assert.deepEqual(expired.withdrawn, ["素材许可"]);
+});

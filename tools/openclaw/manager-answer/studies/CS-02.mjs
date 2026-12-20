@@ -216,15 +216,30 @@ function withoutSubject(prompt, model) {
   return (trim ? prefix.slice(0, -label.length) : prefix) + text.slice(start + code.length);
 }
 
+// A channel selection can narrow a brief. A licence tied to that channel
+// cannot: the brief has no fields for permitted uses, recipients or regions.
+const campaign = "(?:宣传|传播|推广)(?:方案|计划)";
+const channelChoice = new RegExp("^(?:" + campaign + ")?[只仅](?:做|写|要|用|限|有|选|投|走)?" +
+  "(?:" + media.source + ")(?:(?:和|及|与|、|以及)(?:" + media.source + "))*" +
+  "(?:可用|能用|已开通|已确认可用|(?:导购)?(?:脚本|文案|话术|分镜|口播)|" + campaign + ")?$");
+const useLimit = /只|仅|限|专供|专用|专属|用途|(?:使用|授权|可用)范围|内部|内审|非商用|(?:地区|本地|线上|线下|本店|电商|平台)使用|另行授权/;
+const distribution = /公开|对外|外发|外传|外宣|外用|商用|商业使用|发布|分发|传播(?!方案|计划)|转(?:载|发|授权)|扩散|出街|剪辑|印刷|推广(?!方案|计划)|用于/;
+const unclearRights = /未获(?:得)?(?:使用)?(?:授权|许可)|(?:许可|授权)(?:未获|不含)|不含.{0,6}投放|不允许投放|使用权存疑|(?:素材|物料).{0,6}不能使用/;
+
 function requireSupportedUse(text) {
-  // The brief has no per-shot or per-demonstration grants. A general
-  // material licence must never override a restriction on its use.
+  // Check the whole request before assigning assets to media. Otherwise a
+  // late qualifier can start a new channel, or an earlier one can disappear.
   for (const part of clauses(text)) {
     const use = part.replace(/拍摄授权/g, "素材许可");
-    requireInput(!(/拍|录制|出镜|演示|展示|展出|试用|示范|摄像|录像|上镜|出样|实操/.test(use) &&
-      (uncertainUse.test(use) || /难以|避免|仅|只/.test(use))) &&
-      !/(?:只|仅)(?:能|可|允许|准|限|用|做|给|有|支持|保留|提供|供).*(?:核对表|清单|文字|资料|图文|文案|图片|静态|纸质|说明书)/.test(use),
-    "请先明确哪些物料获准使用、能否拍摄或现场演示。存在用途限制时请单列允许的物料再查询。");
+    if (channelChoice.test(use)) continue;
+    const scope = use.replace(/厨房(?:空间)?有限/g, "小厨房").replace(/只(?=讲|看)/g, "")
+      .replace(/^(?:只|仅仅?)(?:要|想|希望)(?:让)?(?:顾客|用户|消费者)?(?=记住|复述|完成比较|带着条件咨询)/, "")
+      .replace(/[只仅]有(?=(?:同款|同型号)?(?:样机|展机|安装图)|素材许可|素材授权|主播|直播间)/g, "");
+    const demo = /拍|录制|出镜|演示|展示|展出|试用|示范|摄像|录像|上镜|出样|实操/.test(use);
+    requireInput(!useLimit.test(scope) && !unclearRights.test(use) &&
+      !(distribution.test(use) && uncertainUse.test(use)) &&
+      !(demo && (uncertainUse.test(use) || /难以|避免|仅|只/.test(use))),
+    "请分别说明各渠道能使用哪些素材，是否允许拍摄、演示和公开发布。仅供内审的素材暂不安排对外制作。");
   }
 }
 
