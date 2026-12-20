@@ -276,3 +276,31 @@ test("neither campaign nor script can treat conditional publication as general a
   assert.deepEqual(scope.confirmed, ["review"]);
   assert.deepEqual(scope.channels.map(row => row.availability), ["available", "unavailable"]);
 });
+
+test("a ban on using material on a channel survives an earlier or later general permission", async () => {
+  const { dispatch } = await import("./dispatch.mjs");
+  const signal = new AbortController().signal;
+  const stop = () => assert.fail("read or agent call before clarifying media rights");
+  for (const medium of ["短视频", "门店", "直播", "详情页"]) {
+    const base = medium + "可用，有同款样机和素材许可，目标是合格咨询";
+    for (const request of ["甲牌505宣传方案怎么做？", "甲牌 BCD-505Z(E)帮我写" + medium + "口播？"]) {
+      for (const phrase of ["禁止在" + medium + "使用素材", "素材不得在" + medium + "使用",
+        "不允许在" + medium + "使用素材", "不能在" + medium + "用这份素材", "禁止在" + medium + "中用该素材",
+        "素材不可上网", "严禁在网上使用", "视频投放权未获批", "物料不得在" + medium + "播放",
+        "不允许向" + medium + "投放", "禁止将这份内容放到" + medium, "不准上" + medium,
+        "没有在" + medium + "使用素材的授权", "禁用此素材", "不让投" + medium]) {
+        for (const body of [phrase + "，" + base, base + "，但" + phrase]) {
+          await assert.rejects(dispatch(request + body, signal, { read: stop, classify: stop, pick: stop }),
+            e => e instanceof Clarify && /使用|发布|许可/.test(e.message), request + body);
+        }
+      }
+    }
+  }
+  const row = "短视频可用，有同款样机和素材许可";
+  for (const body of ["不投放门店，" + row, row + "，不投放门店"]) {
+    const { channels } = brief(body);
+    assert.equal(channels.find(c => c.channel === "store").availability, "unavailable");
+    assert.deepEqual(channels.find(c => c.channel === "short_video").resources, ["同款样机", "素材许可"]);
+  }
+  assert.deepEqual(brief(row + "，不能使用同款样机").channels[0].resources, ["素材许可"]);
+});

@@ -226,6 +226,25 @@ const useLimit = /只|仅|限|专供|专用|专属|用途|(?:使用|授权|可�
 const distribution = /公开|对外|外发|外传|外宣|外用|商用|商业使用|发布|分发|传播(?!方案|计划)|转(?:载|发|授权)|扩散|出街|剪辑|印刷|推广(?!方案|计划)|用于|广告|投流|购买流量/;
 const unclearRights = /未获(?:得)?(?:使用)?(?:授权|许可)|(?:许可|授权)未获|不含.{0,6}投放|不允许投放|使用权存疑|(?:素材|物料).{0,6}不能使用/;
 
+// Channel availability and a withdrawn asset are representable states.
+// A restriction on *using* that asset in a medium is not. Inspect the
+// whole clause before readChannels can assign a later general permission.
+const singleState = new RegExp("^(?:" + deny + ")(?:" + media.source + "|" + assetName + ")$");
+const namedMedia = new RegExp(media.source);
+const useObject = /素材(?!许可|授权|使用权)|物料|图片|资料|内容|文案|海报|照片|视频素材/;
+const useAction = /使用(?!权|许可)|投放|上网|上线|上传|播放|播出|投播|刊登|推送|发送|发到|放到|放在/;
+const forbidden = /禁止|禁用|严禁|不准|不得|不许|不允|不能|不可|不让|无法|未经|未获|未取得|没有|无权|勿|别在/;
+
+function restrictedMaterial(clause) {
+  const part = clause.replace(/素材使用权/g, "素材许可");
+  if (singleState.test(part)) return false;
+  if (uncertainUse.test(part) && /投放权|传播权|使用权|发布权/.test(part)) return true;
+  if (!forbidden.test(part)) return false;
+  if (useObject.test(part) || useAction.test(part)) return true;
+  const rest = part.replace(media, "").replace(/可用|能用/g, "");
+  return namedMedia.test(part) && /在|到|向|上|用|发|投|放|传|播/.test(rest);
+}
+
 function conditionalUse(part) {
   // Evaluate exceptions in either order, including "短视频不在授权内".
   if (/授权|许可|版权|使用权/.test(part) &&
@@ -249,7 +268,7 @@ function requireSupportedUse(text) {
       .replace(/^(?:只|仅仅?)(?:要|想|希望)(?:让)?(?:顾客|用户|消费者)?(?=记住|复述|完成比较|带着条件咨询)/, "")
       .replace(/[只仅]有(?=(?:同款|同型号)?(?:样机|展机|安装图)|素材许可|素材授权|主播|直播间)/g, "");
     const demo = /拍|录制|出镜|演示|展示|展出|试用|示范|摄像|录像|上镜|出样|实操/.test(use);
-    requireInput(!useLimit.test(scope) && !unclearRights.test(use) && !conditionalUse(use) &&
+    requireInput(!useLimit.test(scope) && !unclearRights.test(use) && !conditionalUse(use) && !restrictedMaterial(use) &&
       !(distribution.test(use) && uncertainUse.test(use)) &&
       !(demo && (uncertainUse.test(use) || /难以|避免|仅|只/.test(use))),
     "请分别说明各渠道能使用哪些素材，是否允许拍摄、演示和公开发布。仅供内审的素材暂不安排对外制作。");
