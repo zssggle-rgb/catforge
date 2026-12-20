@@ -63,8 +63,14 @@ export function* capacityMentions(prompt) {
 
 // The gateway replaces the exact alias with the selected brand and code.
 // Use the same grammatical boundary before and after that substitution.
-export function afterChoiceVerb(prefix) {
-  return prefix.split(/放弃了?|(?:选择|选|买)了/u).at(-1);
+export function subjectPrefix(prefix, tail) {
+  // 以 and 拿 may be part of the brand. Only strip a leading preposition
+  // when the other half of the comparison immediately follows this SKU.
+  if (/^\s*(?:作为|用作|当作|为|做|作)(?:对标|对照|参考|竞品)/u.test(tail)) {
+    const pair = prefix.match(/(?:^|[\s,。?!、]|电商|冰箱|请)(?:以|拿)(\p{Script=Han}{2,8}|[A-Z]{2,14})$/u);
+    if (pair) prefix = pair[1];
+  }
+  return prefix.split(/放弃了?|(?:选择|选|买)了|(?:参考|对标|对照)款?|升级|改造/u).at(-1);
 }
 
 // The market tool looks up a bare model, so a successful lookup alone does
@@ -83,7 +89,8 @@ export function checkNamedBrands(prompt, products) {
       .trimEnd()
       .replace(/(?:(?:[:(【\[]|冰箱|空调|洗衣机|彩电|电视|冰柜|油烟机|电热水器|这款|这台|上周|本周|近期|最近)\s*){1,6}$/u, "")
       .trimEnd();
-    const token = afterChoiceVerb(before).split(/(?:请问|知道|了解|帮我|分析|看看|比较|对比|换成|关于|查下|一下|顾客|选择|购买|买|给|与|跟|把|查|看|和|对|比|用|或|选|让|为|问|是|从|将|到|竞品|我品|本品|平台电商|专业电商|冰箱|空调|洗衣机|彩电|电视|冰柜|油烟机|电热水器|\bVS\.?\b|[\s，,。？?、])/u).at(-1);
+    const prefix = subjectPrefix(before, text.slice(match.index + code.length));
+    const token = prefix.split(/(?:请问|知道|了解|帮我|分析|看看|比较|对比|换成|关于|查下|一下|顾客|选择|购买|买|给|与|跟|把|查|看|和|对|比|用|或|选|让|为|问|是|从|将|到|竞品|我品|本品|平台电商|专业电商|冰箱|空调|洗衣机|彩电|电视|冰柜|油烟机|电热水器|\bVS\.?\b|[\s，,。？?、])/u).at(-1);
     if (!/^(?:\p{Script=Han}{2,8}|[A-Z]{2,14})$/u.test(token) ||
         /^(?:消费者|用户|产品|冰柜|油烟机|电热水器|市场|单品|品牌|系列|重点产品|SKU|REFRIGERATOR|AC|TV|WASHER|FREEZER)$/u.test(token)) continue;
     const actual = names.get(code);
