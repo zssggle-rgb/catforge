@@ -111,7 +111,8 @@ test("a capacity with an unresolved suffix never reads or renders the base produ
   for (const variant of ["甲牌505（E）", "乙牌 619 (E)", "甲牌505-E", "丙牌600 E版",
     "甲牌505L－Ｅ", "甲牌505 (E", "甲牌505E版", "甲牌505升级版", "甲牌505（旗舰版）",
     "甲牌505—旗舰版", "乙牌619尊享版", "乙牌619【E】", "甲牌505·E版", "丙牌600（升级款）",
-    "甲牌505与乙牌619【E】", "甲牌505·纪念版", "乙牌619 [V2]", "乙牌619 2026款"]) {
+    "甲牌505与乙牌619【E】", "甲牌505·纪念版", "乙牌619 [V2]", "乙牌619 2026款",
+    "甲牌505的升级版", "甲牌505的E版", "乙牌619冰箱（E）", "甲牌505冰箱-E", "甲牌505 的 冰箱 升级版"]) {
     for (const modules of [sku, new Map()]) {
       await assert.rejects(dispatch(variant + "的卖点是什么？", signal, {
         modules, classify: () => assert.fail("suffix dropped before classification"),
@@ -136,7 +137,8 @@ test("comparison, week, dimension and price qualifiers survive model routing", a
     assert.deepEqual((await route(prompt, pair)).models, ["甲牌505", "乙牌619"]);
   }
   const single = one("PS-01", {args: ctx => ({own: ctx.models[0], lookup: "model", channel: ctx.channel})});
-  for (const clause of ["（26W47）", "（90°开门）", " -5%", "（5%降幅）", " - 5.2 %", "（专业电商）", "的版本"]) {
+  for (const clause of ["（26W47）", "（90°开门）", " -5%", "（5%降幅）", " - 5.2 %", "（专业电商）", "的版本",
+    "冰箱", "（90度开门）", "冰箱（90度开门）"]) {
     const prompt = "甲牌505" + clause + "，专业电商要多卖多少台？";
     const task = await route(prompt, single);
     assert.deepEqual(task.models, ["甲牌505"]);

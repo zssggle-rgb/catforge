@@ -1,4 +1,5 @@
 import { plan, explicitModels, Clarify } from "./task.mjs";
+import { answerJoint } from "./joint-study.mjs";
 import { verifyBrief, renderAnswer } from "./contract.mjs";
 import { acceptStudy, resolvePointer } from "./study-receipt.mjs";
 import { bindFollowUps, inspectReceipt } from "./follow-binding.mjs";
@@ -122,10 +123,16 @@ export function continueWith(prior, selected) {
 
 // One immutable primary read per decision. A timeout, an invalid answer or a data
 // gap must not cause a second question to take its place.
-export async function dispatch(prompt, signal, { classify, read, pick, modules }, resume) {
-  const planned = await plan(prompt, classify, resume, modules);
+export async function dispatch(prompt, signal, ops, resume) {
+  const task = await plan(prompt, ops.classify, resume, ops.modules);
+  if (task.additional) return answerJoint(task, signal, ops, runOne);
+  return runOne(task, signal, ops);
+}
+
+async function runOne(planned, signal, { read, pick }) {
   const task = { ...planned, args: structuredClone(planned.args) };
   if (!task.study) task.args.with_evidence = true;
+  const { prompt } = task;
   signal.throwIfAborted();
   // read is the authorized transport, never a derived page cache. Preserve
   // the request across retries, even when the transport mutates its argument.
