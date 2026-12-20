@@ -201,6 +201,16 @@ test("an extra variant after a complete model cannot silently become the base lo
   }
 });
 
+test("purchase and rejection verbs remain in the question, outside the selected brand", async () => {
+  const modules = one("CI-05", { args: ({models}) => ({sku: models[0], lookup: "model"}) });
+  for (const verb of ["放弃", "放弃了", "买了", "选择了", "选了"]) {
+    const prompt = "用户" + verb + "甲牌 613的原因是什么？";
+    const planned = await route(prompt, modules);
+    assert.equal(planned.args.sku, "甲牌 613");
+    assert.equal(planned.prompt, prompt);
+  }
+});
+
 test("comparison, week, dimension and price qualifiers survive model routing", async () => {
   const pair = one("PI-02", {args: ctx => ({own: ctx.models[0], competitor: ctx.models[1],
     lookup: "model", channel: ctx.channel})});

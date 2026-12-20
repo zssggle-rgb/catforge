@@ -334,6 +334,10 @@ test("bind each brand to its complete model even when the request looks up the b
 
 test("full model comparisons bind both brands while preserving the connector", () => {
   const products = new Map([["AB-301X", "品牌甲 AB-301X"], ["CD-402Y", "品牌乙 CD-402Y"]]);
+  for (const verb of ["放弃", "放弃了", "买了", "选择了", "选了"]) {
+    checkNamedBrands("用户" + verb + "品牌甲 AB-301X 的原因是什么？", products);
+    assert.throws(() => checkNamedBrands("用户" + verb + "品牌乙 AB-301X 的原因是什么？", products), /核对/);
+  }
   for (const connector of ["vs.", "VS", "和", "对比"]) {
     checkNamedBrands("AB-301X " + connector + " CD-402Y", products);
     checkNamedBrands("品牌甲（AB-301X） " + connector + " 品牌乙：CD-402Y", products);
