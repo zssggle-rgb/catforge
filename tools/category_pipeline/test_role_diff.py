@@ -71,6 +71,18 @@ class TestDifference(TestCase):
         node["passages"]["r"]["text"] = "手动调节输出速率7kg"
         self.assertEqual("route_candidate", self.checked()["reasons"]["h"]["decision"])
 
+    def test_pair_survives_abstention(self):
+        prior = self.data["facts"]["products"]["a"]["comparisons"]["b"]["reasons"]["h"]
+        prior.update(state="收窄", refs=["r"])
+        g = build.generate(self.data, self.keys, [])
+        result = g["products"]["a"]["peers"]["b"]["reasons"]["h"]
+        self.assertIsNone(result["review"])
+        self.assertEqual("收窄", result["evidence_pair"]["scope"])
+        audit.verify(g, self.data, self.keys, [])
+        result["evidence_pair"]["right"][0]["text"] = "wrong"
+        with self.assertRaises(ValueError):
+            audit.verify(g, self.data, self.keys, [])
+
     def test_budget_and_unsupported_answers(self):
         ask = Mock(return_value={"rows": [[1, "输出速率", "输出速率"], [2, "输出速率", "输出速率"]]})
         self.assertFalse(build.review(self.data, self.keys, 0, ask))

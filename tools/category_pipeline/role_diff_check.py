@@ -156,6 +156,14 @@ def _trial(facts, s, t, h, ballot):
     refs = sorted(old["refs"]) if before in {"保留", "收窄"} else []
     source, target = facts["index"][s], facts["index"][t]
     require(all(r in target["passages"] for r in refs), "对手引文丢失")
+    evidence = None
+    if refs:
+        aligned = []
+        for node, keys in [(source, source["reasons"][h]["refs"]), (target, refs)]:
+            aligned.append([dict(ref=k, source=item["evidence_id"], text=item["text"])
+                            for k, item in sorted(node["passages"].items()) if k in keys])
+        if all(aligned):
+            evidence = dict(scope=before, left=aligned[0], right=aligned[1])
     paths = {}
     for q, field in target["fields"].items():
         own = source["fields"].get(q, {})
@@ -176,7 +184,8 @@ def _trial(facts, s, t, h, ballot):
         accepted = dict(left=left, right=right, quotes=quotes)
         decision = "route_candidate"
     rates = _metrics(source, target, h)
-    return dict(inherited=before, shared_refs=refs, review=accepted, rates=rates, context_leads=context, standards=paths,
+    return dict(inherited=before, shared_refs=refs, evidence_pair=evidence,
+                review=accepted, rates=rates, context_leads=context, standards=paths,
                 decision="reported_rate" if rates else decision)
 
 
@@ -213,7 +222,7 @@ def verify(graph, data, keys, votes):
     facts = data["facts"]
     require(len(keys) == len(set(keys)) > 0 and set(graph["products"]) == set(keys)
             and set(keys) <= facts["index"].keys(), "范围不符")
-    meta = dict(schema="peer-contrast-v1", source=data["pins"], scope=facts["scope"],
+    meta = dict(schema="peer-contrast-v2", source=data["pins"], scope=facts["scope"],
                 review_status="candidate", confidence="supply_only")
     require(fingerprint(meta) == fingerprint({k: v for k, v in graph.items() if k != "products"}),
             "候选角色、来源或范围错误")
@@ -234,6 +243,7 @@ def verify(graph, data, keys, votes):
                     record = _trial(facts, s, t, h, ballots.pop((s, t, h), None))
                     results[h] = record
                     counts[record["decision"]] += 1
+                    counts["evidence_pairs"] += int(bool(record["evidence_pair"]))
             peers[t] = dict(relation=relation, registration=config, reasons=results)
             counts.update(peers=1, registrations=len(config), comparisons=len(results),
                           parallel=sum(bool(v["parallel"]) for v in config.values()))
