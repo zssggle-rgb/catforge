@@ -1,5 +1,6 @@
 import { plan, explicitModels, Clarify } from "./task.mjs";
 import { answerJoint } from "./joint-study.mjs";
+import { selectionScopes } from "./study.mjs";
 import { verifyBrief, renderAnswer } from "./contract.mjs";
 import { acceptStudy, resolvePointer } from "./study-receipt.mjs";
 import { bindFollowUps, inspectReceipt } from "./follow-binding.mjs";
@@ -137,6 +138,7 @@ export function continueWith(prior, selected) {
   if (prior.binding.studyPicks) {
     check(model && Array.isArray(prior.source) && prior.source.length === prior.models.length);
     resume.studySequence = prior.binding.studySequence;
+    resume.studyScopes = prior.binding.studyScopes;
     resume.studyPicks = [...prior.binding.studyPicks, { field: prior.field, model, label: selected,
       sku: prior.source[prior.models.indexOf(selected)] }];
   }
@@ -194,6 +196,7 @@ async function runOne(planned, signal, { read, pick }) {
   if (task.study && answer.models.length) {
     result.binding.studyPicks = task.study.picks;
     result.binding.studySequence = task.study.sequence;
+    result.binding.studyScopes = selectionScopes(task, answer.version);
   }
   return bindFollowUps(task, data, bound, result);
 }
