@@ -96,6 +96,8 @@ def _configurations(w, data):
         values = list(dict.fromkeys(str(v) for m in row.target if (v := known(m.value)) is not None))
         detail = "本款登记为" + "、".join(values) + "。" if values else "本款登记值待核。"
         if row.status == "descriptive":
+            if row.field == "refrigerating_capacity":
+                detail += f"登记单位为{row.definition.unit}。"
             if data.market.band:
                 counts = "、".join(f"{key} {n} 款" for key, n in row.peer_counts.items())
                 if counts:
@@ -103,8 +105,10 @@ def _configurations(w, data):
                 detail += f"登记未知 {row.unknown_peers} 款。"
             detail += "分类仅供核对，不据此排列优劣。"
         elif row.status == "not_comparable":
+            boundary = {"energy_level": "能效标准待核", "power_consumption": "耗电量测法与单位待核",
+                        "refrigerating_capacity": "冷藏容量单位或登记口径待核"}
             detail += "不可比。" + (row.definition.boundary if row.definition and row.definition.boundary
-                                   else "登记口径待核") + "。"
+                                   else boundary.get(row.field, "登记口径待核")) + "。"
         else:
             detail += "证据不足，需核对缺项或冲突记录。"
         w.add(label, detail, f"/benchmark/configurations/{index}", "T2 字段字典与原始配置", "conditional")

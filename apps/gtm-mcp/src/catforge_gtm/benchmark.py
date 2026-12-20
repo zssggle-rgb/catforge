@@ -5,11 +5,12 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from .catalog import MAX_OWN, Material, ProductScope, Record, Selector, Text, known, require
+from .catalog import MAX_OWN, Material, ProductScope, Record, Selector, Text, canonical_hash, known, require
 from .conditions import Check, Dimension, Drawer, check_condition
 from .definition import ProductDefinition, read_product_definitions
 from .knowledge import Knowledge, ParameterInfo, read_products
 from .market import MarketFilter, MarketMap, MarketMember, read_market_map
+from .retail import mean, price_band
 from .semantic import Edition
 
 InstallationCondition = Annotated[Dimension | Drawer, Field(discriminator="metric")]
@@ -115,6 +116,21 @@ class ReferenceScope(Record):
     members: tuple[BandMember, ...]
 
 
+def _verify_price(snapshot, member, channel):
+    """Check the MR-03 assignment against this release, including omitted or stale prices."""
+    bands = snapshot.market_bands
+    price = (None, None, None)
+    if channel and member.market in bands.cuts:
+        rows = [w for w in snapshot.catalog.retail.get(member.sku, ())
+                if w.channel == channel and w.week == bands.period]
+        require(len(rows) <= 1 and all(w.sku == member.sku for w in rows), "分档周成交记录重复或机型错位")
+        if rows and rows[0].quantity and rows[0].amount:
+            row = rows[0]
+            price = (mean(row.quantity, row.amount), row.evidence_id,
+                     price_band(row, bands.cuts[member.market], bands.labels[member.market]))
+    require(price == (member.price_cny, member.price_evidence, member.band), "分档周成交依据不一致")
+
+
 def _complete_map(snapshot, channel, version):
     result = read_market_map(snapshot, MarketFilter(channel=channel), version=version)
     catalog = snapshot.catalog
@@ -127,19 +143,23 @@ def _complete_map(snapshot, channel, version):
         bands = snapshot.market_bands
         require(bands.facts == result.scope.fact_manifest_hash and bands.battle == result.edition.manifest_sha256
                 and result.price_period == bands.period and result.weekly_version == snapshot.weekly_edition.version
-                and channel in result.channels and result.band_basis, "分档依据或业务周不匹配")
+                and result.channels == bands.channels and channel in result.channels
+                and result.band_basis == "band_basis:" + canonical_hash(bands.model_dump(mode="json")),
+                "分档依据或业务周不匹配")
     for m in result.members:
         item = catalog.view(m.sku)
         require((m.node, m.model, m.brand) == (item.node, item.model, item.brand)
                 and (m.source in ("graph", "supplement")) == bool(m.market)
                 and (m.band is None or (channel and m.market and m.price_evidence and m.price_cny)),
                 "市场成员或分档证据不一致")
+        _verify_price(snapshot, m, channel)
     return result
 
 
 def _check_definition(definition, row, market_map):
     p = definition.product
     require(definition.scope == market_map.scope and definition.version == market_map.version
+            and definition.editions.get("battlefield") == market_map.edition
             and (p.sku, p.node, p.model, p.brand) == (row.sku, row.node, row.model, row.brand),
             "产品定义与市场成员不一致")
 
@@ -203,8 +223,11 @@ def _configurations(target: Knowledge, peers: list[Knowledge]):
         if _registered_value(materials) is not None:
             # A valid categorical registration describes configuration, while units or
             # test-standard gaps explicitly bar comparison even if both sides have values.
-            status = ("descriptive" if definition and definition.status == "已确认"
-                      and field != "energy_level" else "not_comparable")
+            # The dictionary cannot certify a shared energy standard or consumption test procedure.
+            descriptive = (definition and definition.status == "已确认"
+                           and field not in ("energy_level", "power_consumption")
+                           and (field != "refrigerating_capacity" or known(definition.unit)))
+            status = "descriptive" if descriptive else "not_comparable"
         yield RecordedConfiguration(field=field, definition=definition, target=materials, status=status,
                                     peer_counts=dict(sorted(counts.items())) if status == "descriptive" else {},
                                     unknown_peers=len(peers) - sum(counts.values()))

@@ -154,6 +154,54 @@ def test_full_membership_and_channel_switch(cohort, monkeypatch):
         _report(snap, WIDTH)
 
 
+def test_rejects_wrong_week_or_repeated_price_evidence(cohort, monkeypatch):
+    full = read_market_map(cohort, MarketFilter(channel="平台"))
+    stale = full.members[-1].model_copy(update={"price_evidence": "other-channel"})
+    with monkeypatch.context() as patch:
+        patch.setattr("catforge_gtm.benchmark.read_market_map", lambda *a, **kw: full.model_copy(
+            update={"members": (*full.members[:-1], stale)}))
+        with pytest.raises(ValueError, match="成交依据"):
+            _report(cohort, WIDTH)
+    actual, = cohort.catalog.retail["A"]
+    other = actual.model_copy(update={"week": "26W46", "amount": actual.amount - 1})
+    cohort.catalog.retail["A"] = (actual, other)
+    assert _report(cohort, WIDTH).benchmark.market.band == "1000及以上"
+    cohort.catalog.retail["A"] = (actual, actual)
+    with pytest.raises(ValueError, match="重复"):
+        _report(cohort, WIDTH)
+
+
+def test_no_numeric_comparison_without_units_and_test_standard(cohort):
+    for field in ("power_consumption", "refrigerating_capacity", "energy_level"):
+        cohort.knowledge.parameters[field] = dict(status="已确认", unit="-")
+        for sku in ("A", "B"):
+            material = Material(kind="parameter", source="sample", evidence_id=f"{field}-{sku}",
+                                label=field, value=0.0)
+            cohort.catalog.materials[sku] = (*cohort.catalog.materials.get(sku, ()), material)
+    report = _report(cohort, WIDTH)
+    assert all(row.status == "not_comparable" and not row.peer_counts for row in report.benchmark.configurations[-3:])
+    assert "本款登记为0.0" in report.text() and report.number_literals["power_consumption-A"] == "0.0"
+    cohort.knowledge.parameters["refrigerating_capacity"]["unit"] = "L"
+    report = _report(cohort, WIDTH)
+    assert report.benchmark.configurations[-1].peer_counts == {"0.0": 1}
+    assert "登记单位为L" in report.text()
+
+
+def test_tighter_condition_changes_all_checks_even_if_everyone_fails(cohort):
+    for sku in cohort.catalog.retail:
+        profile = cohort.knowledge.profiles[sku]
+        q = profile.questions[0]
+        title = "60cm宽度" if sku == "A" else "600mm宽度"
+        profile.questions[0] = q.model_copy(update={"paths": (q.paths[0].model_copy(
+            update={"response": title, "quote": title}),)})
+    exact = _report(cohort, WIDTH | dict(maximum="600"))
+    tighter = _report(cohort, WIDTH | dict(maximum="599"))
+    assert exact.benchmark.capabilities[0].passed == 4 and exact.benchmark.capabilities[0].target.excess == 0
+    assert tighter.benchmark.capabilities[0].failed == 4 and tighter.benchmark.capabilities[0].status == "comparable"
+    assert "超出上限 1 mm" in tighter.summary and "相当" in tighter.summary
+    assert tighter.analysis_id != exact.analysis_id
+
+
 def test_exact_axis_object_and_explicit_drawer(cohort):
     profile = cohort.knowledge.profiles["A"]
     original = profile.questions[0]
@@ -178,6 +226,9 @@ def test_exact_axis_object_and_explicit_drawer(cohort):
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node is provided by the GTM CI job")
 def test_sdk_profile_and_node_share_the_same_receipts(cohort):
+    cohort.catalog.materials["A"] += (Material(kind="parameter", source="sample", evidence_id="power-A",
+                                               label="power_consumption", value=0.0),)
+
     async def run(snapshot):
         cases = []
         async with client(application(snapshot, "fixture")) as session:

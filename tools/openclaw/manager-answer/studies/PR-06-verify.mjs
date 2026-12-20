@@ -57,7 +57,8 @@ function verifyScope(data, ctx) {
     cap && /^[A-Z]+-(\d+)/u.exec(model)?.[1] === cap[1]));
   check(["graph", "supplement", "conflict", "unassigned"].includes(m.source) &&
     (["graph", "supplement"].includes(m.source) === text(m.market)) &&
-    (m.band == null ? !m.price_evidence : text(m.market) && text(m.price_evidence) && Number(m.price_cny) > 0));
+    (m.band == null || text(m.band) && text(m.price_evidence)) &&
+    (m.price_evidence == null ? m.price_cny == null : text(m.market) && text(m.price_evidence) && Number(m.price_cny) > 0));
   if (d) check(d.question_id === "PR-05" && d.method_version === "1.0" &&
     d.version === data.version && same(d.scope, b.scope) && same(d.editions.battlefield, b.market_edition) &&
     ["sku", "node", "model", "brand"].every(k => d.product[k] === m[k]));
@@ -74,7 +75,7 @@ function verifyScope(data, ctx) {
   const members = r.members;
   check(distinct(members.map(x => x.sku)) && distinct(members.map(x => x.node)) &&
     members.every(x => text(m.market) && x.market === m.market && text(x.model) &&
-      (x.band == null ? !x.price_evidence : text(x.price_evidence))));
+      (x.band == null || text(x.band) && text(x.price_evidence))));
   const target = members.find(x => x.sku === m.sku);
   check(m.market ? target && ["node", "model", "band", "price_evidence", "evidence_id"].every(k => m[k] === target[k])
     : !members.length);
@@ -158,7 +159,8 @@ function verifyCapabilities(b, coverage, expected) {
     const counts = Object.values(item.peer_counts);
     check(Number.isInteger(item.unknown_peers) && item.unknown_peers >= 0 && item.unknown_peers <= b.peers.length);
     if (item.status === "descriptive") {
-      check(item.definition?.status === "已确认" && item.field !== "energy_level" &&
+      check(item.definition?.status === "已确认" && !["energy_level", "power_consumption"].includes(item.field) &&
+        (item.field !== "refrigerating_capacity" || text(item.definition.unit) && item.definition.unit.trim() !== "-") &&
         counts.every(v => Number.isInteger(v) && v > 0) && counts.reduce((n, v) => n + v, item.unknown_peers) === b.peers.length);
     } else check(!counts.length && ["insufficient", "not_comparable"].includes(item.status));
   }

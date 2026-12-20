@@ -29,6 +29,8 @@ test("ask for a channel before the original question, preserve variants and adja
   assert.equal(task.args.sku, model);
   assert.equal(task.args.category_code, "REFRIGERATOR");
   assert.equal(task.args.channel, "平台电商");
+  const dated = await route("小美 XX-2024A 在专业电商同档表现咋样");
+  assert.equal(dated.args.sku, "XX-2024A");
   for (const s of ["小美505产品定义", "小美505主打什么卖点", "小美505同档参考份额还有多少增长空间",
     "小美505为何少卖了", "小美505在同价位的销量排名", "小美505用户购买理由", "小美505同档有哪些竞品"]) {
     assert.equal(study.match({ prompt: s, models: ["小美505"] }), 0);
@@ -42,6 +44,8 @@ test("keep the measurement, axis, unit and open angle, clarify other constraints
   assert.deepEqual((await route(prefix + "机身深度≤60.5CM，开门90°能取出整个抽屉吗？")).args.conditions,
     [{ metric: "body_depth", maximum: "60.5", unit: "cm" }, { metric: "drawer_removal_90" }]);
   for (const s of ["柜位宽只有60厘米", "机身宽60厘米", "整机宽度不超过0mm", "整机深度不超过60.5555cm",
+    "机身宽度不超过600mm，深度65行吗", "机身宽度最多600mm，机身深度要合适", "机身宽不超过600mm²",
+    "机身深度上限60cm还要能塞进门", "机身深度上限60cm左右", "机身宽不超过600mm或开门90°取出抽屉",
     "机身宽不超过600mm且机身深不超过60cm", "宽度不超过600mm", "柜位只有60厘米", "机身宽小于600mm",
     "机身宽不超过600mm且高度不超过2米", "机身深度最大为60cm，另需散热", "开门80°完整取出抽屉",
     "90°开门怎么样", "上半年优势", "近四周有优势吗", "只比竞品，有什么优势", "价带3000至低于5000优势",
@@ -50,6 +54,24 @@ test("keep the measurement, axis, unit and open angle, clarify other constraints
   }
   await assert.rejects(route("小美505+Pro在专业电商同档强在哪"), Clarify);
   await assert.rejects(route("小美505洗衣机在专业电商同档强在哪"), Clarify);
+});
+
+test("allow specific metrics but never silently broaden a requested subset to all peers", async () => {
+  const base = "容声505专业电商同价位有优势吗？";
+  for (const subset of ["只看海尔", "只跟美的比", "只和同品牌的比", "仅限美菱和海尔", "只看三千元以内的",
+    "仅考虑一级能效", "只看3000元以内的", "就看云舟", "单看东岳家的", "只比自家", "只看制冷方式是风冷的",
+    "只看能效等级和飞舟", "只看机身宽度不超过750毫米的机型", "跟云舟比", "不含竞品", "限于十字门冰箱"]) {
+    let calls = 0;
+    await assert.rejects(dispatch(base + subset, signal, { modules, read: () => { calls++; } }),
+      e => e instanceof Clarify && /完整参考组/.test(e.message), subset);
+    assert.equal(calls, 0);
+  }
+  const original = (await route(base)).args;
+  for (const metric of ["只看能效等级", "仅关注制冷方式和嵌入类型", "单看制冰方式、温控方式", "只比冷藏容量与耗电量"]) {
+    assert.deepEqual((await route(base + metric)).args, original);
+  }
+  assert.deepEqual((await route(base + "只看机身宽度不超过750毫米")).args.conditions, [{ ...width, maximum: "750" }]);
+  assert.deepEqual((await route(base + "只看开门90°完整取出抽屉")).args.conditions, [{ metric: "drawer_removal_90" }]);
 });
 
 function sign(data) {
