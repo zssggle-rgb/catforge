@@ -1,5 +1,6 @@
 import { asksIfCutHelps, explicitModels, hasUnresolvedVariant, modelText, requireInput } from "../study-kit.mjs";
 import { verify } from "./PS-01-verify.mjs";
+import { spaceGoal } from "./space-intent.mjs";
 
 const otherOwner = /跟价|冲击|抢量|威胁|竞争压力|同门倒挂|价格梯度|价格体系|产品组合|发券|优惠券|限时|大促|促销|满减|补贴/u;
 const already = /(?:已经?|刚刚?|上周已?经?|之前|上次)(?:把.{1,15})?(?:下调|上调|调价|降价?|涨价?)|(?:下调|上调|调价|降价?|涨价?)(?:了|过|完)|调价后.{0,8}(?:表现|怎么样|效果|如何)|(?:降价?|涨价?).{0,10}后.{0,12}(?:为什么|为何|放弃|购买|下单|效果|有效)/u;
@@ -77,20 +78,25 @@ function direction(text) {
   return { side: lower === raise ? "both" : lower ? "lower" : "raise", active, switched };
 }
 
-// A price step and an absolute share target can coexist as two independent
-// questions. Remove only the share's number from the step parser. The original
-// text still governs scope, direction, restrictions and the picker binding.
+// A bare increment question after a validated share belongs to MR-06.
+// Never discard an amount, channel, restriction or the actual trial clause.
+const measure = "(?:台|销量|成交量|元|销额|金额|销售额|成交额)";
+const increment = new RegExp(
+  "^,?(?:预计|大概|大约|大致)?还?(?:能|可|可以)?(?:新增|补|还差|多卖|多出|增加|增量)" +
+  "(?:多少" + measure + "|" + measure + "多少)(?:呢|吗)?$", "u");
+
 function priceInput(text) {
   const clauses = text.split(/[。?!;]|同时|以及|另外/u).filter(Boolean);
   if (clauses.length !== 2) return text;
-  const i = clauses.findIndex(part => /可争取空间|还能多卖|参考份额/u.test(part));
+  const i = clauses.findIndex(part => spaceGoal.test(part));
   if (i < 0 || trial.test(clauses[i]) || action.test(clauses[i])) return text;
   const price = clauses[1 - i];
   if (!/(?:降价?|涨价?|上调|下调)\d+(?:\.\d+)?%/u.test(price) || !target.test(price)) return text;
   const share = /((?:目标(?:销量)?份额|(?:销量)?份额目标)(?:为|是|按|设为|定为|:)?|(?:销量)?份额(?:达到|做到|提升到|提高到|升至))(\d+(?:\.\d{1,4})?)%/u;
   const found = clauses[i].match(share);
   if (!found || Number(found[2]) > 100 || /(?:销额|销售额|金额|成交额)的?(?:目标)?份额/u.test(clauses[i])) return text;
-  clauses[i] = clauses[i].replace(share, "$1");
+  const suffix = clauses[i].slice(found.index + found[0].length);
+  clauses[i] = clauses[i].slice(0, found.index) + found[1] + (increment.test(suffix) ? "" : suffix);
   return clauses.join("。");
 }
 
@@ -168,11 +174,12 @@ function args({ models, prompt, channel, channels = [], dates = [], dimension })
   requireInput(!dimension && dates.every(d => /^(?:最近|近|过去)(?:4|四)周$/u.test(d)) &&
     !/本周|上周|本月|上月|今年|去年|季度|月度|同期|前四周|前4周|上个|过去一个月|同比|环比|(?:[一二三五六七八九十]|\d+)周(?!后)/u.test(text.replace(/(?:最近|近|过去)?4周/gu, "")),
     "试价只用同渠道最近四个完整业务周，请确认这个口径。");
-  requireInput(wholeChannel(active, prompt, models),
+  const price = priceInput(active);
+  requireInput(wholeChannel(price, prompt, models),
     "试价只支持一个完整渠道，无法限定店铺、地区、配置或自定价档。请确认是否按整个专业电商或平台电商试算。");
   const roles = participants(text, models);
-  const masked = models.reduce((rest, model) => rest.replaceAll(normalize(model), "本款"), active);
-  const rate = step(priceInput(masked));
+  const masked = models.reduce((rest, model) => rest.replaceAll(normalize(model), "本款"), price);
+  const rate = step(masked);
   return { view: "price_adjustment", ...roles, lookup: "model", channel, ...(rate && { price_step_pct: rate }) };
 }
 
