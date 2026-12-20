@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { plan, Clarify } from "./task.mjs";
 import { accept, classifier, continueWith, dispatch } from "./dispatch.mjs";
+import { measure } from "./replay.mjs";
 
 const models = ["AB-459XYZ", "XY-620B"];
 const q = models.join(" 和 ") + " 机身宽度上限750毫米怎么选？";
@@ -15,6 +16,20 @@ const brief = {
 };
 const signal = new AbortController().signal;
 const pick = async () => "PICK 0 1 0";
+
+test("a replay sends only the natural question, never passes the expected outcome to the Agent", async () => {
+  const row = { id: "q1", prompt: q, question: "CR-06", version: "v", source: brief.analysis_id };
+  const run = async (...args) => {
+    assert.deepEqual(args, [q, signal]);
+    return dispatch(q, signal, { read: () => brief, pick });
+  };
+  const score = await measure(run, row, signal);
+  assert.equal(score.status, "matched");
+  assert.equal(score.selection, "agent");
+  assert.equal(score.report, undefined);
+  assert.equal((await measure(run, { ...row, source: "wrong" }, signal)).status, "mismatch");
+  assert.equal((await measure(() => ({ clarification: "clarify" }), row, signal)).status, "clarify");
+});
 
 test("only one verified primary. Wrong role, topic, suffix, version, axis and incomplete result are rejected", async () => {
   const task = await plan(q);
