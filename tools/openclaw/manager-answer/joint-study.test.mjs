@@ -68,6 +68,80 @@ test("a single question only reads its own view; a diagnosis and price trial sha
   assert.deepEqual(trace, [["price_adjustment", undefined, model]]);
 });
 
+function withPurchaseAndTrial(...others) {
+  const bundle = modules("CI-05", "PS-01", ...others);
+  bundle.get("CI-05").args = ctx => {
+    if (ctx.channel || ctx.channels.length || ctx.dates.length || ctx.dimension || /[%％元]/u.test(ctx.prompt))
+      throw new Clarify("购买决策无法按此范围筛选");
+    return { sku: ctx.models[0], lookup: "model" };
+  };
+  bundle.get("PS-01").args = ctx => {
+    if (!ctx.channel) throw new Clarify("请说明试价渠道");
+    return { own: ctx.models[0], channel: ctx.channel, lookup: "model", view: "price_adjustment" };
+  };
+  return bundle;
+}
+
+test("a separate sales break-even question does not price-filter the purchase study", async () => {
+  const query = "样牌 XY-618A 的市场位置变了吗？消费者可能因为什么把它列入备选？降 5% 需要多卖多少才保住销额？";
+  const modules = withPurchaseAndTrial("MR-05");
+  const scheduled = await plan(query, undefined, undefined, modules);
+  assert.equal(scheduled.question, "MR-05");
+  assert.equal(scheduled.additional[0].task?.question, "CI-05");
+  assert.match(scheduled.additional[1].missing, /试价渠道/);
+  for (const [purchase, trial] of [
+    ["样牌 XY-618A 的购买理由是什么？", "专业电商降 5% 需要多卖多少才保住销额？"],
+    ["样牌 XY-618A 顾客为什么会把它列入备选？", "若在专业电商下调 3.5%，要多卖多少台才能保住销售额？"],
+    ["顾客为什么会选择它？", "样牌 XY-618A 专业电商试降 5%，需要多卖多少台才保住销额？"],
+  ]) {
+    for (const text of [purchase + trial, trial + purchase]) {
+      const order = text.startsWith(purchase) ? ["CI-05", "PS-01"] : ["PS-01", "CI-05"];
+      let count = 0;
+      const response = await dispatch(text, signal, { modules: withPurchaseAndTrial(),
+        read: (_, args) => {
+          const id = order[count++];
+          if (id === "CI-05") assert.deepEqual(Object.keys(args).sort().filter(s => s !== "version"), ["lookup", "sku"]);
+          else assert.equal(args.channel, "专业电商");
+          return receipt(id);
+        }, pick: (_, payload) => {
+          assert.equal(payload.prompt, text);
+          return "PICK 0 1 1";
+        } });
+      assert.deepEqual(response.binding.studies.map(r => r.question), order);
+    }
+  }
+});
+
+test("the same purchase and trial survive substitution of a long complete model", async () => {
+  const modules = withPurchaseAndTrial();
+  const text = "消费者为什么把样牌618列入备选？专业电商降5%要多卖多少才保住销额？";
+  const models = ["XY-618COMPLETE01", "XY-618COMPLETE02"];
+  const options = models.map((model, i) => ({ model, sku: "item" + i, brand: "样牌",
+    version: "v1", category_code: "REFRIGERATOR" }));
+  const first = await dispatch(text, signal, { modules,
+    read: () => ({ status: "choose_model", field: "sku", options }) });
+  const nextText = text.replace("样牌618", first.models[1]);
+  const next = await plan(nextText, undefined, continueWith(first, first.models[1]), modules);
+  assert.equal(next.prompt, nextText);
+  assert.equal(next.study.ctx.originalPrompt, nextText);
+  assert.ok(next.study.ctx.prompt.includes(first.models[1]));
+  assert.ok(!next.study.ctx.prompt.includes("降5%"));
+  assert.equal(next.args.sku, models[1]);
+  assert.equal(next.additional[0].task.args.own, models[1]);
+  assert.equal(next.additional[0].task.study.ctx.prompt, nextText);
+});
+
+test("a price trial never erases shared, ambiguous or consumer-specific constraints", async () => {
+  for (const condition of ["专业电商", "上周", "宽最多70厘米", "3000元以下", "降价5%后"]) {
+    const text = "样牌 XY-618A " + condition + "的购买理由是什么？专业电商降5%要多卖多少才能保住销额？";
+    await assert.rejects(plan(text, undefined, undefined, withPurchaseAndTrial()), Clarify, text);
+  }
+  for (const tail of ["，降 5% 需要多卖多少才能保住销额？", "？按 3000 元降5%要多卖多少才能保住销额？",
+    "？专业电商降 5% 后，购买真实增加了吗，能保住销额吗？"]) {
+    await assert.rejects(plan("样牌 XY-618A 购买理由是什么" + tail, undefined, undefined, withPurchaseAndTrial()), Clarify);
+  }
+});
+
 test("three separate goals preserve the static evidence boundary and each independent result", async () => {
   const order = [];
   const ids = ["MR-05", "CI-05", "MR-06"];
@@ -173,6 +247,9 @@ test("first selection defers the next tool until the original request is resolve
   });
   assert.equal(reads, 1);
   const resume = continueWith(first, first.models[0]);
+  // An updated adapter set must not silently drop a secondary question.
+  await assert.rejects(plan(prompt, undefined, resume, modules("BA-06")), Clarify);
+  await assert.rejects(plan(prompt, undefined, resume, modules("BA-06", "MR-05")), Clarify);
   const result = await dispatch(prompt, signal, { modules: pair, read: (_, args) => {
     assert.equal(args.version, "v1");
     return receipt(args.view === "diagnosis" ? "BA-06" : "PS-01");

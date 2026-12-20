@@ -1,4 +1,4 @@
-import { Clarify } from "./study-kit.mjs";
+import { Clarify, modelText } from "./study-kit.mjs";
 
 // Require both an explicit goal and a positive result from each installed
 // adapter. These cues distinguish concurrent requests from adjacent readings
@@ -6,20 +6,50 @@ import { Clarify } from "./study-kit.mjs";
 const goals = new Map([
   ["BA-06", /为什么.{0,10}(?:下滑|下降|少卖|掉量)|(?:少卖|下降|下滑|掉量).{0,15}(?:原因|为什么|先查|市场|自己)|市场问题|经营诊断/u],
   ["MR-05", /市场位置|排第几|排名(?:如何|变|上升|下降)|处在哪个市场/u],
-  ["CI-05", /(?:为什么|因为什么|凭什么|为何).{0,16}(?:购买|选中|入选|备选|买它)|购买理由/u],
+  ["CI-05", /(?:为什么|凭什么|为何|为啥)[^。？！，,;；!?]{0,16}(?:购买|选中|入选|备选|买|选择|放弃|下单)|(?:购买|放弃)理由/u],
   ["MR-06", /可争取空间|参考份额|还能多卖/u],
   ["PS-01", /(?:如果|假如|若|试|要是)?(?:降|涨|下调|上调)(?:价|低)?\s*\d+(?:\.\d+)?\s*[%％]|调价试算/u],
 ]);
+
+// Only strip a complete, independent hold-revenue trial from the purchase
+// question. Do not strip a customer condition, a prior action, a shared
+// channel or a fragment attached to another clause with a comma.
+const revenueTrial = /^(?:另外|同时|还有|再)?(?:若|如果|假如|要是)?(?:在?(?:专业|平台)电商)?(?:试算|试)?(?:降价?|涨价?|下调|上调)\d+(?:\.\d+)?%[,，]?(?:需要|要|需)?多卖多少台?(?:才|才能|能)?保(?:住|持|持住)?(?:销额|销售额)$/u;
+
+// Match goals in the same order irrespective of the length of a chosen SKU.
+// The actual prompt and the independently bound model never use this copy.
+const intentText = (ctx, prompt) => modelText(prompt).replaceAll(modelText(ctx.models[0]), "本款");
+
+function purchaseInput(ctx) {
+  const subject = modelText(ctx.models[0]);
+  let removed = 0;
+  const prompt = ctx.prompt.replace(/[^。？?！!；;]+/gu, sentence => {
+    // Preserve the literal subject and any preceding qualification, including
+    // channels placed before the SKU. Only the entire suffix may be a trial.
+    const at = modelText(sentence).indexOf(subject);
+    const start = at < 0 ? 0 : at + subject.length;
+    const suffix = sentence.slice(start).normalize("NFKC").replace(/\s+/gu, "");
+    if (!revenueTrial.test(suffix)) return sentence;
+    removed++;
+    return sentence.slice(0, start);
+  });
+  if (removed !== 1 || !goals.get("CI-05").test(intentText(ctx, prompt))) return;
+  const channels = Object.freeze(ctx.channels.filter(channel => prompt.includes(channel)));
+  return { originalPrompt: ctx.prompt, prompt, channels, channel: channels[0] };
+}
 
 export function jointOrder(matches, ctx) {
   if (ctx.models.length !== 1 || ctx.channels.length > 1 || matches.length < 2 || matches.length > 3 ||
       !/[，,。？?;；]|以及|同时|另外|还有/u.test(ctx.prompt) ||
       /不看|不问|不做|先别|无需|不要|只(?:看|问)(?!\s*(?:专业|平台)电商)|不用|已(?:经)?(?:涨|降)|[涨降]了/u.test(ctx.prompt)) return;
-  const ordered = matches.map(row => ({ row, index: ctx.prompt.search(goals.get(row.id) ?? /(?!)/u) }));
+  const intent = intentText(ctx, ctx.prompt);
+  const ordered = matches.map(row => ({ row, index: intent.search(goals.get(row.id) ?? /(?!)/u) }));
   if (ordered.some(({ row, index }) => row.priority !== 2 || index < 0)) return;
-  if (matches.some(row => row.id === "PS-01") &&
-      !/保(?:住|持|持住)?(?:销额|销售额)|持平|需要多卖|要多卖|试算|要不要降|有用吗/u.test(ctx.prompt)) return;
-  return ordered.sort((a, b) => a.index - b.index).map(x => x.row);
+  const trial = matches.some(row => row.id === "PS-01");
+  if (trial && (!/保(?:住|持|持住)?(?:销额|销售额)|持平|需要多卖|要多卖|试算|要不要降|有用吗/u.test(ctx.prompt) ||
+    [...ctx.prompt.matchAll(/(?:降|涨|下调|上调)(?:价|低)?\s*\d+(?:\.\d+)?\s*[%％]/gu)].length > 1)) return;
+  return ordered.sort((a, b) => a.index - b.index).map(({ row }) =>
+    trial && row.id === "CI-05" ? { ...row, input: purchaseInput(ctx) } : row);
 }
 
 const fields = ["instance", "source_id", "project_id", "category_code", "snapshot", "fact_manifest_hash"];

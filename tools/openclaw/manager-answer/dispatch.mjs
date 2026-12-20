@@ -136,6 +136,7 @@ export function continueWith(prior, selected) {
     models: prior.binding.models.map(x => x === prior.requested ? model || selected : x) };
   if (prior.binding.studyPicks) {
     check(model && Array.isArray(prior.source) && prior.source.length === prior.models.length);
+    resume.studySequence = prior.binding.studySequence;
     resume.studyPicks = [...prior.binding.studyPicks, { field: prior.field, model, label: selected,
       sku: prior.source[prior.models.indexOf(selected)] }];
   }
@@ -190,7 +191,10 @@ async function runOne(planned, signal, { read, pick }) {
   const answer = renderAnswer(bound, draft);
   const result = { ...answer, retried, presentationFailure, binding: { id: task.id, models: task.models, via: task.via,
     tool: task.tool, skill: task.skill, required: task.required } };
-  if (task.study && answer.models.length) result.binding.studyPicks = task.study.picks;
+  if (task.study && answer.models.length) {
+    result.binding.studyPicks = task.study.picks;
+    result.binding.studySequence = task.study.sequence;
+  }
   return bindFollowUps(task, data, bound, result);
 }
 

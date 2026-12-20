@@ -103,12 +103,16 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
   if (!resume && matches[0].priority === 1 && originalIntent(prompt, ctx.models.length)) return;
   requireInput(scope.length <= 1, "一次只能研究一个品类，请明确需要分析的品类。");
   const order = jointOrder(matches, ctx);
-  const selected = resume ? matches.find(x => x.id === resume.question) : order?.[0] ?? (matches.length === 1 && matches[0]);
+  const selected = order?.[0] ?? (matches.length === 1 && matches[0]);
   requireInput(selected, "请明确要先了解哪一项研究，可选" +
     matches.map(x => catalog[x.id].title).join("、") + "。");
+  const sequence = order?.map(row => row.id) ?? [selected.id];
+  if (resume) requireInput(selected.id === resume.question && Array.isArray(resume.studySequence) &&
+    sequence.length === resume.studySequence.length &&
+    sequence.every((id, i) => id === resume.studySequence[i]), "选款前后的研究问题发生变化，请重新查询。");
   const primary = prepare(selected, ctx, constraints, resume);
+  primary.study.sequence = sequence;
   if (!order) return primary;
-  requireInput(order[0].id === selected.id, "选款前后的主问题发生变化，请重新查询。");
   primary.additional = order.slice(1).map(row => {
     const title = catalog[row.id].title;
     try {
@@ -127,7 +131,7 @@ function prepare(selected, ctx, constraints, resume) {
   const { skill, title, tool } = catalog[question];
   if (resume) requireInput(ctx.models.length === resume.models.length &&
     ctx.models.every((m, i) => m === resume.models[i]), "选款与原问不符，请重新提供完整型号。");
-  const input = Object.freeze({ ...ctx, question });
+  const input = Object.freeze({ ...ctx, ...selected.input, question });
   let args;
   try {
     args = adapter.args(input);
