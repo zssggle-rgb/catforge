@@ -16,6 +16,24 @@
 
 研究程序可用 `MessageStrategy.model_validate` 重读 `structuredContent.strategy`，或以读取的同款 `ProductDefinition` 和 `ConsumerDemand` 调用 `catforge_gtm.message_strategy.build_message_strategy` 得到相同结果。用 `MessageStrategy.model_dump_json()` 保存结构化计划，用 `render_message_strategy(plan)` 输出中文审核稿。按范围、数据版、机型、关注问题和方法版本保存。
 
+### 按目标场景调整卖点
+
+在同一工具中加 `message_focus` 得到 `MessageStrategy` 1.1，原调用不带这一项仍返回 1.0。选定授权型号后，以下参数按小厨房场景筛选。
+
+```json
+{"sku":"BCD-505Q50CZLBD","lookup":"model","profile_type":"message_strategy","message_focus":{"topics":["小厨房"]}}
+```
+
+`message_focus={}` 在本款全部选购问题中排序。`topics` 可按工具输入定义选至多五项，`terms` 可同序保留命中原词，`audience` 是本款客群名称中的字面片段。`focus_need` 可叠加，传入后不回退到其他问题。所有条件须在同一条直接回应中成立。小厨房同时核对使用情境和尺寸、占地等选择标准，囤货同时核对储存条件。多人群画像不能替代具体选择标准。若仅有跨问题的关联，保留原卖点并降为补充，首位留空。追问需沿用原筛选。保存和重读时同时保存这些条件。
+
+`report.findings` 给出原说法、建议改稿、依据及限制。首位与辅助的改稿只适用于资料齐全的同题场景，缺资料时先列需核对的内容。`provenance.evidence[].field_path` 对应具体消息或未解析原文。按 `point.quotes[].evidence_id` 在 `strategy.sources` 找回原文所在栏目。详见[本轮分题回放](../../docs/expert-qa/delivery/CS-01.md)。
+
+1.1 的 `selection` 有三个状态。`choose` 表示有多个问题符合指定条件，须确认本款编号再查。`missing` 表示尚无足够证据。仅 `selected` 有审核首句。每项 `reviews[i]` 与 `messages[i]` 配对，记录机型节点、问题节点、标准节点、卖点节点、客群编号、场景节点、原文索引、改稿和限制。
+
+后续程序用授权原查询同版重读，核对原 `analysis_id` 后调用 `selected_claim(strategy, expected=此前选中项的binding)`。它核对路径、原文、目标和建议。摘要只供比对，不能证明数据来源或替代授权读取。缺证时不继承旧主张，匹配失败时禁止重用依赖该主张的口播、字幕及画面。后续题的实际物料撤回还需各自接入并验收。不可把 `message_focus` 直接发给旧版宣传或脚本视图。
+
+### 证据和排序
+
 | 结构化字段 | 用法 |
 | --- | --- |
 | `messages[].action` | `lead` 首位候选，`support` 辅助，`deemphasize` 弱化，`hold` 暂缓。`order` 是方案中的建议顺序。 |
