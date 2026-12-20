@@ -10,6 +10,24 @@ const route = prompt => plan(prompt, () => assert.fail("unexpected classifier"))
 const base = { category_code: "REFRIGERATOR", brand: "容声", view: "solutions", limit: 15 };
 const ctx = prompt => ({ prompt, category: "REFRIGERATOR", models: [], channels: [], dates: [] });
 
+test("brand extraction preserves the spelling and rejects role, subset, price and region qualifiers", () => {
+  for (const category of ["冰箱", "洗衣机", "空调"]) for (const brand of ["上菱", "美的", "TCL"]) {
+    for (const topic of ["一直在讲什么价值", "主打哪些产品价值", "有哪些价值是多款重复的", "反复提供的核心产品价值是什么"]) {
+      const prompt = brand + category + topic;
+      assert.equal(study.args(ctx(prompt)).brand, brand);
+      for (const prefix of ["我方", "部分", "3000元以下", "广东", "自家", "仅看", "线下", "除去", "高价",
+        "上海市", "华东", "广东省", "京东", "旗舰店", "三门", "平台电商", "仅查", "高端", "最近两周"]) {
+        assert.throws(() => study.args(ctx(prefix + prompt)), Clarify, prefix + prompt);
+        assert.throws(() => study.args(ctx(category + prefix + brand + topic)), Clarify, category + prefix + brand + topic);
+      }
+    }
+  }
+  for (const word of ["到底", "目前", "主要", "现在", "一般", "通常", "究竟", "都在", "各自"]) {
+    const prompt = "冰箱" + word + "主打哪些产品价值";
+    assert.throws(() => study.args(ctx(prompt)), Clarify, prompt);
+  }
+});
+
 test("channel and category scopes are not brands, including after a layout clarification", async () => {
   const installed = existsSync(new URL("./studies/PR-04.mjs", import.meta.url));
   const gap = "有哪些价值需求我们没有合适的产品覆盖？";
