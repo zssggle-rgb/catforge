@@ -337,7 +337,7 @@ def get_market_size(
         prior_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
         if query.view == "competitor_strategy":
             return competitor_strategy_report(read_competitor_strategy(snapshot, study, data), prior_query)
-        return competitor_profile_report(data, prior_query)
+        return competitor_profile_report(data, prior_query, study)
     if query.view == "brand_performance":
         result = read_brand_performance(snapshot, study, query.brand, market=query.market, channel=query.channel)
         return brand_performance_report(result, OperatingInput.model_validate(query.model_dump(exclude={"rules"})))
