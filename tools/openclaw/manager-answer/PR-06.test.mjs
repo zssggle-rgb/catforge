@@ -47,6 +47,15 @@ test("keep the measurement, axis, unit and open angle, clarify other constraints
   assert.deepEqual((await route(prompt)).args.conditions, [width]);
   assert.deepEqual((await route(prefix + "机身深度≤60.5CM，开门90°能取出整个抽屉吗？")).args.conditions,
     [{ metric: "body_depth", maximum: "60.5", unit: "cm" }, { metric: "drawer_removal_90" }]);
+  for (const stem of ["样牌 XY-618A 专业电商和同档比，机身厚度最多 60 cm，",
+    "容声505专业电商和同档比，机身厚度最多60cm，", "美菱502在专业电商和同档比，机身深度最多60厘米，"]) {
+    const baseline = (await route(stem + "满足条件吗？")).args;
+    assert.deepEqual(baseline.conditions, [{ metric: "body_depth", maximum: "60", unit: "cm" }]);
+    for (const question of ["符合条件吗？", "是否符合要求？", "能过吗？"]) {
+      assert.deepEqual((await route(stem + question)).args, baseline);
+    }
+    await assert.rejects(route(stem + "符合条件吗？对照组换成海尔"), Clarify);
+  }
   for (const s of ["柜位宽只有60厘米", "机身宽60厘米", "整机宽度不超过0mm", "整机深度不超过60.5555cm",
     "机身宽度不超过600mm，深度65行吗", "机身宽度最多600mm，机身深度要合适", "机身宽不超过600mm²",
     "机身深度上限60cm还要能塞进门", "机身深度上限60cm左右", "机身宽不超过600mm或开门90°取出抽屉",

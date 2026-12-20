@@ -15,6 +15,7 @@ const fullGroup = "同档只支持本渠道已发布的完整参考组。可指�
 const restriction = /(?<!整)只(?!有优势)|仅|(?<!上|超|下)限(?!制)|就[看跟和比算]|单看|单独看|光看|专看|锁定|筛选|挑出|过滤|范围是|范围为|以.+为(?:准|对手|参照|基准)/u;
 const metricNames = /制冷方式|嵌入(?:类型|方式)|温控(?:方式)?|制冰(?:方式)?|能效(?:等级)?|耗电量?|冷藏容量/gu;
 const dimensionWords = /(?:机身|整机)的?[宽深厚]度?(?:不超过|最多|不能超过|上限为?|最大为?|限制在|不得超过|≤)?\d+(?:\.\d+)?(?:厘米|毫米|cm|mm)(?:以内|以下)?/gu;
+const limitQuestion = /符不符合|符合(?:条件|要求|上限)?|能(?:不能)?过(?:关)?|合格/gu;
 const drawerWords = /开门(?:角度)?|90(?:度|°)|抽屉|完整|整个|整只|取出|拿出|抽出|拉出/gu;
 // Consume the scope expressed in the question, including a second clause
 // without a restriction verb. Never treat an unrecognised name as "everyone".
@@ -32,7 +33,7 @@ function confirmGroup(prompt, model, conditions) {
   const [prefix, ...tail] = prompt.split(model);
   requireInput(tail.length, fullGroup);
   const stripMetrics = part => {
-    if (conditions.some(c => c.maximum)) part = part.replace(dimensionWords, "");
+    if (conditions.some(c => c.maximum)) part = part.replace(dimensionWords, "").replace(limitQuestion, "");
     if (conditions.some(c => c.metric === "drawer_removal_90")) part = part.replace(drawerWords, "");
     return part.replace(metricNames, "");
   };
