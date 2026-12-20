@@ -103,6 +103,10 @@ def test_mcp_profile_query_alias_followup_and_no_evidence(snap):
             assert not result.isError and len(data["follow_ups"]) == 3
             validate(data, tool.outputSchema)
             assert data["purchase_decision"]["question_id"] == "CI-05"
+            coverage = data["report"]["findings"][-1]
+            assert coverage["confidence"] == "coverage" and "不能确认" in coverage["detail"]
+            ref = next(e for e in data["provenance"]["evidence"] if e["evidence_id"] in coverage["evidence_refs"])
+            assert ref["field_path"] == "/purchase_decision/direct"
             alias = await session.call_tool(tool.name, dict(args, sku="A型-1", lookup="model"))
             assert alias.structuredContent == data
             followup = {"analysis_id": data["analysis_id"], "question": data["follow_ups"][0]["question"]}
@@ -110,6 +114,7 @@ def test_mcp_profile_query_alias_followup_and_no_evidence(snap):
             assert reply.structuredContent["reply"] == data["follow_ups"][0]
             empty = await session.call_tool(tool.name, dict(args, sku="B"))
             assert empty.structuredContent["status"] == "unavailable"
+            assert empty.structuredContent["report"]["findings"] == []
             assert empty.structuredContent["follow_ups"] == []
 
     asyncio.run(run())

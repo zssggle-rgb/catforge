@@ -92,6 +92,10 @@ def describe_purchase_decision(d, query):
             pool.offer(stage, 2, f"「{factor.need.factor}」需要核对哪些选购条件？", detail, ref,
                        anchors=(factor.need.factor,))
 
+    if d.factors and not (d.direct.reasons or d.direct.choices):
+        w.add("实际购买动机待核", "没有可核验的购买理由原评或具名选择记录。"
+              "本款资料只能提供选购假设，不能确认实际下单、放弃原因或支付意愿。",
+              "/purchase_decision/direct", "授权原评及选择记录覆盖", "coverage")
     for i, reason in enumerate(d.direct.reasons):
         detail = _reason_text(reason, d.direct.review_window)
         w.add("消费者自述购买理由", detail, f"/purchase_decision/direct/reasons/{i}", "已核原评与去重事件")
