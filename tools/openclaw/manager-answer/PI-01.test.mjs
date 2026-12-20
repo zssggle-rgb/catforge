@@ -21,12 +21,30 @@ test("PI-01 requests one market and channel before any read and preserves exact 
   const query = scoped + "26W03，价带「高」，需求键task:b，" + question;
   assert.deepEqual((await ask(query)).args, {...args, week:"26W03", band:"高", need:"task:b"});
   assert.deepEqual((await ask("专业电商，基础市场厨房，给我出一份冰箱新品定义书")).args,args);
+  assert.deepEqual((await ask("仅看专业电商，基础市场「厨房」，下款冰箱怎么定义？")).args,args);
+  await assert.rejects(ask("专业电商，多门冰箱，对标容声505，下一款冰箱怎么定义？"),
+    e => e instanceof Clarify && e.question === "PI-01" && /不能指定单款/.test(e.message));
   for (const text of ["怎么定义一款新产品？","下一款做什么？","要不要开发一款新品？","新品怎么规划？","新品定义书",
     "下款需要哪些核心规格？","下一个新品要不要做？","下一款先做哪个方向？","新品应该聚焦哪个客群？"]) {
     const item = await ask("平台电商，多门冰箱，" + text);
     assert.deepEqual(item.args,{...args, market:"多门冰箱", channel:"平台电商"}, text);
   }
   assert.throws(() => adapter.verify({}, {args}));
+});
+
+test("PI-01 keeps an open audience question separate from naming an existing audience", async () => {
+  const prefix = "专业电商，基础市场「多门冰箱」，请定义一款新冰箱，";
+  const ctx = { category:"REFRIGERATOR", models:[], channel:"专业电商", channels:["专业电商"] };
+  const expected = (await ask(prefix + "怎么做？")).args;
+  for (const tail of ["主要服务哪些人", "面向哪些人群", "服务哪些人群", "针对哪类人群", "目标客群是谁",
+    "重点面向什么样的消费者", "应该主攻哪一类用户", "主要服务哪几类家庭", "为哪些人解决什么问题"]) {
+    assert.deepEqual(adapter.args({...ctx,prompt:prefix + tail}),expected,tail);
+    assert.deepEqual((await ask(prefix.replace("新冰箱","冰箱新品") + tail)).args,expected,tail);
+  }
+  for (const tail of ["主要服务两口之家","面向小厨房家庭","针对夜班护士","现有客群是谁","容声服务哪些人群",
+    "品牌实际服务哪些家庭","我方已有产品服务谁","现款的目标客群是谁","面向什么人群，只看高端"])
+    assert.throws(() => adapter.args({...ctx,prompt:prefix + tail}),Clarify,tail);
+  assert.equal(adapter.match({...ctx,prompt:"冰箱的目标客群是谁？"}),0);
 });
 
 test("PI-01 rejects unrepresentable scopes and leaves redesign, pricing and selling points alone", async () => {
