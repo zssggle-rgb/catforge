@@ -18,8 +18,8 @@ from .categories import RoutingError
 from .market_size import SizingFilter, Windows, read_market_study
 from .new_product import read_new_product_plan
 from .new_product_report import NewProductReport, describe_new_product
-from .product_value import (ProductValueMember, ValueIntersection, ValueRetail, ValueSolution, read_product_value_map,
-                            read_value_study)
+from .product_value import (ProductValueMember, ValueIntersection, ValueRetail, ValueSolution, read_indexed_values,
+                            read_product_value_map)
 from .retail import WeeklyEdition
 from .semantic import Definition, Edition
 from .value_brief import describe_values
@@ -244,7 +244,7 @@ def get_product_value_map(
         return describe_brand_capability(result, query)
     selection = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
     if query.rank_by:
-        source, study = read_value_study(snapshot, selection, version=query.version)
+        source, index = read_indexed_values(snapshot, selection, version=query.version)
         target = query
         if query.value_title:
             matches = [g.definition.code for g in source.values
@@ -254,7 +254,7 @@ def get_product_value_map(
                 raise RoutingError(f"未能定位唯一价值，请使用目录编码。{options}")
             target = query.model_copy(update={"value_code": matches[0]})
         page = _page(source, target)
-        analysis = rank_values(source, study, target)
+        analysis = rank_values(source, index, target)
         return ValueMapReport(**describe_values(page.model_copy(update={"analysis": analysis}), query))
     source = read_product_value_map(snapshot, selection, version=query.version)
     if query.view == "new_product":

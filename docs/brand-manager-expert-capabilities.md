@@ -220,7 +220,7 @@
 
 **产品价值地图**　[子 Issue](https://github.com/zssggle-rgb/catforge/issues/155) · [接口](../apps/gtm-mcp/product-value-map.md) · [冰箱隔离验收](expert-qa/PR-03.md)
 
-- **本轮交付**　[分题证据与验收边界](expert-qa/delivery/PR-03.md)。按需调用 [PR-03](../tools/openclaw/manager-answer/studies/PR-03.mjs) 及[分题 Skill](../tools/openclaw/skills/catforge-market-map/studies/PR-03.md)。传 `rank_by` 启用 [ValueAnalysis](../apps/gtm-mcp/src/catforge_gtm/value_findings.py)，按同版 MR-04 全名单、PR-05 同栏证据和去重周单元在分页前分渠道排序，保留量额覆盖、同款反向变化、未分档、例款、组间交并与新增范围。旧入参保留原回执格式。
+- **本轮交付**　[分题证据与验收边界](expert-qa/delivery/PR-03.md)。按需调用 [PR-03](../tools/openclaw/manager-answer/studies/PR-03.mjs) 及[分题 Skill](../tools/openclaw/skills/catforge-market-map/studies/PR-03.md)。传 `rank_by` 启用 [ValueAnalysis](../apps/gtm-mcp/src/catforge_gtm/value_findings.py)，按同版 MR-04 全名单、PR-05 同栏证据和去重周单元在分页前分渠道排序，保留量额覆盖、同款反向变化、未分档、例款、组间交并与新增范围。每次请求单独索引两期周记录，按原序核算和引用，同成员结果不跨请求复用。旧入参保留原回执格式。
 - **来源与方法**　读取同版已发布通用卖点及直接厂家原文，按同款同栏对照 PR-05 的卖点与可回查的选购问题。按 MR-04 分渠道计算观察量额和价带，同价值同方案范围内按 SKU 去重，保留交集及未知覆盖。
 - **调用与复用**　`get_product_value_map` 指定 `category_code`，用 `value_code` 查方案、用 `view=members` 查机型与证据。[read_product_value_map](../apps/gtm-mcp/src/catforge_gtm/product_value.py) 返回 ProductValueMap 1.0，由授权调用方按版本、期间及范围保存。供 PR-01、PR-04、CR-01、CR-04 使用。
 - **交付边界**　冰箱全品类隔离回放。方案沿用有据的单款表述，近义方案归并需要业务复核。渠道量额是同范围观察结果，用户偏好和价值的实际贡献待独立验证。

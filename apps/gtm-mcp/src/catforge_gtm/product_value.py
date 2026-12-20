@@ -4,7 +4,7 @@ from collections import defaultdict
 from itertools import combinations
 from typing import Literal
 
-from .catalog import MAX_OWN, Material, ProductScope, Record, Selector, Text, canonical_hash, normalized, require
+from .catalog import MAX_OWN, Material, ProductScope, Record, Selector, Text, Weekly, canonical_hash, normalized, require
 from .categories import RoutingError
 from .definition import ProductDefinition, read_product_definitions
 from .knowledge import Knowledge, read_products
@@ -156,21 +156,62 @@ def _retail(study, members):
                  for ch in channel_sizes(study, members))
 
 
-def _groups(study, registry, mapped, schemes, unknown):
-    members = {row.sku: row for row in study.market_map.members}
+class ValueRetailIndex:
+    """One authorized study per request. Positions preserve MR-04 evidence ordering."""
+
+    def __init__(self, study: MarketStudy):
+        self.study = study
+        self._members = {m.sku: m for m in study.market_map.members}
+        self._positions: dict[str, list[int]] = defaultdict(list)
+        self.current: dict[tuple[str, str], list[Weekly]] = defaultdict(list)
+        self._retail: dict[tuple[str, ...], tuple[ValueRetail, ...]] = {}
+        now = set(study.windows.current)
+        weeks = now.union(study.windows.previous)
+        seen = set()
+        for position, row in enumerate(study.observations):
+            key = row.sku, row.week, row.channel
+            require(row.sku in self._members and row.channel in study.channels and row.week in weeks and key not in seen,
+                    "成交单元重复或超出授权窗口")
+            seen.add(key)
+            self._positions[row.sku].append(position)
+            if row.week in now:
+                self.current[row.channel, row.sku].append(row)
+
+    def _subset(self, skus):
+        require(all(s in self._members for s in skus), "成员超出授权范围")
+        rows = self.study.observations
+        positions = sorted(i for s in skus for i in self._positions.get(s, ()))
+        subset = self.study.model_copy(update={"observations": tuple(rows[i] for i in positions)})
+        return subset, tuple(self._members[s] for s in skus)
+
+    def retail(self, skus) -> tuple[ValueRetail, ...]:
+        key = tuple(sorted(set(skus)))
+        if key not in self._retail:
+            self._retail[key] = _retail(*self._subset(key))
+        return self._retail[key]
+
+    def channels(self, skus) -> tuple[ChannelSize, ...]:
+        # Deltas need only the channel totals. Reuse an existing value or solution
+        # with the exact same membership, otherwise skip band composition.
+        key = tuple(sorted(set(skus)))
+        if key in self._retail:
+            return tuple(row.channel for row in self._retail[key])
+        return channel_sizes(*self._subset(key))
+
+
+def _groups(index, registry, mapped, schemes, unknown):
     for code, definition in sorted(registry.items()):
         solutions = []
         for key, matches in sorted(schemes[code].items()):
             sku_set = tuple(sorted(matches))
             name = min(matches.values())
-            solutions.append(ValueSolution(solution_id=key, name=name, skus=sku_set,
-                                          retail=_retail(study, tuple(members[sku] for sku in sku_set))))
+            solutions.append(ValueSolution(solution_id=key, name=name, skus=sku_set, retail=index.retail(sku_set)))
         skus = tuple(sorted(mapped[code]))
         solutions.sort(key=lambda entry: (-len(entry.skus), entry.name, entry.solution_id))
         yield ValueGroup(definition=definition, skus=skus, solutions=solutions,
                          solution_unknown=tuple(sorted(unknown[code])),
                          multiple_solutions=sum(len(keys) > 1 for keys in mapped[code].values()),
-                         retail=_retail(study, tuple(members[sku] for sku in skus)))
+                         retail=index.retail(skus))
 
 
 def value_map_available(snapshot: Snapshot) -> bool:
@@ -185,6 +226,12 @@ def read_product_value_map(snapshot: Snapshot, selection: SizingFilter = SizingF
 
 def read_value_study(snapshot: Snapshot, selection: SizingFilter = SizingFilter(), *,
                      version: str | None = None) -> tuple[ProductValueMap, MarketStudy]:
+    data, index = read_indexed_values(snapshot, selection, version=version)
+    return data, index.study
+
+
+def read_indexed_values(snapshot: Snapshot, selection: SizingFilter = SizingFilter(), *,
+                        version: str | None = None) -> tuple[ProductValueMap, ValueRetailIndex]:
     """Project PR-05 and the channel comparisons from one unpaged, frozen MR-04 read."""
     if not value_map_available(snapshot):
         raise RoutingError("产品价值地图需要同版通用卖点、产品定义和正式周成交。")
@@ -197,10 +244,7 @@ def read_value_study(snapshot: Snapshot, selection: SizingFilter = SizingFilter(
             and market.scope == snapshot.scope and market.edition == snapshot.knowledge.versions["battlefield"]
             and market.weekly_version == study.weekly_edition.version and study.weekly_edition == snapshot.weekly_edition,
             "价值地图需要同版完整授权成员及周表")
-    require(all(r.sku in authorized and r.channel in study.channels
-                and r.week in study.windows.current + study.windows.previous for r in study.observations)
-            and len({(r.sku, r.week, r.channel) for r in study.observations}) == len(study.observations),
-            "成交单元重复或超出授权窗口")
+    index = ValueRetailIndex(study)
     selectors = [Selector(value=m.sku, role="own" if m.sku in own else "competitor") for m in market.members]
     products, definitions = {}, {}
     for offset in range(0, len(selectors), MAX_OWN):
@@ -243,11 +287,11 @@ def read_value_study(snapshot: Snapshot, selection: SizingFilter = SizingFilter(
                     else "claim_review_missing")
         members.append(ProductValueMember(market=row, role="own" if row.sku in own else "competitor",
                                           coverage=coverage, values=proofs))
-    values = tuple(_groups(study, registry, mapped, schemes, unknown))
+    values = tuple(_groups(index, registry, mapped, schemes, unknown))
     result = ProductValueMap(
         version=market.version, scope=market.scope, editions=snapshot.knowledge.versions,
         weekly_edition=study.weekly_edition, windows=study.windows, price_period=market.price_period,
-        band_basis=market.band_basis, members=members, values=values, retail=_retail(study, market.members),
+        band_basis=market.band_basis, members=members, values=values, retail=index.retail(authorized),
         mapped=sum(member.coverage == "mapped" for member in members),
         multiple_values=sum(len(member.values) > 1 for member in members),
         claim_review_missing=sum(member.coverage == "claim_review_missing" for member in members),
@@ -257,4 +301,4 @@ def read_value_study(snapshot: Snapshot, selection: SizingFilter = SizingFilter(
                        for a, b in combinations(sorted(mapped), 2)],
     )
     snapshot.check_current()
-    return result, study
+    return result, index

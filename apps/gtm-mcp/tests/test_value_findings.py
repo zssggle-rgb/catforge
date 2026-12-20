@@ -12,12 +12,14 @@ from pathlib import Path
 import pytest
 from jsonschema import validate
 
-from catforge_gtm import cli
+from catforge_gtm import cli, product_value
 from catforge_gtm.catalog import Material, Weekly, canonical_hash
 from catforge_gtm.categories import RoutingError
-from catforge_gtm.product_value import read_value_study
+from catforge_gtm.market_size import SizingFilter, channel_sizes, read_market_study
+from catforge_gtm.product_value import ValueRetailIndex, read_value_study
 from catforge_gtm.product_value_report import ValueMapRequest, collect_value_pages, get_product_value_map
 from catforge_gtm.semantic import Definition, Profile, Relation
+from catforge_gtm.value_findings import rank_values
 from test_product_value import bundle, sized, snap, valued
 from test_transport import client
 
@@ -188,11 +190,78 @@ def test_reject_tampered_complete_membership_and_selectors(valued, monkeypatch):
             report(valued, **invalid)
     source, study = read_value_study(valued)
     assert len(source.members) == len(study.market_map.members)
+    assert rank_values(source, study, query()).rankings == report(valued).analysis.rankings
     broken = study.market_map.model_copy(update={"members": study.market_map.members[:-1]})
     monkeypatch.setattr("catforge_gtm.product_value.read_market_study",
                         lambda *a, **kw: study.model_copy(update={"market_map": broken}))
     with pytest.raises(ValueError, match="完整授权"):
         report(valued)
+
+
+@pytest.fixture
+def long_window(valued):
+    weeks = tuple(f"26W{i:02}" for i in range(1, 27))
+    valued.catalog.retail = {
+        sku: tuple(Weekly(sku=sku, channel=channel, week=w, source="fixture", evidence_id=f"{sku}:{channel}:{w}",
+                          quantity=None if sku == "B" and i == 15 else i % 3,
+                          amount=None if sku == "X" and i == 16 else i * 20)
+                   for i, w in enumerate(weeks) for channel in ("电商", "另渠道") if sku != "X" or i != 24)
+        for sku in ("A", "B", "X", "Y")
+    }
+    return replace(valued, weekly_edition=valued.weekly_edition.model_copy(update={"weeks": weeks}))
+
+
+def test_index_matches_full_scan_receipts_across_windows_and_groups(long_window, monkeypatch):
+    cases = [dict(weeks=13), dict(weeks=13, value_code="VALUE1"), dict(weeks=13, view="members"),
+             dict(weeks=4, rank_by="units", compare_codes=["VALUE2", "VALUE1"]), dict(weeks=1, rank_by="members")]
+    indexed = [report(long_window, **args).model_dump_json() for args in cases]
+
+    def full(index, skus):
+        return index.study, tuple(m for m in index.study.market_map.members if m.sku in skus)
+
+    # The prior unindexed implementation always sent the original full study
+    # to MR-04, even for a singleton solution or a directional difference.
+    monkeypatch.setattr(ValueRetailIndex, "retail", lambda index, skus: product_value._retail(*full(index, skus)))
+    monkeypatch.setattr(ValueRetailIndex, "channels", lambda index, skus: channel_sizes(*full(index, skus)))
+    assert indexed == [report(long_window, **args).model_dump_json() for args in cases]
+
+
+def test_index_scans_once_and_only_passes_member_cells_to_mr04(long_window, monkeypatch):
+    study = read_market_study(long_window, SizingFilter(weeks=13))
+    # Deliberately interleave channels and SKUs. Concatenating by SKU would
+    # change both the SHA and the first three examples.
+    rows = tuple(sorted(study.observations, key=lambda r: (r.week, r.channel, r.sku), reverse=True))
+    full = study.model_copy(update={"observations": rows})
+    scans, calls = [], []
+
+    class Counted(tuple):
+        def __iter__(self):
+            scans.append(len(self))
+            return super().__iter__()
+
+    def measured(subset, members):
+        expected = {m.sku for m in members}
+        assert subset.observations == tuple(r for r in rows if r.sku in expected)
+        calls.append(len(subset.observations))
+        return channel_sizes(subset, members)
+
+    empty = ValueRetailIndex(full.model_copy(update={"observations": ()}))
+    assert all(r.channel.current.observed_cells == 0 for r in empty.retail(("A", "B")))
+    monkeypatch.setattr(product_value, "channel_sizes", measured)
+    index = ValueRetailIndex(full.model_copy(update={"observations": Counted(rows)}))
+    for _ in range(1000):
+        for sku in ("A", "B", "X", "Y", "Z"):
+            index.retail((sku,))
+    pair = index.retail(("B", "A"))
+    assert index.retail(("A", "B")) is pair
+    for skus in (("A", "B"), ("X", "Y"), ("Z",), ()):
+        members = tuple(m for m in study.market_map.members if m.sku in skus)
+        assert index.channels(skus) == channel_sizes(full, members)
+    assert scans == [len(rows)] and calls == [52, 52, 50, 52, 0, 104, 102, 0]
+    with pytest.raises(ValueError, match="授权"):
+        index.retail(("other",))
+    with pytest.raises(ValueError, match="重复"):
+        ValueRetailIndex(full.model_copy(update={"observations": (*rows, rows[0])}))
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node is supplied in GTM CI")

@@ -7,8 +7,8 @@ from typing import Literal
 
 from .catalog import Record, Text, require
 from .categories import RoutingError
-from .market_size import ChannelSize, Component, MarketStudy, Totals, channel_sizes, price_basis_available
-from .product_value import ProductValueMap, SolutionProof, ValueRetail
+from .market_size import ChannelSize, Component, MarketStudy, Totals, price_basis_available
+from .product_value import ProductValueMap, SolutionProof, ValueRetail, ValueRetailIndex
 from .retail import price_band
 
 Metric = Literal["revenue", "units", "members"]
@@ -224,7 +224,9 @@ def _rank(entries, metric, channel, sales, detail, visible):
     return ChannelRanking(channel=channel, rows=rows)
 
 
-def rank_values(data: ProductValueMap, study: MarketStudy, query) -> ValueAnalysis:
+def rank_values(data: ProductValueMap, study: MarketStudy | ValueRetailIndex, query) -> ValueAnalysis:
+    index = ValueRetailIndex(study) if isinstance(study, MarketStudy) else study
+    study = index.study
     roster = {m.market.sku: m for m in data.members}
     require(len(roster) == len(data.members) == study.market_map.authorized and
             tuple(m.market for m in data.members) == study.market_map.members and data.windows == study.windows
@@ -258,18 +260,13 @@ def rank_values(data: ProductValueMap, study: MarketStudy, query) -> ValueAnalys
     def sales(skus):
         key = tuple(sorted(skus))
         if key not in cache:
-            members = tuple(roster[sku].market for sku in key)
-            cache[key] = ScopeSales(skus=key, channels=channel_sizes(study, members))
+            cache[key] = ScopeSales(skus=key, channels=index.channels(key))
         return cache[key]
 
-    records = defaultdict(list)
-    for w in study.observations:
-        if w.week in study.windows.current:
-            records[w.channel, w.sku].append(w)
     markets = {m.name: m for m in study.market_map.markets}
 
     def detail(group, retail):
-        return describe_solution(group, retail, query.value_code, study, roster, records, markets)
+        return describe_solution(group, retail, query.value_code, study, roster, index.current, markets)
 
     visible = {g.key for g in groups[query.offset:query.offset + query.limit]} if query.view == "solutions" else set()
     visible.update(query.compare_codes)
