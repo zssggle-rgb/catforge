@@ -154,23 +154,28 @@ const channelWords = new RegExp([
 
 export function confirmChannelRequest(prompt, { models, question, args, tool }) {
   const brandJoint = question === "CI-01" && tool === "get_brand_profile" && args?.joint === true && !models.length;
-  const outside = brandJoint || ["MR-02", "BA-03", "BA-01"].includes(question) ? prompt.replace(marketName, " ") : prompt;
+  const outside = brandJoint || ["MR-02", "BA-03", "BA-01", "BA-02"].includes(question) ? prompt.replace(marketName, " ") : prompt;
   const only = outside.match(/只看\s*((?:平台|专业)电商)/u);
   if (!only) return;
   if (brandJoint && args.channel === only[1] && args.brand && args.category_code) return;
   const scopedMarket = tool === "get_market_size" && !models.length && args?.channel === only[1] &&
     new Set(outside.match(/(?:平台|专业)电商/gu)).size === 1;
-  if (question === "BA-03" || question === "BA-01") {
-    // Both studies consume every qualifier, including market and window.
+  if (["BA-01", "BA-02", "BA-03"].includes(question)) {
+    // These studies consume every qualifier, including market and window.
     // Verify their scope instead of applying the SKU vocabulary.
     const subject = question === "BA-03" ? args?.view === "environment" :
-      args?.view === "brand_performance" && typeof args.brand === "string" &&
+      args?.view === (question === "BA-01" ? "brand_performance" : "brand_risk") && typeof args.brand === "string" &&
       args.brand.trim() && outside.includes(args.brand);
     requireInput(scopedMarket && subject && args.category_code &&
       Number.isInteger(args.weeks) && args.weeks > 0 && args.weeks <= 13,
     "请确认品类、成交渠道和业务周，不能缩小到个别机型。");
     return;
   }
+  // The CI-03 joint view consumes the complete category question, including
+  // the one named channel. Keep the general outlet and price checks above it.
+  if (question === "CI-03" && tool === "get_consumer_map" && args?.view === "demand_coverage" &&
+      !models.length && args.category_code && args.channel === only[1] &&
+      outside.match(/(?:平台|专业)电商/gu)?.length === 1) return;
   // Both brand studies validate the entire scope with the MR-01 parser.
   const landscape = question === "MR-01" && args?.view === "size" && args.brand_landscape === true;
   const opportunity = question === "MR-02" && args?.view === "opportunity" && args.opportunity_review === true;

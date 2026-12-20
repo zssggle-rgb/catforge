@@ -139,7 +139,8 @@ function context(prompt, constraints) {
 export function hasStudyIntent(prompt, modules = available) {
   if (!modules.size || typeof prompt !== "string" || prompt.length > 1800) return false;
   const { ctx } = context(prompt, { channels: unique(prompt.match(/平台电商|专业电商/g) ?? []), dates: [] });
-  return candidates(ctx, modules).some(x => x.priority === 2 || ctx.models.length || ctx.category);
+  return riskConflict(ctx, modules) ||
+    candidates(ctx, modules).some(x => x.priority === 2 || ctx.models.length || ctx.category);
 }
 
 function ensureScope(args, ctx) {
@@ -320,15 +321,60 @@ function driverScope(matches, ctx, constraints) {
       text.includes(brand) && Number.isInteger(weeks) && weeks >= 1 && weeks <= 13) return { match, task };
 }
 
+// A separate opportunity screen can silence both matchers. Ask before
+// falling back to the classifier, even when neither accepts both clauses.
+function riskConflict(ctx, modules) {
+  if (!ctx.category || ctx.models.length || !modules.has("BA-02")) return false;
+  const text = ctx.prompt.replace(marketName, " ");
+  const prompt = text.replace(/增长空间|可争取|目标份额/gu, " ");
+  return prompt !== text && modules.get("BA-02").match(Object.freeze({ ...ctx, prompt })) === 2;
+}
+
+// Growth concentration and persistent share loss belong together in a
+// brand risk review. Only hide their overlapping metrics from the other
+// matchers. BA-02 must still parse the entire request, including the market.
+function riskScope(matches, ctx, constraints) {
+  const match = matches.find(m => m.id === "BA-02");
+  if (!match || !ctx.category || ctx.models.length || ctx.dimension ||
+      matches.some(m => m.priority !== 2 || !["BA-02", "BA-01", "MR-01", "MR-04"].includes(m.id))) return;
+  const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
+  const prompt = text
+    .replace(/(?:爆款|单款|渠道|单品|品类)依赖(?:风险|度)?(?:有多大|严重吗|高吗|怎么样|如何)?/gu, " ")
+    .replace(/(?:增长|增量|业绩|销售额|销额)(?:是否|是不是|会不会|有没有)?(?:太|过度|只|就|主要|全|都)?(?:依赖|依靠|靠|集中在)(?:了|于)?(?:少数品类、渠道或爆款|(?:少数几?|几|单一|单个|一两|一个|一|单)?(?:款爆款|款机型|款产品|款|爆款|产品|渠道|品类|机型))/gu, " ")
+    .replace(/(?:持续|连续|一直|连着|反复)在?(?:掉|丢|失去|失|跌)(?:销额)?份额/gu, " ")
+    .replace(/(?:销额)?份额在?(?:持续|连续|一直|连着|反复)在?(?:掉|跌|下降|下滑)/gu, " ")
+    .replace(/新?增长点/gu, " ");
+  // “风险” and “机会” can suppress all three adjacent matchers. Check
+  // for a separate objective even when there is only one strong match.
+  requireInput(!/规模|容量|大盘|有多大|份额|占比|市占率|销量|销额|销售额|成交[量额价]|均价|增速|增长|增量|地位|市场位置|排[名位]|拉动|拖累|贡献|来源|结构|经营表现|市场的?(?:变|涨|跌|降|表现|如何|怎样)/u.test(prompt),
+    "请明确要先查品牌经营风险还是市场表现和增长来源。");
+  if (matches.length > 1) {
+    const rest = Object.freeze({ ...ctx, prompt });
+    if (prompt === text || matches.some(m => m !== match && m.adapter.match(rest) !== 0)) return;
+  }
+  const task = prepare(match, ctx, constraints);
+  const { brand, view, weeks } = task.args;
+  requireInput(view === "brand_risk" && typeof brand === "string" && brand.trim() &&
+    text.includes(brand) && Number.isInteger(weeks) && weeks >= 1 && weeks <= 13,
+  "请明确要核对经营风险的品牌及一至十三周的业务窗口。");
+  return { match, task };
+}
+
 function uniqueScopeTask(matches, ctx, constraints) {
+  const risk = riskScope(matches, ctx, constraints);
+  if (risk) return risk;
   const driver = driverScope(matches, ctx, constraints);
   if (driver) return driver;
   const screen = opportunityScope(matches, ctx);
   if (screen) return screen;
   const history = historyScope(matches, ctx, constraints);
   if (history) return history;
+  // A role in the second clause can also trigger a competitor profile.
+  // Only an unambiguous, completely consumed joint category request may win.
+  const coverage = matches.every(m => m.priority === 2 && ["CI-03", "CR-01"].includes(m.id)) &&
+    /哪些(?:只有|仅有|被)(?:竞争对手|竞品|对手)/u.test(ctx.prompt.replace(/\s+/gu, ""));
   if (!ctx.category || ctx.models.length || matches.length !== 2 ||
-      !scopePairs.some(pair => matches.every(m => m.priority === 2 && pair.includes(m.id)))) return;
+      (!coverage && !scopePairs.some(pair => matches.every(m => m.priority === 2 && pair.includes(m.id))))) return;
   // Neither study can turn an exclusion or unassigned subset into a brand.
   if (/不看|不要|排除|除外|剔除|不含|未归属|未归类|未分类|未分配|未识别/u.test(ctx.prompt)) return;
   const tasks = [];
@@ -341,6 +387,7 @@ function uniqueScopeTask(matches, ctx, constraints) {
   }
   if (tasks.length !== 1) return;
   const [choice] = tasks;
+  if (coverage) return choice.match.id === "CI-03" && choice.task.args.view === "demand_coverage" ? choice : undefined;
   if (matches.some(m => m.id === "BA-03") &&
       !battlefieldScope(choice, matches.find(m => m.id === "MR-03"), ctx)) return;
   if (matches.some(m => m.id === "CR-01")) {
@@ -393,6 +440,7 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
   if (!modules.size && !participants) return;
   const { ctx, scope } = context(prompt, constraints);
   if (modules.has("CR-02")) checkHistoryConflict(ctx);
+  requireInput(!riskConflict(ctx, modules), "请分开核查品牌经营风险与市场机会筛选。");
   const matches = candidates(ctx, modules);
   if (participants) requireInput(!resume && matches.length === 1 && matches[0].priority === 2 &&
     matches[0].id === participants.question, "请单独确认本次试算或选款，暂未执行。");
@@ -450,7 +498,7 @@ function prepare(selected, ctx, constraints, resume) {
   // its label. Never edit the original prompt or another study's scope.
   let quotedMarkets;
   if (ctx.channels.length && ((question === "CI-01" && adapter.brandJoint?.(ctx)) ||
-      ["BA-01", "BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03", "CR-04"].includes(question))) {
+      ["BA-01", "BA-02", "BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03", "CR-04"].includes(question))) {
     const outside = prompt.replace(marketName, " ");
     const channels = Object.freeze(ctx.channels.filter(name => outside.includes(name)));
     if (channels.length !== ctx.channels.length)

@@ -20,7 +20,7 @@ from .competitive_comparison import CompetitiveReport
 from .competitor_dynamics import DynamicsReport
 from .competitor_profile import CompetitorProfileReport
 from .competitor_strategy import StrategyReport
-from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, LayoutReport, consumer_map_handler
+from .consumer_map_report import ConsumerMapReport, ConsumerMapRequest, CoverageReport, LayoutReport, consumer_map_handler
 from .expert_dispatch import CategoryImpact, CategoryPair, CategoryPerformance, CategoryProfile, endpoint
 from .identity import Selection
 from .impact_report import ChoiceReport, OwnCompetitorReport, RankingReport
@@ -151,9 +151,11 @@ VALUE_MAP = types.Tool(
 CONSUMER_MAP = types.Tool(
     name="get_consumer_map",
     description="按已授权品类查询消费者洞察地图、机型、分组交集和同渠道周成交。"
-                "传 view=layout 和 channel 直接查同渠道的产品布局与价值覆盖。",
+                "传 view=layout 和 channel 直接查同渠道的产品布局与价值覆盖。"
+                "view=demand_coverage 按同一选购问题查客群、场景对应的成交与本品及对手回应，未指定渠道时分列。",
     inputSchema=ConsumerMapRequest.model_json_schema(),
-    outputSchema={"type": "object", **TypeAdapter(ConsumerMapReport | LayoutReport).json_schema(mode="serialization")},
+    outputSchema={"type": "object", **TypeAdapter(
+        ConsumerMapReport | LayoutReport | CoverageReport).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 BRAND = types.Tool(

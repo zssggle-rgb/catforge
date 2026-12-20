@@ -12,6 +12,8 @@ from .catalog import Record, Text, canonical_hash, require
 from .categories import LABELS, RoutingError
 from .consumer_insights import DemandInsights, Metric, PathFilter, RankDimension, analyze_demand, dimension_members
 from .consumer_map import ConsumerMap, _basis, project_consumer_map
+from .demand_coverage import read_coverage
+from .demand_coverage_report import CoverageReport, describe_coverage
 from .layout_findings import read_layout_study
 from .market_size import SizingFilter, read_market_study
 from .product_layout import read_product_layout
@@ -21,7 +23,7 @@ from .release import Snapshot
 
 class ConsumerMapRequest(Options, SizingFilter):
     category_code: Text = Field(max_length=64)
-    view: Literal["demand", "layout"] = "demand"
+    view: Literal["demand", "layout", "demand_coverage"] = "demand"
     channel: Text | None = Field(None, max_length=128)
     section: LayoutSection = "coverage"
     layout_insights: bool = Field(False, strict=True, description="布局视图按同一问题和直接原文核对供给、角色成交及待核项")
@@ -40,7 +42,11 @@ class ConsumerMapRequest(Options, SizingFilter):
         require(not self.offset or self.version, "翻页须传原版本")
         require(not self.rank_dimension or self.view == "demand" and not (
             self.group or self.group_name or self.compare_group or self.path_filter), "单维排序须使用完整品类")
-        if self.view == "layout":
+        if self.view == "demand_coverage":
+            require(self.section == "coverage" and not self.layout_insights and self.metric == "both"
+                    and not (self.group or self.group_name or self.compare_group or self.path_filter or self.compare_week),
+                    "同题回应按完整品类、单一期间和已发布渠道核查")
+        elif self.view == "layout":
             require(self.channel and not self.group and self.weeks == 1 and self.compare_week is None
                     and not (self.group_name or self.compare_group or self.path_filter) and self.metric == "both",
                     "布局需要已发布渠道与单一业务周，并使用 section 分页")
@@ -172,14 +178,30 @@ def consumer_map_handler(snapshots: dict[str, Snapshot]):
         read = read_layout_study if detailed else read_product_layout
         return read(snapshots[category], channel, week=week, version=version)
 
-    return lambda query: get_consumer_map(snapshots, query, layout_reader=layout_reader)
+    @lru_cache(maxsize=2)
+    def coverage_reader(scope, grant, channel, week, weeks, version):
+        snapshot = snapshots[scope.category_code]
+        require(snapshot.scope == scope and snapshot.catalog.grant == grant, "授权范围已切换")
+        return read_coverage(snapshot, SizingFilter(week=week, weeks=weeks), channel, version)
+
+    return lambda query: get_consumer_map(snapshots, query, layout_reader=layout_reader, coverage_reader=coverage_reader)
 
 
 def get_consumer_map(snapshots: dict[str, Snapshot], query: ConsumerMapRequest, *,
-                     layout_reader=None) -> ConsumerMapReport | LayoutReport:
+                     layout_reader=None, coverage_reader=None) -> ConsumerMapReport | LayoutReport | CoverageReport:
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权品类。")
+    if query.view == "demand_coverage":
+        snapshot.check_current()
+        if query.version not in (None, snapshot.version):
+            raise RoutingError("需求回应版本已切换，请重新查询。")
+        result = (coverage_reader(snapshot.scope, snapshot.catalog.grant, query.channel, query.week, query.weeks,
+                                  snapshot.version)
+                  if coverage_reader else read_coverage(snapshot, SizingFilter(week=query.week, weeks=query.weeks),
+                                                       query.channel, snapshot.version))
+        snapshot.check_current()
+        return describe_coverage(result, query)
     if query.view == "layout":
         snapshot.check_current()
         if query.version not in (None, snapshot.version):

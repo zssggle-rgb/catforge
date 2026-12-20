@@ -5,8 +5,9 @@ from typing import Literal
 
 from .battlefield_strength import PriceCell, StrengthMap, read_battlefield_strength, require_strength_coverage
 from .catalog import ProductScope, Record, Text, require
-from .consumer_map import ConsumerMap, read_consumer_map
+from .consumer_map import ConsumerMap, project_consumer_map
 from .market_size import ChannelSize, MarketSlice, MarketStudy, SizingFilter, channel_sizes, market_members, read_market_study
+from .new_product_paths import DesignReview, compare_design_paths
 from .product_layout import CoverageCell, ProductLayout, project_product_layout
 from .product_value import ProductValueMap, read_product_value_map
 from .release import Snapshot
@@ -44,7 +45,7 @@ class NewProductCandidate(Record):
 
 class NewProductPlan(Record):
     question_id: Literal["PI-01"] = "PI-01"
-    method_version: Literal["1.0"] = "1.0"
+    method_version: Literal["1.0", "1.1"] = "1.0"
     scope: ProductScope
     version: Text
     weekly_edition: WeeklyEdition
@@ -58,6 +59,7 @@ class NewProductPlan(Record):
     selected_need: Text | None
     candidates: tuple[NewProductCandidate, ...]
     gaps: tuple[Text, ...]
+    review: DesignReview | None = None
 
 
 def _unique(values):
@@ -112,9 +114,37 @@ def _options(layout: ProductLayout, consumer: ConsumerMap, strength: StrengthMap
             yield entry, field, cell, tuple(_references(layout, consumer, candidates[:3]))
 
 
+def _briefs(review, strength, channel):
+    fields = {f.code: f for f in strength.battlefields}
+    for example in review.examples:
+        if example.index not in review.trials:
+            continue
+        decision = review.directions[example.index]
+        trace = example.reference
+        p = trace.response
+        field = fields[example.field]
+        cell = next(c for ch in field.channels if ch.channel == channel
+                    for c in ch.price_cells if c.band == decision.cell.band)
+        ref = PrototypeReference(
+            sku=p.sku, model=p.model, question_nodes=(p.question_node,), tasks=trace.tasks,
+            audiences=trace.people, scenes=trace.scenes, core_standards=(p.standard,) if trace.core else (),
+            other_standards=() if trace.core else (p.standard,), linked_responses=(p.solution,),
+            evidence_ids=(p.evidence_id,))
+        yield NewProductCandidate(
+            position=decision.cell, market_field=field.code, field_name=field.name, competition=cell,
+            need=example.need, value=example.value, references=(ref,), required=(p.standard,),
+            required_basis="core_question" if trace.core else "prototype_check", optional=(),
+            defer=("暂缓未证明能改善本任务的附加功能。取消后若核心任务受损，恢复该项。",),
+            verification=(decision.reason,
+                          "产品经理用同一任务核实客群和使用条件。现款通过就停止新增。",
+                          "渠道先排除缺货。工程按同一标准对照改款、样机和参考款，保住原任务并通过公差复测。",
+                          "财务复核成本，渠道核实意愿价格。没有独立收益或代价超限就退回。"))
+
+
 def build_new_product_plan(study: MarketStudy, layout: ProductLayout, consumer: ConsumerMap, strength: StrengthMap, *,
                            market: str, channel: str, band: str | None = None,
-                           need: str | None = None, limit: int = 3) -> NewProductPlan:
+                           need: str | None = None, limit: int = 3,
+                           product: ProductValueMap | None = None, proofs: dict | None = None) -> NewProductPlan:
     source, current = study.market_map, study.windows.current
     require(limit > 0, "至少返回一个候选或缺证说明")
     scope_fields = set(ProductScope.model_fields)
@@ -130,12 +160,31 @@ def build_new_product_plan(study: MarketStudy, layout: ProductLayout, consumer: 
             and layout.members.keys() == consumer.members.keys() == {m.sku for m in source.members},
             "新品定义的品类、周窗、价带、版本或授权成员不一致")
     segment = next((s for s in source.markets if s.name == market), None)
-    require(segment is not None and (band is None or band in (segment.labels or ())), "未找到授权市场或发布价带")
+    require(segment is not None and (band is None or not segment.labels or band in segment.labels), "未找到授权市场或发布价带")
     require(need is None or need in layout.needs, "未找到授权需求分组")
     market_rows = market_members(study, MarketSlice(market=market))
     require(channel in study.channels, "未找到授权观察渠道")
-    require_strength_coverage(study, strength, market=market, channel=channel)
+    require((proofs is None) == (product is None), "请同时提供价值图和同题原文")
+    if channel in source.channels or proofs is None:
+        require_strength_coverage(study, strength, market=market, channel=channel)
     observation, = (c for c in channel_sizes(study, market_rows) if c.channel == channel)
+    if proofs is not None:
+        review = compare_design_paths(study, layout, consumer, product, strength, proofs,
+                                      segment=segment, members=market_rows, band=band, need=need, limit=limit)
+        gaps = ["价带只供试验，不能当作目标零售价。顾客选择、实际体验、成本及量产可行性待验。",
+                "单周成交不能证明持续在售。重叠需求和战场的成交不能相加或当成增量。"]
+        if not review.rules:
+            gaps.insert(0, "本版缺少该渠道在所选市场的价格带分界。暂不能确认哪个价档需要补新品。")
+        elif not review.directions:
+            gaps.insert(0, "没有同时具备可分档成交与同题直接回应的组合，不能判为市场空缺。")
+        return NewProductPlan(
+            method_version="1.1", scope=ProductScope(**scope_data), version=source.version,
+            weekly_edition=study.weekly_edition, week=current[0], price_period=source.price_period,
+            source_methods={p.question_id: p.method_version for p in (study, layout, consumer, strength)},
+            market=market, channel=channel, market_observation=observation, selected_band=band, selected_need=need,
+            candidates=tuple(_briefs(review, strength, channel)), gaps=gaps, review=review)
+    # Legacy 1.0 callers supplied four projections without criterion-level
+    # proofs. Their historical shortlist is never eligible for a 1.1 decision.
     field_questions = {(m.sku, f.code): {q.node for q in f.questions} for m in market_rows for f in m.fields}
     options = sorted(_options(layout, consumer, strength, field_questions,
                               market=market, channel=channel, band=band, need=need),
@@ -183,8 +232,9 @@ def read_new_product_plan(snapshot: Snapshot, selection: SizingFilter, *, market
                           limit: int = 3) -> NewProductPlan:
     study = read_market_study(snapshot, selection, version=version)
     product = value if value is not None else read_product_value_map(snapshot, selection, version=version)
-    consumer = read_consumer_map(snapshot, selection, version=version)
-    layout = project_product_layout(snapshot, study, product, consumer, channel)
+    consumer = project_consumer_map(snapshot, study)
+    proofs = {}
+    layout = project_product_layout(snapshot, study, product, consumer, channel, proofs=proofs)
     strength = read_battlefield_strength(study, product, snapshot.catalog.grant.own, market=market, channel=channel)
     return build_new_product_plan(study, layout, consumer, strength, market=market, channel=channel,
-                                  band=band, need=need, limit=limit)
+                                  band=band, need=need, limit=limit, product=product, proofs=proofs)

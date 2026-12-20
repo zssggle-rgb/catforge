@@ -179,6 +179,11 @@ def _question_groups(consumer, strict):
 
 
 def _direct_proofs(member, profile, links):
+    for _, proof in _response_proofs(member, profile, links):
+        yield proof
+
+
+def _response_proofs(member, profile, links):
     """Join at the direct response, not at the SKU or a neighbouring criterion."""
     sku = member.market.sku
     points = defaultdict(list)
@@ -192,7 +197,7 @@ def _direct_proofs(member, profile, links):
         if not groups:
             continue
         for criterion in question.criteria:
-            for response in criterion.responses:
+            for index, response in enumerate(criterion.responses):
                 if not response.point:
                     continue
                 quotes = {(q.evidence_id, q.excerpt) for q in response.quotes}
@@ -203,7 +208,7 @@ def _direct_proofs(member, profile, links):
                     for key in sorted(groups):
                         if key.startswith("concern:") and not any(key == "concern:" + c.code for c in response.common):
                             continue
-                        yield LayoutProof(
+                        yield index, LayoutProof(
                             sku=sku, model=member.market.model, value=value, need=key, question_node=question.node,
                             question=question.question, criterion=criterion.node, position=criterion.position,
                             standard=criterion.standard, point_node=point.point_node, solution_id=point.solution_id,
