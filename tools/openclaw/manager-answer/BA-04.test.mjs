@@ -15,10 +15,10 @@ test("a combination of needs, audiences or scenes is not a product portfolio", a
   for (const [prompt, expected] of [
     ["冰箱需求组合 26W50 对比 26W49 销量和销额", { ...demand, weeks: 1, week: "26W50", compare_week: "26W49" }],
     ["冰箱需求组合近4周销量与销额", demand],
-    ["冰箱客群组合最近4周销量和销额", demand],
-    ["冰箱人群组合近4周销量和销额", demand],
-    ["冰箱场景组合近4周销量和销额", demand],
-    ["冰箱关注点组合近四周销量", { ...demand, metric: "units" }],
+    ["冰箱客群组合最近4周销量和销额", { ...demand, rank_dimension: "audience" }],
+    ["冰箱人群组合近4周销量和销额", { ...demand, rank_dimension: "audience" }],
+    ["冰箱场景组合近4周销量和销额", { ...demand, rank_dimension: "scene" }],
+    ["冰箱关注点组合近四周销量", { ...demand, rank_dimension: "concern", metric: "units" }],
   ]) {
     assert.equal(study.match({ prompt, models: [] }), 0, prompt);
     if (installed) {
