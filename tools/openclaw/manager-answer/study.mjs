@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { capacityMentions, Clarify, explicitModels, modelText, requireInput, subjectPrefix } from "./study-kit.mjs";
 import { jointOrder } from "./joint-study.mjs";
+import { needChoice } from "./studies/need-choice.mjs";
 import { checkParticipants } from "./study-participants.mjs";
 import { consumePricingTicket } from "./confirmed-pricing.mjs";
 import { marketName } from "./studies/market-scope.mjs";
@@ -112,6 +113,8 @@ function innovationScope(ctx, leaders) {
 }
 
 function candidates(ctx, modules) {
+  const choice = needChoice(ctx, modules);
+  if (choice) return [choice];
   const matches = [];
   for (const [id, adapter] of modules) {
     const priority = adapter.match(ctx);
@@ -155,7 +158,8 @@ function ensureScope(args, ctx) {
   const channel = args.channel ?? args.trade_channel;
   requireInput(!ctx.channel || ctx.channel === channel, "此项研究不能忽略您指定的渠道，请确认该题支持的渠道范围。");
   requireInput(!channel || ctx.channels.includes(channel), "请明确要查询的渠道。");
-  requireInput(!ctx.dimension || args.conditions?.length, "该问题无法直接套用尺寸条件，请单独确认尺寸范围。");
+  requireInput(!ctx.dimension || args.conditions?.length ||
+    ctx.question === "CS-01" && args.need_choice?.opening, "该问题无法直接套用尺寸条件，请单独确认尺寸范围。");
 }
 
 // Compare the actual requests across a numbered reply. Hide the values in

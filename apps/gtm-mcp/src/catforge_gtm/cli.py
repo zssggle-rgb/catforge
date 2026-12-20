@@ -32,6 +32,7 @@ from .market_competition_report import CompetitionReport
 from .market_environment_report import EnvironmentReport
 from .market_report import MarketReport, MarketRequest, PositionReport, SpaceReport, get_market_map
 from .market_size import sizing_available
+from .need_choice import ChoiceReport, LineReport
 from .market_size_report import BrandReport, OpportunityReport, SizingReport, SizingRequest, get_market_size
 from .new_product_report import NewProductReport
 from .portfolio_plan_report import PortfolioPlanReport
@@ -92,11 +93,12 @@ PROFILE = types.Tool(
                 "这两种画像用 compact=true,plan=true,prompt=本轮完整原问，收到选项仅回复 PICK 三个序号。"
                 "冰箱同档配置及安装条件对照请指定 profile_type=product_benchmark 和已发布渠道。"
                 "用 purchase_decision 查入选与比较假设、可核验的消费者自述及具名取舍记录。"
-                "卖点调整方案用 message_strategy，宣传方案用 campaign_plan，内容脚本用 content_script。",
+                "卖点调整方案用 message_strategy，宣传方案用 campaign_plan，内容脚本用 content_script。"
+                "同题核现款与改款补位用 message_strategy 加 need_choice，不必先指定对标款。",
     inputSchema=CategoryProfile.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
         ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport | MessageReport | CampaignReport
-        | ContentScriptReport | ManagerBrief | ResearchBrief | Selection).json_schema(mode="serialization")},
+        | ContentScriptReport | ChoiceReport | ManagerBrief | ResearchBrief | Selection).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 
@@ -125,12 +127,13 @@ MARKET_SIZE = types.Tool(
                 "view=brand_risk 指定 brand 查看单款贡献集中度、持续失份额和增长机会。"
                 "view=competitor_strategy 查看竞争品牌同成员成交变化与可核动作。"
                 "view=pricing_ladder 查看冰箱单周成交价带、系列价差与渠道关系。"
-                "view=promotion_plan 按单个渠道和促销简报试算活动价和投入条件。",
+                "view=promotion_plan 按单个渠道和促销简报试算活动价和投入条件。"
+                "同题核全线与补位用 portfolio_plan 加 line_need，可给 line_band。",
     inputSchema=SizingRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
         SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport | PortfolioPlanReport
         | BrandPerformanceReport | CompetitorProfileReport | BrandRiskReport | StrategyReport | PricingLadderReport
-        | OpportunityReport | PromotionReport | ContributionReport
+        | OpportunityReport | PromotionReport | ContributionReport | LineReport
     ).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 

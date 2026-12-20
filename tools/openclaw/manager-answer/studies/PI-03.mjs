@@ -39,7 +39,7 @@ const count = n => /^\d+$/u.test(n) ? Number(n) : numbers.indexOf(n.replace("两
 const compact = value => value.normalize("NFKC").replace(/[「“"][^」”"]*[」”"]|\s+/gu,
   token=>token.trim() ? token : "");
 
-function periods(text) {
+export function periods(text) {
   const spans = [...text.matchAll(duration)];
   const ends = (text.match(week) ?? []).map(w=>w.toUpperCase());
   const weeks = spans.length ? count(spans[0][2]) : ends.length && !/截至|末周/u.test(text) ? 1 : 4;

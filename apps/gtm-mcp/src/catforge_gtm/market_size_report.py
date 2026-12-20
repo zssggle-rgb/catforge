@@ -22,6 +22,7 @@ from .market_competition_report import CompetitionReport, competition_report
 from .market_environment import read_environment
 from .market_environment_report import EnvironmentReport, environment_report
 from .market_period_report import ComparisonPage, comparison_page, comparison_report, comparison_title
+from .need_choice import LineReport
 from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, MarketSlice,
                           SizingFilter, Windows, channel_sizes, composition, coverage_counts,
                           market_members, read_market_study)
@@ -116,6 +117,9 @@ class SizingRequest(PricingInput, LandscapeOptions):
     opportunity_review: bool = Field(False, strict=True, description="按同款分解品牌变化，给出增长候选、覆盖敏感性及反例")
     promotion_brief: PromotionInput | None = None
     portfolio_trial: PortfolioTrial | None = Field(None, description="仅产品线布局中已确认的多款联合移除假设")
+    line_need: Text | None = Field(None, pattern=r"^(task|concern):[a-zA-Z0-9_./-]+$",
+                                   description="按本版需求键联合核查同品牌现款与新品补位")
+    line_band: Text | None = None
     promotion_selection: SelectionInput | None = Field(None, description="促销选款按事实品牌和目标核查，与已选款简报互斥")
     portfolio_focus: PortfolioFocus | None = Field(None, description="仅 portfolio 的组合增减贡献、系列、新老款或换档")
     period_comparison: bool = Field(False, strict=True, description="按完整成员对照两期观察与同款构成")
@@ -150,6 +154,9 @@ class SizingRequest(PricingInput, LandscapeOptions):
 
     @model_validator(mode="after")
     def competition_selection(self):
+        require(not self.line_band or self.line_need, "联合档名须与通用需求键一起传入")
+        require(not self.line_need or self.view == "portfolio_plan" and self.brand and self.market
+                and not self.portfolio_trial, "联合需求核查须指定品牌和基础市场，不支持移除试算")
         if self.view in ("competitor_profile", "competitor_strategy"):
             require(self.brand and not self.offset, "竞争品牌研究需要主品牌名称，返回全品牌布局")
         if self.view == "competition":
@@ -197,6 +204,9 @@ class SizingRequest(PricingInput, LandscapeOptions):
             data.pop("portfolio_focus", None)
         if self.portfolio_trial is None:
             data.pop("portfolio_trial", None)
+        for field in ("line_need", "line_band"):
+            if getattr(self, field) is None:
+                data.pop(field, None)
         if not self.opportunity_review:
             data.pop("opportunity_review", None)
         if not self.period_comparison:
@@ -407,7 +417,7 @@ def get_market_size(
     snapshots: dict[str, Snapshot], query: SizingRequest,
 ) -> (SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport | ContributionReport | PortfolioPlanReport
       | BrandPerformanceReport | CompetitorProfileReport | BrandRiskReport | StrategyReport
-      | PricingLadderReport | OpportunityReport | PromotionReport):
+      | PricingLadderReport | OpportunityReport | PromotionReport | LineReport):
     snapshot = snapshots.get(query.category_code)
     if not snapshot or snapshot.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
@@ -458,10 +468,14 @@ def get_market_size(
         sources = read_plan_sources(snapshot, study, market=query.market, channel=query.channel, brand=query.brand)
         # Build the independent BA-04 overview from the same frozen source. It
         # remains traceable even if no price partition can support a trial.
-        detail = ContributionInput.model_validate({**query.model_dump(exclude={"portfolio_trial", "rules"}),
+        detail = ContributionInput.model_validate({**query.model_dump(exclude={"portfolio_trial", "rules",
+                                                                               "line_need", "line_band"}),
                                                    "view": "portfolio", "portfolio_focus": "overview"})
         basis = contribution_report(snapshot, study, sources.plan.business, detail)
         review = review_coverage(study, sources, basis.analysis_id, query.portfolio_trial)
+        if query.line_need:
+            from .need_supply import consider_line
+            return consider_line(snapshot, query, sources, review)
         return describe_portfolio_plan(sources.plan, query, review)
     if query.brand:
         return _brand_report(study, query)

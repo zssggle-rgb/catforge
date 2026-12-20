@@ -1,0 +1,211 @@
+"""Wave 6: one immutable SKU, one consumer task. Do not compare local Q numbers."""
+
+from .catalog import Selector, require
+from .conditions import Dimension, check_condition
+from .knowledge import read_products
+from .market_size_report import SizingRequest, get_market_size
+from .message_strategy import selected_claim
+from .need_choice import Briefing, ChoiceData, Current, Decision, EvidenceStep, Identity, report
+from .products import PairRequest, compare
+from .profile import ProfileRequest, get_sku_profile
+
+
+def identity(product):
+    return Identity(sku=product.sku, node=product.node, model=product.model, brand=product.brand)
+
+
+def tasks(route):
+    return tuple(sorted({"task:" + tag.code for t in route.tasks for tag in t.tags}))
+
+
+def _focus(demand, query):
+    key = query.need_choice.need
+    if not key:
+        return query.focus_need
+    matching = [n for n in demand.needs if (not query.focus_need or n.number == query.focus_need)
+                and key in tasks(n)]
+    require(len(matching) == 1, "请核对本款题号与同一通用任务键，不能用另一款的题号")
+    return matching[0].number
+
+
+def _measure(check):
+    if isinstance(check.condition, Dimension):
+        c = check.condition
+        target = f"机身{'宽' if c.metric == 'body_width' else '深'}上限{c.maximum:f}{c.unit}"
+        if check.excess is not None and check.excess > 0:
+            return f"{target}，超出{check.excess:f}{c.unit}。"
+    else:
+        target = "开门90°完整取出抽屉"
+    state = {"pass": "本项资料符合", "fail": "本项资料不符合", "unknown": "缺少一致原文，待测"}
+    return f"{target}，{state[check.status]}。"
+
+
+def _comparison(snap, query, own, checks, route, claim):
+    version = snap.version
+    peer, peer_checks, peer_nodes = None, (), ()
+    label = "".join(map(_measure, checks))
+    opening = query.need_choice.opening
+    if opening:
+        label += f"柜位净{opening.axis}{opening.value:f}{opening.unit}，需扣除两侧或背部预留，不能作为机身上限。"
+    source = period = None
+    refs = {k for c in checks for o in c.observations for k in o.evidence_ids}
+    boundary = "未给对标或成交渠道，先核本款，不判断相对优劣。"
+    if query.competitor:
+        target = Selector(role="competitor", lookup=query.lookup, value=query.competitor)
+        sku = snap.catalog.resolve_sku(target)
+        require(sku != own.sku, "不能将现款作为自己的对标")
+        peer = identity(snap.catalog.products[sku])
+        if query.channel:
+            args = PairRequest(own=own.sku, competitor=sku, view="iteration_plan", channel=query.channel,
+                               conditions=query.conditions, version=version)
+            receipt = compare(snap, args)
+            p = receipt.iteration_plan
+            source, period = receipt.analysis_id, p.benchmark_week
+            pair = p.comparison
+            require(p.version == version and p.channel == query.channel and identity(pair.own.definition.product) == own
+                    and identity(pair.competitor.definition.product) == peer and
+                    tuple(o.target for o in p.obstacles) == checks, "对照的机型、条件或版本不一致")
+            # A criterion and its prerequisites must travel with each side.
+            peer_nodes = tuple(sorted(n.node for n in pair.competitor.demand.needs
+                                      if claim and set(tasks(n)) & set(tasks(route)) and
+                                      any(c.standard == route.standard and any(
+                                          r.prerequisites == route.prerequisites and r.quotes and r.point
+                                          for r in c.responses) for c in n.criteria)))
+            comparable = bool(peer_nodes and p.in_group and all(
+                claim.need_node in o.question_nodes for o in p.obstacles))
+            boundary = ("同档同题，仍须复测。" if comparable else
+                        "缺同档或同任务同标准对照，不判断相对强弱。")
+            peer_checks = tuple(o.competitor for o in p.obstacles if o.competitor is not None)
+            refs.update(k for c in peer_checks for o in c.observations for k in o.evidence_ids)
+            label += f"对标{peer.model}按相同量法核对。" + "".join(map(_measure, peer_checks))
+            if comparable and any(o.verdict == "alternative" for o in p.obstacles):
+                label += "有本款未通过而对照款通过的硬限制，优先做同条件改款试验。"
+    hard = any(c.status == "fail" for c in checks)
+    if not label:
+        label = "尚未给出同口径可核的硬限制。"
+    advice = ("先试改铰链和抽屉行程，保住可用空间。" if any(
+        c.status == "fail" and c.condition.metric == "drawer_removal_90" for c in checks) else
+        "先试缩减超限的机身尺寸，并复核有效容积。" if hard else
+        "核同款安装图、散热预留、开门与取屉实测，不能把机身尺寸当成装好后的效果。" if
+        opening or checks or set(query.message_focus.topics) & {"小厨房", "嵌入"} else
+        "补同场景、同标准实测。仅在现款不达标时试改，原任务也须保住。")
+    return peer, peer_checks, peer_nodes, EvidenceStep(
+        question_id="PI-02", analysis_id=source, version=version, channel=query.channel, period=period,
+        fact=label, limitation=boundary, reconsider=advice, evidence_ids=sorted(refs))
+
+
+def _media(snap, common, choice, claim, blocked):
+    stages = []
+    if not choice.campaign:
+        return stages, None, None
+    binding = script_binding = None
+    if blocked or not claim:
+        for section in (["CS-02", "CS-03"] if choice.script else ["CS-02"]):
+            stages.append(EvidenceStep(question_id=section, version=snap.version, analysis_id=None,
+                                       fact="暂不使用原卖点制作。", limitation="同题主张或使用条件未过关。",
+                                       reconsider="先撤下相关口播、字幕和画面。"))
+        return stages, None, None
+    prepared = dict(**common, campaign_brief=choice.campaign)
+    result = get_sku_profile({snap.scope.category_code: snap}, ProfileRequest(profile_type="campaign_plan", **prepared))
+    plan = result.campaign
+    delivery = plan.delivery
+    require(result.version == snap.version and delivery and delivery.claim == claim and delivery.binding,
+            "宣传方案未沿用本款同题主张")
+    binding = delivery.binding
+    instructions = "".join(p.task.instruction for p in plan.channels if p.task) or delivery.preparation
+    stages.append(EvidenceStep(question_id="CS-02", analysis_id=result.analysis_id, version=snap.version,
+                               fact=delivery.objective + instructions, limitation=delivery.release,
+                               reconsider=delivery.stop, evidence_ids=claim.source_ids))
+    if choice.script:
+        task = ProfileRequest(profile_type="content_script", script_brief=choice.script, **prepared)
+        result = get_sku_profile({snap.scope.category_code: snap}, task)
+        script = result.content_script
+        audit = script.review
+        require(result.version == snap.version and audit and audit.lead == claim and audit.campaign_binding == binding,
+                "脚本主张、场景或素材与方案不一致")
+        script_binding = audit.campaign_binding
+        text = " ".join(f"{s.label}　{s.wording} {s.editorial}" for s in script.sections or script.preview_sections)
+        stages.append(EvidenceStep(question_id="CS-03", analysis_id=result.analysis_id, version=snap.version,
+                                   fact=text or "暂不出镜，先选定客群、使用场景与行动目标。",
+                                   limitation=audit.limits, reconsider="素材或许可撤回即停用相应画面和台词。",
+                                   evidence_ids=claim.source_ids))
+    return stages, binding, script_binding
+
+
+def _line(snap, query, own, keys):
+    choice = query.need_choice
+    if choice.brand:
+        require(own.brand == choice.brand, "品牌与所给机型不一致")
+    if not (choice.market and own.brand and query.channel and len(keys) == 1):
+        return None, [EvidenceStep(
+            question_id="PI-03", version=snap.version, channel=query.channel, analysis_id=None,
+            fact="未核清同品牌全线的其他现款及价带。", limitation="需一个同题任务键、品牌、基础市场和成交渠道。",
+            reconsider="先排除其他现款可承接、资料未齐及缺货，再考虑新品。")]
+    q = SizingRequest(category_code=snap.scope.category_code, brand=own.brand, channel=query.channel,
+                      market=choice.market, view="portfolio_plan", week=choice.week, weeks=choice.weeks,
+                      compare_week=choice.compare_week, line_need=keys[0], line_band=choice.band, version=snap.version)
+    decision = get_market_size({q.category_code: snap}, q).decision
+    require(own.sku in decision.supply.members, "本款不属于所选基础市场和品牌")
+    return decision.supply, list(decision.sources)
+
+
+def decide_current(snap, selector, query):
+    choice = query.need_choice
+    sku = snap.catalog.resolve_sku(selector)
+    require(sku in snap.catalog.grant.own, "请指定一款已授权本品，不能用竞品代替现款")
+    current = read_products(snap, [selector], version=snap.version).products[sku]
+    own = identity(current.identity)
+    by_category = {snap.scope.category_code: snap}
+    base = dict(sku=sku, category_code=snap.scope.category_code, version=snap.version)
+    demand = get_sku_profile(by_category, ProfileRequest(**base, profile_type="consumer_demand")).demand
+    focus = _focus(demand, query)
+    common = dict(**base, focus_need=focus, message_focus=query.message_focus)
+    original = get_sku_profile(by_category, ProfileRequest(**common, profile_type="message_strategy"))
+    strategy = original.strategy
+    require(identity(strategy.product) == own and strategy.version == snap.version, "现款身份或版本不一致")
+    # A width-only question is not a request for the best general-purpose
+    # slogan. Keep the measured facts without borrowing another task.
+    scoped = focus or query.message_focus.topics or query.message_focus.audience
+    claim = selected_claim(strategy) if scoped else None
+    message = strategy.messages[0] if claim else None
+    route = message.routes[0] if message else None
+    keys = (choice.need,) if choice.need else tasks(route) if route else ()
+    if claim and choice.need:
+        require(choice.need in tasks(route), "首位主张不属于当前需求")
+    quotes = tuple(q.excerpt for q in message.point.quotes) if message else ()
+    checks = tuple(check_condition(current, c) for c in query.conditions)
+    hard = any(c.status == "fail" for c in checks)
+    uncertain = choice.opening is not None or any(c.status == "unknown" for c in checks)
+    peer, peer_checks, peer_nodes, iteration = _comparison(snap, query, own, checks, route, claim)
+    fact = (f"本款厂家原话「{quotes[0]}」，对应「{route.question}」的标准「{route.standard}」。"
+            if message else strategy.gaps[0] if scoped else "仅核实所给尺寸条件，不借其他任务的卖点。")
+    if route and route.prerequisites:
+        fact += "前提为" + "、".join(route.prerequisites) + "。"
+    proposal = ("撤下冲突的适配承诺，先核条件。" if hard or uncertain else
+                f"拟议表达：{claim.suggestion}" if claim and claim.suggestion else "先补同题原文和使用条件。")
+    first = EvidenceStep(question_id="CS-01", version=snap.version, analysis_id=original.analysis_id,
+                         fact=fact, limitation="没有已发布稿的同款记录，不能断言原文案有误。", reconsider=proposal,
+                         evidence_ids=claim.source_ids if claim else ())
+    supply, line = _line(snap, query, own, keys)
+    media, campaign, script = _media(snap, common, choice, claim, hard or uncertain)
+    alternatives = set(supply.alternatives) - {sku} if supply else set()
+    if alternatives:
+        outcome, action = "supply", "先核其他现款的同题条件和在售情况，暂不新增。"
+    elif hard:
+        outcome, action = "iterate", "所给硬限制不通过，先停用对应承诺，安排改款验证。"
+    elif uncertain or not claim:
+        outcome, action = "verify", "先补同题证据，不据此判定产品缺陷。"
+    else:
+        outcome, action = "copy", "先核现款能否兑现，优先把适用条件讲清楚。"
+    goal = Briefing(choice=choice, focus=query.message_focus, focus_need=query.focus_need,
+                    channel=query.channel, conditions=query.conditions)
+    audit = Decision(request=goal, supply=supply, outcome=outcome, sources=[first, iteration, *line, *media],
+                     gaps=("单周销售不证明持续在售。改后仍需验证原任务、成本、工程及供给。",))
+    evidence = Current(version=snap.version, scope=strategy.scope, product=own, competitor=peer, claim=claim,
+                       question=route.question if route else None, standard=route.standard if route else None,
+                       prerequisites=route.prerequisites if route else (), task_keys=keys, quotes=quotes,
+                       checks=checks, peer_checks=peer_checks, peer_nodes=peer_nodes,
+                       campaign_binding=campaign, script_binding=script)
+    snap.check_current()
+    return report(ChoiceData(scope=strategy.scope, version=snap.version, summary=f"{own.model}。{action}",
+                             strategy=evidence, decision=audit))

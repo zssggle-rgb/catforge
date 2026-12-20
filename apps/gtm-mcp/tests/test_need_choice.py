@@ -1,0 +1,182 @@
+"""Wave 6. Run the real study builders and transport on in-memory test graphs."""
+
+import asyncio
+import json
+import shutil
+import subprocess
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from jsonschema import validate
+
+from catforge_gtm import cli
+from catforge_gtm.market_size_report import SizingRequest, get_market_size
+from catforge_gtm.profile import ProfileRequest, get_sku_profile
+from test_iteration_plan import WIDTH, measured
+from test_layout_findings import bundle, linked, sized, snap, valued  # noqa: F401
+from test_portfolio_coverage_review import store
+from test_transport import client
+
+CAT = "REFRIGERATOR"
+FOCUS = dict(topics=[], terms=[], audience=None)
+PROFILE = dict(category_code=CAT, profile_type="message_strategy", message_focus=FOCUS, need_choice={"weeks": 4})
+LINE = dict(category_code=CAT, channel="专业电商", brand="样牌", market="厨房", weeks=4,
+            view="portfolio_plan", line_need="task:b")
+GOAL = "针对同一项消费需求，已有产品能否解决？应调整卖点、迭代现款还是补一款新品？"
+
+
+def profile(s, **changes):
+    return get_sku_profile({CAT: s}, ProfileRequest(**(PROFILE | dict(sku="A") | changes)))
+
+
+def test_hard_condition_before_comparison_and_no_automatic_fit(measured):
+    result = profile(measured, conditions=[WIDTH])
+    assert result.decision.outcome == "iterate"
+    assert result.strategy.checks[0].excess == 10
+    assert not result.strategy.claim and not result.strategy.competitor
+    assert not result.decision.sources[1].analysis_id
+    equal = profile(measured, conditions=[WIDTH | dict(maximum="61", unit="cm")])
+    assert equal.strategy.checks[0].status == "pass" and equal.decision.outcome == "verify"
+    opening = profile(measured, need_choice=dict(opening=dict(axis="宽", value="60", unit="cm")))
+    assert not opening.strategy.checks and "柜位净宽60cm" in opening.decision.sources[1].fact
+    assert len({opening.analysis_id, result.analysis_id, equal.analysis_id}) == 3
+    for snap in [measured, replace(measured, market_bands=None)]:
+        compared = profile(snap, competitor="X", channel="专业电商", conditions=[WIDTH])
+        assert compared.strategy.product.sku == "A" and compared.strategy.competitor.sku == "X"
+        assert compared.strategy.peer_checks[0].status == "pass"
+        assert compared.strategy.checks == result.strategy.checks
+        assert compared.decision.sources[1].analysis_id and compared.decision.outcome == "iterate"
+        assert not compared.strategy.peer_nodes  # same Q1 alone never constitutes a matched task
+    with pytest.raises(ValueError):
+        profile(measured, conditions=[WIDTH], competitor="B")
+    with pytest.raises(ValueError):
+        profile(measured, conditions=[WIDTH], sku="X")
+
+
+def test_sku_and_full_line_keep_different_windows_and_do_not_authorize_removal(store):
+    def full(snapshot, **changes):
+        return get_market_size({CAT: snapshot}, SizingRequest(**(LINE | changes)))
+
+    answer = full(store)
+    s = answer.decision.supply
+    assert s.current == ("26W05", "26W06", "26W07", "26W08") and s.previous[-1] == "26W04"
+    assert s.price_period == "26W02" and s.members == ("A", "B") and s.alternatives == ("A",)
+    assert s.union == ("A", "X") and float(s.revenue) == 8000 and float(s.units) == 70
+    assert answer.decision.outcome == "supply" and not s.value_tests
+    assert [r.question_id for r in answer.decision.sources] == ["PI-03", "PI-01"]
+    short = full(store, week="26W06", weeks=2)
+    assert short.decision.supply.current == ("26W05", "26W06") and short.analysis_id != answer.analysis_id
+    a = profile(store, channel="专业电商", focus_need="Q1", need_choice=dict(need="task:b", market="厨房"))
+    assert a.decision.supply == s and a.decision.sources[-2:] == answer.decision.sources
+    missing = full(replace(store, market_bands=None))
+    assert not missing.decision.supply.comparable and not missing.decision.supply.value_tests
+    assert not missing.decision.supply.union and "无可比价带" in missing.decision.sources[-1].fact
+    for kw in [dict(line_need="Q1"), dict(line_need="task:bad"), dict(brand=None), dict(market=None),
+               dict(portfolio_trial=dict(remove_skus=["A", "B"]), version=store.version)]:
+        with pytest.raises(ValueError):
+            full(store, **kw)
+    for bad in [dict(brand="其他", market="厨房"), dict(need="task:c")]:
+        with pytest.raises(ValueError):
+            profile(store, focus_need="Q1", channel="专业电商", need_choice=bad)
+
+
+def assets(withdrawn=False):
+    row = dict(channel="short_video", availability="available", resources=["同款样机"])
+    if withdrawn:
+        row["withdrawn"] = ["素材许可"]
+    else:
+        row["resources"].append("素材许可")
+    return dict(weeks=4, campaign=dict(goal="comparison", channels=[row]),
+                script=dict(channel="short_video", audience=None, scene=None))
+
+
+def test_same_claim_does_not_keep_withdrawn_script_approval(store):
+    yes = profile(store, focus_need="Q1", need_choice=assets())
+    no = profile(store, focus_need="Q1", need_choice=assets(True))
+    assert yes.analysis_id != no.analysis_id
+    assert [s.question_id for s in yes.decision.sources[-2:]] == ["CS-02", "CS-03"]
+    assert yes.strategy.claim == no.strategy.claim
+    if yes.strategy.claim:
+        assert yes.strategy.campaign_binding == yes.strategy.script_binding
+        assert yes.strategy.campaign_binding != no.strategy.campaign_binding
+        assert "素材许可" in no.decision.sources[-2].fact
+    lost = profile(store, message_focus=dict(topics=["串味"], terms=["串味"]), need_choice=assets())
+    assert not lost.strategy.claim and not lost.strategy.script_binding
+    assert not lost.decision.sources[-1].analysis_id and "撤下" in lost.decision.sources[-1].reconsider
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="requires the manager-answer adapter")
+def test_sdk_joint_choice_replays_the_original_three_answers(store, measured):
+    async def collect():
+        rows = []
+        named = PROFILE | dict(sku="XY-505A", lookup="model", focus_need="Q1")
+        pair = PROFILE | dict(sku="AB-505EX", lookup="model", competitor="XY-502WW",
+                              channel="专业电商", conditions=[WIDTH])
+        examples = [
+            (measured, pair, "冰箱，AB-505EX，对标XY-502WW，专业电商，机身宽不超过600mm，" + GOAL),
+            (store, named, "冰箱，XY-505A，Q1，" + GOAL),
+            (store, named | dict(channel="专业电商", need_choice=dict(weeks=4, market="厨房", need="task:b")),
+             "冰箱，XY-505A，Q1，专业电商，基础市场「厨房」，需求键task:b，" + GOAL),
+            (store, LINE, "冰箱，专业电商，基础市场「厨房」，品牌「样牌」全线，需求键task:b，" + GOAL),
+            (store, named | dict(need_choice=assets()),
+             "冰箱，XY-505A，Q1，" + GOAL + "另写短视频脚本，目标是完成比较，短视频可用，有同款样机和素材许可。"),
+        ]
+        for snapshot, args, prompt in examples:
+            async with client(cli.application(snapshot, "fixture")) as session:
+                name = "get_market_size" if "line_need" in args else "get_sku_profile"
+                tool = next(t for t in (await session.list_tools()).tools if t.name == name)
+                validate(args, tool.inputSchema)
+                packet = await session.call_tool(name, args)
+                assert not packet.isError, packet.content
+                data = packet.structuredContent
+                validate(data, tool.outputSchema)
+                rows.append((name, args, prompt, data))
+                for q in data["follow_ups"]:
+                    follow = dict(analysis_id=data["analysis_id"], question=q["question"])
+                    params = args | dict(version=data["version"], follow_up=follow)
+                    assert (await session.call_tool(name, params)).structuredContent["reply"] == q
+                    wrong = dict(weeks=2) if name == "get_market_size" else dict(message_focus=dict(topics=["串味"]))
+                    assert (await session.call_tool(name, params | wrong)).isError
+        return rows
+
+    script = """
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {dispatch} from "./dispatch.mjs";
+import {captureReceipt,followEvidence,resolveFollow} from "./follow-binding.mjs";
+import {managerCard} from "../feishu-expert/card.mjs";
+const signal = new AbortController().signal;
+for (const [tool,args,prompt,data] of JSON.parse(readFileSync(0,"utf8"))) {
+  const run = (input,pick)=>dispatch(prompt,signal,{classify:assert.fail,pick,read:(name,query)=>{
+    assert.equal(name,tool);
+    assert.deepEqual(query,args);
+    return captureReceipt(name,query,structuredClone(input));
+  }});
+  const out = await run(data,()=> "PICK 0 1 2");
+  const follow = followEvidence(out);
+  assert.deepEqual(follow.order,[2,1,3]);
+  const card = JSON.stringify(managerCard(out));
+  assert.ok(card.includes(data.summary) && Buffer.byteLength(card)<28000);
+  for(const [index,n] of follow.order.entries()) {
+    const {question,answer}=data.follow_ups[n-1];
+    assert.deepEqual(await resolveFollow(follow,{number:index+1,question},signal,assert.fail),{question,answer});
+  }
+  for (const tamper of [
+    x=>x.decision.sources[0].analysis_id="0".repeat(64), x=>x.decision.sources.pop(),
+    x=>x.decision.request.channel="另渠道", x=>x.report.findings[0].detail="无需核实即可立项",
+    x=>x.follow_ups[2].answer="随时可改", x=>x.provenance.evidence[1].field_path="/version",
+    x=>x.decision.supply ? x.decision.supply.members.pop() : x.strategy.product.sku="other",
+    x=>x.portfolio_plan ? x.portfolio_plan.roles.pop() : x.strategy.checks.push({status:"pass"})
+  ]) {
+    const copy=structuredClone(data);
+    tamper(copy);
+    let picked=false;
+    await assert.rejects(run(copy,()=>{picked=true}));
+    assert.equal(picked,false);
+  }
+}
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True,
+                   cwd=Path(__file__).resolve().parents[3] / "tools/openclaw/manager-answer",
+                   input=json.dumps(asyncio.run(collect())), text=True)

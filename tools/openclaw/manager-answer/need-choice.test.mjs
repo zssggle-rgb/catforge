@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { continueWith, dispatch } from "./dispatch.mjs";
+import { Clarify, plan } from "./task.mjs";
+import { hasStudyIntent } from "./study.mjs";
+
+const question = "针对同一项消费需求，已有产品能否解决？应调整卖点、迭代现款还是补一款新品？";
+const signal = new AbortController().signal;
+const ask = prompt => plan(prompt, assert.fail);
+const unexpected = () => assert.fail("unexpected classification, read or pick");
+const stop = prompt => dispatch(prompt,signal,{read:unexpected,classify:unexpected,pick:unexpected});
+
+test("wave 6 asks for the task and current product, never requires a challenger to start", async () => {
+  for (const prompt of [question, "应调整卖点、迭代现款还是补一款新品？", "小厨房齐平嵌装，" + question]) {
+    assert.equal(hasStudyIntent(prompt),true);
+    await assert.rejects(stop(prompt),e=>e instanceof Clarify && e.question==="CS-01" && /型号/.test(e.message));
+  }
+  await assert.rejects(stop("容声505，"+question),e=>e instanceof Clarify && /任务/.test(e.message));
+  const t = await ask("专业电商，容声505针对小厨房齐平嵌装，"+question);
+  assert.equal(t.question,"CS-01");
+  assert.deepEqual(t.args.message_focus.topics,["小厨房","嵌入"]);
+  assert.equal(t.args.channel,"专业电商");
+  assert.ok(t.args.need_choice && !t.args.competitor);
+  for(const sku of ["容声505","美菱502","XY-506X"]) {
+    const t = await ask(sku+"解决串味，应该改产品、补产品还是换一种讲法？");
+    assert.equal(t.args.sku,sku);
+    assert.deepEqual(t.args.message_focus.topics,["串味"]);
+  }
+  const opening = (await ask("容声505针对小厨房，柜位净宽70cm，"+question)).args;
+  assert.deepEqual(opening.need_choice.opening,{axis:"宽",value:"70",unit:"cm"});
+  assert.equal(opening.conditions,undefined);
+});
+
+test("wave 6 preserves narrow scope and disallows implicit trials", async () => {
+  const prefix = "冰箱，专业电商，基础市场「厨房」，品牌「样牌」全线，需求键task:b，";
+  const answer = await ask(prefix+"截至26W08最近四周，价带「高」，"+question);
+  assert.equal(answer.question,"PI-03");
+  assert.deepEqual(answer.args,{category_code:"REFRIGERATOR",view:"portfolio_plan",brand:"样牌",market:"厨房",
+    channel:"专业电商",weeks:4,week:"26W08",line_need:"task:b",line_band:"高"});
+  for(const extra of ["试算移除两款","Q1","平台电商","华南区","品牌「另牌」","需求键task:c","上周","排除一款","只看母婴家庭"])
+    await assert.rejects(stop(prefix+extra+question),Clarify,extra);
+  for(const extra of ["机身宽60cm","柜位深一米","不考虑小厨房","只查华南地区","竞品美菱502、竞品容声505",
+    "专业电商和平台电商","目标家庭是露营用户","Q1和Q2","开门能拉出抽屉","取屉","酒店用户","日均耗电不超过1度"])
+    await assert.rejects(stop("容声505，面向小厨房，"+extra+"，"+question),Clarify,extra);
+});
+
+test("wave 6 retains ownership and scope through both model picks", async () => {
+  const choose = (field,brand,prefix) => ({read:()=>({status:"choose_model",field,options:["A","B"].map(s=>({
+    brand,model:prefix+s,sku:prefix+s,category_code:"REFRIGERATOR",version:"v1"}))})});
+  const text = "美菱502做对标款，容声505小厨房，专业电商，机身宽度不超过60cm，"+question;
+  const first = await dispatch(text,signal,choose("competitor","美菱","XY-502"));
+  const next = text.replace(first.requested,first.models[1]);
+  const second = await dispatch(next,signal,choose("sku","容声","AB-505"),continueWith(first,first.models[1]));
+  const selected = next.replace(second.requested,second.models[0]);
+  const resume = continueWith(second,second.models[0]);
+  const t = await plan(selected,assert.fail,resume);
+  assert.equal(t.args.sku,"AB-505A");
+  assert.equal(t.args.competitor,"XY-502B");
+  assert.equal(t.args.version,"v1");
+  assert.equal(t.args.conditions[0].maximum,"60");
+  for (const [before,after] of [["专业电商","平台电商"],["60cm","59cm"],["小厨房","串味"]])
+    await assert.rejects(plan(selected.replace(before,after),assert.fail,resume),Clarify);
+});
+
+test("wave 6 carries script permission withdrawal, regular questions keep their native research", async () => {
+  const q = "冰箱，XY-505A，Q1，"+question+"另写短视频脚本，目标是完成比较，短视频可用，有同款样机和素材许可";
+  const available = (await ask(q)).args.need_choice;
+  const removed = (await ask(q+"，但许可已撤回")).args.need_choice;
+  assert.deepEqual(available.campaign.channels[0].resources,["同款样机","素材许可"]);
+  assert.deepEqual(removed.campaign.channels[0].withdrawn,["素材许可"]);
+  assert.equal(removed.script.channel,"short_video");
+  for (const [prompt,id] of [["容声505面对小厨房，首要卖点是什么？","CS-01"],["容声505主卖点是什么？","PR-05"],
+    ["容声505主卖点怎么调？","CS-01"],["给容声505写短视频脚本","CS-03"],["容声505短视频宣传方案怎么做？","CS-02"],
+    ["专业电商，跟美菱502比，容声505下一代怎么改？","PI-02"],["专业电商，多门冰箱新品怎么定义？","PI-01"],
+    ["专业电商，容声冰箱哪些要补位，哪些要合并或保留？","PI-03"]])
+    assert.equal((await ask(prompt)).question,id,prompt);
+});
