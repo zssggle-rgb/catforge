@@ -24,9 +24,10 @@ from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, Mar
                           SizingFilter, Windows, channel_sizes, composition, coverage_counts,
                           market_members, read_market_study)
 from .portfolio import read_portfolio
+from .portfolio_contributions import PortfolioFocus
 from .portfolio_plan import read_portfolio_plan
 from .portfolio_plan_report import PortfolioPlanReport, describe_portfolio_plan
-from .portfolio_report import PortfolioReport, portfolio_report
+from .portfolio_report import ContributionReport, PortfolioReport, contribution_report, portfolio_report
 from .pricing_ladder import read_pricing_ladder
 from .pricing_ladder_report import PricingLadderReport, pricing_ladder_report
 from .promotion_plan import PromotionInput, read_promotion_plan
@@ -65,6 +66,10 @@ class OperatingInput(BrandInput):
     ] = "size"
 
 
+class ContributionInput(OperatingInput):
+    portfolio_focus: PortfolioFocus = "overview"
+
+
 class PricingInput(OperatingInput):
     view: Literal[
         "size", "competition", "environment", "portfolio", "portfolio_plan", "brand_performance",
@@ -87,6 +92,7 @@ class SizingRequest(PricingInput):
     ] = "size"
     rules: OpportunityRules | None = Field(None, description="品牌增长机会比较阈值，用于 opportunity")
     promotion_brief: PromotionInput | None = None
+    portfolio_focus: PortfolioFocus | None = Field(None, description="仅 portfolio 的组合增减贡献、系列、新老款或换档")
     period_comparison: bool = Field(False, strict=True, description="按完整成员对照两期观察与同款构成")
     comparison_metric: Literal["units", "revenue"] = Field("revenue", description="两期构成重点按销量或销额份额选择")
 
@@ -97,7 +103,7 @@ class SizingRequest(PricingInput):
         require(self.period_comparison or self.comparison_metric == "revenue", "优先指标需开启两期构成")
         require(not self.offset or (self.version and (self.channel or self.brand)),
                 "翻页需固定原版本，市场构成翻页还需指定渠道")
-        require(not self.brand or (self.view in ("size", "opportunity", "brand_performance", "brand_risk",
+        require(not self.brand or (self.view in ("size", "opportunity", "portfolio", "brand_performance", "brand_risk",
                                                  "competitor_profile", "competitor_strategy", "pricing_ladder")
                                    and not self.fields and self.coverage == "all"
                                    and self.dimension == "market"),
@@ -117,8 +123,10 @@ class SizingRequest(PricingInput):
                     "战场竞争格局支持全品类、基础市场或单个战场")
         if self.view == "environment":
             require(self.dimension == "market", "经营环境视图同时返回市场、战场和需求组，无需选择构成维度")
+        require(self.portfolio_focus is None or self.view == "portfolio", "组合重点仅适用于本品组合")
         if self.view == "portfolio":
             require(self.dimension == "market", "组合视图返回全部贡献分组，无需选择构成维度")
+            require(not self.offset or self.channel, "组合明细翻页需固定原渠道")
         if self.view == "portfolio_plan":
             require(self.channel and not self.offset and not self.fields and self.coverage == "all"
                     and self.dimension == "market", "布局方案按品类或基础市场和单渠道返回完整本品分工")
@@ -139,6 +147,8 @@ class SizingRequest(PricingInput):
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         data = super().serialize(handler)
+        if self.portfolio_focus is None:
+            data.pop("portfolio_focus", None)
         if not self.period_comparison:
             data.pop("period_comparison", None)
             data.pop("comparison_metric", None)
@@ -300,7 +310,7 @@ def _opportunity_report(study, query: SizingRequest) -> OpportunityReport:
 
 def get_market_size(
     snapshots: dict[str, Snapshot], query: SizingRequest,
-) -> (SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport | PortfolioPlanReport
+) -> (SizingReport | CompetitionReport | BrandReport | EnvironmentReport | PortfolioReport | ContributionReport | PortfolioPlanReport
       | BrandPerformanceReport | CompetitorProfileReport | BrandRiskReport | StrategyReport
       | PricingLadderReport | OpportunityReport | PromotionReport):
     snapshot = snapshots.get(query.category_code)
@@ -337,18 +347,22 @@ def get_market_size(
         environment = read_environment(snapshot, study, consumer, MarketSlice(market=query.market), channel=query.channel)
         prior_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
         return brand_risk_report(read_brand_risk(snapshot, study, brand, environment), prior_query)
-    if query.brand:
-        return _brand_report(study, query)
     selection = MarketSlice(market=query.market, fields=query.fields, operation=query.operation,
                             coverage=query.coverage)
+    if query.view == "portfolio":
+        portfolio = read_portfolio(snapshot, study, selection, brand=query.brand, channel=query.channel,
+                                   brand_universe=False)
+        if query.brand or query.portfolio_focus:
+            detail = ContributionInput.model_validate(query.model_dump(exclude={"rules"}))
+            return contribution_report(snapshot, study, portfolio, detail)
+        return portfolio_report(portfolio, OperatingInput.model_validate(query.model_dump(exclude={"rules"})))
+    if query.brand:
+        return _brand_report(study, query)
     if query.view == "environment":
         consumer = read_consumer_map(snapshot, window, version=study.market_map.version)
         environment_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
         return environment_report(read_environment(snapshot, study, consumer, selection, channel=query.channel),
                                   environment_query)
-    if query.view == "portfolio":
-        portfolio_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
-        return portfolio_report(read_portfolio(snapshot, study, selection, channel=query.channel), portfolio_query)
     if query.view == "portfolio_plan":
         plan_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
         return describe_portfolio_plan(read_portfolio_plan(snapshot, study, market=query.market,
