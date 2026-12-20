@@ -179,8 +179,10 @@ def consumer_map_handler(snapshots: dict[str, Snapshot]):
         return read(snapshots[category], channel, week=week, version=version)
 
     @lru_cache(maxsize=2)
-    def coverage_reader(category, channel, week, weeks, version):
-        return read_coverage(snapshots[category], SizingFilter(week=week, weeks=weeks), channel, version)
+    def coverage_reader(scope, grant, channel, week, weeks, version):
+        snapshot = snapshots[scope.category_code]
+        require(snapshot.scope == scope and snapshot.catalog.grant == grant, "授权范围已切换")
+        return read_coverage(snapshot, SizingFilter(week=week, weeks=weeks), channel, version)
 
     return lambda query: get_consumer_map(snapshots, query, layout_reader=layout_reader, coverage_reader=coverage_reader)
 
@@ -194,7 +196,8 @@ def get_consumer_map(snapshots: dict[str, Snapshot], query: ConsumerMapRequest, 
         snapshot.check_current()
         if query.version not in (None, snapshot.version):
             raise RoutingError("需求回应版本已切换，请重新查询。")
-        result = (coverage_reader(query.category_code, query.channel, query.week, query.weeks, snapshot.version)
+        result = (coverage_reader(snapshot.scope, snapshot.catalog.grant, query.channel, query.week, query.weeks,
+                                  snapshot.version)
                   if coverage_reader else read_coverage(snapshot, SizingFilter(week=query.week, weeks=query.weeks),
                                                        query.channel, snapshot.version))
         snapshot.check_current()

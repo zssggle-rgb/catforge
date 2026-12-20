@@ -151,6 +151,24 @@ def test_pages_do_not_recompute_or_change_scope(paired_layout, monkeypatch):
                 {"section": "members"}, {"group": "task:b"}, {"compare_week": "26W01"}, {"rank_dimension": "scene"}):
         with pytest.raises(ValueError):
             fetch(ConsumerMapRequest(**(ARGS | bad)))
+    # Same release and period, but the earlier reader's evidence grant no longer applies.
+    paired_layout.catalog.grant = paired_layout.catalog.grant.model_copy(update={"evidence": False})
+    with pytest.raises(ValueError):
+        fetch(q)
+
+
+def test_no_published_channel_is_distinct_from_missing_observations(paired_layout):
+    paired_layout.catalog.retail.clear()
+    with pytest.raises(ValueError, match="没有已发布的成交渠道"):
+        query(replace(paired_layout, market_bands=None))
+    # A channel with a published basis and no reported amounts can still show the linked SKUs.
+    report = query(paired_layout)
+    result, = report.consumer_map.channels
+    assert result.positive == 0 and not result.priority and not result.leaders
+    assert result.associated.skus == ("A", "X") and result.associated.current.revenue is None
+    assert result.associated.current.revenue_cells == 0 and result.associated.current.expected_cells == 2
+    assert "双方均有同题回应" in report.text() and "销额未知" in report.text()
+    assert "不能判断同档缺口" in report.text()
 
 
 def supported(monkeypatch):

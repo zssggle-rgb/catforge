@@ -328,6 +328,9 @@ def _channel(i, groups, paths, pair, reach, roster, index, products, needs, answ
     positive = sorted((k for k in sales if sales[k].associated.current.revenue), key=lambda k: increments[k].rank)
     only = next((k for k in positive if not sales[k].own.skus and sales[k].reference.current.revenue), None)
     ours = next((k for k in positive if sales[k].own.skus), None)
+    if not ours:
+        # Even with no reported sales the product evidence remains an observable response.
+        ours = next((k for k in sales if sales[k].own.skus), None)
     priority = _priorities(sales, observe, titles)
     overlap = Intersection(left=pair.left, right=pair.right, shared=observe(pair.shared.skus),
                            left_only=observe(pair.left_only.skus), right_only=observe(pair.right_only.skus),
@@ -345,6 +348,8 @@ def _channel(i, groups, paths, pair, reach, roster, index, products, needs, answ
 def project_coverage(snapshot, product, index, consumer, channel=None):
     study = index.study
     channels = (channel,) if channel else study.channels
+    if not study.channels:
+        raise RoutingError("该版周表没有已发布的成交渠道，暂无法核查关联成交。")
     if not set(channels) <= set(study.channels):
         raise RoutingError("请指定周表已发布的一个成交渠道。")
     market, grant = study.market_map, snapshot.catalog.grant

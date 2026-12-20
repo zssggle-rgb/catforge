@@ -66,7 +66,8 @@ def _headline(g, i):
     if extra and extra.rank > 1:
         increment = (f"扣除更高名次后另有{len(extra.additional_skus)}款"
                      + (f"、实报{_number(extra.current.revenue, '元')}" if extra.additional_skus else "") + "。")
-    return f"{_name(g)}关联{_scale(s.associated)}。{_who(s)}。{increment}"
+    return (f"{_name(g)}关联{_scale(s.associated)}。{_who(s)}。"
+            f"全组{len(s.complete.skus)}款有完整五项依据，{len(s.unanswered.skus)}款待核回应。{increment}")
 
 
 def _overlap(page):
@@ -85,7 +86,7 @@ def _overlap(page):
 def _source(page):
     lines, seen = [], set()
     for c in page.channels:
-        for key in (*c.leaders[:1], c.reference_only):
+        for key in (*c.leaders[:1], c.own_example, c.reference_only):
             if not key or key in seen:
                 continue
             seen.add(key)
@@ -139,9 +140,9 @@ def _findings(w, page):
             if len(c.priority) > 1:
                 text += f"按同档对手实报销额有{len(c.priority)}项并列优先，以下举例。"
             for b in c.priority[:2]:
-                text += (f"优先核查{_name(page.examples[b.group])}在{b.market}的{b.band}档能否承接{b.title}，"
+                text += (f"优先核查{_name(page.examples[b.group])}在{b.market}（价档{b.band}）能否承接{b.title}，"
                          f"同档对手{_scale(b.reference)}。")
-        if not c.bands_available:
+        if not c.bands_available or not c.assigned:
             text += "仅列未分档关联成交，不能判断同档缺口。"
         w.add(c.channel, text, f"/consumer_map/channels/{i}", "同题成员、角色与同渠道周成交", "conditional")
     details = (
@@ -177,7 +178,8 @@ def describe_coverage(study: CoverageStudy, query) -> CoverageReport:
     w.gaps.append("渠道分列，量额各按实报格统计。仅见对手回应不证明独占，缺证不等于我品空缺。"
                   "同题关联不代表购买人数或动机。")
     unclassified = len(page.channels[0].unclassified.skus)
-    context = (f"{page.windows.current[0]}至{page.windows.current[-1]}，授权{len(page.roster)}款，"
+    period = "至".join(dict.fromkeys((page.windows.current[0], page.windows.current[-1])))
+    context = (f"{period}，授权{len(page.roster)}款，"
                f"{unclassified}款未归入组合。{page.total}组按全量实报销额比较，明细分页。")
     data = CoverageData(version=page.version, summary=summary, consumer_map=page, limitations=w.gaps)
     meta = w.finish(data, "哪些需求有成交，谁在回应", context, "建议先核对关键款的适用客群、原文和成交归档。",
