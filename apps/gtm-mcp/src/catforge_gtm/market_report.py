@@ -18,6 +18,7 @@ from .product_position import ProductPosition, read_product_position
 from .product_space import ProductSpace, SpaceSelection, read_product_space
 from .recommendations import Suggestions
 from .release import Snapshot
+from .space_brief import space_findings
 
 
 class MarketInput(Options, MarketFilter):
@@ -50,11 +51,22 @@ class PositionComparisonInput(MarketPositionInput, PositionComparisonOptions):
     pass
 
 
-class MarketRequest(MarketViewInput, PositionComparisonOptions):
+class SpaceOptions(Record):
+    space_assessment: bool = Field(False, strict=True, description="展示同档基准、带符号份额差、情景状态与市场现状")
+    space_metric: Metric = Field("revenue", description="多渠道增量排序优先项，不改变销量份额分母")
+
+
+class SpaceAssessmentInput(MarketViewInput, SpaceOptions):
+    pass
+
+
+class MarketRequest(MarketViewInput, PositionComparisonOptions, SpaceOptions):
     include_membership_summary: bool = Field(False, strict=True, description="按全部命中款统计战场分布和同款入场证据")
 
     @model_validator(mode="after")
     def position_selection(self):
+        require(not self.space_assessment or self.view == "space", "同档空间试算只适用于单款空间")
+        require(self.space_assessment or self.space_metric == "revenue", "仅在空间试算时指定增量排序")
         require(not self.position_comparison or self.view == "position", "两期位置比较仅适用于单款位置")
         require(self.position_comparison or (self.position_field is None and self.position_metric == "revenue"),
                 "仅在比较位置时选择优先战场或指标")
@@ -370,12 +382,24 @@ def _position(snapshot: Snapshot, query: MarketRequest) -> PositionReport | Sele
     return PositionReport(**data.model_dump(), **meta)
 
 
-def _space(snapshot: Snapshot, query: MarketRequest) -> SpaceReport:
+def _space(snapshot: Snapshot, query: MarketRequest) -> SpaceReport | Selection:
+    if query.space_assessment and query.lookup == "model":
+        query = _selected_model(snapshot, query)
+        if isinstance(query, Selection):
+            return query
     window = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
     selection = SpaceSelection(reference_fields=query.reference_fields, target_share_pct=query.target_share_pct)
     result = read_product_space(snapshot, query.sku, window, selection, lookup=query.lookup,
-                                channel=query.channel, version=query.version)
+                                channel=query.channel, version=query.version, space_assessment=query.space_assessment)
     model = result.position.product
+    if query.space_assessment:
+        w, summary, context, questions = space_findings(result, query.space_metric)
+        data = SpaceData(**result.model_dump(), version=result.position.version, summary=summary)
+        identity = SpaceAssessmentInput.model_validate(
+            query.model_dump(include=set(SpaceAssessmentInput.model_fields)) | {"sku": model.sku})
+        meta = w.finish(data, "单款同档销量份额情景", context, "建议先确认分档与缺报，再核对渠道供给和目标可达性。",
+                        questions, identity)
+        return SpaceReport(**data.model_dump(), **meta)
     label = model.market or "市场归属待核"
     data = SpaceData(**result.model_dump(), version=result.position.version,
                      summary=f"{model.model} · {label} · {len(result.scenarios)} 个观察渠道。")

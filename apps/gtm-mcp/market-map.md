@@ -98,3 +98,17 @@ same = MarketMap.model_validate_json(saved)
 - 同一观察渠道内，本款和参考机型须有期内逐周的有效量额，且每周落入同一已发布价带。至少两款有效参考机型。若无目标份额，使用参考机型在可比范围内的销量份额中位数。选了目标也要核对参考机型条件。缺有效基准时保留本款市场位置、已观察容量和缺口。
 - `observed_market_units` 是选择范围的观察销量，`comparable_units` 为匹配机型及本款的观察销量合计。新增销量取「目标销量份额 × 可比销量合计 − 本款销量」和零的较大值。新增销额用本款本期观察成交均价估计。数量及价格假设均随成果保存。
 - `ProductSpace` 1.0 中，`position` 是本次 MR-05 市场位置，`scenarios` 带可比机型、证据、当前与参考份额、量额和缺口。程序调用 `read_product_space`，保存后用 `ProductSpace.model_validate_json` 重读。假设保持容量和价格固定。渠道条件、竞品反应和业务可达性需后续验证。
+
+
+### 核对同档目标与差距
+
+```json
+{"name":"get_market_map","arguments":{"category_code":"REFRIGERATOR","sku":"完整型号","lookup":"model","view":"space","space_assessment":true,"space_metric":"units","channel":"专业电商","weeks":2,"target_share_pct":"15"}}
+```
+
+显式传 `space_assessment=true`。单问默认最新完整一周。明确同问市场位置时，两项使用相同窗口，未指定周数时按 MR-05 默认近四周。只在指定品类内选款，冰箱简称多解时返回 `choose_model`。按选中完整型号、原版本和条件重试。改口径须重新查询。旧请求不增加评估块，旧追问仍按原条件复读。
+
+- `selection.target_share_pct` 是绝对销量份额百分数，0 和 100 都有效。未指定才取参考款的销量中位数作为目标销量。分母为含本款的同档总量，不能使用筛档前的观察量。两场时先取直接关联成员并集，每款只计一次。
+- `scenarios[].assessment` 为 SpaceAssessment 1.0。记录状态、目标等效台数、目标减当前的百分点差、未通过筛选的数量和原因、成员及证据摘要。可比款保留每周证据编号。缺量额、零量额、缺周、跨档及不同档按每款首个不合格原因计数。本款不能定位时不再给参考款定档。
+- `status=gap` 表示达到目标还需的等效销量及按原均价折算的销额。已达 `reached` 的新增量额为零。基准不足 `unavailable` 时目标台数、份额差及增量均留空。即使用户给出目标，仍需同版有效分档及至少两款有效参考。未归属或没有授权渠道时无情景，只保留可核实的本款资料。
+- `space_metric` 仅控制多渠道的差距排序，默认 `revenue` 按新增销额，`units` 按新增销量。先列基准不足，再列差距，最后列已达。各渠道不相加，任何排序都不改变销量份额口径。

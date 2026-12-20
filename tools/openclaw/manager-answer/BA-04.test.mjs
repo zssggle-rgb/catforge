@@ -9,6 +9,72 @@ const original = "容声冰箱组合减量主要出在哪几款？";
 const base = { category_code: "REFRIGERATOR", view: "portfolio", portfolio_focus: "units_down", weeks: 4 };
 const route = prompt => plan(prompt, () => assert.fail("unexpected classifier"));
 
+test("a channel does not turn portfolio changes into whole-market sales", async () => {
+  for (const [prompt, channel, brand, portfolio_focus] of [
+    ["容声冰箱在平台电商的组合销量下降主要出在哪几款？", "平台电商", "容声", "units_down"],
+    ["专业电商容声冰箱产品线销量增长来自哪几款？", "专业电商", "容声", "units_up"],
+    ["专业电商，容声冰箱组合销量下降", "专业电商", "容声", "units_down"],
+    ["冰箱平台电商同门销量增长", "平台电商", undefined, "units_up"],
+    ["冰箱专业电商新老款销量变化", "专业电商", undefined, "turn"],
+    ["近四周美的冰箱平台电商产品组合销售额下滑", "平台电商", "美的", "revenue_down"],
+    ["近四周美的冰箱专业电商产品组合销售额下滑", "专业电商", "美的", "revenue_down"],
+    ["容声冰箱平台电商产品组合销额增长", "平台电商", "容声", "revenue_up"],
+  ]) {
+    const task = await route(prompt);
+    assert.equal(task.question, "BA-04");
+    assert.deepEqual(task.args, { ...base, channel, ...(brand && { brand }), portfolio_focus }, prompt);
+  }
+  await assert.rejects(route("冰箱平台电商的市场规模和产品组合销量下降情况"), Clarify);
+  await assert.rejects(route("冰箱专业电商和平台电商产品组合销量合计"), Clarify);
+  assert.deepEqual((await route("容声冰箱组合近四周平台电商销量下降了多少台？")).args,
+    { ...base, brand: "容声", channel: "平台电商" });
+});
+
+test("an amount qualifies a change even when the direction ends in 量", async () => {
+  for (const channel of ["平台电商", "专业电商"]) {
+    for (const [metric, unit] of [["销售额", "revenue"], ["销额的", "revenue"], ["销量", "units"], ["", "units"]]) {
+      for (const [change, direction] of [["增量", "up"], ["减量", "down"]]) {
+        const prompt = "容声冰箱在" + channel + "的组合" + metric + change + "主要出在哪几款？";
+        assert.deepEqual((await route(prompt)).args,
+          { ...base, channel, brand: "容声", portfolio_focus: unit + "_" + direction }, prompt);
+      }
+    }
+  }
+});
+
+test("only the channel outside a quoted catalog name scopes either query", async () => {
+  for (const mark of ["", "是", "为", "：", ": "]) {
+    const market = "专业电商产品组合";
+    const scope = "冰箱基础市场" + mark + "「" + market + "」";
+    const size = await route(scope + "的销售额");
+    assert.equal(size.question, "MR-04");
+    assert.deepEqual(size.args, { category_code: "REFRIGERATOR", view: "size", period_comparison: true,
+      comparison_metric: "revenue", weeks: 1, dimension: "market", market });
+    assert.deepEqual(size.conditions.channels, []);
+    const portfolio = await route("容声" + scope + "最近两周平台电商组合销售额下滑");
+    assert.deepEqual(portfolio.args, { ...base, market, channel: "平台电商", brand: "容声",
+      weeks: 2, portfolio_focus: "revenue_down" });
+    assert.deepEqual(portfolio.conditions.channels, ["平台电商"]);
+    for (const suffix of ["的销售额", "组合销售额下滑"])
+      await assert.rejects(route(scope + "专业电商和平台电商" + suffix), Clarify);
+  }
+});
+
+test("portfolio words inside an exact market name do not specify the roster or focus", async () => {
+  for (const market of ["产品组合", "高价值组合区", "产品线", "同门", "新老款", "需求组合", "价带组合"]) {
+    for (const marker of ["", "是", "为", "：", ": "]) {
+      const name = "基础市场" + marker + "「" + market + "」";
+      const size = await route("冰箱" + name + "的销量");
+      assert.equal(size.question, "MR-04", name);
+      assert.equal(size.args.market, market);
+      assert.equal(size.args.dimension, "market");
+      const group = await route("容声冰箱" + name + "平台电商产品组合销量下降");
+      assert.equal(group.question, "BA-04", name);
+      assert.deepEqual(group.args, { ...base, channel: "平台电商", market, brand: "容声" }, name);
+    }
+  }
+});
+
 test("a combination of needs, audiences or scenes is not a product portfolio", async () => {
   const demand = { category_code: "REFRIGERATOR", view: "demand", weeks: 4, limit: 5 };
   const installed = existsSync(new URL("./studies/CI-03.mjs", import.meta.url));

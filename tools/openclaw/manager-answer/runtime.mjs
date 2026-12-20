@@ -3,8 +3,29 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { classifier, dispatch } from "./dispatch.mjs";
 import { captureReceipt, resolveFollow } from "./follow-binding.mjs";
-import { Clarify } from "./task.mjs";
+import { Clarify, plan } from "./task.mjs";
 import { studyCatalog } from "./study.mjs";
+
+// Preflight is purely local. It cannot classify via a model or read from MCP.
+export async function clarificationReply(error, prompt) {
+  const reply = { clarification: error.message };
+  if (!error.missing) return reply;
+  const { models } = error.missing;
+  const values = [];
+  for (const value of error.missing.values) {
+    const complete = value + "，" + prompt;
+    if (complete.length > 800) continue;
+    try {
+      const task = await plan(complete, () => { throw new Clarify(); });
+      if (task.question === error.question && !task.additional && task.models.length === models.length &&
+          models.every((model, i) => task.models[i] === model)) values.push(value);
+    } catch (failure) {
+      if (!(failure instanceof Clarify)) throw failure;
+    }
+  }
+  if (values.length) reply.supplement = { question: error.question, values };
+  return reply;
+}
 
 export function skillInstructions(skill, study, read = readFileSync) {
   if (study !== undefined && (!Object.hasOwn(studyCatalog, study) || studyCatalog[study].skill !== skill))
@@ -100,7 +121,7 @@ export async function loadRuntime(configPath, token, root) {
         read, pick: complete, classify: classifier((skill, input) => complete(skill, input, signal)),
       }, resume);
     } catch (error) {
-      if (error instanceof Clarify) return { clarification: error.message };
+      if (error instanceof Clarify) return clarificationReply(error, prompt);
       throw error;
     }
   };

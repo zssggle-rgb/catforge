@@ -310,6 +310,22 @@ test("purchase and rejection verbs remain in the question, outside the selected 
   }
 });
 
+test("sibling roles preserve the exact aliases of all three pricing participants", async () => {
+  const pricing = one("PS-01", { args: ({ models, channel }) =>
+    ({ own: models[0], sibling: models[1], competitor: models[2], channel, lookup: "model" }) });
+  for (const role of ["同门", "同品牌款", "兄弟款"]) {
+    for (const prefix of ["", "比较", "与", "看", "对比"]) {
+      const prompt = "冰箱甲牌505专业电商降5%保销额，" + prefix + role + "乙牌 ６００、竞品丙牌412";
+      const task = await route(prompt, pricing);
+      assert.deepEqual(task.models, ["甲牌505", "乙牌 ６００", "丙牌412"], prompt);
+      assert.equal(task.prompt, prompt);
+      await assert.rejects(route(prompt.replace("６００", "６００+Pro"), pricing), Clarify);
+    }
+    const task = await route("甲牌505和甲" + role + "乙600、竞品丙牌412", pricing);
+    assert.equal(task.args.sibling, "甲" + role + "乙600");
+  }
+});
+
 test("comparison verbs stay outside both literal model spans", async () => {
   const pair = one("PI-02", { args: ({ models, channel }) =>
     ({ competitor: models[0], own: models[1], lookup: "model", channel }) });
