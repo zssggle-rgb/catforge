@@ -1,0 +1,121 @@
+"""Deterministic, category-independent tests. No model connection."""
+from copy import deepcopy
+from decimal import Decimal
+import unittest
+
+import reason_order as job
+import reason_comparison as build
+import reason_check as check
+import reason_challenge as review
+
+
+def sample():
+    docs, products, members, nodes, main = {}, {}, {}, {}, {}
+    for i, s in enumerate("abcz"):
+        slots = {"x": dict(kind="selling_point", evidence_id=s), "z": dict(kind="audience_text", evidence_id=s)}
+        facts = {"source_slots": slots}
+        whole = dict(h=dict(role="核心", text="长时续航轻松携带", sources=["r", "other"]),
+                     f=dict(role="辅助", text="任意地点", sources=["r"]))
+        text = ["便携，长时续航20h", "长时续航20h", "续航更强", "unknown"][i]
+        docs[s] = dict(groups=dict(reasons=dict(value=dict(whole=whole)), facts=dict(value=facts)),
+                       passages={"r": ("x", text), "other": ("z", "长时续航")})
+        products[s] = dict(passages={k: dict(slot=v[0], text=v[1], evidence_id=s)
+                                    for k, v in docs[s]["passages"].items()},
+                           fields={}, conflicts=[], source_sha256=s, reasons={
+                           k: dict(v, refs=v["sources"]) for k, v in whole.items()})
+        nodes[s] = dict(brand="ABAA"[i], own=i != 1)
+        members[s] = dict(segment=["m", "m", "n", None][i], spec="form", capacity_band=0)
+        main[s] = []
+    main["a"] = [dict(sku="b", rank=1)]
+    graph = dict(products=products, benefits=dict(catalogue={}), pairs={s: {} for s in docs})
+    graph["pairs"]["a"]["b"] = dict(rank=1, axes={})
+    return dict(graph=graph, docs=docs, nodes=nodes, main=main, scope={}, pin={}, members=members,
+                market=dict(price_cuts=[10], capacity_cuts=[20]),
+                cells={s: {("i", "one"): Decimal(12), ("ii", "one"): Decimal(15)} for s in docs})
+
+
+def model(stage, question, batch):
+    return dict(rows=[[i, "部", [1], [1], "续航", "携带另核"] for i, *_ in batch])
+
+
+class TestReason(unittest.TestCase):
+    def test_calendar(self):
+        periods = dict(recent=["one"], channels=["online"])
+        row = dict(model_code="s", period_label="one", channel="online", amount_cny=12, quantity_units=3)
+        rows = [dict(row, amount_cny=v) for v in (None, "NaN", -1, 0)]
+        rows += [dict(row, period_label="two"), dict(row, channel="other"), row]
+        self.assertEqual(build.calendar(rows, periods, ["s"]), {"s": {("one", "online"): Decimal(4)}})
+        with self.assertRaises(ValueError):
+            build.calendar([row, row], periods, ["s"])
+
+    def test_scope_and_boundaries(self):
+        d = sample()
+        self.assertEqual(set(build.pool(d, "a")), {"b", "c"})
+        self.assertEqual(check.opponents(d, "a"), build.pool(d, "a"))
+        self.assertFalse(build.pool(d, "a")["c"]["rank"])
+        for value in (9, 10, 11):
+            d["cells"]["c"]["i", "one"] = Decimal(value)
+            self.assertEqual("c" in build.pool(d, "a"), value >= 10)
+        d["cells"]["c"] = {("i", "one"): Decimal(12), ("i", "two"): Decimal(11)}
+        self.assertNotIn("c", build.pool(d, "a"))
+        d["members"]["a"]["segment"] = None
+        self.assertNotIn("z", build.pool(d, "a"))
+
+    def test_missing_and_ambiguous(self):
+        d = sample()
+        index = build.evidence(d)
+        self.assertNotIn("other", index["a"])
+        self.assertEqual(list(build.Retrieval(index).find(["a"], ["未知"])), [("a", [])])
+        ids = [["x"], ["r"]]
+        for row in (None, {}, [1], [1, "同", [2], [1], "A", ""], [1, "部", [1], [1], "A", ""],
+                    [1, "同", [True], [1], "A", ""], [1, "部", [1], [1], "独有", "B"]):
+            self.assertIsNone(review.verdict(row, ids))
+        with self.assertRaises(ValueError):
+            job.approved({}, dict(stage="full"), None, {})
+
+    def test_audit_and_attacks(self):
+        d = sample()
+        graph, votes, stats = job.build(d, ["a", "b"], model, 2)
+        self.assertGreater(stats["收窄"], 0)
+        self.assertEqual(stats["main"], 1)
+        for edit in ("rank", "alias", "missing", "unsupported", "borrowed", "invented"):
+            copy = deepcopy(graph)
+            product = copy["products"]["a"]
+            row = product["reasons"]["h"]
+            if edit == "rank":
+                product["pool"]["c"]["rank"] = 2
+            elif edit == "alias":
+                row["refs"].append("other")
+            elif edit == "missing":
+                row["trials"].pop("c")
+            elif edit == "unsupported":
+                row["trials"]["b"]["review"]["action"] = "保留"
+            elif edit == "invented":
+                row["trials"]["b"]["prior"] = ["other"]
+            else:
+                row["trials"]["b"]["challenge"] = ["other"]
+            with self.assertRaises(ValueError):
+                check.verify(copy, d, ["a", "b"], votes)
+
+    def test_reorder_seed_and_failure(self):
+        data = sample()
+        graph, votes, _ = job.build(data, ["a", "b"], model, 1)
+        self.assertEqual(job.build(data, ["b", "a"], model, 1)[0], graph)
+        second, _, _ = job.build(data, list("abcz"), model, 1, graph["products"], votes)
+        self.assertEqual(second["products"]["a"], graph["products"]["a"])
+        for bad in (lambda *_: None, lambda *_: {"rows": [[], "x"]},
+                    lambda *args: {"rows": model(*args)["rows"] * 2}):
+            report, answers, _ = job.build(data, ["a"], bad, 1)
+            self.assertEqual(answers, [])
+            self.assertNotIn("review", report["products"]["a"]["reasons"]["h"]["trials"]["b"])
+
+    def test_alternate_and_conflict(self):
+        data = sample()
+        data["graph"]["products"]["b"]["conflicts"] = ["measurement"]
+        def identical(stage, question, batch):
+            return dict(rows=[[i, "同", [1], [1], "长时续航", ""] for i, *_ in batch])
+        graph, _, _ = job.build(data, ["a"], identical, 1)
+        trial = graph["products"]["a"]["reasons"]["h"]["trials"]["b"]
+        self.assertIn("r", trial["challenge"])
+        self.assertEqual(trial["review"]["action"], "收窄")
+        self.assertEqual(review.cues("面积1.25平方米")[1], review.cues("1.25㎡")[1])
