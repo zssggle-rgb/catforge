@@ -16,12 +16,14 @@ test("recognize purchase motives without taking other studies", () => {
   for (const prompt of ["顾客为什么会把容声505列入备选？", "小美372为啥不买", "购买理由有哪些",
     "买这款图啥", "消费者自己提到了什么购买理由", "什么差异可能左右最终选择", "这款入选门槛是什么",
     "什么情况会放弃", "有没有买家原话", "买家选择记录", "凭啥买它",
-    "为什么选小美372而不是小冰？", "为什么最终选择小美372？"]) {
+    "为什么选小美372而不是小冰？", "为什么最终选择小美372？",
+    "用户放弃容声505的原因是什么？", "买美菱502的人看中它什么？"]) {
     assert.equal(study.match({ ...ctx, prompt }), 2, prompt);
   }
   assert.equal(study.match({ ...ctx, prompt: "客户看上它哪一点" }), 1);
   for (const prompt of ["哪些对手也是备选", "小厨房家庭适合买吗", "它有哪些备选竞品", "这款有啥卖点",
-    "卖点怎么讲能让人下单", "小美372有啥不足", "买家用完怎么评价", "销量为什么降了", "为什么买的人少了", "谁进了竞品榜"]) {
+    "卖点怎么讲能让人下单", "小美372有啥不足", "买家用完怎么评价", "销量为什么降了", "为什么买的人少了", "谁进了竞品榜",
+    "买美菱502的人是什么画像？", "用户放弃容声505的原因是什么，帮我写文案", "买美菱502的人使用后评价怎样？"]) {
     assert.equal(study.match({ ...ctx, prompt }), 0, prompt);
   }
   assert.equal(study.match({ models: [model, "AA-420"], prompt: "这两款消费者为什么选它" }), 0);
@@ -183,9 +185,26 @@ test("buyer records respect competitor, contrary choice and intent", () => {
 
 const restrictedBuyers = ["只看大冰的具名选择记录", "和大冰比，买家原话", "买家原话只看对手大冰",
   "买家原话只看竞品大冰", "只看大冰的买家原话", "买家原话只看对手：大冰",
-  "大冰的具名选择记录", "和对手大冰比，买家原话"];
+  "大冰的具名选择记录", "和对手大冰比，买家原话", "对照大冰，顾客的原话呢？"];
 const restrictedNeeds = ["只看底部散热，顾客为什么会买？", "只看安装和底部散热，顾客为什么会买？",
-  "消费者不需要安装，为什么会买？", "上半年有买家原话吗", "只看底部散热的买家原话"];
+  "消费者不需要安装，为什么会买？", "上半年有买家原话吗", "只看底部散热的买家原话",
+  "不想安装，为什么入选？", "并不打算安装，为什么入选？", "顾客在乎底部散热，为什么会买？",
+  ...["仅关注", "只重视", "只在乎", "仅掂量", "只细究"].map(s => "顾客" + s + "底部散热，为什么买？")];
+
+test("a buyer or rejection motive needs evidence of that direction, never a shortlist hypothesis", () => {
+  const buying = "买小美372的人看中它什么？", abandoning = "用户放弃小美372的原因是什么？";
+  for (const prompt of [buying, abandoning]) {
+    const result = present(sample(), prompt);
+    assert.deepEqual(result.primary.map(x => x.confidence), ["coverage"]);
+    assert.deepEqual(result.optional, []);
+  }
+  const data = sample({ buyer: true });
+  const [review, accepted, declined] = data.report.findings.slice(-3);
+  assert.deepEqual(present(data, buying).primary, [review, accepted]);
+  assert.deepEqual(present(data, abandoning).primary, [declined]);
+  assert.deepEqual(present(data, abandoning).optional, []);
+  assert.deepEqual(present(data, buying).optional, []);
+});
 
 test("do not substitute another buyer, task or interval when a filter cannot be bound", () => {
   const data = sample({ buyer: true });
@@ -202,6 +221,10 @@ test("do not substitute another buyer, task or interval when a filter cannot be 
   assert.deepEqual(present(data, "和小冰比，只看小冰的具名选择记录").primary, [declined]);
   assert.equal(present(data, "不需要安装，只看串味，为什么会买").primary[0].detail, "双系统");
   assert.equal(present(data, "只看安装和嵌入，顾客为什么会买").primary[0].detail, "嵌入橱柜");
+  for (const verb of ["仅关注", "只重视", "只在乎"]) {
+    const result = present(data, "顾客" + verb + "串味，为什么会买");
+    assert.deepEqual(result.primary.map(x => x.detail), ["双系统"]);
+  }
   assert.equal(present(data, "只看安装的买家原话").primary[0].label, "消费者自述购买理由");
   assert.equal(present(data, "只看具名选择记录").primary[0], declined);
 });
@@ -278,6 +301,16 @@ test("route the original request, bind the card and reject unsupported PICK text
   const original = await plan("顾客为什么会把容声505列入备选？");
   assert.equal(original.question, "CI-05");
   assert.equal(original.args.sku, "容声505");
+  assert.equal((await plan("用户放弃容声505的原因是什么？")).args.sku, "容声505");
+  assert.equal((await plan("买美菱502的人看中它什么？")).args.sku, "美菱502");
+  assert.equal((await plan("小美372，用户放弃这款的原因是什么？")).question, "CI-05");
+  for (const prompt of ["用户放弃小美372的原因是什么？", "买小美372的人看中它什么？"]) {
+    const answer = await dispatch(prompt, new AbortController().signal, {
+      modules: new Map([["CI-05", study]]), read: async () => sample(), pick: async () => "PICK 0 1 1",
+    });
+    assert.match(answer.report, /暂未取得买家原话/);
+    assert.doesNotMatch(JSON.stringify(managerCard(answer)), /嵌入橱柜|除菌|双系统/);
+  }
   const compared = acceptStudy(await plan("为什么选小美372而不是小冰？"), sample({ buyer: true }));
   assert.match(compared.report, /选择记录中的另一款/);
   assert.doesNotMatch(compared.report, /不能装|嵌入橱柜/);
