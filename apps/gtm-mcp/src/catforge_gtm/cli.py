@@ -104,7 +104,7 @@ MARKET = types.Tool(
     name="get_market_map",
     description="指定 category_code 查询授权基础市场、规格及价格带、价值战场和选购问题。"
                 "可查两战场交并差集或单款反查。view=position 查看单款容量、份额和排位。"
-                "position_comparison=true 比较两期同款与观察位置。view=space 估算单款达到参考份额的增量情景。",
+                "position_comparison=true 比较两期同款与观察位置。view=space、space_assessment=true 核对同档销量份额和条件增量。",
     inputSchema=MarketRequest.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(MarketReport | PositionReport | SpaceReport | Selection).json_schema(
         mode="serialization")},
