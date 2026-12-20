@@ -145,6 +145,7 @@ test("only a scoped roster miss becomes a fixed brand clarification", () => {
     ["get_brand_profile", args, message],
     ["get_product_value_map", { brand: "甲方" }, "该品类的授权目录没有此主品牌，请核对登记名称。"],
     ["get_market_size", { brand: "甲方", brand_landscape: true }, "未找到授权主品牌。"],
+    ["get_market_size", { brand: "甲方", view: "opportunity", opportunity_review: true }, "未找到授权主品牌。"],
   ]) {
     const failure = toolFailure(tool, input, result(detail + " private"));
     assert.ok(failure instanceof Clarify);
@@ -155,6 +156,10 @@ test("only a scoped roster miss becomes a fixed brand clarification", () => {
     assert.equal(toolFailure("get_brand_profile", args, result(detail)).message, "unavailable expert data");
   }
   assert.equal(toolFailure("get_market_size", args, result("未找到授权主品牌。")).message, "unavailable expert data");
+  for (const change of [{brand: " "}, {view: "size"}, {opportunity_review: "true"}, {opportunity_review: false}]) {
+    const query = { brand: "甲方", view: "opportunity", opportunity_review: true, ...change };
+    assert.equal(toolFailure("get_market_size", query, result("未找到授权主品牌。")).message, "unavailable expert data");
+  }
   assert.equal(toolFailure("get_brand_profile", {}, result(message)).message, "unavailable expert data");
   assert.match(toolFailure("get_sku_profile", {}, result("需要完整型号")).message, /完整型号/);
 });
