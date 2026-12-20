@@ -35,7 +35,7 @@ def sample():
 
 
 def model(stage, question, batch):
-    return dict(rows=[[i, "部", [1], [1], "续航", "携带另核"] for i, *_ in batch])
+    return dict(rows=[[i, "部", "续航", "续航", "携带另核"] for i, *_ in batch])
 
 
 class TestReason(unittest.TestCase):
@@ -66,9 +66,9 @@ class TestReason(unittest.TestCase):
         index = build.evidence(d)
         self.assertNotIn("other", index["a"])
         self.assertEqual(list(build.Retrieval(index).find(["a"], ["未知"])), [("a", [])])
-        ids = [["x"], ["r"]]
-        for row in (None, {}, [1], [1, "同", [2], [1], "A", ""], [1, "部", [1], [1], "A", ""],
-                    [1, "同", [True], [1], "A", ""], [1, "部", [1], [1], "独有", "B"]):
+        ids = [["x"], ["r"], ["长期续航"]]
+        for row in (None, {}, [1], [1, "同", "快速", "A", ""], [1, "部", "续航", "A", ""],
+                    [1, "同", True, "A", ""], [1, "部", "续航", "独有", "B"]):
             self.assertIsNone(review.verdict(row, ids))
         with self.assertRaises(ValueError):
             job.approved({}, dict(stage="full"), None, {})
@@ -113,9 +113,10 @@ class TestReason(unittest.TestCase):
         data = sample()
         data["graph"]["products"]["b"]["conflicts"] = ["measurement"]
         def identical(stage, question, batch):
-            return dict(rows=[[i, "同", [1], [1], "长时续航", ""] for i, *_ in batch])
+            return dict(rows=[[i, "同", "续航", "长时续航", ""] for i, *_ in batch])
         graph, _, _ = job.build(data, ["a"], identical, 1)
         trial = graph["products"]["a"]["reasons"]["h"]["trials"]["b"]
-        self.assertIn("r", trial["challenge"])
+        self.assertEqual(trial["review"]["right"], ["r"])
+        self.assertEqual(trial["review"]["excerpt"], "续航")
         self.assertEqual(trial["review"]["action"], "收窄")
         self.assertEqual(review.cues("面积1.25平方米")[1], review.cues("1.25㎡")[1])

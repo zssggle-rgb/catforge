@@ -109,7 +109,9 @@ def verify(graph, data, skus, votes):
                 require(trial["review"] == dict(vote, action=action, conflicts=conflict)
                         and vote["left"] and set(vote["left"]) <= set(expected) and vote["right"]
                         and all(r in refs[t] and (r in extra or refs[t][r] in slots) for r in vote["right"])
-                        and vote["topic"] and (vote["relation"] != "部" or vote["boundary"]), "判读越界或错接")
+                        and len(vote["excerpt"]) >= 2 and all(vote["excerpt"] in data["docs"][t]["passages"][r][1]
+                        for r in vote["right"]) and vote["topic"]
+                        and (vote["relation"] != "部" or vote["boundary"]), "判读越界或错接")
                 checked = True
                 hit = action in ("保留", "收窄")
                 supported |= hit
