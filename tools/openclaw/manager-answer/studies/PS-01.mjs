@@ -21,8 +21,12 @@ function cancelled(text) {
 // be removed. Keep the original prompt, models, channel and dates unchanged.
 const correction = /(?:不是|不打算|不考虑|不再|不想|不做|不要|不|取消|撤回|放弃|先别)(降价?|涨价?|下调|上调|提价)(?:\d+(?:\.\d+)?(?:%|个点))?(?:的?试算)?[,。;](?:改为|改成|而是|是|只看|只算|考虑)?(?:若|如果|试算|试)?(?=(降价?|涨价?|上调|下调|提价)\d+(?:\.\d+)?(?:%|个点))/u;
 
+// PR-03 accepts literal value titles. Mask them only for routing, and keep
+// the end of 空调 separate from the start of 价值 or 价格.
+const valueTitle = /价值(?:名称)?(?:为|是|:)?(?:「[^」]+」|“[^”]+”|"[^"]+")/gu;
+
 function match({ prompt }) {
-  const text = normalize(prompt);
+  const text = normalize(prompt).replace(valueTitle, " ").replace(/空调(?=价)/gu, "空调 ");
   if (otherOwner.test(text) || /为何降价|为什么(?:要)?降价|降价原因/u.test(text)) return 0;
   if (pressure.test(text) && !/(?:我品|本款|我们|本品|这款).{0,25}(?:降|涨|试价|调价)/u.test(text) &&
       !/(?:降|涨|试价|调价).{0,35}(?:竞品|对手)/u.test(text)) return 0;

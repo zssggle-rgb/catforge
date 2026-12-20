@@ -56,6 +56,26 @@ test("ordinary sales, past price changes, rival pressure, coupons and ladder que
   assert.equal((await route("容声505专业电商近四周少卖多少台？")).question, "BA-05");
 });
 
+test("category boundaries and quoted value names are not requests to change prices", async () => {
+  for (const prompt of ["空调价值「节能」有哪些技术方案", "空调价值「多款共同价值」有哪些方案",
+    "冰箱价值「调价」有哪些方案", "冰箱价值名称为“降价5%保额”有哪些方案", '空调 价值名称："上调5%试算"有哪些方案',
+    "空调价值地图有哪些方案", "空调价格带有哪些？"]) {
+    assert.equal(price.match({ prompt }), 0, prompt);
+  }
+  for (const tail of ["这台空调调价试算", "空调价格怎么调？", "空调降5%，要多卖多少台才能保住销额？"]) {
+    const prompt = "样牌 XY-505B 专业电商" + tail;
+    const task = await route(prompt);
+    assert.equal(task.question, "PS-01");
+    assert.equal(task.study.ctx.prompt, prompt);
+    assert.equal(task.args.category_code, "AC");
+    assert.equal(task.args.own, "XY-505B");
+  }
+  const mixed = "空调价值「调价」有哪些方案？XY-505B 专业电商降5%保额";
+  assert.equal(price.match({ prompt: mixed }), 2);
+  assert.throws(() => price.args({ prompt: mixed, models: ["XY-505B"], channel: "专业电商",
+    channels: ["专业电商"] }), Clarify);
+});
+
 test("specific shops and custom price bands cannot become channel-wide trials", async () => {
   let reads = 0;
   for (const model of ["容声505，", "容声 505 ", "样牌 XY-505B", "样牌 XY-505B只看"])
