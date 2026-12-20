@@ -87,6 +87,7 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 | [PR-01 品牌产品价值](#pr-01) | 研究指定品牌的跨款支撑，保留品牌和价值编码 | [品牌与品类分流](expert-qa/delivery-contract.md#品牌与品类分流) |
 | [PR-03 产品价值地图](#pr-03) | 研究品类供给与覆盖生意，保留目录原名和查询周期 | [原问及冲突用例](../tools/openclaw/manager-answer/study.test.mjs) |
 | [MR-01 品牌市场地位](#mr-01) | 查看一个主品牌对整个品类的份额，保留所选渠道 | [品牌与品类分流](expert-qa/delivery-contract.md#品牌与品类分流) |
+| [BA-01 品牌增长来源](#ba-01) | 核实指定品牌、市场与渠道后判断增长来自哪里，独立的市场规模问题另行确认 | [增长来源与规模](expert-qa/delivery-contract.md#品牌增长来源与市场规模) |
 | [MR-04 市场容量与份额](#mr-04) | 按品牌或细分市场查看构成，使用同一范围分母 | [品牌与市场对照](../tools/openclaw/manager-answer/study.test.mjs) |
 
 ### 竞争品牌布局与品类范围

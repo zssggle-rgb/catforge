@@ -461,7 +461,7 @@ test("brand drivers qualify metrics but cannot replace an independent market req
     const task = await route(text, modules);
     assert.equal(task.question, "BA-01");
     assert.deepEqual(task.args, { ...query, category_code: "REFRIGERATOR" });
-    for (const extra of ["市场规模有多大？", "市场销量多少？", "市场份额呢？"]) {
+    for (const extra of ["市场规模有多大？", "市场销量多少？", "市场份额呢？", "市场销量？"]) {
       await assert.rejects(route(extra + text, modules), Clarify);
       await assert.rejects(route(text + extra, modules), Clarify);
     }
@@ -486,7 +486,7 @@ if (existsSync(new URL("./studies/BA-01.mjs", import.meta.url))) {
           assert.equal(task.args.channel, channel);
           assert.equal(task.args.weeks, 4);
           assert.ok(name.includes(task.args.brand));
-          for (const extra of ["市场规模是多少？", "市场销量多少？", "市场份额呢？"])
+          for (const extra of ["市场规模是多少？", "市场销量多少？", "市场份额呢？", "市场销量？"])
             await assert.rejects(plan(text + extra), Clarify, text + extra);
         }
       }
