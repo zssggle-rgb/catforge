@@ -24,7 +24,7 @@
 | [PR-06](https://github.com/zssggle-rgb/catforge/issues/158) | 产品研究 · SKU | 单款能力与同档基准对照表 | 第2批 | [冰箱隔离验证](#pr-06) | [get_sku_profile](../apps/gtm-mcp/product-benchmark.md) · product_benchmark | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md#单款同档能力对照) |
 | [MR-01](https://github.com/zssggle-rgb/catforge/issues/159) | 市场研究 · 品牌 | 品牌市场地位图 | 第4批 | [独立复核通过，已隔离合入](#mr-01) | [get_market_size](../apps/gtm-mcp/market-size.md#mr-01-品牌市场地位) · 传 `brand`，默认 `view=size` | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [MR-02](https://github.com/zssggle-rgb/catforge/issues/160) | 市场研究 · 品牌 | 品牌增长空间分布表 | 第5批 | [独立复核通过，已隔离合入](#mr-02) | [get_market_size](../apps/gtm-mcp/market-size.md#mr-02-品牌增长空间) · opportunity | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
-| [MR-03](https://github.com/zssggle-rgb/catforge/issues/161) | 市场研究 · 品类 | 品类市场地图 | 第1批 | [已隔离验证](#mr-03) | [get_market_map](../apps/gtm-mcp/market-map.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
+| [MR-03](https://github.com/zssggle-rgb/catforge/issues/161) | 市场研究 · 品类 | 品类市场地图 | 第1批 · 小奥第2批 | [分题开发回放](#mr-03) | [get_market_map](../apps/gtm-mcp/market-map.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) · [分题](../tools/openclaw/skills/catforge-market-map/studies/MR-03.md) |
 | [MR-04](https://github.com/zssggle-rgb/catforge/issues/162) | 市场研究 · 品类 | 市场规模、结构与份额表 | 第2批 | [独立复核通过，已隔离合入](#mr-04) | [get_market_size](../apps/gtm-mcp/market-size.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [MR-05](https://github.com/zssggle-rgb/catforge/issues/163) | 市场研究 · SKU | 单款市场位置表 | 第3批 | [独立复核通过，已隔离合入](#mr-05) | [get_market_map](../apps/gtm-mcp/market-map.md#mr-05-单款市场位置) · position | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [MR-06](https://github.com/zssggle-rgb/catforge/issues/164) | 市场研究 · SKU | 单款市场空间情景表 | 第4批 | [独立复核通过，已隔离合入](#mr-06) | [get_market_map](../apps/gtm-mcp/market-map.md#mr-06-单款可争取空间) · space | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
@@ -203,6 +203,7 @@
 - **来源与方法**　按需从 T2 读基础市场规格、直接战场关系和本款选购问题，另取已发布补充市场、指标图分界和同周同渠道成交。按授权机型去重，分开统计补充、仅基础市场、未归属及冲突。Skill 指导调用和解读，无需模型重新分类。
 - **调用与复用**　`get_market_map` 传 `{"category_code":"REFRIGERATOR"}`。MCP 读取 `structuredContent.market_map`（MarketPage 1.0），按版本和 offset 翻页。内部 [read_market_map](../apps/gtm-mcp/src/catforge_gtm/market.py) 输出选定范围完整 MarketMap 1.0，供 MR-04、PR-06 同版复用。成员数不能代替销量和市场份额。
 - **交付**　2026-12-19 隔离回放授权冰箱、彩电两个品类，验证单款、战场交并差集、价格带、分页、追问和命令行。未上线，待 OpenClaw 实机验证。
+- **小奥第二批**　[分题模块](../tools/openclaw/manager-answer/studies/MR-03.mjs) 按品类及原目录条件调用 `get_market_map`，显式传 `include_membership_summary=true`。保留 MarketMap 1.0，[入场统计](../apps/gtm-mcp/src/catforge_gtm/market_memberships.py) 在分页前复用覆盖和交集方法，输出 `participation` 1.0 的分布、最大值、并列款数、缺口及同款问题关系。按同版名单逐页重建可复用目录。核对市场、规格、同级证据、父市场及原追问后，由[分题 Skill](../tools/openclaw/skills/catforge-market-map/studies/MR-03.md) 选取原例。[开发回放](expert-qa/delivery/MR-03.md) 单列旧稿实测和本轮协议测试。当前版本的独立实图验收、集成及上线另计。
 
 ## BA-04
 
