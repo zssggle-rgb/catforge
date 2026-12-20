@@ -335,6 +335,7 @@ def review_coverage(study: MarketStudy, sources: PlanSources, analysis_id: str,
     remove = trial.remove_skus if trial else None
     actions = rank_actions(plan, coverage, _actions(plan, coverage, remove, available))
     roles = plan.roles
+    selected = {r.identity.sku for r in roles}
     limits = ["主销仅在两期可比且有同题定位的候选中比较。首见有量不等于上市，缺报不作零，零基期只看绝对差。",
               "历史量额仅表示涉及规模。覆盖交集不能证明替代，未验证新品不抵扣现有缺口。",
               "客群和场景仅指同题材料标签。库存、可售、系列、毛利和资源须另核。"]
@@ -348,5 +349,5 @@ def review_coverage(study: MarketStudy, sources: PlanSources, analysis_id: str,
         contribution_analysis_id=analysis_id, windows=plan.business.windows, remove_skus=remove,
         own_count=len(scope), unknown_brand=sorted(m.sku for m in plan.business.members if not m.brand),
         eligible_skus=sorted(r.identity.sku for r in roles if r.role != "verify"),
-        links=tuple(link for link in links.values() if available or link.sku in {r.identity.sku for r in roles}),
+        links=tuple(link for link in links.values() if available or link.sku in selected),
         coverage=coverage, opportunities=gaps, actions=actions, limitations=limits)

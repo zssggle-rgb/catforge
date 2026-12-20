@@ -160,7 +160,14 @@ def build_portfolio_plan(study: MarketStudy, layout: ProductLayout, portfolio: P
             and portfolio.selection == selection and portfolio.brand == brand
             and portfolio.weekly_edition == strength.weekly_edition == study.weekly_edition,
             "布局、贡献与战场强弱的范围、价带、周窗或发布版本不一致")
-    require_strength_coverage(study, strength, market=market, channel=channel)
+    # CR-04 returns no price cells for a channel outside the publication.
+    # Still require the exact markets, battlefields, members and channel.
+    expected = study
+    if channel not in source.channels:
+        segments = tuple(s.model_copy(update={"cuts_cny": None, "labels": None}) for s in source.markets)
+        expected = study.model_copy(update={"market_map": source.model_copy(update={"markets": segments})})
+        require(not any(m.band for m in layout.members.values()), "该渠道未发布价格带")
+    require_strength_coverage(expected, strength, market=market, channel=channel)
     roster = {m.sku: m for m in source.members}
     require(layout.members.keys() == roster.keys() and len(roster) == len(source.members)
             and all((s, m.model, m.market) == (m.sku, roster[s].model, roster[s].market)

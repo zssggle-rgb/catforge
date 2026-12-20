@@ -89,6 +89,8 @@ def _change(action, review, models):
             alternates = sorted({models[s] for row in action.other_bands for s in row.skus})
             text += (f"其他档有 {_list(alternates)}。假设能移至本档承接相同任务，"
                      f"仍有 {len(action.after_assumed_transfer)} 项需补齐。跨档假设不抵扣原缺口。")
+    elif not action.retained:
+        text += "本次缺少可验证的覆盖记录，不能判断断档或替代。"
     else:
         text += "在已证范围未见断档，仍需核实使用条件。"
     if action.retained:
@@ -184,6 +186,17 @@ def describe_portfolio_plan(plan: PortfolioPlan, query: Options, review: Portfol
         first += actions[0].detail
     else:
         first += "先保护已证唯一覆盖和主销供给。其他款须核对同档任务、适用条件及实际可售。"
+        for action in review.actions:
+            name = action.removed[0].model
+            left = sorted({models[s] for item in action.retained for s in item.skus
+                           if review.coverage[item.coverage].kind == "combination"})
+            detail = (f"{name} 撤下后仍有 {_list(left)} 覆盖部分同档任务" if left
+                      else f"{name} 撤下后暂无已证同档任务承接款")
+            detail += f"，仍失去 {len(action.lost)} 项已证覆盖。" if action.lost else "，实际替换待核。"
+            if len(first + detail) > 1160:
+                first += "其余单撤结果请逐款核对原表。"
+                break
+            first += detail
     questions = (answer("移除后谁能承接？", first, check, support),
                  answer("哪些缺口先补资料？", gap.detail, *gap.evidence_refs),
                  answer("先验证什么再换代？", gate.detail, *gate.evidence_refs))

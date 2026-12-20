@@ -1,8 +1,12 @@
 """PI-03 scenarios from the same synthetic catalog as PR-04 and BA-04."""
 
 import asyncio
+import json
+import shutil
+import subprocess
 from dataclasses import replace
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from jsonschema import validate
@@ -54,6 +58,9 @@ def test_brand_selection_uses_independent_basis_and_real_question_proofs(store):
     assert review.contribution_analysis_id == get(store, view="portfolio", portfolio_focus="overview").analysis_id
     assert review.comparable_bands and review.eligible_skus == ("A",)
     assert {c.kind for c in review.coverage} >= {"band", "combination", "scene"}
+    assert len(review.opportunities) > 3
+    assert all(g.direction == "test_new" and g.observed_revenue == 5000 and
+               [m.sku for m in g.competitors] == ["X"] and g.fields for g in review.opportunities)
     first = next(a for a in review.actions if a.removed[0].sku == "A")
     assert first.status == "protect" and first.exposed_revenue == 12000
     assert first.comparable_decrease == 4000 and first.lost
@@ -70,9 +77,10 @@ def test_brand_selection_uses_independent_basis_and_real_question_proofs(store):
         get(store, portfolio_trial={"remove_skus": ["A", "B"]})
 
 
-@pytest.mark.parametrize("basis", [None, "25W52"])
+@pytest.mark.parametrize("basis", [None, "25W52", "other_channel"])
 def test_no_comparable_partition_keeps_own_contribution_without_claiming_zero_loss(store, basis):
-    bands = store.market_bands.model_copy(update={"period": basis}) if basis else None
+    update = {"channels": ("平台电商",)} if basis == "other_channel" else {"period": basis}
+    bands = store.market_bands.model_copy(update=update) if basis else None
     data = get(replace(store, market_bands=bands))
     review = data.coverage_review
     assert not review.comparable_bands and not review.opportunities and not review.coverage
@@ -117,6 +125,23 @@ def test_co_leaders_missing_baselines_and_one_week_decline(store):
     tied = build_portfolio_plan(study, layout, business, source.strength, channel="专业电商", brand="样牌")
     assert all(r.role == "core_sales_candidate" and "并列" in r.reasoning for r in tied.roles)
     assert tied.replacement_reviews
+    # The lower-volume, declining B is a swap candidate only if every
+    # existing coverage cell remains after removal, and never if B leads.
+    different = build_portfolio_plan(study, layout, source.plan.business, source.strength,
+                                     channel="专业电商", brand="样牌")
+    cell = Coverage(kind="band", market="厨房", band=a.band, value=None, need=None, label=a.band, skus=["A", "B"])
+    keep, swap = rank_actions(different, [cell], _actions(different, [cell], None, True))
+    assert keep.status == "protect" and swap.status == "test_swap" and swap.removed[0].sku == "B"
+    assert swap.comparable_decrease == 7200
+    unique = cell.model_copy(update={"skus": ("B",)})
+    assert all(x.status == "protect" for x in _actions(different, [unique], None, True))
+    leading = tuple(r.model_copy(update={"current": r.current.model_copy(update={"units": Decimal(160)})})
+                    if r.sku == "B" else r for r in page.products)
+    market = source.layout.model_copy(update={"members": {**positions, "B": b.model_copy(update={"pairs": a.pairs})}})
+    base = business.model_copy(update={"channels": (page.model_copy(update={"products": leading}),)})
+    upgrade = build_portfolio_plan(study, market, base, source.strength, channel="专业电商", brand="样牌")
+    high = next(r for r in upgrade.roles if r.identity.sku == "A")
+    assert high.role == "upgrade_candidate" and high.anchor_sku == "B" and "未见同任务新增" in high.reasoning
     assert not get(store, weeks=1).portfolio_plan.replacement_reviews
     store.catalog.retail["A"] = store.catalog.retail["A"][1:]
     assert not get(store).coverage_review.eligible_skus
@@ -172,3 +197,99 @@ def test_sdk_schema_joint_action_and_follow_ups(store):
                     assert (await receipt(session, dict(args, follow_up=follow)))["reply"] == question
 
     asyncio.run(run())
+
+@pytest.mark.skipif(not shutil.which("node"), reason="MCP to manager card needs Node")
+def test_mcp_bound_actions_cards_and_wrong_receipts_in_node(store):
+    async def run():
+        proof = request(store, view="portfolio", portfolio_focus="overview")
+        del proof["brand"]
+        rows = []
+        for data in [store, replace(store, market_bands=None)]:
+            async with client(cli.application(data, "fixture")) as session:
+                portfolio = await receipt(session, proof)
+                ordinary = request(data)
+                joint = request(data, portfolio_trial={"remove_skus": ["B", "A"]})
+                rows.append([proof, portfolio, ordinary, await receipt(session, ordinary),
+                             joint, await receipt(session, joint)])
+        return rows
+
+    script = r"""
+        import assert from "node:assert/strict";
+        import {readFileSync} from "node:fs";
+        import * as route from "./dispatch.mjs";
+        import {acceptStudy} from "./study-receipt.mjs";
+        import {captureReceipt, followEvidence, resolveFollow} from "./follow-binding.mjs";
+        import {managerCard} from "../feishu-expert/card.mjs";
+        const {default:adapter}=await import("./studies/PI-03.mjs");
+        const signal=new AbortController().signal;
+        for(const [proof,portfolio,ordinary,singles,joint,both] of JSON.parse(readFileSync(0,"utf8"))){
+          const {scope,version,windows,roster,weekly_edition}=portfolio;
+          const question="PI-03",weekly_version=weekly_edition.version;
+          const prompts=["样牌冰箱专业电商哪些要补位，哪些要合并或保留？",
+            "样牌冰箱专业电商，XY-505A撤下后会失去哪些覆盖？",
+            "样牌冰箱专业电商，XY-505A和XY-600B一起撤下后会失去哪些覆盖？"];
+          for(const [i,prompt] of prompts.entries()){
+            const [request,data]=i===2 ? [joint,both] : [ordinary,singles];
+            const members=["A","B"].slice(0,i).map(key=>{
+              const {sku,model,brand}=roster.find(m=>m.sku===key);
+              return {sku,model,brand,role:"own",requested:model};
+            });
+            const approval={question,prompt,scope,weekly_version,request,...(i===1 && {remove_skus:["A"]})};
+            const ctx={question,prompt,models:members.map(m=>m.model),category:proof.category_code,
+              channel:proof.channel,channels:[proof.channel],
+              ...(i && {participants:{...approval,members,roster,weeks:windows.current,windows,version}})};
+            const args=adapter.args(ctx);
+            assert.deepEqual({...args,version},request);
+            if(i) args.version=version;
+            const task={args,question,tool:"get_market_size",skill:"catforge-market-map",prompt,
+              models:ctx.models,study:{adapter,ctx:{...ctx,args}}};
+            const result=acceptStudy(task,captureReceipt(task.tool,args,structuredClone(data)));
+            assert.equal(result.followUps.length,3);
+            assert.deepEqual(result.subjects,ctx.models);
+            const label=data.coverage_review.comparable_bands?"优先保留":"暂不能确认撤款";
+            assert.ok(result.report.includes(label),result.report);
+            if(i) assert.ok(result.sections.find(s=>/优先保留|承接待核/.test(s.label)).body.includes("XY-505A"));
+            if(!i || route.dispatchConfirmedPortfolio){
+              const calls=[];
+              const ops={read(tool,query){
+                calls.push(query);
+                return captureReceipt(tool,query,structuredClone(query.view==="portfolio" ? portfolio : data));
+              },pick:()=>"PICK 0 1 2"};
+              const answer=i ? await route.dispatchConfirmedPortfolio(prompt,signal,ops,approval)
+                             : await route.dispatch(prompt,signal,ops);
+              assert.deepEqual(calls,i?[proof,args]:[args]);
+              const card=JSON.stringify(managerCard(answer));
+              assert.ok(card.includes(label) && Buffer.byteLength(card)<28000);
+              const evidence=followEvidence(answer);
+              assert.equal(evidence.order.length,3);
+              for(const [index,n] of evidence.order.entries()){
+                const {question,answer}=data.follow_ups[n-1];
+                assert.deepEqual(await resolveFollow(evidence,{number:index+1,question},signal,assert.fail),
+                  {question,answer});
+              }
+            }
+            for(const change of [
+              d=>d.portfolio_plan.roles[0].identity.brand="其他",
+              d=>d.portfolio_plan.business.windows.current.reverse(),
+              d=>d.portfolio_plan.business.members.pop(),
+              d=>d.coverage_review.actions.pop(),
+              d=>d.coverage_review.actions[0].removed[0].model="XY-999A",
+              d=>d.coverage_review.actions[0].removed[0].role="unconfirmed",
+              d=>d.coverage_review.actions[0].lost=[99999],
+              d=>d.coverage_review.actions[0].exposed_revenue="0",
+              d=>d.coverage_review.price_period="25W01",
+              d=>d.provenance.evidence[0].field_path="/coverage_review/actions",
+              d=>d.report.findings[2].detail="可以立即下架",
+              d=>d.follow_ups[0].answer="可直接换代",
+              d=>d.gaps.pop()
+            ]){
+              const copy=structuredClone(data);
+              change(copy);
+              assert.throws(()=>adapter.verify(copy,task.study.ctx),change.toString());
+            }
+          }
+        }
+    """
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True,
+                   cwd=Path(__file__).resolve().parents[3] / "tools/openclaw/manager-answer",
+                   input=json.dumps(asyncio.run(run())), text=True)
