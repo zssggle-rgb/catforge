@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { requireInput } from "../study-kit.mjs";
+import { competitionGoals } from "./CR-03-intent.mjs";
+import { marketName as quotedMarket } from "./market-scope.mjs";
 
 const neighboring = /市场位置|地位|增长|增速|份额|销量|销售额|销额|成交量|容量有多大|市场容量|规模|排名|排第|竞争格局|竞争强度|集中|分散|领先|优势|弱点|薄弱|强弱|布局|需求地图|消费者洞察|产品价值地图|竞争压力|直接竞品|调价|机会|风险|值得关注|卖得|热销|畅销|值得买|受欢迎/;
 const structure = /市场(?:全景)?地图|市场.{0,8}(?:分成|划分|怎么分|如何分|分几|分哪|哪几块|怎么切)|(?:怎么|如何)划分.{0,6}市场|(?:分成|分哪|分几|哪些|哪几|多少个?|几个|参加|同时进).{0,4}(?:细分市场|基础市场|价值战场|市场|战场)/;
@@ -10,16 +12,19 @@ const gaps = [
   ["conflict", /归属(?:有)?冲突|市场冲突/],
 ];
 const code = /\bM\d+-\d+\b/gi;
-const quotedMarket = /(?:基础市场|细分市场|市场)\s*[为是]?\s*[「“"]([^」”"]+)[」”"]/gu;
 const doorMarket = /(?:单门与两门|多门|三门|对开门)冰箱/g;
 
 function match({ prompt, models, category }) {
-  if (models.length || neighboring.test(prompt)) return 0;
+  if (models.length) return 0;
+  const goals = competitionGoals(prompt);
+  if (goals) return goals.catalog ? 2 : 0;
+  const named = prompt.match(quotedMarket) || prompt.match(doorMarket);
+  prompt = prompt.replace(quotedMarket, "市场");
+  if (neighboring.test(prompt)) return 0;
   // A period's change in sales mix belongs to MR-04. An undated catalog
   // question about the number of models in a market still belongs here.
   if (/占比|各占/.test(prompt) && /周|W\d\d|平台电商|专业电商|成交|升降|上升|下降/i.test(prompt)
     && !/款数|多少款|机型数|成员数/.test(prompt)) return 0;
-  const named = prompt.match(quotedMarket) || prompt.match(doorMarket);
   if (named && (membership.test(prompt) || /的机型|有哪几款/.test(prompt))) return 2;
   if (structure.test(prompt) || /市场(?:都)?有哪些[？?]?$|(?:一款|一台).{0,6}进好几个场/.test(prompt)
       || (category && /怎么分块/.test(prompt)) || gaps.some(([, pattern]) => pattern.test(prompt))

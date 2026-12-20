@@ -60,3 +60,38 @@ test("leave catalog, market size, branded strength, single SKU and quoted names 
   assert.equal((await route("最近四周冰箱平台电商的规模和份额怎样变了？")).question, "MR-04");
   assert.equal((await route("冰箱市场包含哪些细分市场？")).question, "MR-03");
 });
+
+
+test("competition alone owns leadership and HHI in both field codes and natural questions", async () => {
+  for (const prompt of ["冰箱哪些战场一家独大", "冰箱各战场品牌份额谁领先", "冰箱哪些战场谁领先份额最集中",
+    "冰箱哪些战场竞争更激烈了？", "冰箱哪些战场有多少实力接近的对手", "冰箱各战场谁的销额份额最高",
+    "冰箱各战场哪个品牌的份额最大？", "冰箱哪些价值战场的份额最集中", "冰箱哪块头部份额差距变小了"]) {
+    const t = await route(prompt);
+    assert.equal(t.question, "CR-03", prompt);
+    assert.deepEqual(t.args, base, prompt);
+  }
+  for (const prompt of ["多门冰箱 M4-01 的 HHI", "多门冰箱m4-01的hhi 指数", "多门冰箱 M4-01 的赫芬达尔指数",
+    "多门冰箱战场M4-01谁的品牌份额最高", "多门冰箱 M4-01 的品牌份额第一是谁"]) {
+    const t = await route(prompt);
+    assert.equal(t.question, "CR-03", prompt);
+    assert.deepEqual(t.args, { ...base, market: "多门冰箱", fields: ["M4-01"] }, prompt);
+  }
+});
+
+test("preserve a second, independent question and reject other denominators before reading", async () => {
+  for (const [prompt, goal] of [
+    ["冰箱哪些战场一家独大，还有哪些机型？", "细分市场与价值战场地图"],
+    ["多门冰箱 M4-01 有哪些机型，谁领先？", "细分市场与价值战场地图"],
+    ["冰箱市场怎么分，哪些战场一家独大？", "细分市场与价值战场地图"],
+    ["冰箱哪些战场竞争最集中，各自规模多大？", "市场容量、组成与份额"],
+    ["冰箱市场规模有多大？各战场品牌份额谁领先？", "市场容量、组成与份额"],
+    ["多门冰箱 M4-01 的 HHI 和各品牌份额各占多少？", "市场容量、组成与份额"],
+  ]) {
+    await assert.rejects(route(prompt), e => e instanceof Clarify && e.message.includes(goal) &&
+      e.message.includes("价值战场竞争格局与强度"), prompt);
+  }
+  for (const prompt of ["冰箱各战场销量份额谁领先", "冰箱各战场品牌销额份额谁领先，排除海尔",
+    "冰箱专业电商与平台电商合计各战场谁领先", "冰箱 M4-01 的 HHI", "多门冰箱 M4-01 与 M4-02 谁领先"]) {
+    await assert.rejects(route(prompt), Clarify, prompt);
+  }
+});
