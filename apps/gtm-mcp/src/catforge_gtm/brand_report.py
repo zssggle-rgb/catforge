@@ -1,13 +1,14 @@
 """Versioned access to the same brand research used by the batch program."""
 
-from collections import Counter
 from typing import Literal
 
 from pydantic import Field, model_validator
 
-from .brand_audience import AudienceCoverage, BrandAudience, TargetCoverage, read_brand_audience
+from .brand_audience import (
+    AudienceSignal, BrandAudience, CoverageComparison, compare_audience_coverage, read_brand_audience,
+)
 from .brief import Options, Presentation, Writer, answer
-from .catalog import Record, Text, require
+from .catalog import Record, Text, canonical_hash, require
 from .categories import LABELS, RoutingError
 from .release import Snapshot
 
@@ -16,6 +17,7 @@ class BrandRequest(Options):
     category_code: Text = Field(max_length=64)
     brand: Text = Field(max_length=256)
     profile_type: Literal["consumer_audience"] = "consumer_audience"
+    audience_names: tuple[Text, ...] = Field(default=(), max_length=2, description="优先核对的一至两个客群全名或编码")
     version: Text | None = None
     offset: int = Field(0, ge=0, strict=True)
     limit: int = Field(5, ge=1, le=20, strict=True)
@@ -33,90 +35,114 @@ class BrandPage(BrandAudience):
     next_offset: int | None
 
 
-class AudienceSignal(Record):
-    code: Text
-    name: Text
-    coverage: int
-    breadth: Literal["broad", "repeated", "single"]
-    sku: Text
-    model: Text
-    question_node: Text
-    local_audience: Text
-    task: Text | None
-    factor: Text
-    shared_task: TargetCoverage | None
-    shared_concern: TargetCoverage | None
-    distinct_task: TargetCoverage | None
-    distinct_concern: TargetCoverage | None
+def _label(row, comparison):
+    if sum(g.name == row.name for g in comparison.groups) > 1:
+        return f"{row.name}（{row.code}）"
+    return row.name
 
 
-class AudienceFocus(Record):
-    method_version: Literal["1.1"] = "1.1"
-    overlap_skus: tuple[Text, ...]
-    groups: tuple[AudienceSignal, ...]
+def _summary(profile, comparison, category):
+    k, n = comparison.classified, comparison.total
+    lead = f"{profile.brand}{category}有 {n} 款授权机型，其中 {k} 款可归类。"
+    if not k:
+        return lead + "暂无依据归纳服务人群，先补选购问题与客群原文。"
+    if 2 * k <= n:
+        lead += "可归类的机型未过半，只看已知款。"
+    first = comparison.groups[0]
+    tie = len(comparison.groups) > 1 and comparison.groups[1].rank == 1
+    lead += f"{_label(first, comparison)}在已知款中{'并列' if tie else ''}覆盖最多（{first.coverage}/{k}），"
+    lead += f"放到全系为 {first.coverage}/{n}。"
+    if first.breadth == "single":
+        return lead + "只有单款线索，不能推及全品牌。"
+    if first.breadth == "broad":
+        return lead + "可作为产品布局的主打候选，品牌意图仍需核实。"
+    return lead + "可以说明产品覆盖，暂不足以判断主打方向。"
 
 
-def _example(group: AudienceCoverage):
-    # Prefer an example of a widely supported task, then the most complete
-    # same-question evidence. Never borrow another question's factor or task.
-    support = {t.target.code: len(t.skus) for t in group.tasks}
-    examples = ((c, t) for c in group.cases for t in (c.tasks or (None,)))
-
-    def rank(pair):
-        case, task = pair
-        weight = max((support[tag.code] for tag in task.tags), default=0) if task else -1
-        return -weight, not case.criteria, case.sku, case.question_node, case.audience.local
-
-    return min(examples, key=rank)
-
-
-def _signal(profile: BrandAudience, group: AudienceCoverage) -> AudienceSignal:
-    case, task = _example(group)
-    count = len(group.skus)
-    # Even without one supporting model, a broad audience must retain multiple
-    # models and a strict majority of the entire remaining authorized range.
-    broad = count >= 3 and 2 * (count - 1) > len(profile.members) - 1
-
-    def strongest(entries, shared, common):
-        return min((e for e in entries if (e.target.code in shared) == common),
-                   key=lambda e: (-len(e.skus), e.target.code), default=None)
-
-    return AudienceSignal(
-        code=group.audience.code, name=group.audience.name, coverage=count,
-        breadth="broad" if broad else "repeated" if count > 1 else "single",
-        sku=case.sku, model=profile.members[case.sku].product.model, question_node=case.question_node,
-        local_audience=case.audience.local, task=task.name if task else None, factor=case.factor,
-        shared_task=strongest(group.tasks, profile.shared_tasks, True),
-        shared_concern=strongest(group.concerns, profile.shared_concerns, True),
-        distinct_task=strongest(group.tasks, profile.shared_tasks, False),
-        distinct_concern=strongest(group.concerns, profile.shared_concerns, False))
-
-
-def _focus(profile: BrandAudience) -> AudienceFocus:
-    counts = Counter(sku for group in profile.audiences for sku in group.skus)
-    ordered = sorted(profile.audiences, key=lambda g: (-len(g.skus), g.audience.code))
-    return AudienceFocus(overlap_skus=sorted(s for s, n in counts.items() if n > 1),
-                         groups=tuple(_signal(profile, group) for group in ordered))
-
-
-def _describe(row: AudienceSignal) -> str:
-    label = {"broad": "主打候选，去掉任一支持款后仍有多款且过半",
-             "repeated": "多款可覆盖", "single": "单款线索"}[row.breadth]
-    task = f"任务是{row.task}" if row.task else "任务待补"
-    detail = f"{row.coverage} 款，{label}。以 {row.model} 为例，{task}，关注{row.factor}。"
-    for prefix, items in (("本组与其他客群共同涉及", (row.shared_task, row.shared_concern)),
-                          ("目前仅本组记录", (row.distinct_task, row.distinct_concern))):
-        names = list(dict.fromkeys(i.target.name for i in items if i))
-        if names:
-            detail += f"{prefix}{'、'.join(names)}。"
+def _describe(row: AudienceSignal, group) -> str:
+    example = row.example
+    case = example.case
+    label = {"broad": "主打候选", "repeated": "多款覆盖", "single": "单款线索"}[row.breadth]
+    detail = f"{row.coverage} 款，{label}。"
+    if row.coverage > 1:
+        detail += f"去掉任一支持款后为 {row.remaining_support}/{row.remaining_total}。"
+    detail += f"{example.model} 的选购问题涉及{case.factor}，本款客群为{case.audience.name}。"
+    if example.task_node:
+        task = next(t for t in case.tasks if t.node == example.task_node)
+        detail += f"同题任务是{task.name}。"
+        if example.task_tag:
+            common = next(t for t in group.tasks if t.target.code == example.task_tag)
+            detail += f"组内有 {len(common.skus)} 款涉及{common.target.name}。"
+    else:
+        detail += "同题任务待补。"
+    if example.original:
+        quote = example.original.value
+        detail += f"厂家人群原文「{quote[:72]}{'…' if len(quote) > 72 else ''}」。"
+    else:
+        detail += "缺本款人群引文，仅按同题标签列示。"
+    if len(case.audience.tags) > 1:
+        detail += "这条本款客群有多个标签。"
     return detail
+
+
+def _pair_detail(profile, comparison):
+    pair = comparison.pair
+    signals = {r.code: r for r in comparison.groups}
+    left, right = signals[pair.left], signals[pair.right]
+    a, b = _label(left, comparison), _label(right, comparison)
+    detail = f"{a}与{b}重合 {len(pair.overlap_skus)} 款。"
+    if pair.same_question_skus:
+        detail += f"其中 {len(pair.same_question_skus)} 款在同一问题共标，不能当成独立需求。"
+    for field, label in (("tasks", "任务"), ("concerns", "关注点")):
+        contrast = getattr(pair, field)
+        one, two = ({t.target.code: t for t in getattr(profile.audiences[r.group_index], field)}
+                    for r in (left, right))
+        if contrast.shared:
+            x, y = one[contrast.shared], two[contrast.shared]
+            detail += f"共同{label}有{x.target.name}，两组分别涉及 {len(x.skus)}、{len(y.skus)} 款。"
+        for code, entries, name in ((contrast.left_only, one, a), (contrast.right_only, two, b)):
+            if code:
+                item = entries[code]
+                detail += f"两组中仅{name}记录{label}「{item.target.name}」（{len(item.skus)} 款）。"
+        if not one or not two:
+            detail += f"{label}资料不足，缺记录不能排除需求。"
+        elif not contrast.left_only and not contrast.right_only:
+            detail += f"已归类的{label}相同。"
+    return detail
+
+
+def _coverage(profile, comparison):
+    missing = comparison.unclassified
+    detail = (f"{missing} 款缺通用客群依据，其中 {len(profile.no_question_skus)} 款缺选购问题。"
+              if missing else "全部授权款都有通用客群依据。")
+    if profile.local_audiences:
+        detail += f"另有 {len(profile.local_audiences)} 条本款客群与标准的关系待归类。"
+    return detail
+
+
+def _overlap(comparison):
+    if not comparison.classified:
+        return "尚无可归类机型，无法判断重叠。"
+    counts = [f"{len(skus)} 款有 {n} 个标签" for n, skus in comparison.tag_buckets.items() if int(n) > 1]
+    if not counts:
+        return "已归类机型中暂未看到多群重叠。"
+    return "，".join(counts) + "。同款跨组计入，覆盖数不能相加。"
+
+
+def _risk(comparison):
+    if len(comparison.groups) > 1 and comparison.groups[1].rank == 1:
+        return "已有客群并列首位，不能指定唯一主打人群。"
+    second = comparison.groups[1].coverage if len(comparison.groups) > 1 else 0
+    effect = "足以追平或超过" if comparison.lead_at_risk else "仍少于"
+    return (f"若把未归类款全算给另一组，最多从 {second} 款增至 {comparison.challenger_ceiling} 款，"
+            f"{effect}首组的 {comparison.groups[0].coverage} 款。")
 
 
 class BrandData(Record):
     version: Text
     summary: Text
     brand_audience: BrandPage
-    audience_focus: AudienceFocus
+    coverage_comparison: CoverageComparison
 
     @property
     def scope(self):
@@ -124,7 +150,7 @@ class BrandData(Record):
 
 
 class BrandReport(BrandData, Presentation):
-    pass
+    presentation_digest: Text
 
 
 def brand_profiles_available(snapshot: Snapshot) -> bool:
@@ -141,6 +167,7 @@ def get_brand_profile(snapshots: dict[str, Snapshot], query: BrandRequest) -> Br
     total = len(profile.members)
     if start >= total:
         raise RoutingError("该页超出查询范围。")
+    comparison = compare_audience_coverage(profile, query.audience_names)
     skus = tuple(profile.members)[start:stop]
     selected = set(skus)
     groups = tuple(group.model_copy(update={"cases": tuple(c for c in group.cases if c.sku in selected)})
@@ -151,42 +178,51 @@ def get_brand_profile(snapshots: dict[str, Snapshot], query: BrandRequest) -> Br
                      total_skus=total, total_local_audiences=len(profile.local_audiences),
                      offset=start, next_offset=stop if stop < total else None)
     w = Writer()
-    missing = len(profile.no_common_audience_skus)
     category = LABELS.get(query.category_code, query.category_code)
-    focus = _focus(profile)
-    summary = f"{profile.brand}{category}的 {total} 款授权机型中，{total - missing} 款有通用客群依据。"
-    if not focus.groups:
-        summary += "暂无依据归纳服务人群。"
-    elif focus.groups[0].breadth != "broad":
-        summary += "只能说明产品可覆盖谁，暂不足以确认品牌主打人群。"
-    else:
-        summary += "按产品覆盖筛选主打候选，品牌定位仍需核实。"
-    coverage = (f"{missing} 款缺通用客群依据，其中 {len(profile.no_question_skus)} 款缺选购问题。"
-                if missing else "全部授权机型都有通用客群依据。")
-    if focus.overlap_skus:
-        coverage += f"{len(focus.overlap_skus)} 款涉及多个客群，覆盖数不能相加。"
-    if page.total_local_audiences:
-        coverage += f"另有 {page.total_local_audiences} 条本款人群与标准的关系待归类。"
-    ref = w.add("资料覆盖", coverage, "/brand_audience", "授权机型和同题人群关系", "coverage")
-    groups_ref = w.cite("通用客群标签可重叠。同一型号可出现在多个客群。", "/brand_audience/audiences",
-                        "逐客群的去重机型名单")
-    for i, group in enumerate(focus.groups):
-        w.add(group.name, _describe(group), f"/audience_focus/groups/{i}",
-              "全品牌去重覆盖、同题代表款和组内任务与关注点", "conditional")
-    if missing:
-        w.gaps.append("未归类机型可能改变客群排序。")
+    summary = _summary(profile, comparison, category)
+    coverage = _coverage(profile, comparison)
+    overlap = _overlap(comparison)
+    w.add("资料覆盖", coverage + overlap, "/coverage_comparison", "全体授权机型、未归类名单与标签分布", "coverage")
+    for i, row in enumerate(comparison.groups):
+        group = profile.audiences[row.group_index]
+        w.add(_label(row, comparison), _describe(row, group), f"/coverage_comparison/groups/{i}",
+              "同题客群、代表款引文和去重支持款", "conditional")
+    if comparison.pair:
+        w.add("两组需求", _pair_detail(profile, comparison), "/coverage_comparison/pair",
+              "指定两组的机型交集、通用任务和关注点", "conditional")
+    if comparison.groups and comparison.unclassified:
+        w.add("补齐会改判吗", _risk(comparison), "/coverage_comparison/challenger_ceiling",
+              "把未归类款全计入另一组的上界", "conditional")
+        if comparison.lead_at_risk:
+            w.gaps.append("未归类款可能改变排序，只能按已知款判断。")
     if profile.unknown_brand_count:
         w.gaps.append(f"品类目录有 {profile.unknown_brand_count} 款品牌待核，未计入本品牌。")
     w.gaps.append("实际购买者构成待独立调查。")
-    boundary = w.cite(w.gaps[-1], "/brand_audience/buyer_profile_status", "资料范围")
+    models = list(comparison.missing_models.values())
+    missing = "全部授权机型已有通用客群依据。"
+    if models:
+        examples = "、".join(models[:3])
+        missing = coverage + (f"先查{examples}。" if len(examples) < 800 else "")
+        if len(models) > 3 or len(examples) >= 800:
+            missing += "完整名单见未归类机型表，按原版本翻页复核原文。"
     questions = [
-        answer("哪些型号缺少可归类的客群依据？", coverage + "可按页核对这些完整型号及已有原文。", ref),
-        answer("能把各客群覆盖的机型数相加吗？", "同一款可以关联多个人群。看合计时按授权机型去重。", groups_ref),
-        answer("这些客群可以代表实际买家吗？", "当前只有产品面向的人群资料，实际买家构成待独立调查。", boundary),
+        answer("这些客群覆盖的机型重叠多少？", overlap,
+               w.cite(overlap, "/coverage_comparison/tag_buckets", "每款关联的不同通用客群数")),
+        answer("哪些型号缺少可归类的客群依据？", missing,
+               w.cite(missing, "/coverage_comparison/missing_models", "未归类 SKU 与完整型号")),
+        answer("这些客群可以代表实际买家吗？", "当前只有产品面向的人群资料，实际买家构成待独立调查。",
+               w.cite(w.gaps[-1], "/brand_audience/buyer_profile_status", "资料范围")),
     ]
-    data = BrandData(version=profile.version, summary=summary, brand_audience=page, audience_focus=focus)
+    data = BrandData(version=profile.version, summary=summary, brand_audience=page, coverage_comparison=comparison)
     title = f"{profile.brand} · {category}服务人群画像"
-    ctx = f"全品牌汇总与当前第 {start + 1} 至 {start + len(skus)} 款明细。"
+    ctx = f"全品牌产品覆盖，分页明细为第 {start + 1} 至 {start + len(skus)} 款。"
     meta = w.finish(data, title, ctx, "按本款选购问题复核具体型号的依据。", questions,
                     query.model_copy(update={"brand": profile.brand}))
-    return BrandReport(**data.model_dump(), **meta)
+    # Pin the rule-based display to the same rows across JSON clients. The full
+    # analysis ID also covers product facts whose decimal representation can vary.
+    digest = canonical_hash([
+        meta["analysis_id"], summary, page.model_dump(mode="json", exclude={"members"}),
+        comparison.model_dump(mode="json"), meta["report"].model_dump(mode="json"), meta["gaps"],
+        meta["provenance"].model_dump(mode="json"), [item.model_dump(mode="json") for item in questions],
+    ])
+    return BrandReport(**data.model_dump(), **meta, presentation_digest=digest)
