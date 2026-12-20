@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { requireInput } from "../study-kit.mjs";
 
 const stages = { shortlist: "可能影响入选", compare: "值得比较", other: "其他选购关注" };
 const text = s => typeof s === "string" && !!s.trim();
@@ -41,6 +42,12 @@ function within(day, window) {
 }
 
 function checkEvents(d) {
+  // Older 1.0 receipts did not distinguish a redacted selection from no selection.
+  const direct = d.direct;
+  requireInput(direct && ["reasons", "choices", "directions"].every(k =>
+    Object.hasOwn(direct, k) && Array.isArray(direct[k])) && Object.hasOwn(direct, "participants") &&
+    direct.participants && typeof direct.participants === "object" && !Array.isArray(direct.participants),
+    "购买决策回执为旧版或证据字段不完整，无法核实原评、双方身份及选择方向。请重新获取同版资料。");
   const { reasons, review_window, selection_window, choices, participants, directions } = d.direct;
   const { sku } = d.product;
   const denominator = new Set();

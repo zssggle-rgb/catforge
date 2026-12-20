@@ -207,6 +207,12 @@ test("do not substitute another buyer, task or interval when a filter cannot be 
 });
 
 test("reject mismatches including re-signed invalid business records", () => {
+  for (const field of ["directions", "participants", "reasons", "choices"]) {
+    const legacy = sample();
+    delete legacy.purchase_decision.direct[field];
+    assert.throws(() => study.verify(sign(legacy), { args }),
+      err => err instanceof Clarify && /旧版|不完整/.test(err.message), field);
+  }
   for (const sku of ["小美37", "小美3720", "小王372", "XX-372A", "XX-372A(X)"]) {
     assert.throws(() => present(sample(), ctx.prompt, { ...args, sku }), /回执/);
   }
@@ -259,6 +265,16 @@ test("route the original request, bind the card and reject unsupported PICK text
   const { acceptStudy } = await import("./study-receipt.mjs");
   const { renderAnswer } = await import("./contract.mjs");
   const { managerCard } = await import("../feishu-expert/card.mjs");
+  // Old profiles predate participant pointers. A new report with dangling
+  // participant references must already fail the common pointer check.
+  const legacy = sample();
+  delete legacy.purchase_decision.direct.directions;
+  delete legacy.purchase_decision.direct.participants;
+  const prior = await plan("小美372有没有买家原话？");
+  assert.throws(() => acceptStudy(prior, sign(legacy)), err => err instanceof Clarify && /旧版/.test(err.message));
+  const dangling = sample({ buyer: true });
+  delete dangling.purchase_decision.direct.participants;
+  assert.throws(() => acceptStudy(prior, sign(dangling)), /inconsistent study receipt/);
   const original = await plan("顾客为什么会把容声505列入备选？");
   assert.equal(original.question, "CI-05");
   assert.equal(original.args.sku, "容声505");
