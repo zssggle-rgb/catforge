@@ -182,7 +182,7 @@ export function subjectPrefix(prefix, tail) {
   prefix = prefix.split(sibling).at(-1);
   // The removal verb is not the brand. Keep the name after the verb so
   // “撤下乙牌 XA-305Z” still has to match that exact product.
-  prefix = prefix.split(/(?:^|[\s,。?!、]|电商|冰箱|如果|假设|同时|一起|分别|再|试着|请)(?:撤下|撤掉|下架|移除|停卖)/u).at(-1);
+  prefix = prefix.split(/(?:^|[\s,。?!、]|电商|冰箱|如果|假设|同时|一起|一同|一并|联合|分别|再|试着|请)(?:撤下|撤掉|下架|移除|停卖|停售)/u).at(-1);
   // 以 and 拿 may be part of the brand. Only strip a leading preposition
   // when the other half of the comparison immediately follows this SKU.
   if (/^\s*(?:作为|用作|当作|为|做|作|当)(?:对标|对照|参考|参照|竞品|对手|标杆)/u.test(tail)) {

@@ -228,6 +228,23 @@ test("only independent confirmation may select a single row or request one joint
   }
 });
 
+test("the removal verb ends before each brand, even for a simultaneous trial", async () => {
+  for (const verb of ["撤下", "撤掉", "停卖", "停售", "下架", "移除"]) {
+    for (const together of ["", "一同", "一并", "联合", "一起", "同时"]) {
+      const joint = !!together;
+      const text = "甲牌多门冰箱专业电商，假设" + together + verb;
+      const input = withdrawal(joint);
+      input.prompt = text + "甲牌 XA-305Z(E)" + (joint ? " 和甲牌 XB-400X" : "") + "，会丢掉哪些覆盖？";
+      const task = await use(await authorizeLineup(input), lineupModules(joint), input.prompt);
+      assert.deepEqual(task.args, input.request);
+      for (const model of task.models) {
+        const prompt = input.prompt.replace("甲牌 " + model, "乙牌 " + model);
+        await assert.rejects(authorizeLineup({ ...input, prompt }), Clarify, prompt);
+      }
+    }
+  }
+});
+
 test("PI-03 rejects ambiguous models, changed filters, wrong editions and unconfirmed removal sets", async () => {
   for (const change of [x => x.question = "PS-02", x => x.request.brand = "乙牌", x => x.request.market = "其他",
     x => x.request.channel = "平台电商", x => x.weekly_version = "wrong", x => x.scope.snapshot = "old",
