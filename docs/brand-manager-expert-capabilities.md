@@ -10,6 +10,10 @@
 - **调用与保存**　链接源码、调用文档、最小输入、返回字段、结构化结果与方法版本。标出权限、缺失数据和证据边界。授权数据与凭据不得提交到仓库。
 - **验证与交付**　在对应 Issue 记录样例、数据与代码版本、测试、遗留限制和 PR。区分隔离验证、主干合并、正式服务上线及业务验收，分别记录日期与依据。合并不自动认定上线或业务验收。
 
+### 单款多问补品类
+
+MR-05 为首问，附 CI-05，可带独立的 PS-01 保额试算。用户回复品类后继续原问，需要选款时保留各项顺序。试价缺渠道就提示补渠道。[实现前对照](https://github.com/zssggle-rgb/catforge/issues/152#issuecomment-7895366851)、[接续条件](expert-qa/delivery-contract.md)、[私聊和群聊回归](../tools/openclaw/feishu-expert/clarification.test.mjs)。不更改 MCP、Skill 和授权。
+
 ### 品牌查询未命中
 
 | 专家问题 | 确认范围 | 调用与验证 |
@@ -443,6 +447,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 - **历史独立复核**　[PR #216 · 9/10](https://github.com/zssggle-rgb/catforge/pull/216#issuecomment-7869457412)，隔离合入 `8779ffa7d39e`。
 
 ## MR-06
+
+与 PS-01 合问时分别核对销量份额目标和保额调幅，保留各自的基准和限制。见[合问口径](expert-qa/delivery-contract.md#销量份额目标与保额调幅)及[实际适配器选款测试](../tools/openclaw/manager-answer/MR-06.test.mjs)。
 
 **单款市场空间情景表**　[本轮交付](expert-qa/delivery/MR-06.md) · [历史冰箱验收](expert-qa/MR-06.md) · [调用说明](../apps/gtm-mcp/market-map.md#核对同档目标与差距)
 

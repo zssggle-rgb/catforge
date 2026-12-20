@@ -1,11 +1,11 @@
 import { hasUnresolvedVariant, modelText, requireInput } from "../study-kit.mjs";
 import { bind, monday, weekMs } from "./MR-05-verify.mjs";
+import { assumedShare } from "./space-intent.mjs";
 
 const position = /市场(?:位置|地位|排位|排名)|处在哪个市场|在哪个市场|(?:属于|(?:参加|参与|进入)了?)(?:哪个|哪些)(?:基础|细分)?市场|(?:所属|所在)的?(?:基础|细分)?市场(?:是什么|是哪个|有哪些)|排(?:在)?第几|排名|排位|名次|位次|位置(?:变|升|降|上升|下降|前移|后移|如何)|(?:市场|销量|销额|销售额|量|额)?(?:份额|占比)|占了?多少/u;
 const adjacent = /直接竞品|竞品榜|竞争对手|竞品排名|品牌(?:的)?(?:排名|位置|地位|份额)|品牌市场|系列排名|集中度|竞争压力|替代关系/u;
 const pressure = /冲击|抢量|抢走|跟价|威胁|影响.{0,10}(?:产品|销量|我品|我们)|对手降价|低价.{0,16}影响/u;
-const scenarios = /参考份额|目标份额|份额目标|同档(?:销量)?份额的?中位数|争取空间|还能多卖|保住销额|试价|降价|涨价|经营诊断|先查自己/u;
-const assumedShare = /(?:如果|假如|假设|若).{0,12}(?:份额|占比)(?:达到|做到|拿到|提升到|升至)|(?:达到|做到|拿到|提升到|升至).{0,10}(?:份额|占比)的?中位数/u;
+const scenarios = /参考份额|目标(?:销量)?份额|份额目标|同档(?:销量)?份额的?中位数|争取空间|还能多卖|保住销额|试价|降价|涨价|经营诊断|先查自己/u;
 const field = /M\d+-\d+/giu;
 const end = /(?:20)?\d{2}W\d{2}/giu;
 const length = /(最近|近|过去|前)?(\d+|[零一二两三四五六七八九十]+)周/gu;
@@ -75,8 +75,13 @@ function positionClause(part) {
   return part;
 }
 
-function args({ prompt, models, category, channel, channels = [], dimension }) {
-  const text = modelText(prompt).replaceAll(modelText(models[0] ?? "本款"), " 本款 ");
+function args({ prompt, models, category, channel, channels = [], dimension, selectedLabel }) {
+  // A selected brand can contain position words such as 小 or 的. Mask
+  // the bound label as a unit, leaving every surrounding qualifier intact.
+  const label = typeof selectedLabel === "string" ? modelText(selectedLabel) : "";
+  const selected = /^(?:\p{Script=Han}{2,8}|[A-Z]{2,14}) [A-Z]{2,}-/u.test(label) &&
+    label.slice(label.indexOf(" ") + 1) === models[0];
+  const text = modelText(prompt).replaceAll(selected ? label : modelText(models[0] ?? "本款"), " 本款 ");
   const time = timing(text);
   const range = (time.week ? "截至" + time.week : "最近") + (time.weeks === 4 ? "四" : time.weeks) +
     "周对比" + (time.compare_week ? "截至" + time.compare_week + "的等长窗口" : "前一等长窗口");

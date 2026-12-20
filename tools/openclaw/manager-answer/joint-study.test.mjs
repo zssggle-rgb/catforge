@@ -328,6 +328,23 @@ test("a numbered reply keeps the price condition while a new scope cannot author
   assert.match(changed.additional[0].missing, /条件/);
 });
 
+test("a restricted weak-sales trial never falls back to an unfiltered performance report", async () => {
+  for (const own of ["样牌618", model]) {
+    for (const filter of ["只看促销", "不看促销", "只看发券", "不算同门", "排除对手", "竞品降价", "上次降价5%后"]) {
+      for (const phrase of ["卖得少，降价能解决吗？", "销量下滑，降5%有用吗？", "销量为什么掉了，降价能解决吗？"]) {
+        const text = own + "专业电商" + filter + "，" + phrase;
+        let calls = 0;
+        const unexpected = () => { calls++; throw Error("unexpected operation"); };
+        await assert.rejects(dispatch(text, signal, { read: unexpected, classify: unexpected, pick: unexpected }),
+          Clarify, text);
+        assert.equal(calls, 0, text);
+      }
+    }
+  }
+  const past = await plan("样牌618专业电商降价后销量怎么样？");
+  assert.equal(past.question, "BA-05");
+});
+
 test("no new trial for a prior change, a refusal, a rival or an unsupported subset", async () => {
   for (const phrase of ["销量下降了，已经降价5%有效吗？", "掉量了，不要降价", "没有掉量，降价能解决吗？",
     "竞品降价对我们有冲击吗？", "掉量了，发券能解决吗？", "卖得少，竞品降价能解决吗？",
