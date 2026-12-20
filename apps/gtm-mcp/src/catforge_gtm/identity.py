@@ -16,6 +16,8 @@ class Option(Record):
 
 class Selection(Record):
     status: Literal["choose_model"] = "choose_model"
+    question_id: Literal["PR-05", "CI-04", "CR-05", "CR-06", "CR-07", "BA-05"] | None = None
+    requested: Text | None = None
     field: Text
     options: tuple[Option, ...]
     next_checks: tuple[Text, ...] = ()

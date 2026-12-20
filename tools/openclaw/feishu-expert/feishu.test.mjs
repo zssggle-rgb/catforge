@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { managerCard, followCard } from "./card.mjs";
 import plugin, { createHandler } from "./index.mjs";
 import { askWorker, replyCard } from "./transport.mjs";
-import { createWorker } from "./worker.mjs";
+import { analyze, createWorker } from "./worker.mjs";
 
 function fixture(models = [], version = "current") {
   const report = "末三周无持续信号。\n\n优先核查 A。去重关联2款我品。末三周（01–03）共4组。\n\n" +
@@ -35,6 +35,31 @@ function setup(ask = async () => fixture(), send) {
   return { cards, warnings, requests, call, expire: () => { time = 910000; } };
 }
 const question = "品牌502价格这么低，有什么影响？";
+
+test("rejected receipt may reread only once with original question and isolated state", async () => {
+  const calls = [];
+  const rejected = Object.assign(Error("no unique receipt"), { code: 42 });
+  const signal = new AbortController().signal;
+  const acceptSecond = async (_, args, options) => {
+    calls.push([args.at(-1), options.env.OPENCLAW_STATE_DIR, options.env.CATFORGE_RECEIPT_RETRY]);
+    if (calls.length === 1) throw rejected;
+    return { stdout: JSON.stringify(fixture()) };
+  };
+  const answer = await analyze(question, signal, acceptSecond);
+  assert.equal(answer.retried, true);
+  assert.equal(answer.report, fixture().report);
+  assert.deepEqual(calls.map(x => x[0]), [question, question]);
+  assert.notEqual(calls[0][1], calls[1][1]);
+  assert.deepEqual(calls.map(x => x[2]), ["0", "1"]);
+  for (const [code, aborted, expected] of [[42, false, 2], [42, true, 1], [1, false, 1]]) {
+    let count = 0;
+    await assert.rejects(analyze(question, aborted ? AbortSignal.abort() : signal, async () => {
+      count++;
+      throw Object.assign(Error("no delivery"), {code});
+    }));
+    assert.equal(count, expected);
+  }
+});
 
 test("register only the reply hook", () => {
   const names = [];
@@ -130,6 +155,47 @@ test("candidate selection re-queries a full model, rejects changed versions or w
   await t.call(question);
   await t.call("2");
   assert.equal(t.cards.length, 1);
+});
+test("a choice only replaces the requested model, including the original channel and condition", async () => {
+  for (const [code, field, prompt] of [
+    ["CR-05", "competitor", "样牌 502 在平台电商跟谁争顾客？"],
+    ["PR-05", "sku", "样牌 502 的嵌入主张能写进宣传册吗？"],
+    ["CI-04", "sku", "样牌 502 为哪些家庭解决收纳问题？"],
+    ["CR-06", "competitor", "甲牌 BCD-503X 和样牌 502 怎么选？机身宽度上限75 cm。"],
+    ["BA-05", "own", "样牌 502 只看专业电商，末周恢复了吗？"],
+    ["CR-07", "competitor", "样牌 502 的低价对我品销量有影响吗？"],
+  ]) {
+    const resolved = prompt.replace("样牌 502", "样牌 BCD-502Y");
+    const t = setup(p => p === prompt
+      ? { ...fixture(["样牌 BCD-502X", "样牌 BCD-502Y"]), field, requested: "样牌502", question: code }
+      : { ...fixture(), question: code, subjects: ["BCD-502Y"] });
+    await t.call(prompt);
+    await t.call("第2款");
+    await t.call("1");
+    assert.deepEqual(t.requests, [prompt, resolved]);
+    assert.equal(t.cards.length, 3);
+    assert.equal(t.cards[1].header.title.content, t.cards[0].header.title.content);
+    assert.match(JSON.stringify(t.cards[2]), /只对照同渠道/);
+  }
+});
+
+test("both ambiguous sides can be selected separately, with final question and subjects checked", async () => {
+  const q = "本牌515 和 他牌502 怎么选？";
+  const own = { ...fixture(["本牌 BCD-515A", "本牌 BCD-515B"]), requested: "本牌515", field: "own" };
+  const other = { ...fixture(["他牌 BCD-502X", "他牌 BCD-502Y"]), requested: "他牌502", field: "competitor" };
+  for (const [answer, ok] of [[{ subjects: ["BCD-515B", "BCD-502X"] }, true],
+    [{ subjects: ["BCD-515A", "BCD-502X"] }, false], [{ question: "CR-07" }, false],
+    [{ subjects: ["BCD-515B", "BCD-502X"], version: "changed" }, false]]) {
+    const queue = [{ ...own, question: "CR-06" }, { ...other, question: "CR-06" },
+      { ...fixture(), question: "CR-06", ...answer }];
+    const t = setup(() => queue.shift());
+    await t.call(q);
+    await t.call("2");
+    await t.call("1");
+    assert.deepEqual(t.requests, [q, "本牌 BCD-515B 和 他牌502 怎么选？", "本牌 BCD-515B 和 他牌 BCD-502X 怎么选？"]);
+    assert.equal(t.cards.length, ok ? 3 : 2);
+    assert.equal(t.warnings.length, ok ? 0 : 1);
+  }
 });
 test("failure never delivers drafts or falls through to ordinary generation", async () => {
   for (const bad of [() => ({ ...fixture(), text: "抢走销量" }), () => { throw Error("busy"); }]) {

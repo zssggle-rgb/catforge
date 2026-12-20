@@ -1,15 +1,18 @@
 """Shared SKU resolution for the existing four product entry points."""
+import re
+
 from pydantic import Field, model_validator
 
 from .categories import CategoryInput, RoutingError, select
 from .competition_brief import competition_delivery, preview
-from .identity import Selection, resolve, role_bound_models
+from .identity import Selection, candidates, resolve, role_bound_models
 from .impact_report import ImpactRequest, explain_impact
 from .manager_brief import delivery
 from .manager_decision import Focus, make_decision, unique
 from .catalog import Record, Text
 from .products import PairRequest, PerformanceRequest, compare, performance
 from .profile import ProfileRequest, get_sku_profile
+from .research import present
 
 
 class DecisionOptions(Record):
@@ -18,7 +21,13 @@ class DecisionOptions(Record):
     with_evidence: bool = Field(False, strict=True, description="按同版原参数读取完整发现和证据")
 
 
-class CategoryImpact(ImpactRequest, CategoryInput, DecisionOptions):
+class ResearchOptions(Record):
+    prompt: Text | None = Field(None, max_length=1800, description="经理研究简报，原样传用户本轮问题，保留条件和单位")
+    plan: bool = Field(False, strict=True, description="受控智能体传true，按原问组织研究")
+    with_evidence: bool = Field(False, strict=True, description="沿用原问题和版本取得可回查的完整研究")
+
+
+class CategoryImpact(ImpactRequest, CategoryInput, DecisionOptions, ResearchOptions):
     compact: bool = Field(False, strict=True, description="智能体传 true。多款返回候选，不擅自选款。")
     trade_channel: Text | None = Field(None, max_length=128, description="专家简报指定成交渠道")
 
@@ -26,7 +35,8 @@ class CategoryImpact(ImpactRequest, CategoryInput, DecisionOptions):
     @classmethod
     def one_explicit_pair(cls, value):
         # Some callers use the same two fields as compare_products. Narrow only.
-        if (isinstance(value, dict) and value.get("focus") and value.get("competitor")
+        if (isinstance(value, dict) and (value.get("focus") or (value.get("prompt") and value.get("plan")))
+                and value.get("competitor")
                 and value.get("own") and value.get("own_skus") is None):
             return {**value, "own": None, "own_skus": [value["own"]]}
         return value
@@ -44,15 +54,105 @@ class CategoryPerformance(PerformanceRequest, CategoryInput, DecisionOptions):
         return value
 
 
-class CategoryPair(PairRequest, CategoryInput):
+class CategoryPair(PairRequest, CategoryInput, ResearchOptions):
     compact: bool = Field(False, strict=True, description="双品经营比较时传 true，返回可直接展示的简报。")
 
 
-class CategoryProfile(ProfileRequest):
+class CategoryProfile(ProfileRequest, ResearchOptions):
     compact: bool = Field(False, strict=True, description="产品定义或消费者需求画像传 true，返回简报。")
 
 
+def _research_question(q):
+    if not isinstance(q, ResearchOptions):
+        return None
+    if isinstance(q, CategoryImpact) and (q.focus or q.view == "dynamics"):
+        if q.prompt and not q.focus:
+            raise RoutingError("动态研究需提供 impact 或 prices。")
+        return None
+    if not (q.prompt or q.plan or q.with_evidence):
+        return None
+    if not q.prompt or not q.compact or q.ai:
+        raise RoutingError("研究简报需要 compact=true 和完整原问 prompt，不启用自由改写。")
+    if isinstance(q, CategoryPair) and q.view in ("overview", "competitive_comparison"):
+        return "CR-06"
+    if isinstance(q, CategoryImpact) and (not q.trade_channel or (
+            q.trade_channel in ("专业电商", "平台电商") and q.trade_channel in q.prompt)):
+        return "CR-05"
+    if isinstance(q, CategoryProfile) and q.profile_type in ("product_definition", "consumer_demand"):
+        # A single-SKU profile cannot supply a list of competing products. Tell
+        # the agent what to reread, without picking a model or changing the scope.
+        current = q.prompt.rsplit("本次问题为「", 1)[-1]
+        if q.plan and re.search(r"(?:哪些|哪几款|哪个|哪款|什么)(?:直接|主要|其他|同类)?(?:竞品|竞争对手|对手)"
+                                r"|(?:跟谁|和谁|哪些产品|哪些型号)(?:争顾客|竞争|争夺)", current):
+            raise RoutingError("原问在找竞争对象。请读 catforge-competitor-relations，用 "
+                               "analyze_new_competitor_impact 的 both 视图保留原问、渠道和选购条件。")
+        if q.plan and q.profile_type == "product_definition" and re.search(
+                r"(?:回应|解决|满足).{0,14}(?:需求|难题)|(?:哪些|什么)(?:家庭|客群|人群)", current):
+            raise RoutingError("原问在查目标人群或需求。请读 catforge-consumer-demand，原问用 consumer_demand 重查。")
+        return "PR-05" if q.profile_type == "product_definition" else "CI-04"
+    raise RoutingError("当前视图不支持该研究简报。")
+
+
+def _study(snapshots, q, question):
+    # Keep the original study immutable. Versioned follow-ups refer to the new
+    # presentation, not to the original study's default recommendations.
+    args = q.model_dump(exclude={"compact", "prompt", "plan", "with_evidence", "follow_up",
+                                 "trade_channel", "focus"})
+    if question in ("PR-05", "CI-04"):
+        from .profile_study import build
+        data = get_sku_profile(snapshots, ProfileRequest.model_validate(args))
+    else:
+        snap = select(snapshots, q)
+        args.pop("category_code", None)
+        if question == "CR-06":
+            from .pair_study import build
+            args["view"] = "competitive_comparison"
+            data = compare(snap, PairRequest.model_validate(args))
+        else:
+            from .relation_study import build
+            if q.view in ("both", "auto"):
+                args["view"] = "both" if snap.choices else "rankings"
+            if q.own_skus:
+                args["own_skus"] = [value if value in snap.catalog.grant.own else unique(snap, "own", value)
+                                    for value in q.own_skus]
+            data = explain_impact(snap, ImpactRequest.model_validate(args))
+    return present(data, q, question, build)
+
+
+def _relation_subject(snapshots, q):
+    # The graph grant, never the brand name, identifies the role. Only repair
+    # a unique exact model supplied by the user in a planned static study.
+    if not q.plan or q.lookup != "model":
+        return q
+    if q.own_skus:
+        group = role_bound_models(snapshots, q, [q.competitor, *q.own_skus])
+        if group:
+            peer, own = group
+            return q.model_copy(update={"competitor": peer, "own_skus": own})
+        return q
+    value = q.own or q.competitor
+    items = candidates(snapshots, "sku", value, q.lookup, q.category_code)
+    if len(items) == 1 and items[0].model.casefold() in q.prompt.casefold():
+        item = items[0]
+        grant = snapshots[item.category_code].catalog.grant
+        if (item.sku in grant.own) == (item.sku in grant.competitors):
+            return q
+        if item.sku in grant.own:
+            return q.model_copy(update={"own": value, "competitor": None})
+        if item.sku in grant.competitors:
+            return q.model_copy(update={"competitor": value, "own": None})
+    return q
+
+
 def dispatch(snapshots, request):
+    question = _research_question(request)
+    if question == "CR-05":
+        request = _relation_subject(snapshots, request)
+    if question == "CR-06":
+        group = role_bound_models(snapshots, request, [request.competitor, request.own])
+        if group:
+            peer, own = group
+            request = request.model_copy(update={"competitor": peer, "own": own[0]})
     if isinstance(request, CategoryImpact) and request.focus and request.competitor and request.own_skus:
         group = role_bound_models(snapshots, request, [request.competitor, *request.own_skus])
         if group:
@@ -67,6 +167,15 @@ def dispatch(snapshots, request):
     if isinstance(query, Selection):
         if request.follow_up:
             raise RoutingError("追问必须指定原机型、版本和分析编号。")
+        if request.compact and (question or request.plan):
+            question = question or ("CR-07" if isinstance(request, CategoryImpact) else "BA-05")
+            query = query.model_copy(update={
+                "question_id": question, "requested": getattr(request, query.field),
+                "manager_report": "找到多款型号。请回复序号选择要看的款式，将继续回答原问题。",
+                "next_checks": ("建议核对完整型号，尤其是型号后缀。",),
+            })
+            if question != "CR-07":
+                return query
         if isinstance(request, CategoryImpact):
             if request.focus and request.own_skus:
                 snap = snapshots[query.options[0].category_code]
@@ -74,13 +183,15 @@ def dispatch(snapshots, request):
                 request = request.model_copy(update={"own_skus": keys})
             return preview(snapshots, query, request)
         return query
+    if question:
+        return _study(snapshots, query, question)
     compact = query.compact
     if isinstance(query, CategoryProfile):
-        original = ProfileRequest.model_validate(query.model_dump(exclude={"compact"}))
+        original = ProfileRequest.model_validate(query.model_dump(exclude={"compact", "plan", "prompt", "with_evidence"}))
         data = get_sku_profile(snapshots, original)
     else:
         snap = select(snapshots, query)
-        excluded = {"category_code", "compact"}
+        excluded = {"category_code", "compact", "plan", "prompt", "with_evidence"}
         if isinstance(query, DecisionOptions):
             excluded |= {"focus", "with_evidence", "plan", "trade_channel", "other_own", "reference_model"}
             reverse = isinstance(query, CategoryImpact)

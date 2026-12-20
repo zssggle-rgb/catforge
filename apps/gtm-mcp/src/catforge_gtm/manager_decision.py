@@ -53,6 +53,16 @@ class ManagerDecision(Record):
         return self.manager_report + ("\n\n" + self.selection_hint if self.selection_hint else "")
 
 
+def selection_hint(options, suggestions, follow):
+    def labels(values):
+        return " ".join(f"{i+1}.{s}" for i, s in enumerate(values))
+    supplement = "0.不补充 " + labels([o.label for o in options]) if options else "只有0可选，第一位填0"
+    return ("内部选项。请只回复 PICK 加三个空格分隔的序号，依次为补充、建议、首个追问。"
+            "补充 " + supplement + " 建议 " + labels(suggestions)
+            + " 追问 " + ("末位必须选1至" + str(len(follow)) + "中的一个 " + labels(
+                [a.question for a in follow]) if follow else "0.无"))
+
+
 def unique(snapshot, field, value):
     found = candidates({snapshot.scope.category_code: snapshot}, field, value, "model")
     if len(found) != 1:
@@ -315,12 +325,7 @@ def make_decision(snapshot, q, reverse):
         reply = next((a for a in follow if a.question == q.follow_up.question), None)
         if not q.version or q.follow_up.analysis_id != analysis or not reply:
             raise RoutingError("追问须来自同版本、同题、同型号及同一份研究。")
-    hint = ""
-    if q.plan and not reply:
-        labels = lambda values: " ".join(f"{i+1}.{s}" for i, s in enumerate(values))
-        hint = ("内部选项。请只回复 PICK 加三个空格分隔的序号，依次为补充、建议、首个追问。"
-                "补充 0.不补充 " + labels([o.label for o in options]) + " 建议 " + labels(suggestions)
-                + " 追问 " + (labels([a.question for a in follow]) or "0.无"))
+    hint = selection_hint(options, suggestions, follow) if q.plan and not reply else ""
     return ManagerDecision(scope=snapshot.scope, version=version, category_code=snapshot.scope.category_code,
                            weekly_version=snapshot.weekly_edition.version if snapshot.weekly_edition else None,
                            analysis_id=analysis, question_id="CR-07" if reverse else "BA-05",

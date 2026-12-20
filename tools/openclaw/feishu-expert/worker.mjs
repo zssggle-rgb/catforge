@@ -10,14 +10,30 @@ import { execFile } from "node:child_process";
 const run = promisify(execFile);
 const ask = fileURLToPath(new URL("../manager-answer/ask.mjs", import.meta.url));
 
-export async function analyze(prompt, signal) {
+export async function analyze(prompt, signal, execute = run) {
+  const started = performance.now();
+  try {
+    return await readOnce(prompt, signal, execute);
+  } catch (error) {
+    // ask.mjs reserves 42 for a rejected receipt. Do not replay timeouts,
+    // transport failures, cancelled requests or an already delivered message.
+    if (error.code !== 42 || signal.aborted || performance.now() - started > 60000) throw error;
+    const answer = await readOnce(prompt, signal, execute, true);
+    return { ...answer, retried: true };
+  }
+}
+
+async function readOnce(prompt, signal, execute, retry = false) {
   const temp = mkdtempSync(join(tmpdir(), "expert-"));
   try {
-    const env = { ...process.env, HOME: temp, OPENCLAW_STATE_DIR: join(temp, "state") };
-    const { stdout } = await run(process.execPath, [ask, "--audit", prompt],
-      { env, timeout: 149000, signal, maxBuffer: 2 ** 20 });
-    const { report, text, source, action, question, models, followUps, version, sections, headline } = JSON.parse(stdout);
-    return { report, text, source, action, question, models, followUps, version, sections, headline };
+    const env = { ...process.env, HOME: temp, OPENCLAW_STATE_DIR: join(temp, "state"),
+      CATFORGE_RECEIPT_RETRY: retry ? "1" : "0" };
+    const { stdout } = await execute(process.execPath, [ask, "--audit", prompt],
+      { env, timeout: retry ? 86000 : 149000, signal, maxBuffer: 2 ** 20 });
+    const { report, text, source, action, question, models, followUps, version, sections, headline,
+      field, requested, subjects } = JSON.parse(stdout);
+    return { report, text, source, action, question, models, followUps, version, sections, headline,
+      field, requested, subjects };
   } finally { rmSync(temp, { recursive: true, force: true }); }
 }
 

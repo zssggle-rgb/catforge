@@ -3,10 +3,44 @@ import { askWorker, replyCard } from "./transport.mjs";
 
 const ttl = 15 * 60_000;
 const fallback = "本次未取得可核对的专家卡片，请提供品牌、完整型号和要分析的问题后重试。";
-const short = /^(?:选|看|查看|第|追问)?\s*([1-9])\s*(?:款|个|题)?[。？?]?$/;
+const short = /^(?:选|看|查看|第|追问)?\s*([1-9]|1[0-2])\s*(?:款|个|题)?[。？?]?$/;
 const contextQuestion = /^(?:那|再|这款|它|上述|这台|刚才|继续|为什么|具体|哪个渠道|只看)/u;
 const topic = /竞品|竞争|对手|冲击|影响|销量|量价|卖得|低价|价格|降价|调价|成交|表现|目标人群|家庭|需求|客群|解决|对比|比较|取舍|价值|卖点|打动|争顾客|压力|优势|定位|购买|配置|渠道|谁更好|哪些产品|哪些冰箱|替代|哪款好|怎么选|反弹|先查谁|抢走|跟价|销售额|销额|复盘|掉量|便宜|恢复|还用查|核查|抢量|放量|少卖|降额|份额/i;
 const hasModel = /[0-9０-９]{2,}/u;
+const productTopic = /画像|主打|宣传|能写|承诺|技术|防串味|嵌入|平嵌|装下|柜位|选购|收纳|分区|备选|榜单|争夺|排名|排第|哪款符合|谁卖|卖得|核心功能|适合谁/u;
+
+function selectedQuestion(prior, selected) {
+  // Substitute only the ambiguous subject, retaining the rest of the user's wording.
+  const original = prior.prompt;
+  const query = prior.requested;
+  if (query && original.includes(query)) return original.replaceAll(query, () => selected);
+  // A client may normalize the spacing of a brand + capacity alias.
+  if (query) {
+    const escaped = Array.from(query.replace(/\s/gu, ""), c => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (escaped.length) {
+      const match = new RegExp(escaped.join("\\s*"), "giu");
+      if (match.test(original)) return original.replace(match, () => selected);
+    }
+  }
+  return "原问题为「" + original + "」。其中要查的完整型号是 " + selected + "。仅补全该型号，沿用原问题和条件。";
+}
+
+function selectionMatches(prior, result, selected) {
+  if (result.version !== prior.version || result.question !== prior.question) return false;
+  if (result.models.length) {
+    // At most one unconfirmed side remains. Do not loop on the same candidate.
+    return prior.question === "CR-06" && !prior.confirmed?.length &&
+      new Set([prior.field, result.field]).size === 2 &&
+      [prior.field, result.field].every(f => ["own", "competitor"].includes(f));
+  }
+  return [...(prior.confirmed ?? []), selected].every(label => {
+    if (result.subjects?.length)
+      return result.subjects.some(model => label === model || label.endsWith(" " + model));
+    // Older single-result cards have no typed subjects.
+    const end = result.report.indexOf(label) + label.length;
+    return end >= label.length && !/[A-Za-z0-9(-]/.test(result.report[end] ?? "");
+  });
+}
 
 function compactCache(map, now) {
   for (const [key, row] of map) if (row.until <= now) map.delete(key);
@@ -46,7 +80,8 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
     const index = number ? Number(number[1]) - 1 : matching ?? -1;
     const explicit = /^专家(?:分析|研究)?[\s，,：:]+/.test(text);
     const contextual = !hasModel.test(text) && prior && contextQuestion.test(text);
-    if (!explicit && !(prior && index >= 0) && !contextual && !(hasModel.test(text) && topic.test(text))) return;
+    if (!explicit && !(prior && index >= 0) && !contextual &&
+        !(hasModel.test(text) && (topic.test(text) || productTopic.test(text)))) return;
     if (prior && (index >= 0 || contextual) && quoted && prior.message !== quoted)
       return notice("请针对最新卡片回复，或带上完整型号重新提问。");
     if (!/^om_[A-Za-z0-9_-]+$/.test(message || "")) return notice(fallback);
@@ -64,16 +99,16 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
       } else {
         let prompt = text.replace(/^专家(?:分析|研究)?[\s，,：:]+/, "");
         const selected = prior && index >= 0 ? prior.models[index] : null;
-        if (selected) prompt = selected + "近期价格有变化吗，对我们哪些产品有影响？这些产品的销量有没有受到冲击？";
+        if (selected) prompt = selectedQuestion(prior, selected);
         else if (contextual) prompt = "上次问题为「" + prior.prompt + "」。本次问题为「" + text + "」。沿用原型号重新查询。";
         result = await ask(socket, prompt, signal);
         if (result.text !== result.report + "\n\n" + result.action || !result.version || !result.source)
           throw Error("missing verified brief");
-        if (selected && (result.version !== prior.version || result.models.length ||
-            result.question !== "CR-07" || !result.report.includes(selected)))
+        if (selected && !selectionMatches(prior, result, selected))
           return notice("候选型号或数据版本已变化，请用完整型号重新查询。");
+        if (selected) result.confirmed = [...(prior.confirmed ?? []), selected];
         if (contextual && result.version !== prior.version) return notice("图谱版本已更新，请重新指定型号查询。");
-        result.prompt = contextual ? prior.prompt : prompt;
+        result.prompt = contextual && !result.models.length ? prior.prompt : prompt;
         card = managerCard(result);
       }
       signal.throwIfAborted();

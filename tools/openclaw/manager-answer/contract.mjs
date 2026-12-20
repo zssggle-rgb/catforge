@@ -7,6 +7,14 @@ const tools = new Map([
   ["BA-05", "analyze_key_product_performance"], ["CR-06", "compare_products"],
 ]);
 
+const research = new Set(["CR-05", "CR-06", "PR-05", "CI-04"]);
+const fields = { "CR-05": ["own", "competitor"], "CR-06": ["own", "competitor"],
+  "CI-04": ["sku"], "PR-05": ["sku"], "BA-05": ["own"], "CR-07": ["competitor"] };
+
+export function explicitModels(text) {
+  return text.toUpperCase().match(/[A-Z]{2,}-\d{2,}[0-9A-Z-]*(?:\([A-Z0-9]+\)[0-9A-Z-]*)?/gu) ?? [];
+}
+
 export function candidateKey(text) {
   return createHash("sha256").update(text.trim()).digest("hex");
 }
@@ -17,8 +25,9 @@ function fromMessage(message) {
   const details = wrapped ? message.details?.result?.details : message.details;
   const data = details?.structuredContent;
   if (details?.isError || message.details?.result?.isError || details?.mcpServer !== "catforge" || !data || data.reply) return;
-  const preview = data.status === "choose_model" && data.field === "competitor";
-  const question = preview ? "CR-07" : data.question_id;
+  const preview = data.status === "choose_model";
+  const question = data.question_id ?? (preview && data.field === "competitor" ? "CR-07" : null);
+  if (preview && !fields[question]?.includes(data.field)) return;
   const tool = tools.get(question);
   if (!tool || details.mcpTool !== tool) return;
   const expected = "catforge__" + tool;
@@ -30,7 +39,7 @@ function fromMessage(message) {
   let source = data.analysis_id;
   if (preview) {
     const items = data.options;
-    if (!Array.isArray(items) || items.length < 2 || items.length > 5 || !items[0]?.category_code ||
+    if (!Array.isArray(items) || items.length < 2 || items.length > 12 || !items[0]?.category_code ||
         new Set(items.map(x => x?.sku)).size !== items.length) return;
     version = items[0]?.version;
     if (!items.every(x => x?.version === version && x?.sku && x.category_code === items[0].category_code)) return;
@@ -44,17 +53,33 @@ function fromMessage(message) {
     .map(({ question, answer }) => ({ question, answer })) : [];
   const models = preview ? data.options.map(x => [x.brand, x.model].filter(Boolean).join(" ")) : [];
   const base = { question, source, version, report, choices, followUps, models };
-  if (data.method_version !== "1.3") return base;
+  if (preview) {
+    if (data.requested && (!itemsValid(data.options) || typeof data.requested !== "string")) return;
+    return { ...base, field: data.field, requested: data.requested };
+  }
+  if (data.method_version !== "1.3") return !data.method_version || data.method_version === "1.2" ? base : undefined;
   const { sections, options, headline, focus, subjects, evidence_paths: refs } = data;
+  const study = research.has(question);
+  const validPath = id => study
+    ? typeof id === "string" && id.startsWith("/") && refs[id] === "/record" + id
+    : /^\/(records\/\d+|events)$/.test(refs[id]);
   const traced = x => Array.isArray(x?.evidence_refs) && x.evidence_refs.length &&
-    x.evidence_refs.every(id => Object.hasOwn(refs ?? {}, id) && /^\/(records\/\d+|events)$/.test(refs[id]));
-  if (!["BA-05", "CR-07"].includes(question) || !Array.isArray(subjects) || !subjects.length ||
+    x.evidence_refs.every(id => Object.hasOwn(refs ?? {}, id) && validPath(id));
+  if (!Array.isArray(subjects) || !subjects.length ||
+      (study && (!data.source_analysis_id || !focus || !data.category_code ||
+        data.scope?.category_code !== data.category_code ||
+        (question === "CR-06" ? subjects.length !== 2 : subjects.length > (question === "CR-05" ? 2 : 1)))) ||
       !subjects.every(s => typeof s === "string" && s.length) ||
       !Array.isArray(sections) || !sections.length || !Array.isArray(options) || !headline ||
       ![...sections, ...options].every(s => s?.label && s.body && traced(s)) ||
       !Array.isArray(data.follow_ups) || !data.follow_ups.every(traced) ||
       [headline, ...sections.map(s => s.label + "　" + s.body)].join("\n\n") !== report) return;
   return { ...base, sections, options, focus, headline, subjects };
+}
+
+function itemsValid(items) {
+  return items.every(x => typeof x.model === "string" && x.model.trim()) &&
+    new Set(items.map(x => x.model)).size === items.length;
 }
 
 export function bindAnswer(event) {
@@ -64,11 +89,12 @@ export function bindAnswer(event) {
   if (start < 0) return;
   const reports = messages.slice(start + 1).map(fromMessage).filter(Boolean);
   if (!reports.length || new Set(reports.map(x => x.version)).size > 1) return;
-  if (reports.some(r => r.sections)) {
+  if (reports.some(r => r.sections || r.models.length)) {
     if (new Set(reports.map(r => JSON.stringify(r))).size !== 1) return;
     const input = messages[start]?.content;
     const prompt = typeof input === "string" ? input : Array.isArray(input) ? input.map(p => p.text ?? "").join(" ") : "";
-    const explicit = prompt.toUpperCase().match(/[A-Z]{2,}-\d{2,}[0-9A-Z-]+/gu) ?? [];
+    if (reports[0].models.length) return reports[0];
+    const explicit = explicitModels(prompt);
     const models = reports[0].subjects.map(s => s.toUpperCase());
     if (explicit.some(m => !models.includes(m))) return;
     if (explicit.length && (reports[0].question === "BA-05" || new Set(explicit).size > 1) &&
@@ -94,7 +120,7 @@ export function renderAnswer(bound, draft) {
     const sections = extra ? [...bound.sections, extra] : bound.sections;
     const report = [bound.headline, ...sections.map(s => s.label + "　" + s.body)].join("\n\n");
     return { text: report + "\n\n" + action, report, sections, headline: bound.headline,
-      focus: bound.focus, followUps, models: [], action, actionSource: valid ? "agent" : "default",
+      focus: bound.focus, subjects: bound.subjects, followUps, models: [], action, actionSource: valid ? "agent" : "default",
       exact: valid, question: bound.question, source: bound.source, version: bound.version };
   }
   const selected = bound.choices.find(s => draft.trim().endsWith(s));
@@ -103,6 +129,7 @@ export function renderAnswer(bound, draft) {
   const clean = s => s.replace(/\s+/gu, "");
   return {
     text, report: bound.report, followUps: bound.followUps, models: bound.models,
+    field: bound.field, requested: bound.requested,
     action, actionSource: selected ? "agent" : "default",
     exact: clean(text) === clean(draft),
     question: bound.question, source: bound.source, version: bound.version,
