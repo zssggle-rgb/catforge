@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { dispatch, continueWith } from "./dispatch.mjs";
 import { Clarify, plan } from "./task.mjs";
 import { managerCard } from "../feishu-expert/card.mjs";
+import { measure, replayPassed } from "./replay.mjs";
 
 const signal = new AbortController().signal;
 const model = "XY-618A";
@@ -18,6 +19,8 @@ const adapter = id => ({
 });
 const modules = (...ids) => new Map(ids.map(id => [id, adapter(id)]));
 const pair = modules("PS-01", "BA-06");
+const replay = { id: "joint", prompt, question: "BA-06", version: "v1", source: "source-BA-06",
+  additional: [{ question: "PS-01", source: "source-PS-01" }] };
 const scope = { instance: "private", source_id: "s", project_id: "p", category_code: "REFRIGERATOR",
   snapshot: "release", fact_manifest_hash: "h" };
 function receipt(id) {
@@ -42,6 +45,44 @@ function receipt(id) {
     provenance: { snapshot_id: "release", weekly_version: id === "CI-05" ? null : "w1",
       evidence: [{ evidence_id: "E1", source: "unit", field_path: "/report/findings/0/detail", excerpt: detail }] } };
 }
+
+test("serial replay checks the complete joint request without giving the runner any expected answers", async () => {
+  for (const condition of ["full", "omitted", "read-error", "default", "retry", "incomplete"]) {
+    let attempts = 0;
+    const run = async (...input) => {
+      assert.deepEqual(input, [prompt, signal]);
+      return dispatch(prompt, signal, {
+        modules: condition === "omitted" ? modules("BA-06") : pair,
+        read: (_, args) => {
+          if (args.view === "diagnosis") return receipt("BA-06");
+          if (condition === "read-error") throw Error("missing report");
+          if (condition === "retry" && !attempts++) throw Object.assign(Error(), { code: "EPIPE" });
+          return receipt("PS-01");
+        },
+        pick: (_, payload) => {
+          if (payload.study === "PS-01") {
+            if (condition === "default") return "invalid";
+            if (condition === "incomplete") throw Object.assign(Error(), { stage: "length" });
+          }
+          return "PICK 0 1 1";
+        },
+      });
+    };
+    const score = await measure(run, replay, signal);
+    assert.equal(replayPassed(score), condition === "full", condition);
+    assert.equal(score.status, ["omitted", "read-error"].includes(condition) ? "mismatch" : "matched", condition);
+    assert.equal(score.selection, ["default", "incomplete"].includes(condition) ? "default" : "agent");
+    assert.equal(score.retried, condition === "retry");
+    assert.equal(score.presentationFailure, condition === "incomplete" ? "length" : undefined);
+    assert.doesNotMatch(JSON.stringify(score), /source-|XY-618A|保额门槛/);
+    if (condition === "full" || condition === "read-error") {
+      for (const additional of [undefined, [], [{ question: "PS-01", source: "changed" }],
+        [{ question: "PS-01", clarification: "请说明试价渠道" }], [{ question: "MR-05", source: "source-PS-01" }]]) {
+        assert.equal((await measure(run, { ...replay, additional }, signal)).status, "mismatch");
+      }
+    }
+  }
+});
 
 test("a single question only reads its own view; a diagnosis and price trial share one edition and keep each source", async () => {
   const trace = [];
@@ -81,6 +122,27 @@ function withPurchaseAndTrial(...others) {
   };
   return bundle;
 }
+
+test("only an expected pre-read clarification can replace a receipt, in the original order", async () => {
+  const query = "样牌 XY-618A 的市场位置变了吗？消费者可能因为什么把它列入备选？降 5% 需要多卖多少才保住销额？";
+  const additional = [{ question: "CI-05", source: "source-CI-05" },
+    { question: "PS-01", clarification: "请说明试价渠道" }];
+  const row = { ...replay, prompt: query, question: "MR-05", source: "source-MR-05", additional };
+  let reads = 0;
+  const answer = await dispatch(query, signal, { modules: withPurchaseAndTrial("MR-05"),
+    read: () => receipt(["MR-05", "CI-05"][reads++]), pick: () => "PICK 0 1 1" });
+  assert.equal(reads, 2);
+  assert.match(answer.report, /试价渠道/);
+  assert.ok(replayPassed(await measure(() => answer, row, signal)));
+  const wrongVersion = structuredClone(answer);
+  wrongVersion.binding.studies[1].version = "v2";
+  assert.equal((await measure(() => wrongVersion, row, signal)).status, "mismatch");
+  for (const parts of [additional.slice(0, 1), [...additional].reverse(),
+    [additional[0], replay.additional[0]], [additional[0], { ...additional[1], clarification: "请确认机型" }],
+    [additional[0], { ...additional[1], source: "invented" }]]) {
+    assert.equal((await measure(() => answer, { ...row, additional: parts }, signal)).status, "mismatch");
+  }
+});
 
 test("a separate sales break-even question does not price-filter the purchase study", async () => {
   const query = "样牌 XY-618A 的市场位置变了吗？消费者可能因为什么把它列入备选？降 5% 需要多卖多少才保住销额？";
@@ -218,6 +280,7 @@ test("the secondary study is withdrawn as a whole if its limitations cannot fit"
   assert.ok(!reply.report.includes(labels["PS-01"]));
   assert.equal(reply.binding.studies.length, 1);
   assert.doesNotThrow(() => managerCard(reply));
+  assert.equal((await measure(() => reply, replay, signal)).status, "mismatch");
 });
 
 test("only intentional combinations are scheduled and a missing constraint never triggers a guessed read", async () => {
