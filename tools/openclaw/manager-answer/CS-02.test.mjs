@@ -98,3 +98,39 @@ test("CS-02 reconciles later withdrawals before dispatch, separately from uncert
     "门店可用，没有展机，后来有同款展机", store + "，但那台已经撤走", store + "，但样机已退还"])
     await assert.rejects(request(s), Clarify);
 });
+
+
+test("CS-02 honours the last qualification or clarifies before the first read", async () => {
+  const { dispatch } = await import("./dispatch.mjs");
+  const prefix = "容声505宣传方案怎么做，门店可用，目标是合格咨询，有同款展机和素材许可";
+  const stop = new Error("recorded request");
+  async function inspect(suffix) {
+    let sent;
+    try {
+      await dispatch(prefix + suffix, new AbortController().signal, {
+        read: (_, args) => { sent = args.campaign_brief; throw stop; },
+        pick: () => assert.fail("must not present without an authorized receipt"),
+      });
+    } catch (error) {
+      if (error !== stop) assert.ok(error instanceof Clarify, String(error));
+    }
+    return sent;
+  }
+  const positive = await inspect("");
+  assert.deepEqual(positive.channels[0].resources, ["同款展机", "素材许可"]);
+  for (const status of ["展机已被调走", "展机用不了", "展机目前在外地", "展机等调度", "展机维修中",
+    "原来有同款展机", "拿不准同款展机可用"]) {
+    const row = (await inspect("，但" + status)).channels[0];
+    assert.deepEqual(row.resources, ["素材许可"], status);
+  }
+  for (const status of ["素材许可待审核", "素材许可需续约", "许可审批中", "素材许可临时冻结", "据说有素材许可"])
+    assert.deepEqual((await inspect("，但" + status)).channels[0].resources, ["同款展机"], status);
+  for (const status of ["门店已关闭", "门店已经暂停", "门店正在装修", "门店状态另议", "不保证门店可用"])
+    assert.equal(await inspect("，但" + status), undefined, status);
+  assert.deepEqual((await inspect("，产品审核已通过")).confirmed, ["review"]);
+  for (const status of ["现审核未通过", "产品审核另议", "审核结果有问题", "现未通过"])
+    assert.equal((await inspect("，产品审核已通过，" + status)).confirmed, undefined, status);
+  const fallback = await inspect("，展机已被调走，仍有资料核对表");
+  assert.deepEqual(fallback.channels, [{ channel: "store", availability: "available",
+    resources: ["素材许可", "资料核对表"], withdrawn: ["同款展机"] }]);
+});

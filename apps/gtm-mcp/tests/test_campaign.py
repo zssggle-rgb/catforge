@@ -159,7 +159,7 @@ def test_independent_channel_gates_and_campaign_metrics(profiles):
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node required for the study adapter")
-@pytest.mark.parametrize("scenario", ["selected", "missing", "withdrawn", "expired", "unconfirmed"])
+@pytest.mark.parametrize("scenario", ["selected", "missing", "withdrawn", "expired", "unconfirmed", "documents"])
 def test_sdk_campaign_in_dispatch_and_original_follow_ups(profiles, scenario):
     selected = scenario != "missing"
     case = _install_case(profiles) if selected else profiles
@@ -180,6 +180,10 @@ def test_sdk_campaign_in_dispatch_and_original_follow_ups(profiles, scenario):
     if scenario == "unconfirmed":
         phrase = "尚未确认可用的门店，有同款展机和素材许可"
         brief = _store(availability="unknown", resources=("同款展机", "素材许可")).model_copy(update={"confirmed": ()})
+    if scenario == "documents":
+        phrase = "门店可用，有同款展机和素材许可，但展机已被调走，仍有资料核对表"
+        brief = _store(resources=("素材许可", "资料核对表"), withdrawn=("同款展机",)).model_copy(
+            update={"confirmed": ()})
     query = ProfileRequest(sku=model, lookup="model", profile_type="campaign_plan", campaign_brief=brief,
                            message_focus=focus, focus_need="Q1")
 
@@ -226,6 +230,10 @@ def test_sdk_campaign_in_dispatch_and_original_follow_ups(profiles, scenario):
         const card = JSON.stringify(managerCard(out));
         if (scenario === 'selected') {
           assert.ok(card.includes('展机铭牌与导购核对表') && card.includes('可准备'));
+        } else if (scenario === 'documents') {
+          assert.ok(card.includes('导购资料核对表') && card.includes('可准备'));
+          assert.doesNotMatch(card, /同款实拍与条件提示卡|展机铭牌与导购核对表|具备试投条件/);
+          assert.equal(data.campaign.channels[0].task.demonstration, false);
         } else {
           assert.ok(card.includes('待补证'));
           assert.doesNotMatch(card, /同款实拍与条件提示卡|展机铭牌与导购核对表|具备试投条件|可准备物料/);

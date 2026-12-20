@@ -22,7 +22,7 @@ const resources = [
   ["直播间", /直播间/], ["主播", /主播|直播人员/], ["资料核对表", /(?:资料)?核对表/],
   ["同款安装图", /(?:同款|同型号)?安装图/],
 ];
-const removed = "失效|过期|到期|作废|收回|下架|归还|退还|退回|还回去|借出|损坏|撤(?:下|走|掉|回|销|场)?";
+const removed = "失效|过期|到期|作废|收回|下架|归还|退还|退回|还回去|借出|损坏|调走|用不了|关闭|暂停|撤(?:下|走|掉|回|销|场)?";
 const deny = "(?:" + removed + "|不可用|不能用|不能使用|无法使用|不再(?:可用|使用|有效|提供|有)|不在|不安排|不投放?|不做|不走|不使用|不用|不要|不开放|不考虑|禁用|停用|没有|没了?|暂无|无效|无|排除|取消)";
 const beforeDeny = new RegExp(deny + "(?:了|的)?(?:这台|那台|该|这份|那份)?$");
 const afterDeny = new RegExp("^(?:现已|现在|已经|目前|暂时|已|被|又|均|都|也|被人)*" + deny + "(?:了|的|掉)?$");
@@ -43,14 +43,23 @@ function match({ prompt, models }) {
 }
 
 const ambiguous = "请明确哪一个渠道或哪项素材被撤回或仍待确认。";
+const clauses = text => text.split(/[，,。！？；;\n]|但是?|不过|然而|可是|后来/).filter(Boolean);
+const coordinatedAssets = new RegExp("^(?:(?:和|及|与|、|以及)(?:" + assetName + "))*$");
+const ownerOnly = new RegExp("^(?:已有|有|没有|撤掉|撤下|的)?(?:" + assetName + ")");
+const currentPrefix = /^(?:目前|现在|仍然|仍|现|仅限|仅|只|也|还|已经|已){0,3}$/;
+const resourceOwner = new RegExp("(?:" + media.source + ")(?:的)?");
+const isApproval = part => approvals.some(([, cue]) => cue.test(part)) ||
+  (!resources.some(([, cue]) => cue.test(part)) && /审核|审批/.test(part));
 
 function availability(before, after, room) {
   if (pending.test(before + after)) return "unknown";
   if (beforeDeny.test(before.replace(channelList, "")) || afterDeny.test(after) ||
       /^(?:不可用|不能用|不再可用|禁用|停用)/.test(after)) return "unavailable";
   if (/筹备|计划开|拟用|准备开/.test(before.slice(-4)) || /^(?:在)?(?:筹备|计划|准备中)/.test(after)) return "planned";
-  if (!room && (/(?:可用的?|已开通的?|已确认的?|现有)$/.test(before) ||
-      /^(?:均|都|已|已经)?(?:可用|能用|已开通|开通|已确认可用)/.test(after))) return "available";
+  const prefix = before.replace(channelList, "");
+  const modifier = prefix.match(/(?:可用的?|已开通的?|已确认的?|现有)$/);
+  if (!room && (modifier && !after && currentPrefix.test(prefix.slice(0, modifier.index)) ||
+      currentPrefix.test(prefix) && /^(?:均|都|已|已经)?(?:可用|能用|已开通|开通|已确认可用)(?:了|的)?$/.test(after))) return "available";
   return null;
 }
 
@@ -69,14 +78,17 @@ function resourceState(part, hit) {
   if (pending.test(before + after)) return "unknown";
   if (beforeDeny.test(before) || afterDeny.test(after) ||
     /^(?:已|已经|被)?(?:撤下|撤走|撤掉|撤回|撤销|停用|取消|收回|不可用|失效|过期|作废)/.test(after)) return "unavailable";
-  if (!/^(?:许可|授权)$/.test(hit[0]) && (/(?:有|备好|已有|已提供|已取得|已获得|已确认|具备)$/.test(before) ||
-    /^(?:已确认|齐全|可用|已就绪|已到位|已获批)/.test(after))) return "available";
+  const prefix = before.replace(resourceOwner, "");
+  const modifier = prefix.match(/(?:已有|有|备好|已提供|已取得|已获得|已确认|具备)$/);
+  if (!/^(?:许可|授权)$/.test(hit[0]) &&
+      (modifier && currentPrefix.test(prefix.slice(0, modifier.index)) && coordinatedAssets.test(after) ||
+        currentPrefix.test(prefix) && /^(?:已确认|齐全|可用|已就绪|已到位|已获批)(?:了)?$/.test(after))) return "available";
   return null;
 }
 
 function readChannels(text) {
   const rows = new Map(), states = new Map();
-  const parts = text.split(/[，,。！？；;\n]|但是?|不过|然而|可是|后来/).filter(Boolean);
+  const parts = clauses(text);
   const names = [...new Set([...text.matchAll(media)].map(hit => channelNames[hit[0]]))];
   for (const channel of names) rows.set(channel, { channel, availability: "unknown", resources: [] });
   let current, previous = [];
@@ -89,7 +101,12 @@ function readChannels(text) {
       const rest = part.slice(hit.index + word.length);
       const linked = rest.replace(/^(?:(?:和|与|及|、|以及)(?:商品详情页|详情页|短视频|直播|门店))+/, "");
       const status = availability(part.slice(0, hit.index), linked, word === "直播间");
-      if (status === null) continue;
+      // A second mention is evidence about the current state. Only a clear
+      // owner label ("门店有展机") can repeat without requalifying a channel.
+      if (status === null) {
+        requireInput(!states.has(channel) || word === "直播间" || ownerOnly.test(linked), ambiguous);
+        continue;
+      }
       requireInput(!states.has(channel) || states.get(channel) === status, "同一渠道的可用状态有冲突，请确认当前状态。");
       states.set(channel, status);
       rows.get(channel).availability = status;
@@ -97,15 +114,18 @@ function readChannels(text) {
     const assets = [];
     for (const [name, cue] of resources) {
       for (const hit of part.matchAll(new RegExp(cue, "g"))) {
-        const state = resourceState(part, hit);
-        if (state === null || (state === "available" && name.startsWith("同款") && !/^同(?:款|型号)/.test(hit[0]))) {
-          const owners = names.filter(key => rows.get(key).resources.includes(name));
-          assets.push({ name, row: owners.length === 1 ? rows.get(owners[0]) : undefined });
+        const known = names.filter(key => rows.get(key).resources.includes(name));
+        let state = resourceState(part, hit);
+        if (state === "available" && name.startsWith("同款") && !/^同(?:款|型号)/.test(hit[0])) state = null;
+        // A later unrecognised qualification cannot inherit permission from
+        // an earlier affirmative clause. Preserve a unique referent for ellipsis.
+        if (state === null && known.length) state = "unknown";
+        if (state === null) {
+          assets.push({ name });
           continue;
         }
         // An explicit withdrawal can refer back to a previously named asset.
         // With multiple possible owners never attribute it to the last channel.
-        const known = names.filter(key => rows.get(key).resources.includes(name));
         const inferred = state !== "available" && !local.length && known.length;
         requireInput(!inferred || known.length === 1, ambiguous);
         const owner = inferred ? known[0] : current ?? (names.length === 1 ? names[0] : undefined);
@@ -117,7 +137,7 @@ function readChannels(text) {
         assets.push({ row, name, state });
       }
     }
-    if (unresolvedChange.test(part) && !approvals.some(([, cue]) => cue.test(part))) {
+    if (unresolvedChange.test(part) && !isApproval(part)) {
       requireInput(assets.some(a => a.state === "unavailable" || a.state === "unknown") ||
         local.some(key => rows.get(key).availability === "unavailable") || afterDeny.test(part), ambiguous);
     }
@@ -131,6 +151,8 @@ function readChannels(text) {
       else row.availability = status;
       previous = [];
     } else {
+      requireInput(!previous.length || isApproval(part) ||
+        !/^(?:已|现|刚|被|又|还没|待|未|暂|不能|无法|用不|不再)/.test(part), ambiguous);
       previous = [];
     }
   }
@@ -138,6 +160,34 @@ function readChannels(text) {
   requireInput(!locked || [...rows.values()].every(r => r.channel === channelNames[locked] ||
     r.availability === "unavailable"), "已限定单一渠道，请确认其他提到的渠道是否排除。");
   return [...rows.values()];
+}
+
+function readApprovals(text) {
+  const accepted = new Set();
+  const keys = new RegExp(approvals.map(([, pattern]) => pattern.source).join("|"), "g");
+  let previous = [];
+  for (const part of clauses(text)) {
+    const named = approvals.filter(([, cue]) => cue.test(part)).map(([key]) => key);
+    if (!named.length) {
+      // A bare later review or an omitted subject can cancel a confirmation.
+      // It cannot establish a missing approval.
+      if (isApproval(part)) accepted.delete("review");
+      else if (previous.length && /^(?:现|已|刚|被|又|还没|待|未|暂|不再|取消|撤)/.test(part) &&
+          !resources.some(([, cue]) => cue.test(part)) && ![...part.matchAll(media)].length)
+        for (const key of previous) accepted.delete(key);
+      previous = [];
+      continue;
+    }
+    const list = part.replace(keys, "#").replace(/#(?:(?:、|和|及|与)#)+/g, "#");
+    const granted = !pending.test(part) && !/不|无|撤|取消|没/.test(part) &&
+      new RegExp("^(?:现|目前)?(?:" + confirmed.source + "#|#" + confirmed.source + ")(?:了)?$").test(list);
+    for (const key of named) {
+      if (granted) accepted.add(key);
+      else accepted.delete(key);
+    }
+    previous = named;
+  }
+  return approvals.map(([key]) => key).filter(key => accepted.has(key));
 }
 
 function args(ctx) {
@@ -149,16 +199,8 @@ function args(ctx) {
   const choices = goals.filter(([, cue]) => cue.test(text));
   requireInput(choices.length <= 1 && !/销量|销售额|转化率|提高成交|促成下单|不(?:要|以|做|是).{0,4}(?:记住|比较|咨询|复述)/.test(text),
     "请先选一个主要行动，例如复述卖点、完成条件比较或产生合格咨询。");
-  const brief = { goal: choices[0]?.[0] ?? null, channels: readChannels(text) };
-  const checks = approvals.filter(([, cue]) => {
-    const parts = text.split(/[，,。；;]/).filter(part => cue.test(part));
-    if (parts.some(part => pending.test(part) || /不|无|撤|取消|没/.test(part))) return false;
-    return parts.some(part => {
-      const keys = new RegExp(approvals.map(([, pattern]) => pattern.source).join("|"), "g");
-      const list = part.replace(keys, "#").replace(/#(?:(?:、|和|及|与)#)+/g, "#");
-      return new RegExp(confirmed.source + "#|#" + confirmed.source).test(list) && list.match(/#/g)?.length === 1;
-    });
-  }).map(([key]) => key);
+  const brief = { goal: choices[0]?.[0] ?? null, channels: readChannels(text.replace(models[0], "")) };
+  const checks = readApprovals(text);
   if (checks.length) brief.confirmed = checks;
   // Delegate customer constraints and the question-number lock to CS-01.
   const declarations = [media.source, ...resources.map(([, cue]) => cue.source), ...approvals.map(([, cue]) => cue.source)];
