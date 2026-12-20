@@ -27,14 +27,28 @@ function messageFocus(text) {
   const hits = topics.filter(([, cue]) => cue.test(text));
   const selected = hits.map(([name]) => name);
   const terms = hits.map(([, cue]) => text.match(cue)[0]);
-  requireInput(selected.length <= 5 && !/除了?|排除|不(?:要|用|考虑|谈|看|针对|面向|讲|说|提|在意|关心|关注|是|含)|别(?:提|讲|说|用)|忽略|只字不提|无需|并非/.test(text),
+  // The MCP focus can express only positive requirements. An excluded topic must
+  // neither become a filter nor disappear into a whole-product query.
+  const polarity = text.replace(/厨房(?:空间)?不大/g, "小厨房")
+    .replace(/(?:希望|最好|要求)?(?:不想|不能|不会|不再|不)串味/g, "防串味");
+  const exclusion = /除了?|排除|不(?:需|要|用|考虑|谈|看|针对|面向|讲|说|提|在意|关心|关注|是|含|打算|想要|想讲|希望|支持|建议|适合|接受|喜欢|想用)|别(?:提|讲|说|用)|忽略|只字不提|无需|没必要|并非|放弃|不感兴趣/;
+  const negated = /(?:不(?!同|仅|锈钢)|没|无(?!缝|霜|障碍)|非(?!常)|(?<!特)别)[^，。！？,;；#]{0,8}#/;
+  const markedTopics = terms.reduce((s, term) => s.replaceAll(term, "#"), polarity.replaceAll("#", ""));
+  requireInput(selected.length <= 5 && !exclusion.test(polarity) &&
+    !negated.test(markedTopics) && !/#(?:功能)?(?:取消|去掉|删掉|别讲|不讲|就算了)/.test(markedTopics),
     "请明确本次要保留的场景与关注点，暂不按排除条件调整卖点。");
   const people = text.match(/老人|老年人|长辈|母婴|宝妈|宝爸|有娃|有孩子|单身|租房|租客|养宠|宠物|新婚|三口之家|多口之家|大家庭|年轻人|学生|独居|品质家庭/g) ?? [];
   const targets = [...new Set(people)];
+  for (const target of targets) {
+    const markedPeople = polarity.replaceAll("#", "").replaceAll(target, "#");
+    requireInput(!negated.test(markedPeople) && !/#(?:家庭|用户)?(?:除外|不算|排除)/.test(markedPeople),
+      "请说明本次要面向的客群，不能把排除的人群作为目标。");
+  }
   requireInput(targets.length <= 1 && !/(?:分别|各自|还是|或|二选一)/.test(text),
     "请先选一个客群和一组同时成立的选购条件。");
   // An unrecognised restriction must not turn into the SKU-wide default.
-  const marked = topics.reduce((s, [, cue]) => s.replace(cue, "#"), text.replaceAll("#", ""))
+  const marked = topics.reduce((s, [, cue]) => s.replace(cue, "#"), text.replaceAll("#", "")
+    .replace(/不同食材(?:之间|互相)?(?=串味|串气)/g, ""))
     .replace(targets[0] ?? "#", "#").replace(/(?:的|家庭|用户|消费者|顾客|客群|人群|场景|经常|喜欢|爱|怕|防|有|这款|冰箱)/g, "");
   const unknown = /(?:面向|面对|针对|聚焦|主攻|围绕|侧重|只讲|只看|专门为|关注|关心|重视|在意|担心|主推给|讲给)(?!#|(?:关注|关心|重视|在意|担心)#)|#(?:和|跟|及|以及|同时|还要|又要|也要|、)(?!#)|(?:和|及|、)#|露营|杀菌|小户型|大厨房|净宽|开孔|机身宽|散热|取抽屉|开门角度/;
   const leftovers = marked.replace(/#(?:和|跟|及|以及|同时|还要|又要|也要|、)(?=#)/g, "#");

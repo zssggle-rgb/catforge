@@ -26,6 +26,19 @@ test("CS-01 recognises priority changes without taking profile, campaign or comp
   assert.equal(study.match(ctx("卖点怎么排？", { models: [] })), 2);
 });
 
+test("CS-01 clarifies exclusions before lookup and preserves affirmative needs", () => {
+  for (const condition of ["不需要制冰", "家里不囤货", "家里没有老人", "家里没老人", "不用讲串味",
+    "先别讲嵌入", "小厨房但不考虑嵌入", "只关注容量，制冰就算了", "老人除外", "家里并不常囤菜"]) {
+    const prompt = "样牌500，" + condition + "，卖点怎么排？";
+    assert.equal(study.match(ctx(prompt)), 2);
+    assert.throws(() => study.args(ctx(prompt)), Clarify, prompt);
+  }
+  for (const [condition, topic] of [["担心串味", "串味"], ["不想串味", "串味"], ["厨房不大", "小厨房"],
+    ["厨房空间不大", "小厨房"], ["家里囤货", "囤货"], ["担心不同食材串味", "串味"], ["三侧无缝真平嵌", "嵌入"]]) {
+    assert.deepEqual(study.args(ctx("样牌500，" + condition + "，首屏先讲什么？")).message_focus.topics, [topic]);
+  }
+});
+
 test("CS-01 keeps joint conditions, model suffixes and explicit choices", () => {
   assert.deepEqual(study.args(ctx("面对小厨房家庭，样牌500哪个卖点应放在首位？")), {
     sku: "样牌500", lookup: "model", profile_type: "message_strategy",

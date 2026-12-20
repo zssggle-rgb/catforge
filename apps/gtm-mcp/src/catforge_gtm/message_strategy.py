@@ -120,16 +120,41 @@ class MessageStrategy(Record):
         return data
 
 
+_NEGATIVE_BEFORE = re.compile(
+    r"(?:不(?!同|仅|断|锈钢)|没|无(?!缝|霜|障碍)|非(?!常)|(?<!特)别|排除|禁止|拒绝|缺少|缺乏)[^。！？，、；,;但而]{0,8}$")
+_NEGATIVE_AFTER = re.compile(r"^(?:安装|功能|场景|家庭)?(?:不(?:支持|建议|适用|适合|可行|需要|考虑|具备)|不可|不能|无法|除外|未确认|待核)")
+
+
+def _denies(text, pattern):
+    """Check every occurrence. A positive label cannot override a negative standard."""
+    for match in pattern.finditer(text):
+        prefix = text[:match.start()].replace("厨房不大", "小厨房").replace("厨房空间不大", "小厨房")
+        # A desired absence of odour transfer is a positive buying concern.
+        if match.group() in ("串味", "串气"):
+            prefix = re.sub(r"(?:不会|不再|不能|不想|不要|不)$", "", prefix)
+        if _NEGATIVE_BEFORE.search(prefix) or _NEGATIVE_AFTER.search(text[match.end():]):
+            return True
+    return False
+
+
 def _affirms(text, pattern):
-    """A phrase that only occurs as an exclusion is not an affirmative match."""
-    return any(not re.search(r"(?:并非|不(?:适合|适用|针对|面向|考虑|关注|在意)|排除|非)(?:于|针对|给)?$",
-                             text[:m.start()]) for m in pattern.finditer(text))
+    return bool(pattern.search(text)) and not _denies(text, pattern)
 
 
-def _target_route(route: MessageRoute, focus: MessageFocus) -> MessageRoute | None:
+def _target_route(route: MessageRoute, focus: MessageFocus, point: SellingPoint) -> MessageRoute | None:
     local, audiences, scenes = route.local_audiences, route.audiences, route.scenes
+    criterion = route.concern + "、" + route.standard
+    evidence = (criterion, route.question, route.upstream_support or "", *route.prerequisites,
+                point.name, point.statement or "", *(q.excerpt for q in point.quotes),
+                *(b.benefit for b in route.benefits))
+    # The manager may supply only Qn, or no focus at all. A disallowed installation
+    # cannot become a recommended installation claim merely by dropping the filter.
+    if INSTALL.search(criterion) and any(_denies(text, INSTALL) for text in evidence):
+        return None
     if focus.audience:
         target = re.compile(re.escape(focus.audience))
+        if any(_denies(text, target) for text in evidence):
+            return None
         if local:
             local = {k: v for k, v in local.items() if _affirms(v, target)}
             audiences = tuple(a for a in audiences if a.local in local)
@@ -137,20 +162,20 @@ def _target_route(route: MessageRoute, focus: MessageFocus) -> MessageRoute | No
             audiences = tuple(a for a in audiences if _affirms(a.name, target))
         if not (local or audiences):
             return None
-    criterion = route.concern + "、" + route.standard
     for topic in focus.topics:
+        pattern = {"小厨房": SMALL, "囤货": STOCK}.get(topic) or re.compile("|".join(TOPICS.get(topic, (topic,))))
+        if any(_denies(text, pattern) for text in evidence) or any(_denies(s.name, pattern) for s in scenes):
+            return None
         if topic == "小厨房":
-            if not _affirms(criterion, INSTALL):
+            if not INSTALL.search(criterion):
                 return None
-            pattern = SMALL
         elif topic == "囤货":
             if not re.search("储|存放|收纳|冷冻|冷藏|容量|容积|分区|保鲜|囤", criterion):
                 return None
-            pattern = STOCK
         elif (topic == "串味" and "串味" in route.question
               and re.search("独立制冷|独立循环|隔离|防串", criterion)):
             continue
-        elif not any(_affirms(criterion, re.compile(term)) for term in TOPICS.get(topic, (topic,))):
+        elif not pattern.search(criterion):
             return None
         else:
             continue
@@ -186,7 +211,7 @@ def _routes(definition, needs, points, focus):
                                      benefits=benefits, prerequisites=response.prerequisites,
                                      upstream_support=response.support)
                 if focus is not None:
-                    route = _target_route(route, focus)
+                    route = _target_route(route, focus, point)
                 if route is not None and route not in routes[point.node]:
                     routes[point.node].append(route)
     return routes
@@ -430,7 +455,8 @@ def selected_claim(strategy: MessageStrategy, *, expected: str | None = None) ->
     message = strategy.messages[0]
     require(message.action == "lead" and message.routes and message.routes[0].has_context and message.point.quotes
             and (strategy.focus_need is None or message.routes[0].need_number == strategy.focus_need)
-            and _target_route(message.routes[0], strategy.message_focus) == message.routes[0], "选定路径与要求不符")
+            and _target_route(message.routes[0], strategy.message_focus, message.point) == message.routes[0],
+            "选定路径与要求不符")
     claim = strategy.reviews[0]
     require(all(key in strategy.sources for key in claim.source_ids), "原主张出处已撤下")
     _check_sources((message.point,), strategy.sources)

@@ -218,6 +218,45 @@ def test_same_point_reselects_path_and_revokes_old_copy(profiles):
             selected_claim(conflict, expected=claim.binding)
 
 
+def test_negative_conditions_do_not_produce_a_claim_or_reuse_previous_assets(profiles):
+    definition, demand = _install_case(profiles)
+    need, = demand.needs
+    fit = need.criteria[1].model_copy(update={"name": "安装方式", "standard": "适合嵌入"})
+
+    def evaluate(standard, *, name="安装方式", scene="厨房不大", audience="老人家庭", focus="嵌入"):
+        criterion = fit.model_copy(update={"name": name, "standard": standard, "local_audiences": {"A2": audience}})
+        use = need.model_copy(update={"criteria": (criterion,), "scenes": (need.scenes[0].model_copy(
+            update={"name": scene}),)})
+        return build_message_strategy(definition, demand.model_copy(update={"needs": (use,)}), focus_need="Q1",
+                                      message_focus=MessageFocus(topics=(focus,) if focus else (), audience="老人"))
+
+    prior = selected_claim(evaluate("适合嵌入"))
+    assert prior and selected_claim(evaluate("三侧无缝真平嵌"))
+    assert selected_claim(evaluate("不可嵌入", focus=None)) is None
+    assert selected_claim(evaluate("适合嵌入", focus="小厨房"))
+    assert selected_claim(evaluate("担心串味", focus="串味"))
+    assert selected_claim(evaluate("不同食材不串味", focus="串味"))
+    for standard in ("不适合嵌入", "不支持嵌入", "不可嵌入", "不能嵌入", "不需要嵌入", "嵌入安装不支持",
+                     "不支持平嵌，另有嵌入描述", "嵌入待核"):
+        for name in ("安装方式", "嵌入尺寸"):
+            plan = evaluate(standard, name=name)
+            assert plan.selection == "missing" and selected_claim(plan) is None, standard
+            assert not any(m.suggestion for m in plan.reviews)
+            with pytest.raises(ValueError, match="撤下"):
+                selected_claim(plan, expected=prior.binding)
+    for variation in ({"scene": "不建议用于小厨房"}, {"scene": "不适合小厨房"}, {"audience": "没有老人的家庭"},
+                      {"audience": "非老人家庭"}, {"audience": "老人除外"}):
+        plan = evaluate("适合嵌入", focus="小厨房", **variation)
+        assert plan.selection == "missing" and selected_claim(plan) is None
+    # Recheck the path even when presented with a previously selected result.
+    stale = evaluate("适合嵌入")
+    lead = stale.messages[0]
+    denied = lead.routes[0].model_copy(update={"standard": "不能嵌入"})
+    changes = {"messages": (lead.model_copy(update={"routes": (denied,)}), *stale.messages[1:])}
+    with pytest.raises(ValueError, match="路径"):
+        selected_claim(stale.model_copy(update=changes), expected=prior.binding)
+
+
 def test_withdrawn_quote_reselects_a_different_lead_without_reusing_material(profiles):
     definition, demand = _install_case(profiles)
     focus = MessageFocus(topics=("小厨房",))
