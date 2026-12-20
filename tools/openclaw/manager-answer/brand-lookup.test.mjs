@@ -23,7 +23,7 @@ for (const [id, view, brand, ask] of studies) {
   const args = { category_code: "REFRIGERATOR", brand, view, market: "多门冰箱" };
   const misses = [[competitor ? competitorMiss : brandMiss, competitor ? /竞争品牌全名/ : /品牌全名/],
     [marketMiss, /市场地图/]];
-  if (competitor) misses.push([combinationMiss, /品牌.*市场.*不能判断/]);
+  if (competitor) misses.push([combinationMiss, /不足以判断.*品牌.*市场.*核对/]);
 
   test(id + " only recognizes a matching branded request and its exact routing failure", () => {
     for (const [message, expected] of misses) {

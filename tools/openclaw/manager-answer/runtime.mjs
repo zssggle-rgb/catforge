@@ -16,12 +16,12 @@ function brandLookupFailure(args, detail) {
   const message = detail.replace(/^(?:tool error|Error executing tool get_market_size):\s*/u, "").trim();
   const competitor = args.view === "competitor_profile" || args.view === "competitor_strategy";
   if (!competitor && message === "未找到授权主品牌。")
-    return new Clarify("在这个品类的授权范围内未能确认品牌。请核对登记品牌全名和品类，保留原有渠道和周窗重问。");
+    return new Clarify("在这个品类的授权范围内未能确认品牌。请核对登记品牌全名和品类，保留原有渠道和时间范围重问。");
   if (competitor && message === "请指定授权竞品中可核对的主品牌名称。")
     return new Clarify("在这个品类的授权竞品范围内未能确认品牌。请核对竞争品牌全名和品类后重问。");
   if (!named(args.market)) return;
   if (competitor && message === noMarketMembers)
-    return new Clarify("在授权范围内未能核实这个竞争品牌与所选市场的组合，不能判断该品牌没有布局。请核对品牌和市场全名。");
+    return new Clarify("现有授权数据不足以判断这个竞争品牌在所选市场的产品布局。请核对品牌和市场全名。");
   if (message === "未找到授权市场或战场，请先查询市场地图。")
     return new Clarify("未能确认所选市场。请先从品类市场地图核对登记名称，保留原品牌和渠道重问。");
 }
