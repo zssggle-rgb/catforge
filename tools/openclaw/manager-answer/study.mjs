@@ -220,7 +220,31 @@ function opportunityScope(matches, ctx) {
   if (matches.every(m => m === match || m.adapter.match(rest) === 0)) return { match };
 }
 
+// A channel and “销量增长” also match the size study. A request for the
+// sources of that growth is a brand question unless another metric remains.
+// The brand adapter still validates the original text, time and market.
+function driverScope(matches, ctx, constraints) {
+  const match = matches.find(m => m.id === "BA-01");
+  if (!match || !ctx.category || ctx.models.length ||
+      matches.some(m => m.priority !== 2 || !["MR-04", "BA-01"].includes(m.id))) return;
+  const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
+  const prompt = text
+    .replace(/(?:销量|销售额|销额|量额)?(?:增长|下降|下滑|减少|下跌|掉量|增量)(?:的|主要|到底)?(?:来源|来自|原因|怎么来|靠)/gu, " ")
+    .replace(/(?:谁|哪些?款|哪些产品|哪些机型)(?:拉动|拖累|带动)了?(?:销量|销售额|销额|量额)/gu, " ");
+  const metric = /规模|容量|增速|市场有多大|(?:份额|占比|销量|销售额|销额|成交额|成交量)(?:是|有|为)?(?:多少|几|呢|如何|多大)/u;
+  requireInput(!metric.test(prompt), "请明确要先了解品牌增长来源还是市场规模与份额。");
+  if (matches.length === 1 || prompt === text) return;
+  const size = matches.find(m => m.id === "MR-04");
+  if (size.adapter.match(Object.freeze({ ...ctx, prompt })) !== 0) return;
+  const task = prepare(match, ctx, constraints);
+  const { brand, view, weeks } = task.args;
+  if (view === "brand_performance" && typeof brand === "string" && brand.trim() &&
+      text.includes(brand) && Number.isInteger(weeks) && weeks >= 1 && weeks <= 13) return { match, task };
+}
+
 function uniqueScopeTask(matches, ctx, constraints) {
+  const driver = driverScope(matches, ctx, constraints);
+  if (driver) return driver;
   const screen = opportunityScope(matches, ctx);
   if (screen) return screen;
   if (!ctx.category || ctx.models.length || matches.length !== 2 ||
@@ -338,7 +362,7 @@ function prepare(selected, ctx, constraints, resume) {
   // Only studies binding a literal market may treat a channel as part of
   // its label. Never edit the original prompt or another study's scope.
   let quotedMarkets;
-  if (["BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03", "CR-04"].includes(question) && ctx.channels.length) {
+  if (["BA-01", "BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03", "CR-04"].includes(question) && ctx.channels.length) {
     const outside = prompt.replace(marketName, " ");
     const channels = Object.freeze(ctx.channels.filter(name => outside.includes(name)));
     if (channels.length !== ctx.channels.length)

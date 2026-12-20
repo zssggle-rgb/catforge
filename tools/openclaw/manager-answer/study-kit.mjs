@@ -117,15 +117,18 @@ const channelWords = new RegExp([
 ].map(word => word.source).join("|"), "gu");
 
 export function confirmChannelRequest(prompt, { models, question, args, tool }) {
-  const outside = ["MR-02", "BA-03"].includes(question) ? prompt.replace(marketName, " ") : prompt;
+  const outside = ["MR-02", "BA-03", "BA-01"].includes(question) ? prompt.replace(marketName, " ") : prompt;
   const only = outside.match(/只看\s*((?:平台|专业)电商)/u);
   if (!only) return;
   const scopedMarket = tool === "get_market_size" && !models.length && args?.channel === only[1] &&
     new Set(outside.match(/(?:平台|专业)电商/gu)).size === 1;
-  if (question === "BA-03") {
-    // BA-03 already consumes each 只看 clause, including market, field and
-    // window. Verify the resulting channel instead of using SKU vocabulary.
-    requireInput(scopedMarket && args.view === "environment" && args.category_code &&
+  if (question === "BA-03" || question === "BA-01") {
+    // Both studies consume every qualifier, including market and window.
+    // Verify their scope instead of applying the SKU vocabulary.
+    const subject = question === "BA-03" ? args?.view === "environment" :
+      args?.view === "brand_performance" && typeof args.brand === "string" &&
+      args.brand.trim() && outside.includes(args.brand);
+    requireInput(scopedMarket && subject && args.category_code &&
       Number.isInteger(args.weeks) && args.weeks > 0 && args.weeks <= 13,
     "请确认品类、成交渠道和业务周，不能缩小到个别机型。");
     return;

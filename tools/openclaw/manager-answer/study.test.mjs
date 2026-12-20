@@ -448,6 +448,55 @@ if (existsSync(new URL("./studies/BA-03.mjs", import.meta.url))) {
   });
 }
 
+test("brand drivers qualify metrics but cannot replace an independent market request", async () => {
+  const text = "近四周样牌冰箱只看专业电商，销额增长来自哪里？";
+  const query = { view: "brand_performance", brand: "样牌", channel: "专业电商", weeks: 4 };
+  const driver = patch => one("BA-01", { args: ({ prompt }) => {
+    assert.ok(prompt.includes(text));
+    return { ...query, ...patch };
+  } });
+  const size = one("MR-04", { match: ({ prompt }) => /销额|销量|增长|份额|规模/u.test(prompt) ? 2 : 0 });
+  for (const entries of [[...driver(), ...size], [...size, ...driver()], [...driver()]]) {
+    const modules = new Map(entries);
+    const task = await route(text, modules);
+    assert.equal(task.question, "BA-01");
+    assert.deepEqual(task.args, { ...query, category_code: "REFRIGERATOR" });
+    for (const extra of ["市场规模有多大？", "市场销量多少？", "市场份额呢？"]) {
+      await assert.rejects(route(extra + text, modules), Clarify);
+      await assert.rejects(route(text + extra, modules), Clarify);
+    }
+  }
+  for (const patch of [{ brand: "乙牌" }, { brand: "" }, { weeks: 0 }, { weeks: 15 }, { view: "size" },
+    { channel: "平台电商" }]) {
+    await assert.rejects(route(text, new Map([...driver(patch), ...size])), Clarify);
+  }
+  await assert.rejects(route(text, new Map([...driver(), ...one("MR-04")])), Clarify);
+  await assert.rejects(route(text, new Map([...driver(), ...size, ...one("MR-02")])), Clarify);
+});
+
+if (existsSync(new URL("./studies/BA-01.mjs", import.meta.url))) {
+  test("installed brand performance retains its channel without claiming market totals", async () => {
+    for (const name of ["容声冰箱", "冰箱美的", "海尔洗衣机"]) {
+      for (const channel of ["专业电商", "平台电商"]) {
+        for (const tail of ["增长来自哪里？", "增长来源是什么？", "销量增长来自哪里？",
+          "增长靠大盘、份额还是产品结构？", "销额增长来自哪里？", "谁拖累了销量？"]) {
+          const text = "近四周" + name + "只看" + channel + "，" + tail;
+          const task = await plan(text);
+          assert.equal(task.question, "BA-01", text);
+          assert.equal(task.args.channel, channel);
+          assert.equal(task.args.weeks, 4);
+          assert.ok(name.includes(task.args.brand));
+          for (const extra of ["市场规模是多少？", "市场销量多少？", "市场份额呢？"])
+            await assert.rejects(plan(text + extra), Clarify, text + extra);
+        }
+      }
+    }
+    for (const limit of ["华东", "城南店", "仓库", "高端款", "和平台电商", "上周", "3000元以上"])
+      await assert.rejects(plan("容声冰箱只看专业电商" + limit + "，增长来自哪里？"), Clarify, limit);
+    assert.equal((await plan("冰箱平台电商市场规模是多少？")).question, "MR-04");
+  });
+}
+
 test("only the requested battlefield and market can disambiguate a strength assessment", async () => {
   const text = "最近四周平台电商多门冰箱战场 M4-01 我品在哪个价位更占优";
   const params = { view: "battlefield_strength", market: "多门冰箱", field: "M4-01", weeks: 4, channel: "平台电商" };
@@ -510,6 +559,7 @@ test("a channel in a catalog name remains part of the name rather than a transac
     ["CR-04", "冰箱" + market + "战场M4-01我方强弱如何"],
     ["MR-04", "冰箱" + market + "的销量"],
     ["BA-04", "冰箱" + market + "组合销量下降"],
+    ["BA-01", "容声冰箱" + market + "增长来自哪里？"],
   ]) {
     if (!existsSync(new URL("./studies/" + id + ".mjs", import.meta.url))) continue;
     const direct = prefix => plan(prefix + query, () => assert.fail("unexpected classifier"));
@@ -529,7 +579,7 @@ test("a channel in a catalog name remains part of the name rather than a transac
 
 test("ignoring a quoted channel requires a study that actually binds the complete market name", async () => {
   const prompt = "冰箱市场「专业电商目录」有哪些战场";
-  for (const id of ["MR-03", "CR-01", "BA-04", "MR-04", "CR-03", "MR-01", "CR-04"]) {
+  for (const id of ["MR-03", "CR-01", "BA-04", "MR-04", "CR-03", "MR-01", "CR-04", "BA-01"]) {
     await assert.rejects(route("冰箱市场「平台电商」有哪些战场", one(id, { args: () => ({ market: "平台电商" }) })), Clarify);
     for (const market of [undefined, "不同市场"]) {
       await assert.rejects(route(prompt, one(id, { args: () => ({ market }) })), Clarify, id);
