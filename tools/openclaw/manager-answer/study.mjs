@@ -190,6 +190,47 @@ function battlefieldScope(choice, catalogMatch, ctx) {
   return catalogMatch.adapter.match(Object.freeze({ ...ctx, prompt })) === 0;
 }
 
+// A competitor's observed price or copy change can resemble a request
+// to change our own offer. Only suppress actions tied to an observation.
+const action = /上新|改款|换代|调价|降价|涨价|提价|调整(?:卖点|文案|价格)|(?:卖点|文案|价格)调整|换卖点/u;
+const actionList = "(?:" + action.source + ")(?:[、和与及或](?:" + action.source + "))*";
+const observed = new RegExp([
+  "(?:有(?:没有)?|是否)过?" + actionList,
+  actionList + "(?:有何|有什么|有哪些)?(?:变化|变动|过|了)",
+  "卖点(?:有(?:没有)?|是否)调整",
+].join("|"), "gu");
+
+// Mixed requests may be declined by every adapter. Do not let the fallback
+// classifier turn two questions into a claim about a single brand.
+function checkHistoryConflict(ctx) {
+  if (!ctx.category || ctx.models.length) return;
+  const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
+  const other = /(?:我们|我方|我品|我司|自家)[^，,。？?！!；;]{0,20}?(?:调价|跟价|定价|涨价|降价)|(?:怎么|如何)定价|跟价/gu;
+  const rest = text.replace(other, " ");
+  requireInput(rest === text || rest.search(observed) < 0,
+    "请分开查询竞争品牌已发生的动作和我方价格问题。");
+}
+
+function historyScope(matches, ctx, constraints) {
+  const match = matches.find(m => m.id === "CR-02");
+  if (!match || !ctx.category || ctx.models.length ||
+      matches.some(m => m.priority !== 2 || !["CR-02", "CS-01", "PS-01"].includes(m.id))) return;
+  const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
+  if (/怎么|如何|要不要|该不该|建议|打算|计划|试价|试算|假如|如果|应该|需要|将来|明天|下周|[%％]/u.test(text)) return;
+  const prompt = text.replace(observed, " ");
+  // Price wording can suppress the copy matcher and vice versa. Check
+  // for another action even when its adapter was not among the leaders.
+  if (prompt === text) return;
+  requireInput(!action.test(prompt), "请确认是查竞争品牌已发生的动作，还是另做产品调价或卖点调整。");
+  if (matches.length === 1) return;
+  const rest = Object.freeze({ ...ctx, prompt });
+  if (matches.some(m => m !== match && m.adapter.match(rest) !== 0)) return;
+  const task = prepare(match, ctx, constraints);
+  const { view, brand, weeks } = task.args;
+  if (view === "competitor_strategy" && typeof brand === "string" && brand.trim() && text.includes(brand) &&
+      Number.isInteger(weeks) && weeks >= 1 && weeks <= 13) return { match, task };
+}
+
 // A market growth screen can itself mention size and brand share. Check
 // whether a separate request survives before committing to the screen.
 function opportunityScope(matches, ctx) {
@@ -223,6 +264,8 @@ function opportunityScope(matches, ctx) {
 function uniqueScopeTask(matches, ctx, constraints) {
   const screen = opportunityScope(matches, ctx);
   if (screen) return screen;
+  const history = historyScope(matches, ctx, constraints);
+  if (history) return history;
   if (!ctx.category || ctx.models.length || matches.length !== 2 ||
       !scopePairs.some(pair => matches.every(m => m.priority === 2 && pair.includes(m.id)))) return;
   // Neither study can turn an exclusion or unassigned subset into a brand.
@@ -288,6 +331,7 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
   const participants = pricing && consumePricingTicket(pricing, prompt);
   if (!modules.size && !participants) return;
   const { ctx, scope } = context(prompt, constraints);
+  if (modules.has("CR-02")) checkHistoryConflict(ctx);
   const matches = candidates(ctx, modules);
   if (participants) requireInput(!resume && matches.length === 1 && matches[0].priority === 2 &&
     matches[0].id === participants.question, "请单独确认本次价格或促销研究，暂未执行。");
