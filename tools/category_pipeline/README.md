@@ -1,5 +1,22 @@
 # CatForge 品类图谱分段执行
 
+## 按购买目的生成战场候选（#141）
+
+使用已核收的全量价值证据回查批次（#242）及其同源市场与单款引用。旧版 `category-fields-v1` 继续向已有竞品、市场角色程序提供分项索引。新版独立生成 `category-purpose-fields-v2`，保持两者的引用边界，不能直接用新目录的 ID 替换原驱动因素 ID。
+
+```sh
+python3 -B tools/category_pipeline/field_order.py "$PLAN" "$PLAN_SHA256" \
+  --agent "$OPENCLAW" --workspace "$OPENCLAW_WORKSPACE"
+```
+
+在既有品类执行环境中创建独立任务目录。计划包含 `run_id`、`action=compare_purchase_purposes`、`program_sha256`（由 `field_order.program_hash()` 取得）、`evidence_plan`、`evidence_plan_sha256`、`evidence_manifest_sha256`、`skus`、`workers`、`budget`。证据计划、验收单和清单路径用执行机上的绝对路径。摘要按实际文件字节计算。模型与品类继承上游计划。可用 `prior` 按请求指纹指定原响应文件的 `path`、`sha256`，仅精确匹配的请求可以复用。
+
+1. 小样须来自多个品牌，尽量保留完整子市场、反例和低频用途。OpenClaw 登记后，执行器归纳目录并复核独立购买目的，再分批归类整机理由。每个市场只以本次所选产品为分母，小样不外推市场总量。
+2. 逐条检查 `purposes/<run_id>/` 下的 `graph.json`、`audit.json`、`review.json` 和 `manifest.json`。盲评不采用已生成的归属。对尚未归类的核心理由，回查本款原句后仅补充备选证据，并复验所有原有关系、交集和量价。超出上下文的未判项留待核。
+3. 独立验收通过后，验收单填入 `decision=pass`、`reviewer`、`manifest`、`sha256` 及 `checks`。核对 `coverage`、`counterexamples`、`overlap`、`evidence`、`review` 后逐项填写布尔值。全量任务使用新批次名、全部上游 SKU 和 `pilot={path, sha256}`，指向这份验收单。保留原程序、输入、预算、目录和小样逐款结果。全量包括仅有交易记录的市场成员。
+
+每个购买目的分开查看 `lead`（主打）、`extended`（含备选）、`review`（仅弱线索）、`configuration`（配置检索线索）。缺少资料为未知。配置关联可能过宽，不得独立判定效果。市场行状态为跨品牌候选、单品牌、已归画像普遍覆盖或缺少主打。相交目的的 `narrows_both` 反映两侧名单是否均有缩小，`separate` 记录存在不重合原文编号的 SKU。二者仅供复核，不能直接认定实际替代关系。各目的成交量不能相加，不能分摊为消费者动机。结果仅为候选，不自动切换线上图谱。
+
 ## 消费者需求候选（#140）
 
 在隔离区接续已签收的 #199 单款接入和 #139 全品类通用卖点。两份清单的原目录、部署单及证据要保持可读。旧五维导出和正式图入口不变。
