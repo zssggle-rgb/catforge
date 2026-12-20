@@ -51,7 +51,7 @@
 | [PI-01](https://github.com/zssggle-rgb/catforge/issues/185) | 产品创新 | 新品定义书 | 第5批 | [隔离验证记录](expert-qa/PI-01.md) | [get_product_value_map](../apps/gtm-mcp/new-product.md) · new_product | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) |
 | [PI-02](https://github.com/zssggle-rgb/catforge/issues/186) | 产品创新 | 产品迭代方案 | 第5批 | [隔离验证记录](expert-qa/PI-02.md) | [compare_products](../apps/gtm-mcp/iteration-plan.md) · iteration_plan | [catforge-competitive-comparison](../tools/openclaw/skills/catforge-competitive-comparison/SKILL.md) |
 | [PI-03](https://github.com/zssggle-rgb/catforge/issues/187) | 产品创新 | 产品布局方案 | 第6批 | [隔离验证记录](expert-qa/PI-03.md) | [get_market_size](../apps/gtm-mcp/portfolio-plan.md) · portfolio_plan | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
-| [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 第5批 | [冰箱单品复验](#ps-01) | [analyze_key_product_performance](../apps/gtm-mcp/price-adjustment.md) · price_adjustment | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
+| [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 本轮第2批 | [保额门槛与撤回条件，待独立复核](#ps-01) | [analyze_key_product_performance](../apps/gtm-mcp/price-adjustment.md) · price_adjustment | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/PS-01.md) |
 | [PS-02](https://github.com/zssggle-rgb/catforge/issues/189) | 价格策略 | 促销方案 | 第6批 | [冰箱隔离验收](#ps-02) | [get_market_size](../apps/gtm-mcp/promotion-plan.md) · promotion_plan | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [PS-03](https://github.com/zssggle-rgb/catforge/issues/190) | 价格策略 | 价格体系方案 | 第6批 | [冰箱隔离验收](#ps-03) | [get_market_size](../apps/gtm-mcp/pricing-ladder.md) · pricing_ladder | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [CS-01](https://github.com/zssggle-rgb/catforge/issues/191) | 传播策略 | 卖点调整方案 | 第3批 | [原研究已隔离合入，小奥第6批待复核](#cs-01) | [get_sku_profile](../apps/gtm-mcp/message-strategy.md) · message_strategy | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) · [分题](../tools/openclaw/skills/catforge-product-definition/studies/CS-01.md) |
@@ -345,10 +345,10 @@
 
 - **#183 联动**　试算条件与调价结论分开。按渠道列明保持销额所需销量及相对基线台数，条件不足时提示补证。冰箱隔离复验，未上线。
 
-**单品调价建议书**　[单题验收](expert-qa/PS-01.md) · [调用说明](../apps/gtm-mcp/price-adjustment.md) · [分析程序](../apps/gtm-mcp/src/catforge_gtm/price_adjustment.py)
+**单品调价建议书**　[本轮交付](expert-qa/delivery/PS-01.md) · [历史验收](expert-qa/PS-01.md) · [调用说明](../apps/gtm-mcp/price-adjustment.md) · [分析程序](../apps/gtm-mcp/src/catforge_gtm/price_adjustment.py)
 
-- **来源与方法**　授权我品、成交渠道及参考竞品确认后，使用同版 BA-05 本款量价、MR-05 市场位置及 CR-06 可比竞品。以近四周观察均价比较三种情景，试算销额持平销量及指定同门价序。Skill 指导核对执行价格、渠道约束和复查条件。
-- **调用与复用**　`analyze_key_product_performance` 传 `view=price_adjustment` 返回 `structuredContent.price_adjustment`（`PriceAdjustment` 1.0）及中文建议书。按同款、渠道和版本保存，供 PS-02 复用。报价、成本、销量弹性与实际调价效果须独立验证。
+- **来源与方法**　授权本款与单一渠道确认后，按需读取同版 BA-05 最近四周量额、MR-05 基础市场位置及明确点名的 CR-06 竞品与同门。先核齐报与非零，再按未舍入均价试价并验算少一台不能持平。另列同量销额差、同门价序、竞品成交可比性与撤回条件。
+- **调用与复用**　`analyze_key_product_performance` 的 `view=price_adjustment` 保留 `PriceAdjustment` 1.0 供 PS-02 复用。[报告](../apps/gtm-mcp/src/catforge_gtm/price_adjustment_report.py)另附 `price_decision`（PriceDecision 1.0）。[分题入口](../tools/openclaw/manager-answer/studies/PS-01.mjs)与 [Skill](../tools/openclaw/skills/catforge-business-performance/studies/PS-01.md)优先点名方向，按同款、渠道、幅度和版本重读。缺执行价、成本或弹性时不给收益承诺。真实回执、独立复核与业务验收分开记录。
 
 ## PS-02
 
