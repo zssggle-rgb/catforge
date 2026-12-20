@@ -26,15 +26,22 @@ export function toolFailure(name, args, result) {
 export async function clarificationReply(error, prompt) {
   const reply = { clarification: error.message };
   if (!error.missing) return reply;
-  const { models } = error.missing;
+  const { models, joint } = error.missing;
   const values = [];
   for (const value of error.missing.values) {
     const complete = value + "，" + prompt;
     if (complete.length > 800) continue;
     try {
       const task = await plan(complete, () => { throw new Clarify(); });
-      if (task.question === error.question && !task.additional && task.models.length === models.length &&
-          models.every((model, i) => task.models[i] === model)) values.push(value);
+      if (task.question !== error.question || task.models.length !== models.length ||
+          models.some((model, i) => task.models[i] !== model)) continue;
+      if (joint) {
+        const sequence = task.study?.sequence;
+        if (sequence?.join(",") !== joint.key || task.additional?.length !== sequence.length - 1 ||
+            !task.additional.every((part, i) => joint.pendingTrial && sequence[i + 1] === "PS-01"
+              ? part.missing && !part.task : part.task?.question === sequence[i + 1])) continue;
+      } else if (task.additional) continue;
+      values.push(value);
     } catch (failure) {
       if (!(failure instanceof Clarify)) throw failure;
     }

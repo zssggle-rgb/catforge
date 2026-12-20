@@ -63,6 +63,81 @@ for (const chat of ["direct", "group"]) {
   });
 }
 
+const positionAndChoice = "容声 505 的市场位置变了吗？消费者可能因为什么把它列入备选？";
+const holdRevenue = "降 5% 需要多卖多少才保住销额？";
+
+test("category reply preserves distinct position, choice and conditional trial questions", async () => {
+  for (const chat of ["direct", "group"]) {
+    for (const trial of ["", holdRevenue, "专业电商" + holdRevenue, "平台电商" + holdRevenue]) {
+      const s = conversation(chat);
+      const prompt = positionAndChoice + trial;
+      await s.ask(prompt);
+      assert.match(s.notices[0], /请确认品类.*冰箱/u, prompt);
+      assert.equal(s.tasks.length, 0);
+      await s.ask("冰箱");
+      assert.deepEqual(s.requests, [prompt, "冰箱，" + prompt]);
+      assert.equal(s.cards.length, 1);
+      const [task] = s.tasks;
+      const [choice, price] = task.additional;
+      assert.deepEqual(task.study.sequence, trial ? ["MR-05", "CI-05", "PS-01"] : ["MR-05", "CI-05"]);
+      assert.equal(task.args.category_code, "REFRIGERATOR");
+      assert.equal(choice.task.args.sku, task.args.sku);
+      assert.equal(choice.task.args.channel, undefined);
+      if (!trial) assert.equal(price, undefined);
+      else if (trial === holdRevenue) {
+        assert.match(price.missing, /试价渠道/u);
+        assert.equal(price.task, undefined);
+      } else {
+        assert.equal(price.task.args.channel, trial.slice(0, 4));
+        assert.equal(price.task.args.price_step_pct, "5");
+        assert.equal(price.task.args.own, task.args.sku);
+      }
+    }
+  }
+});
+
+test("joint category then SKU selection keeps the three original requests", async () => {
+  const options = ["XX-618A", "XX-618B"].map(model => ({
+    model, sku: model, version: "v", category_code: "REFRIGERATOR", brand: "小美" }));
+  const s = conversation("group", { respond: (task, signal, resume) => {
+    if (!resume) return dispatch(task.prompt, signal, {
+      read: () => ({ status: "choose_model", field: "sku", options }) });
+    return { clarification: "模拟查询已到达指定款。" };
+  } });
+  const prompt = positionAndChoice.replace("容声 505", "小美618") + "专业电商" + holdRevenue;
+  await s.ask(prompt);
+  await s.ask("冰箱");
+  assert.equal(s.cards.length, 1);
+  await s.ask("2");
+  assert.equal(s.tasks.length, 2, JSON.stringify([s.requests, s.notices]));
+  const [, selected] = s.tasks;
+  assert.deepEqual(selected.study.sequence, ["MR-05", "CI-05", "PS-01"]);
+  assert.equal(selected.args.version, "v");
+  assert.equal(selected.args.sku, "XX-618B");
+  assert.equal(selected.additional[0].task.args.sku, "XX-618B");
+  assert.equal(selected.additional[1].task.args.own, "XX-618B");
+  assert.equal(selected.additional[1].task.args.price_step_pct, "5");
+});
+
+test("a category cannot bypass other restrictions on the joint request", async () => {
+  for (const prompt of [
+    positionAndChoice + holdRevenue.replace("5%", "50%"),
+    positionAndChoice + "只在旗舰店" + holdRevenue,
+    positionAndChoice + "专业电商和平台电商" + holdRevenue,
+    positionAndChoice + "已经" + holdRevenue,
+    positionAndChoice.replace("505", "505+Pro"),
+    positionAndChoice.replace("市场", "华东市场"),
+    positionAndChoice.replace("消费者", "美菱502的消费者"),
+    positionAndChoice.replace("消费者", "平台电商消费者") + "专业电商" + holdRevenue,
+  ]) {
+    const s = conversation();
+    await s.ask(prompt);
+    await s.ask("冰箱");
+    assert.deepEqual(s.requests, [prompt], prompt);
+    assert.equal(s.tasks.length, 0, prompt);
+  }
+});
+
 test("a door angle is not a SKU and cannot hide adjacent capacity mentions", () => {
   for (const text of ["开门90度", "开门 ９０ 度", "开门90°", "开门110度"]) {
     assert.deepEqual([...capacityMentions(text)], []);
