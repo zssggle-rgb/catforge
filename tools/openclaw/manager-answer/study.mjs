@@ -86,6 +86,31 @@ function ladderScope(ctx, leaders) {
   if (leaders.every(row => row === ladder || row.adapter.match(rest) === 0)) return ladder;
 }
 
+const newProduct = new RegExp("下一?[款台代]|新(?:产品|款|" + Object.keys(labels).join("|") + ")", "u");
+// Leave the actual audience, conditions and any other clause for the two
+// adapters to check. Do not consume "容声服务谁" as a question about a new SKU.
+const targetAudience = /(^|[，,、：:]|新产品|新款)(?:主要|重点|优先|应该|应当|要|该){0,2}(?:(?:服务|面向|针对|适合|主攻|卖给|瞄准|给|为)(?=谁|哪|什么)|目标(?:客群|人群|消费者|用户|客户|顾客|受众|家庭|群体)(?=是|有|[，,。？?；;、]|$))/u;
+
+// Only recheck the competing profile without the proposed audience or sales
+// role. The design adapter must still validate the whole original question.
+function innovationScope(ctx, leaders) {
+  if (leaders.length !== 2 || ctx.models.length) return;
+  const design = leaders.find(row => row.id === "PI-01" || row.id === "PI-03");
+  if (!design) return;
+  const neighbor = leaders.find(row => row !== design);
+  const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
+  if (/另外|另问|再查|同时查|另看|还想|竞品|对手|竞争品牌|现有品牌|当前品牌/u.test(text)) return;
+  let rest;
+  if (design.id === "PI-01" && neighbor.id === "CI-01") {
+    if (!newProduct.test(text) || !/定义|设计|开发|规划/u.test(text)) return;
+    rest = text.replace(targetAudience, "$1 ");
+  } else if (design.id === "PI-03" && neighbor.id === "CR-01") {
+    if (!/补位/u.test(text) || !/合并|退出|保留|去留/u.test(text)) return;
+    rest = text.replace(/负责主销(?=[、,，和与或]升级)/u, " ");
+  }
+  if (rest && rest !== text && neighbor.adapter.match(Object.freeze({ ...ctx, prompt: rest })) === 0) return design;
+}
+
 function candidates(ctx, modules) {
   const matches = [];
   for (const [id, adapter] of modules) {
@@ -97,7 +122,7 @@ function candidates(ctx, modules) {
   const leaders = matches.filter(x => x.priority === best);
   const joint = leaders.find(row => row.id === "CI-01" && row.adapter.brandJoint?.(ctx));
   if (joint) return [joint];
-  const scoped = best === 2 && (layoutScope(ctx, leaders) ?? ladderScope(ctx, leaders));
+  const scoped = best === 2 && (layoutScope(ctx, leaders) ?? ladderScope(ctx, leaders) ?? innovationScope(ctx, leaders));
   return scoped ? [scoped] : leaders;
 }
 
@@ -263,7 +288,41 @@ function opportunityScope(matches, ctx) {
   if (matches.every(m => m === match || m.adapter.match(rest) === 0)) return { match };
 }
 
+// A brand decomposition can mention size and share together. Mask linked
+// measures only for rechecking adjacent studies. BA-01 validates the original.
+function driverScope(matches, ctx, constraints) {
+  const match = matches.find(m => m.id === "BA-01");
+  if (!match || !ctx.category || ctx.models.length ||
+      matches.some(m => m.priority !== 2 || !["MR-01", "MR-04", "BA-01"].includes(m.id))) return;
+  const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
+  const prompt = text
+    .replace(/销量[、,，](?:销售额|销额)[、,，]均价(?:和|与)份额(?:怎样|如何)变化/gu, " ")
+    .replace(/(?:销量|销售额|销额|量额)?(?:增长|下降|下滑|减少|下跌|掉量|增量)(?:或下滑)?(?:的|主要|到底)?(?:来源|来自|原因|怎么来|靠)(?:是?(?:大盘|市场)还是份额)?/gu, " ")
+    .replace(/(?:谁|哪些?款|哪些产品|哪些机型)(?:拉动|拖累|带动)了?(?:销量|销售额|销额|量额)/gu, " ");
+  // A surviving quantity question has its own target. “品牌增量来自哪里”
+  // was already reduced above, whereas “市场增量有多少” still needs a reply.
+  const metric = /规模|容量|增速|市场有多大|(?:市场|大盘)的?增量|(?:份额|占比|销量|销售额|销额|成交额|成交量|增量)(?:是|有|为)?(?:多少|几|呢|如何(?!变化)|多大)/u;
+  // “增长靠” and “产品结构” can suppress MR-04 for the entire prompt.
+  // Look for another market objective even when BA-01 is the only match.
+  const another = /(?:^|[?？。；;，,])(?:还有|另外|再看|再查|以及)?(?:(?:市场|大盘)的?)?(?:份额|占比|销量|销额|销售额|成交额|成交量|增长)(?:是否|有没有|[？?。；;]|$)/u;
+  // 市场 and 大盘 can be the subject of their own question without a
+  // metric (“大盘涨了多少”). A list such as “大盘、份额还是结构” is not one.
+  const movement = /(?:市场|大盘)的?(?:份额|占比|销量|销额|销售额|成交额|成交量|增长|均价|成交价|价格)?(?:是否|有没有|变|涨|跌|降|下|上|增减|增加|减少|如何|怎样|怎么|了|呢|(?:是|有|为)?多少)/u;
+  const total = /(?:市场|大盘)的?(?:份额|占比|销量|销额|销售额|成交额|成交量|增长|均价|成交价|价格)(?:[和与及、]|是|有|为|多少|[？?。；;]|$)/u;
+  requireInput(!metric.test(prompt) && !another.test(prompt) && !movement.test(prompt) && !total.test(prompt),
+    "请明确要先了解品牌增长来源还是市场规模与份额。");
+  if (matches.length === 1 || prompt === text) return;
+  const rest = Object.freeze({ ...ctx, prompt });
+  if (matches.some(m => m !== match && m.adapter.match(rest) !== 0)) return;
+  const task = prepare(match, ctx, constraints);
+  const { brand, view, weeks } = task.args;
+  if (view === "brand_performance" && typeof brand === "string" && brand.trim() &&
+      text.includes(brand) && Number.isInteger(weeks) && weeks >= 1 && weeks <= 13) return { match, task };
+}
+
 function uniqueScopeTask(matches, ctx, constraints) {
+  const driver = driverScope(matches, ctx, constraints);
+  if (driver) return driver;
   const screen = opportunityScope(matches, ctx);
   if (screen) return screen;
   const history = historyScope(matches, ctx, constraints);
@@ -336,7 +395,7 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
   if (modules.has("CR-02")) checkHistoryConflict(ctx);
   const matches = candidates(ctx, modules);
   if (participants) requireInput(!resume && matches.length === 1 && matches[0].priority === 2 &&
-    matches[0].id === participants.question, "请单独确认本次价格或促销研究，暂未执行。");
+    matches[0].id === participants.question, "请单独确认本次试算或选款，暂未执行。");
   if (!matches.length) return;
   if (!resume && matches[0].priority === 1 && originalIntent(prompt, ctx.models.length)) return;
   requireInput(scope.length <= 1, "一次只能研究一个品类，请明确需要分析的品类。");
@@ -391,7 +450,7 @@ function prepare(selected, ctx, constraints, resume) {
   // its label. Never edit the original prompt or another study's scope.
   let quotedMarkets;
   if (ctx.channels.length && ((question === "CI-01" && adapter.brandJoint?.(ctx)) ||
-      ["BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03", "CR-04"].includes(question))) {
+      ["BA-01", "BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03", "CR-04"].includes(question))) {
     const outside = prompt.replace(marketName, " ");
     const channels = Object.freeze(ctx.channels.filter(name => outside.includes(name)));
     if (channels.length !== ctx.channels.length)

@@ -477,6 +477,85 @@ test("an environment request must bind the only external channel and the full pe
   await assert.rejects(route(prompt + "和平台电商", modules()), Clarify);
 });
 
+test("a design audience or proposed lead role is not a second request for a brand profile", async () => {
+  const market = "专业电商，基础市场「多门冰箱」，";
+  const portfolio = "一个品类的产品线怎么安排？哪些客群、价位和价值战场需要覆盖？" +
+    "哪些型号负责主销、升级或补位，哪些应当合并或退出？";
+  for (const [id, other, queries, params, separate] of [
+    ["PI-01", "CI-01", [market + "下款冰箱应该优先定义什么产品，服务谁？",
+      market + "请定义一款新冰箱，面向哪些人，解决什么问题？", market + "新产品如何设计，目标客群是谁？",
+      market + "下款冰箱怎么定义，重点面向什么样的消费者？", market + "请定义一款新冰箱，主要服务哪几类家庭？",
+      market + "下一款冰箱怎么定义，为哪些人解决什么问题？"],
+    { view: "new_product", market: "多门冰箱", weeks: 1 }, "容声冰箱主要服务哪些人？"],
+    ["PI-03", "CR-01", ["容声冰箱专业电商，" + portfolio],
+    { view: "portfolio_plan", brand: "容声", weeks: 4 }, "美菱冰箱主销哪些价位？"],
+  ]) {
+    const neighbor = (await import("./studies/" + other + ".mjs")).default;
+    for (const prompt of queries) {
+      const args = { ...params, channel: "专业电商", category_code: "REFRIGERATOR" };
+      const entry = one(id, { args: ctx => {
+        assert.equal(ctx.prompt, prompt);
+        return { ...args };
+      } });
+      const both = [...entry, [other, neighbor]];
+      for (const order of [both, both.toReversed()]) {
+        const modules = new Map(order);
+        const task = await route(prompt, modules);
+        assert.equal(task.question, id);
+        assert.deepEqual(task.args, args);
+        assert.equal(task.prompt, prompt);
+        for (const conflict of [separate + prompt, prompt + separate]) {
+          await assert.rejects(route(conflict, modules), Clarify, conflict);
+        }
+        await assert.rejects(route(prompt + " AB-301X", new Map([...entry, ...one(other)])), Clarify);
+        await assert.rejects(route(prompt, new Map([...order, ...one("BA-04")])), Clarify);
+      }
+    }
+  }
+});
+
+test("the local product action cannot silence an independent brand or competitor clause", async () => {
+  for (const [id, profile, prompt] of [
+    ["PI-01", "CI-01", "新冰箱怎么定义？容声冰箱服务谁？"],
+    ["PI-01", "CI-01", "请定义一款新冰箱，容声服务哪些人群？"],
+    ["PI-01", "CI-01", "新冰箱怎么定义，面向哪些人？美菱冰箱目标客群是谁？"],
+    ["PI-01", "CI-01", "新冰箱怎么定义？另外，目标客群是谁？"],
+    ["PI-01", "CI-01", "基础市场「下款产品定义」，服务谁？"],
+    ["PI-03", "CR-01", "竞争品牌在什么价位负责主销、升级或补位，哪些合并或退出？"],
+    ["PI-03", "CR-01", "哪些战场负责主销、升级或补位，哪些要合并？主销价档在哪里？"],
+    ["PI-03", "CR-01", "哪个价位负责主销、升级或补位？"],
+  ]) {
+    const neighbor = (await import("./studies/" + profile + ".mjs")).default;
+    const modules = new Map([...one(id, { args: assert.fail }), [profile, neighbor]]);
+    await assert.rejects(route("冰箱专业电商，" + prompt, modules), Clarify, prompt);
+  }
+});
+
+test("installed design studies preserve the scope and leave standalone brand questions intact", async () => {
+  const audience = "容声冰箱主要服务哪些人？";
+  const rival = "美菱冰箱在哪些价带和战场重点布局？";
+  assert.equal((await plan(audience)).question, "CI-01");
+  assert.equal((await plan(rival)).question, "CR-01");
+  const shared = { category_code: "REFRIGERATOR", channel: "专业电商" };
+  for (const [id, question, other, args] of [
+    ["PI-01", "专业电商，基础市场「多门冰箱」，请定义一款新冰箱，面向哪些人，解决什么问题？",
+      audience, { view: "new_product", market: "多门冰箱", weeks: 1 }],
+    ["PI-03", "容声冰箱专业电商，一个品类的产品线怎么安排？哪些客群、价位和价值战场需要覆盖？" +
+      "哪些型号负责主销、升级或补位，哪些应当合并或退出？",
+    rival, { view: "portfolio_plan", brand: "容声", weeks: 4 }],
+  ]) {
+    if (!existsSync(new URL("./studies/" + id + ".mjs", import.meta.url))) continue;
+    const task = await plan(question);
+    assert.equal(task.question, id);
+    assert.equal(task.prompt, question);
+    assert.deepEqual(task.args, { ...shared, ...args });
+    for (const extra of [other, "只看上海门店", "另外查平台电商"]) {
+      await assert.rejects(plan(question + extra), Clarify);
+      await assert.rejects(plan(extra + question), Clarify);
+    }
+  }
+});
+
 if (existsSync(new URL("./studies/BA-03.mjs", import.meta.url))) {
   test("installed environment study keeps exclusive channel wording without widening subsets", async () => {
     const direct = text => plan(text, () => assert.fail("unexpected classifier"));
@@ -511,6 +590,88 @@ if (existsSync(new URL("./studies/BA-03.mjs", import.meta.url))) {
       "多门冰箱战场 M4-01 有哪些战场，", "多门冰箱战场 M4-01 成员有哪些，", "多门冰箱战场 M4-01 平台电商与"]) {
       await assert.rejects(direct(prefix + suffix), Clarify, prefix);
     }
+  });
+}
+
+test("brand drivers qualify metrics but cannot replace an independent market request", async () => {
+  const text = "近四周样牌冰箱只看专业电商，销额增长来自哪里？";
+  const query = { view: "brand_performance", brand: "样牌", channel: "专业电商", weeks: 4 };
+  const driver = patch => one("BA-01", { args: ({ prompt }) => {
+    assert.ok(prompt.includes(text));
+    return { ...query, ...patch };
+  } });
+  const size = one("MR-04", { match: ({ prompt }) => /销额|销量|增长|份额|规模/u.test(prompt) ? 2 : 0 });
+  for (const entries of [[...driver(), ...size], [...size, ...driver()], [...driver()]]) {
+    const modules = new Map(entries);
+    const task = await route(text, modules);
+    assert.equal(task.question, "BA-01");
+    assert.deepEqual(task.args, { ...query, category_code: "REFRIGERATOR" });
+    for (const extra of ["市场规模有多大？", "市场销量多少？", "市场份额呢？", "市场销量？",
+      "市场销量如何变化？", "份额是否变了？", "大盘销量和销额？", "市场增长了吗？", "市场增量有多少？",
+      "大盘涨了多少？", "市场变化如何？", "市场均价是多少？", "大盘跌了吗？", "大盘如何？"]) {
+      await assert.rejects(route(extra + text, modules), Clarify);
+      await assert.rejects(route(text + extra, modules), Clarify);
+    }
+  }
+  for (const patch of [{ brand: "乙牌" }, { brand: "" }, { weeks: 0 }, { weeks: 15 }, { view: "size" },
+    { channel: "平台电商" }]) {
+    await assert.rejects(route(text, new Map([...driver(patch), ...size])), Clarify);
+  }
+  await assert.rejects(route(text, new Map([...driver(), ...one("MR-04")])), Clarify);
+  await assert.rejects(route(text, new Map([...driver(), ...size, ...one("MR-02")])), Clarify);
+});
+
+test("a growth decomposition can name share without requesting market position", async () => {
+  const query = { view: "brand_performance", brand: "样牌", weeks: 4 };
+  const modules = new Map([
+    ...one("MR-01", { match: ({ prompt }) => /份额|地位/u.test(prompt) ? 2 : 0 }),
+    ...one("MR-04", { match: ({ prompt }) => /销量|增长|份额/u.test(prompt) ? 2 : 0 }),
+    ...one("BA-01", { args: () => ({ ...query }) }),
+  ]);
+  for (const tail of ["增长来自大盘还是份额？", "销量、销额、均价和份额怎样变化？增长或下滑主要来自哪些产品？"]) {
+    const text = "样牌冰箱" + tail;
+    assert.equal((await route(text, modules)).question, "BA-01");
+    for (const extra of ["市场份额是否上升？", "市场地位如何？"]) {
+      await assert.rejects(route(extra + text, modules), Clarify);
+      await assert.rejects(route(text + extra, modules), Clarify);
+    }
+  }
+});
+
+if (existsSync(new URL("./studies/BA-01.mjs", import.meta.url))) {
+  test("installed brand performance retains its channel without claiming market totals", async () => {
+    for (const text of ["容声冰箱销量、销额、均价和份额怎样变化？增长或下滑主要来自哪些品类、渠道、系列和产品？",
+      "容声冰箱专业电商增长来自大盘还是份额？"]) {
+      const task = await plan(text);
+      assert.equal(task.question, "BA-01", text);
+      assert.equal(task.args.brand, "容声");
+      assert.equal(task.args.channel, text.includes("专业电商") ? "专业电商" : undefined);
+    }
+    for (const name of ["容声冰箱", "冰箱美的", "海尔洗衣机"]) {
+      for (const channel of ["专业电商", "平台电商"]) {
+        for (const tail of ["增长来自哪里？", "增长来源是什么？", "销量增长来自哪里？", "品牌增量来自哪里？",
+          "增长来自大盘还是份额？", "销量、销额、均价和份额如何变化？增长或下滑主要来自哪些产品？",
+          "增长靠大盘、份额还是产品结构？", "销额增长来自哪里？", "谁拖累了销量？"]) {
+          const text = "近四周" + name + "只看" + channel + "，" + tail;
+          const task = await plan(text);
+          assert.equal(task.question, "BA-01", text);
+          assert.equal(task.args.channel, channel);
+          assert.equal(task.args.weeks, 4);
+          assert.ok(name.includes(task.args.brand));
+          for (const extra of ["市场规模是多少？", "市场销量多少？", "市场份额呢？", "市场销量？",
+            "市场份额是否上升？", "市场销量如何变化？", "市场销售额变了吗？", "大盘销量和销额？"])
+            await assert.rejects(plan(text + extra), Clarify, text + extra);
+          for (const extra of ["市场增量有多少？", "大盘涨了多少？", "市场变化如何？", "市场均价是多少？",
+            "大盘减少了多少？", "市场均价增减多少？", "市场有多少？", "大盘是多少？", "市场多少？"]) {
+            await assert.rejects(plan(text + extra), Clarify, text + extra);
+            await assert.rejects(plan(text.replace(tail, extra + tail)), Clarify, extra + text);
+          }
+        }
+      }
+    }
+    for (const limit of ["华东", "城南店", "仓库", "高端款", "和平台电商", "上周", "3000元以上"])
+      await assert.rejects(plan("容声冰箱只看专业电商" + limit + "，增长来自哪里？"), Clarify, limit);
+    assert.equal((await plan("冰箱平台电商市场规模是多少？")).question, "MR-04");
   });
 }
 
@@ -587,6 +748,7 @@ test("a channel in a catalog name remains part of the name rather than a transac
     ["CR-04", "冰箱" + market + "战场M4-01我方强弱如何"],
     ["MR-04", "冰箱" + market + "的销量"],
     ["BA-04", "冰箱" + market + "组合销量下降"],
+    ["BA-01", "容声冰箱" + market + "增长来自哪里？"],
   ]) {
     if (!existsSync(new URL("./studies/" + id + ".mjs", import.meta.url))) continue;
     const direct = prefix => plan(prefix + query, () => assert.fail("unexpected classifier"));
@@ -606,7 +768,7 @@ test("a channel in a catalog name remains part of the name rather than a transac
 
 test("ignoring a quoted channel requires a study that actually binds the complete market name", async () => {
   const prompt = "冰箱市场「专业电商目录」有哪些战场";
-  for (const id of ["MR-03", "CR-01", "BA-04", "MR-04", "CR-03", "MR-01", "CR-04"]) {
+  for (const id of ["MR-03", "CR-01", "BA-04", "MR-04", "CR-03", "MR-01", "CR-04", "BA-01"]) {
     await assert.rejects(route("冰箱市场「平台电商」有哪些战场", one(id, { args: () => ({ market: "平台电商" }) })), Clarify);
     for (const market of [undefined, "不同市场"]) {
       await assert.rejects(route(prompt, one(id, { args: () => ({ market }) })), Clarify, id);

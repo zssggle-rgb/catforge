@@ -154,16 +154,19 @@ const channelWords = new RegExp([
 
 export function confirmChannelRequest(prompt, { models, question, args, tool }) {
   const brandJoint = question === "CI-01" && tool === "get_brand_profile" && args?.joint === true && !models.length;
-  const outside = brandJoint || ["MR-02", "BA-03"].includes(question) ? prompt.replace(marketName, " ") : prompt;
+  const outside = brandJoint || ["MR-02", "BA-03", "BA-01"].includes(question) ? prompt.replace(marketName, " ") : prompt;
   const only = outside.match(/只看\s*((?:平台|专业)电商)/u);
   if (!only) return;
   if (brandJoint && args.channel === only[1] && args.brand && args.category_code) return;
   const scopedMarket = tool === "get_market_size" && !models.length && args?.channel === only[1] &&
     new Set(outside.match(/(?:平台|专业)电商/gu)).size === 1;
-  if (question === "BA-03") {
-    // BA-03 already consumes each 只看 clause, including market, field and
-    // window. Verify the resulting channel instead of using SKU vocabulary.
-    requireInput(scopedMarket && args.view === "environment" && args.category_code &&
+  if (question === "BA-03" || question === "BA-01") {
+    // Both studies consume every qualifier, including market and window.
+    // Verify their scope instead of applying the SKU vocabulary.
+    const subject = question === "BA-03" ? args?.view === "environment" :
+      args?.view === "brand_performance" && typeof args.brand === "string" &&
+      args.brand.trim() && outside.includes(args.brand);
+    requireInput(scopedMarket && subject && args.category_code &&
       Number.isInteger(args.weeks) && args.weeks > 0 && args.weeks <= 13,
     "请确认品类、成交渠道和业务周，不能缩小到个别机型。");
     return;
@@ -187,6 +190,9 @@ export function subjectPrefix(prefix, tail) {
   // any following brand intact for the same check after SKU resolution.
   const sibling = /(?:^|[\s,。?!、]|冰箱|电商|比较|对比|参照|对照|以及|和|与|跟|看|查)(?:同门|同品牌款|兄弟款)(?:型号为?|是|为|的(?=\p{Script=Han}{2}))?/u;
   prefix = prefix.split(sibling).at(-1);
+  // The removal verb is not the brand. Keep the name after the verb so
+  // “撤下乙牌 XA-305Z” still has to match that exact product.
+  prefix = prefix.split(/(?:^|[\s,。?!、]|电商|冰箱|如果|假设|同时|一起|一同|一并|联合|分别|再|试着|请)(?:撤下|撤掉|下架|移除|停卖|停售)/u).at(-1);
   // 以 and 拿 may be part of the brand. Only strip a leading preposition
   // when the other half of the comparison immediately follows this SKU.
   if (/^\s*(?:作为|用作|当作|为|做|作|当)(?:对标|对照|参考|参照|竞品|对手|标杆)/u.test(tail)) {

@@ -62,7 +62,7 @@ MR-05 为首问，附 CI-05，可带独立的 PS-01 保额试算。用户回复�
 | [CR-05](https://github.com/zssggle-rgb/catforge/issues/175) | 竞争对手研究 · SKU | 双向竞品关系表 | 第1批 | [独立复核通过，已隔离合入](#cr-05) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [analyze_new_competitor_impact](../apps/gtm-mcp/competitor-relations.md) · own / competitor | [catforge-competitor-relations](../tools/openclaw/skills/catforge-competitor-relations/SKILL.md) · [经理简报 1.3](expert-qa/four-brief.md) · [任务分流](expert-qa/task-routing.md) |
 | [CR-06](https://github.com/zssggle-rgb/catforge/issues/176) | 竞争对手研究 · SKU | 双品比较报告 | 第2批 | [独立复核通过，已隔离合入](#cr-06) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [compare_products](../apps/gtm-mcp/competitive-comparison.md) · competitive_comparison | [catforge-competitive-comparison](../tools/openclaw/skills/catforge-competitive-comparison/SKILL.md) · [经理简报 1.3](expert-qa/four-brief.md) · [任务分流](expert-qa/task-routing.md) |
 | [CR-07](https://github.com/zssggle-rgb/catforge/issues/177) | 竞争对手研究 · SKU | 竞品动态与影响清单 | 第3批 | [独立复核通过，已隔离合入](#cr-07) · [经营简报1.3](expert-qa/operating-brief.md) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [analyze_new_competitor_impact](../apps/gtm-mcp/competitor-dynamics.md) · dynamics | [catforge-competitor-dynamics](../tools/openclaw/skills/catforge-competitor-dynamics/SKILL.md) · [任务分流](expert-qa/task-routing.md) |
-| [BA-01](https://github.com/zssggle-rgb/catforge/issues/178) | 经营分析 · 品牌 | 品牌经营表现与增长分解表 | 第5批 | [冰箱隔离回放](#ba-01) | [get_market_size](../apps/gtm-mcp/brand-performance.md) · brand_performance | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
+| [BA-01](https://github.com/zssggle-rgb/catforge/issues/178) | 经营分析 · 品牌 | 品牌经营表现与增长分解表 | 第5批 | [市场、份额与结构分解 1.0 · 待独立验图](#ba-01) | [get_market_size](../apps/gtm-mcp/brand-performance.md) · brand_performance | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/BA-01.md) |
 | [BA-02](https://github.com/zssggle-rgb/catforge/issues/179) | 经营分析 · 品牌 | 品牌经营风险与机会清单 | 第6批 | [冰箱隔离回放](#ba-02) | [get_market_size](../apps/gtm-mcp/brand-risk.md) · brand_risk | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) |
 | [BA-03](https://github.com/zssggle-rgb/catforge/issues/180) | 经营分析 · 品类 | 品类经营环境变化报告 | 第5批 | [报送与同款变化 1.0 · 待独立验图](#ba-03) | [get_market_size](../apps/gtm-mcp/market-environment.md) · environment | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/BA-03.md) |
 | [BA-04](https://github.com/zssggle-rgb/catforge/issues/181) | 经营分析 · 品类 | 产品组合增减贡献表 | 第3批 | [本品双向贡献 1.1 · 渠道问法待复核](#ba-04) | [get_market_size](../apps/gtm-mcp/portfolio-performance.md) · portfolio | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/BA-04.md) |
@@ -83,6 +83,10 @@ MR-05 为首问，附 CI-05，可带独立的 PS-01 保额试算。用户回复�
 | [EV-03](https://github.com/zssggle-rgb/catforge/issues/196) | 经营效果验证 | 其他产品、产品组合及品牌整体影响分析 | 待数据 | 待数据 | — | — |
 | [EV-04](https://github.com/zssggle-rgb/catforge/issues/197) | 经营效果验证 | 继续、调整或停止的建议及依据 | 待数据 | 待数据 | — | — |
 
+### 新品的目标人群和产品线分工
+
+[共用入口](../tools/openclaw/manager-answer/study.mjs)对“定义一款新冰箱，面向哪些人”优先核对 PI-01 的目标客群。单问某品牌现有产品服务谁沿用 CI-01。“哪些型号负责主销、升级或补位，哪些应当合并或退出”结合战场和价位提出时，由 PI-03 核实本品组合。查询竞争品牌的主销档位沿用 CR-01。另问品牌现状或对手时保留两项意图，先明确本次要核对的研究。分题须已安装且能按完整原问核对范围。
+
 ### 价格体系与相邻型号的价值
 
 PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各档关系，“相邻型号多提供什么价值才值得拉开价差”问的是加价依据。前者要区分 PS-01 单款试价，后者要区分 PR-01 品牌价值和 PR-03 品类价值地图。明确询问跨渠道价序时需要两个渠道和基准方向。渠道、品牌、业务周及活动授权由 PS-03 原问校验。另问单款调价或单独索要价值地图时继续分题。
@@ -94,6 +98,7 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 | [PR-01 品牌产品价值](#pr-01) | 研究指定品牌的跨款支撑，保留品牌和价值编码 | [品牌与品类分流](expert-qa/delivery-contract.md#品牌与品类分流) |
 | [PR-03 产品价值地图](#pr-03) | 研究品类供给与覆盖生意，保留目录原名和查询周期 | [原问及冲突用例](../tools/openclaw/manager-answer/study.test.mjs) |
 | [MR-01 品牌市场地位](#mr-01) | 查看一个主品牌对整个品类的份额，保留所选渠道 | [品牌与品类分流](expert-qa/delivery-contract.md#品牌与品类分流) |
+| [BA-01 品牌增长来源](#ba-01) | 核实指定品牌、市场与渠道后判断增长来自哪里，独立的市场规模问题另行确认 | [增长来源与规模](expert-qa/delivery-contract.md#品牌增长来源与市场规模) |
 | [MR-04 市场容量与份额](#mr-04) | 按品牌或细分市场查看构成，使用同一范围分母 | [品牌与市场对照](../tools/openclaw/manager-answer/study.test.mjs) |
 
 ### 竞争品牌布局与品类范围
@@ -380,9 +385,9 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 **品牌经营表现与增长分解表**　[问题与 PR](https://github.com/zssggle-rgb/catforge/issues/178) · [调用说明](../apps/gtm-mcp/brand-performance.md) · [研究程序](../apps/gtm-mcp/src/catforge_gtm/brand_performance.py) · [冰箱回放](expert-qa/BA-01.md)
 
-- **程序与时机**　MR-01 位置及 BA-04 可比组合贡献可用后，分别读各期观察份额和同成员增长。按已核实事实主品牌查授权集合，单列其中本品数量和可比市场分母。
-- **调用与复用**　`get_market_size` 指定品类、`brand` 及 `view=brand_performance`。内部保存 BrandPerformance 1.0，逐渠道保留量额、均价、份额及基础市场、系列、单品贡献，供 BA-02 和 EV-03。
-- **交付边界**　隔离验收限定冰箱品类。基期为零或缺报时增速未知。渠道合计、品类间增长和实际归因需另有证据。
+- **程序与时机**　同版 MR-01 观察位置和 BA-04 双向贡献方法可用后，查询时按事实主品牌全授权名单分渠道核齐报同款。[增长分解](../apps/gtm-mcp/src/catforge_gtm/brand_drivers.py) 按量额分市场与份额，按均价分结构与同款成交价，分页前核对全部单款、系列和基础市场，单列本品数。
+- **调用与复用**　`get_market_size` 传品类、`brand`、`view=brand_performance` 和期间。沿用 BrandPerformance 1.0，增加 `driver_version=1.0`、`drivers`、`mix`、`contributions` 和报送名单，供 BA-02、EV-03 同版复用。[分题程序](../tools/openclaw/manager-answer/studies/BA-01.mjs) 核对查询、原证和原答，[Skill](../tools/openclaw/skills/catforge-business-performance/studies/BA-01.md) 限定 PICK 选择。
+- **交付边界**　[本轮记录](expert-qa/delivery/BA-01.md) 区分历史冰箱回放与合成反例。零基期或缺报不算增速，无有效单款价格不外推结构。渠道合计、跨品类与经营归因另需证据。待独立验图、部署及业务验收。
 
 ## BA-02
 
@@ -488,6 +493,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 - **验证边界**　仅冰箱隔离样本。[渠道限定检查](../tools/openclaw/manager-answer/study-kit.mjs)识别指定门店、地区或自定价格段时先澄清，不能用整渠道代替局部数据。正式产品取舍需核对使用体验、成本和可制造性，本次给出待验证的候选与验收要求。
 
 ## PI-03
+
+**独立确认入口**　[试算契约](expert-qa/delivery-contract.md)和[名单校验](../tools/openclaw/manager-answer/confirmed-pricing.mjs)要求同一连接先核完整 BA-04 名册，点名单撤与联撤互斥。普通观察不发起点名试算。[合成校验](../tools/openclaw/manager-answer/confirmed-pricing.test.mjs)覆盖身份和范围，真实授权、分题服务及覆盖结论单独验收。
 
 **产品布局方案**　[隔离回放](expert-qa/PI-03.md) · [调用说明](../apps/gtm-mcp/portfolio-plan.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/portfolio_plan.py)
 
