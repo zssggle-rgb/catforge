@@ -100,7 +100,8 @@ def execute(plan, checksum, agent, workspace):
     pilot, accepted, spent = approved(cfg, order, workspace, data)
     budget = cfg["max_calls"]
     limit = cfg["batches"]
-    require(type(budget) is int and type(limit) is int and 0 <= limit <= budget <= MAX_CALLS - spent
+    require(type(budget) is int and type(limit) is int and 0 <= budget <= MAX_CALLS - spent
+            and 0 <= limit <= MAX_CALLS and (limit <= budget or cfg.get("prior"))
             and (pilot or limit <= 3), "模型预算越界")
     out = plan.parent / "differences" / name
     messages = plan.parent / "orders" / name

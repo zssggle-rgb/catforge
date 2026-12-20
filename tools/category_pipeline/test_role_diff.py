@@ -105,6 +105,10 @@ class TestDifference(TestCase):
             self.data["facts"]["index"][k]["passages"]["r"]["text"] = text
         self.votes[0][3] = texts
         self.assertFalse(audit.screen(self.data, self.votes))
+        for k, text in zip("ab", ("自动变速调节器", "采用自动变速调节技术")):
+            self.data["facts"]["index"][k]["passages"]["r"]["text"] = text
+        self.votes[0][3] = ["自动变速调节器", "采用自动变速调节技术"]
+        self.assertFalse(audit.screen(self.data, self.votes))
 
     def test_reject_altered_result(self):
         graph = build.generate(self.data, self.keys, self.votes)
@@ -122,6 +126,39 @@ class TestDifference(TestCase):
             audit.verify(graph, self.data, self.keys, self.votes*2)
         with self.assertRaises(ValueError):
             build.generate(self.data, ["a", "a"], [])
+
+    def test_frozen_core_and_review(self):
+        with TemporaryDirectory() as tmp, patch.object(job.upstream, "inputs", return_value=self.data), \
+                patch.object(job.upstream.audit, "verify", return_value={}):
+            ws = Path(tmp)
+            link = {"model": "fake"}
+            for i, key in enumerate(("baseline", "evidence_plan", "field_plan", "peer_plan",
+                                     "plan", "plan", "plan")):
+                path = ws / (str(i) + ".json")
+                link = {key: str(path), key + "_sha256": job.seal(path, link)}
+            name = "core"
+            version = job.upstream.program_hash()
+            plan = ws / "plan.json"
+            key = job.seal(plan, dict(link, action=job.upstream.ACTION, run_id=name, program_sha256=version,
+                                      skus=self.keys))
+            order = dict(action=job.upstream.ACTION, run_id=name, plan_sha256=key, stage="full", count=len(self.keys))
+            folder = ws / "roles" / name
+            folder.mkdir(parents=True)
+            files = {k: job.seal(folder / (k + ".json"), self.data[which])
+                     for k, which in (("graph", "core"), ("masks", "masks"))}
+            manifest = folder / "manifest.json"
+            digest = job.seal(manifest, dict(order=order, files=files, status="candidate", skus=self.keys,
+                                             program_sha256=version, source={}, scope={}, counts={}))
+            job.seal(ws / (name + "-order.json"), order)
+            job.seal(ws / (name + "-ack.json"), job.receipt(order, digest))
+            proof = dict(manifest=str(manifest), sha256=digest, decision="pass", reviewer="independent",
+                         checks=dict.fromkeys(job.upstream.CHECKS, True))
+            review = ws / "independent.json"
+            cfg = dict(plan=str(plan), plan_sha256=key, manifest_sha256=digest, review_sha256=job.seal(review, proof))
+            self.assertEqual("fake", job.inputs(cfg, ws)["model"])
+            review.write_text("{}")
+            with self.assertRaisesRegex(ValueError, "摘要"):
+                job.inputs(cfg, ws)
 
     def test_signed_gate(self):
         with TemporaryDirectory() as tmp, patch.object(job, "inputs", return_value=self.data), \
