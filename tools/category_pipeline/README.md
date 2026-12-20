@@ -1,5 +1,24 @@
 # CatForge 品类图谱分段执行
 
+## 市场角色的竞争事实与证据（#229，PR-03 与 MR-04）
+
+此步只封存 `role-facts-v1` 候选，供后续判断使用。旧 `market_roles.py` 用于复现原始批次，不能把旧角色标签接到新战场。
+
+```sh
+python3 -B tools/category_pipeline/role_facts_order.py "$PLAN" "$PLAN_SHA256" \
+  --agent "$OPENCLAW" --workspace "$WORKSPACE"
+```
+
+计划含 `action=project_role_facts`、唯一 `run_id`、源码 `commit`、`role_facts_order.program_hash()` 生成的 `program_sha256`、已核收全量整机比较 v2 的 `plan`、`plan_sha256`、`manifest_sha256` 和 `skus`。执行器复验上游来源、原始判读和当前复核状态，OpenClaw 登记范围和核收候选，建图过程无新增模型请求。输出位于计划旁的 `facts/<run_id>/`。
+
+先选跨品牌小样。小样只对指定机型输出逐对比较，市场按完整成员计算。独立验收单包括 `decision=pass`、`reviewer`、小样 `manifest` 与 `sha256`，以及分别通过 `denominators`、`competition`、`counterexamples`、`unknown`、`replay` 的 `checks`。全量计划增加 `pilot={path, sha256}` 指向该单。应复用同一程序、输入和提交。执行器重验小样、核对全量中全部小样市场和证据，任何变化均停止封存。
+
+- `markets` 区分市场成交、画像覆盖、未匹配及仅待核。按市场内 SKU 去重，各战场销量不可累加。配置分布只收登记原值，空缺不能当成无。无本期市场的机型保留在 `unplaced` 和证据索引中。
+- `fields` 保留主推、可选在内的有效范围。只有同战场标准直连指向核心理由且该战场主推，才计因素主推。竞争对限同段跨品牌，至少一方将另一方列为主要竞品。无向计数，保留双方各自的复核状态。敏感性测试固定榜单，逐品牌剔除，另去销量最高的主推款，销量相同按机型代码先后。缺量时去头款结果待核。
+- `products` 的比较池保留同品牌与跨段反例。按对手代码查 `index`。只有保留与收窄可展示局部引文。共同或对手单侧战场可沿 `context` 查购买理由及同一原始资料条目中的标准线索。后者和检索命中均不自动支持结论。图内来源与上游摘要可复核，不能据此推断消费者偏好或成交原因。
+
+隔离验收记录（2026-12-20）以 `7f656f0d` 复用 `bp229-f1`。首轮小样缺少同源标准回查路径，修正后 `mf229-p2` 验收单 `73b45483c568`。全量 `mf229-f1` 清单 `ece77f76d4e4`，图 `f9de83d1733f`，独立单 `f6c14d5b8379`。本步未修改上游资料或发布。
+
 ## 整机购买理由与反例回查（#229）
 
 用隔离候选环境执行。上游是已经核收的全量 `role_evidence_order.py` v2 计划和清单。只写新运行目录，不改原图和竞品榜。沿用现有执行器及模型环境。

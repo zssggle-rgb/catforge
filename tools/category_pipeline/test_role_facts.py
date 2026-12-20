@@ -125,6 +125,32 @@ class TestFacts(TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 audit.verify(copy, self.data, self.keys)
 
+    def test_sealed_upstream_and_mismatched_version(self):
+        data = self.data
+        ws_name = "baseline"
+        with TemporaryDirectory() as tmp, patch.object(job.upstream, "inputs", return_value=data), \
+                patch.object(job.upstream.audit, "verify", return_value={}):
+            ws = Path(tmp)
+            plan = ws / "plan.json"
+            sha = job.seal(plan, dict(run_id=ws_name, program_sha256=job.upstream.program_hash(),
+                                      action=job.upstream.ACTION, skus=self.keys))
+            order = dict(run_id=ws_name, action=job.upstream.ACTION, plan_sha256=sha, stage="full", count=4)
+            folder = ws / "comparisons" / ws_name
+            folder.mkdir(parents=True)
+            graph = dict(schema="reason-comparison-v2", products=data["reviews"])
+            files = dict(graph=job.seal(folder / "graph.json", graph), votes=job.seal(folder / "votes.json", []))
+            report = dict(order=order, status="candidate", files=files, scope=data["scope"], counts={},
+                          source=data["pin"], skus=self.keys)
+            checksum = job.seal(folder / "manifest.json", report)
+            job.seal(ws / "baseline-order.json", order)
+            job.seal(ws / "baseline-ack.json", job.receipt(order, checksum))
+            cfg = dict(plan=str(plan), plan_sha256=sha, manifest_sha256=checksum)
+            data["source"] = {}
+            self.assertEqual(job.inputs(cfg, ws)["pins"]["comparisons"], files["graph"])
+            data["scope"] = {"version": "other"}
+            with self.assertRaisesRegex(ValueError, "范围"):
+                job.inputs(cfg, ws)
+
     def test_gate(self):
         with TemporaryDirectory() as tmp, patch.object(job, "inputs", return_value=self.data), \
                 patch.object(job, "submit", register):
