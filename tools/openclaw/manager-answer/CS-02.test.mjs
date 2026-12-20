@@ -182,6 +182,23 @@ test("CS-02 preserves every declared condition across direct and group SKU choic
     assert.notEqual(brief("，" + prefix + "门店可用").channels[0].availability, "available");
 });
 
+test("CS-02 keeps declarations and later restrictions after either width of punctuation", async () => {
+  const { plan } = await import("./task.mjs");
+  for (const model of ["容声505", "容声 BCD-505Q50CZLBD"]) {
+    for (const mark of ["？", "?", "！", "!", "，", ",", "。", ".", "；", ";"]) {
+      const prompt = model + "面向小厨房家庭的宣传方案怎么做" + mark +
+        "门店可用，目标是合格咨询，有同款展机和素材许可" + mark + "产品审核已通过";
+      const before = (await plan(prompt)).args.campaign_brief;
+      assert.deepEqual(before, { goal: "qualified_inquiry", confirmed: ["review"],
+        channels: [{ channel: "store", availability: "available", resources: ["同款展机", "素材许可"] }] });
+      const changed = (await plan(prompt + mark + "现审核未通过" + mark + "但展机已被调走")).args.campaign_brief;
+      assert.equal(changed.confirmed, undefined);
+      assert.deepEqual(changed.channels[0].resources, ["素材许可"]);
+      await assert.rejects(plan(prompt + mark + "这两项均不能使用"), Clarify);
+    }
+  }
+});
+
 test("CS-02 cannot use a general licence for restricted footage or demonstrations", async () => {
   const { dispatch } = await import("./dispatch.mjs");
   const video = "短视频可用，目标是记住卖点，有同款样机和素材许可";

@@ -43,7 +43,8 @@ function match({ prompt, models }) {
 }
 
 const ambiguous = "请明确哪一个渠道或哪项素材被撤回或仍待确认。";
-const clauses = text => text.split(/[，,。！？；;\n]|但是?|不过|然而|可是|后来/).filter(Boolean);
+// All declarations share the modelText-normalized input from withoutSubject.
+const clauses = text => text.split(/[,。.!?;\n]|但是?|不过|然而|可是|后来/).filter(Boolean);
 const collective = /以上|上述|前述|前面|此前|之前|这些|它们|这批|那批|这俩|那俩|两者|二者|双方|各项|[二两三四五六七八九\d]+(?:样|件|项|个|份)|全部|一概|统统|一律|均|都/;
 const uncertainUse = /不|未|无|没|否|待|停|撤|禁|取消|暂停|暂缓|暂时|暂且|暂缺|拒绝|限制|失效|到期|过期|收回|退回|作废|冻结|存疑|受限|再议|待定|另议|搁置|有变|另说|有问题|再确认|先等等|作罢|勿|别/;
 const coordinatedAssets = new RegExp("^(?:(?:和|及|与|、|以及)(?:" + assetName + "))*$");
@@ -239,7 +240,7 @@ function args(ctx) {
   const declarationsText = withoutSubject(prompt, models[0]);
   requireSupportedUse(declarationsText);
   const brief = { goal: choices[0]?.[0] ?? null, channels: readChannels(declarationsText) };
-  const checks = readApprovals(text);
+  const checks = readApprovals(declarationsText);
   if (checks.length) brief.confirmed = checks;
   // Delegate customer constraints and the question-number lock to CS-01.
   const declarations = [media.source, ...resources.map(([, cue]) => cue.source), ...approvals.map(([, cue]) => cue.source)];
