@@ -37,7 +37,7 @@ function periods(text) {
 
 // Only consume supported scope words. A shop, brand or price filter must never disappear.
 const language = new RegExp([
-  /请问|请你|帮我|给我|麻烦|想了解|想知道|看看|看一下|看下|查一下|查询|分析|比较|对照|对比|相比|比起|只看|请|看|查|vs/,
+  /请问|请你|帮我|给我|麻烦|想了解|想知道|看看|看一下|看下|查一下|查询|分析|比较|对照|对比|相比|比起|请|看|查|vs/,
   /平台电商|专业电商|按渠道|分渠道|各渠道|冰箱|全品类|品类|大盘|(?:基础|细分)?市场|(?:价值)?战场|编码|经营|环境/,
   /需求|消费者|关联|产品|货品|竞争|格局|对手|竞品|我方|我们|本品|我品|同款|销额|销售额|份额/,
   /增量|增长|扩大|扩张|转向|流向|发生|变化|变动|变了|改变|受益|吃到|吃掉|拿到|跟上|跟没跟上|赶上|趋势|变/,
@@ -45,9 +45,23 @@ const language = new RegExp([
   /分别|整体|全部|最新|最近|近期|本期|截至|截止到|末周|两期|有没有|是否|是不是|还是|以及|和|与|及|的|了|有|吗|呢|没|在|中|内|是|都|对|比|些|啥|[\s，,。？?！!、：:；;（）()]/,
 ].map(p => p.source).join("|"), "giu");
 
+// Remove 只看 only from a clause that maps in full to the filters below.
+// In particular, words like 本品 and 末周 may describe the question but
+// cannot narrow the authorized roster or change the comparison period.
+function scopedPrompt(prompt) {
+  const scope = prompt.replace(marketName, "◇").replace(doors, "◇")
+    .replace(/(?:价值战场|战场)?\s*\bM\d+(?:-\d+)?\b/giu, "◇")
+    .replace(weeksPattern, "◇").replace(/(?:平台|专业)电商/gu, "◇");
+  for (const part of scope.split(/只看|仅看/gu).slice(1)) {
+    requireInput(/^(?:\s*◇)+\s*(?:$|[，,。？！?!；;]|(?:的)?(?:市场、需求|大盘、需求|经营环境|增长往哪))/u.test(part),
+      "请把限定范围写成渠道、市场原名、战场编号或明确周数。本题不能只查单方、同款或末周。");
+  }
+  return prompt.replace(marketName, " ").replace(/只看|仅看/gu, " ");
+}
+
 function args({ prompt, category, models, channel, channels = [], dimension }) {
   requireInput(category && !models.length && !dimension, "请明确品类，本题按授权范围看环境变化。");
-  const plain = prompt.replace(marketName, " ");
+  const plain = scopedPrompt(prompt);
   const names = [...prompt.matchAll(marketName)].map(m => m[1].trim()).concat(plain.match(doors) ?? []);
   const market = names[0];
   const fields = (plain.match(fieldPattern) ?? []).map(f => f.toUpperCase());

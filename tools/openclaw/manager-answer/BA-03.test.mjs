@@ -52,3 +52,20 @@ test("single-domain questions stay with their original studies", async () => {
     ["容声505销量下降，应该先查市场还是先查自己？", "BA-06"],
   ]) assert.equal((await route(prompt)).question, id);
 });
+
+test("BA-03 requires each 只看 clause to resolve to an explicit query constraint", async () => {
+  let calls = 0;
+  const signal = new AbortController().signal;
+  for (const scope of ["本品", "竞品", "我方", "同款", "末周", "本期", "需求", "销额", "份额",
+    "多门冰箱的本品", "市场「厨房」竞品", "市场「厨房」，只看我品", "平台电商的末周", "我方专业电商"]) {
+    const text = original + "只看" + scope;
+    await assert.rejects(dispatch(text, signal, { read: () => { calls++; } }), Clarify, text);
+  }
+  assert.equal(calls, 0);
+  for (const [scope, filter] of [
+    ["多门冰箱平台电商", { market: "多门冰箱", channel: "平台电商" }],
+    ["基础市场「厨房」", { market: "厨房" }],
+    ["市场「厨房」战场M1", { market: "厨房", fields: ["M1"] }],
+  ]) assert.deepEqual((await route(original + "只看" + scope)).args, { ...query, ...filter });
+  assert.deepEqual((await route("只看近两周，冰箱增长往哪走，谁吃到，我们跟上没？")).args, { ...query, weeks: 2 });
+});
