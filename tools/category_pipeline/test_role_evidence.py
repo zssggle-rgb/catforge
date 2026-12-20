@@ -98,6 +98,18 @@ class Grounding(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build.propose(self.data, lambda *args: result)
 
+    def test_weak_claim_and_disputed_local_quote(self):
+        for title, text, quote, decision in [("稳固静音", "稳固", "稳固", False),
+                                             ("稳固静音", "兼顾稳固静音", "静音", True),
+                                             ("clear bright", "clear", "bright panel", True)]:
+            self.assertEqual(build.echoes(title, text, quote), decision)
+        self.votes[0]["w"] = []
+        self.data["comparison"]["products"]["a"]["evidence"]["light"] = [
+            dict(ref="x", slot="e", evidence_id="a", object_match=True, claims=[0], quote="light")]
+        graph = build.generate(self.data, self.votes)
+        self.assertEqual(audit.verify(graph, self.data, self.votes)["local_review"], 1)
+        self.assertEqual(graph["pairs"]["a"]["b"]["axes"]["carry"]["both"], [])
+
     def test_gate(self):
         with self.assertRaises(ValueError):
             job.approved({}, dict(stage="full"), None, self.data)

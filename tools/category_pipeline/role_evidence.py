@@ -21,6 +21,7 @@ class Grounding(TypedDict):
     reasons: list[str]
     claims: list[str]
     standards: list[str]
+    basis: str
 
 
 class EvidenceGraph(TypedDict):
@@ -103,6 +104,15 @@ def material(data, sku):
                 reasons=reasons, parameters=params, conflicts=conflicts(doc, params, data["market"]))
 
 
+def echoes(title, reason, quote):
+    """Screen noisy claim-index suggestions, never create facts from lexical overlap."""
+    words = set(re.findall(r"[a-z0-9]+", title.lower()))
+    parts = words | set(re.findall(r"(?=([一-鿿]{2}))", title))
+    matched = {word for word in parts if word in reason.lower() or word in quote.lower()}
+    return (title.lower() in quote.lower() or title.lower() in reason.lower()
+            or len(matched) >= 2 and any(word in reason.lower() for word in matched))
+
+
 def build_product(data, sku, directory):
     item = material(data, sku)
     claims = data["comparison"]["products"][sku]["evidence"]
@@ -127,7 +137,9 @@ def build_product(data, sku, directory):
         old = sorted({c for e in link["evidence"] if e["reason"] in active for c in e["drivers"]})
         paths: dict[str, Grounding] = {}
         for code, hits in found.items():
-            if not active or q not in directory[code]["agreed"]:
+            meta = directory[code]
+            disputed = q in meta["review"]
+            if not active or not (disputed or q in meta["agreed"]):
                 continue
             pivots, direct, readback = set(), set(), set()
             for hid in active:
@@ -135,13 +147,20 @@ def build_product(data, sku, directory):
                 refs = set(h["refs"])
                 direct_ids = {r for r in set(hits["standards"]) & set(h["standards"])
                               if refs.intersection(questions[r]["refs"])}
-                extra = refs.intersection(hits["claims"])
+                extra = {r for r in refs.intersection(hits["claims"])
+                         if echoes(meta["name"], h["text"], item["passages"][r]["text"])}
+                if disputed:
+                    # A disputed mapping can be displayed ONLY as a local, flagged lead.
+                    direct_ids = {r for r in direct_ids if extra.intersection(questions[r]["refs"])}
+                    extra = {r for r in extra if any(r in questions[t]["refs"] for t in direct_ids)}
                 if direct_ids or extra:
                     pivots.add(hid)
                     direct.update(direct_ids)
                     readback.update(extra)
             if pivots:
-                paths[code] = dict(reasons=sorted(pivots), standards=sorted(direct), claims=sorted(readback))
+                basis = "disputed" if disputed else "standard" if direct else "supplement"
+                paths[code] = dict(reasons=sorted(pivots), standards=sorted(direct), claims=sorted(readback),
+                                   basis=basis)
         fields[q] = dict(level=link["level"], config=sorted(link["config"]), active=active, prior=old,
                          paths=paths, held=sorted(set(old) - paths.keys()))
     return dict(item, factors=found, fields=fields)
@@ -175,7 +194,8 @@ def generate(data, votes) -> EvidenceGraph:
                 if not field["paths"]:
                     continue
                 target = right["fields"].get(q, {}).get("paths", {})
-                both = field["paths"].keys() & target.keys()
+                both = {c for c in field["paths"].keys() & target.keys()
+                        if field["paths"][c]["basis"] == target[c]["basis"] == "standard"}
                 recall = (field["paths"].keys() & right["factors"].keys()) - both
                 axes[q] = dict(both=sorted(both), readback=sorted(recall),
                                unknown=sorted(field["paths"].keys() - right["factors"].keys()))

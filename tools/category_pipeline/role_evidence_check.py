@@ -68,7 +68,17 @@ def _source(item, data, sku, names):
     return whole, cp, index
 
 
-def _paths(data, sku, item, names, allowed, counts):
+def _echo(title, text, original):
+    title, text, original = title.lower(), text.lower(), original.lower()
+    if title in text or title in original:
+        return True
+    terms = set(re.findall("[a-z0-9]+", title))
+    terms.update(title[i:i+2] for i in range(len(title)-1) if re.fullmatch("[一-鿿]{2}", title[i:i+2]))
+    present = {x for x in terms if x in text}
+    return bool(present) and len(present.union(x for x in terms if x in original)) > 1
+
+
+def _paths(data, sku, item, names, allowed, views, counts):
     whole, cp, index = _source(item, data, sku, names)
     links = data["purposes"]["products"][sku]["links"]
     require(item["fields"].keys() == links.keys(), "战场遗漏或凭空增加")
@@ -94,15 +104,26 @@ def _paths(data, sku, item, names, allowed, counts):
                     continue
                 for code in source["codes"]:
                     before.add(code)
-                    if topic in allowed[code] and visible.intersection(source["source"]["refs"]):
+                    overlap = visible.intersection(source["source"]["refs"])
+                    if topic in allowed[code] and overlap:
                         want[code]["standards"].add(rid)
                         want[code]["reasons"].add(hid)
+                    elif topic in views[code]:
+                        for ref in overlap & index[code]["claims"]:
+                            if _echo(data["drivers"][code]["name"], h["text"], item["passages"][ref]["text"]):
+                                want[code]["standards"].add(rid)
+                                want[code]["claims"].add(ref)
+                                want[code]["reasons"].add(hid)
             for ref in visible:
                 for code in claims[ref]:
-                    if topic in allowed[code]:
+                    if topic in allowed[code] and _echo(data["drivers"][code]["name"], h["text"],
+                                                        item["passages"][ref]["text"]):
                         want[code]["claims"].add(ref)
                         want[code]["reasons"].add(hid)
         paths = {c: {t: sorted(v) for t, v in row.items()} for c, row in want.items()}
+        for c, z in paths.items():
+            z["basis"] = ("disputed" if topic not in allowed[c] else
+                          "standard" if z["standards"] else "supplement")
         require(item["fields"][topic] == dict(level=link["level"], config=sorted(link["config"]),
                 active=sorted(active), prior=sorted(before), paths=paths, held=sorted(before - paths.keys())),
                 "战场证据串接、遗漏或重复")
@@ -114,7 +135,8 @@ def _paths(data, sku, item, names, allowed, counts):
             counts["retained"] += len(before & paths.keys())
             counts["added"] += len(paths.keys() - before)
             counts["held"] += len(before - paths.keys())
-            counts["direct"] += sum(bool(z["standards"]) for z in paths.values())
+            counts["direct"] += sum(z["basis"] == "standard" for z in paths.values())
+            counts["local_review"] += sum(z["basis"] == "disputed" for z in paths.values())
             counts["supplement_only"] += sum(not z["standards"] for z in paths.values())
             for z in paths.values():
                 independent.update(z["reasons"])
@@ -140,7 +162,8 @@ def _pairs(graph, main, counts):
                 right = products[opponent]
                 buckets = dict(both=[], readback=[], unknown=[])
                 for c in sorted(field["paths"]):
-                    if c in right["fields"].get(q, {}).get("paths", {}):
+                    end = right["fields"].get(q, {}).get("paths", {}).get(c, {})
+                    if end.get("basis") == "standard" and field["paths"][c]["basis"] == "standard":
                         kind = "both"
                     else:
                         kind = "readback" if c in right["factors"] else "unknown"
@@ -165,16 +188,17 @@ def verify(graph, data, votes):
     names = {v["name"]: k for k, v in drivers.items()}
     require(len(names) == len(drivers), "同名因素不能反查")
     counts = Counter(skus=len(products), drivers=len(drivers))
-    allowed, used, fields = {}, defaultdict(list), defaultdict(lambda: defaultdict(list))
+    allowed, union, used, fields = {}, {}, defaultdict(list), defaultdict(lambda: defaultdict(list))
     for code in drivers:
         views = [set(v[code]) for v in votes]
         require(set.union(*views) <= data["topics"].keys(), "目的越界")
         allowed[code] = set.intersection(*views)
+        union[code] = set.union(*views)
         counts["agreed"] += len(allowed[code])
         counts["disputed"] += len(views[0] ^ views[1])
     for sku in sorted(products):
         item = products[sku]
-        _paths(data, sku, item, names, allowed, counts)
+        _paths(data, sku, item, names, allowed, union, counts)
         for c in item["factors"]:
             used[c].append(sku)
         for q, field in item["fields"].items():
