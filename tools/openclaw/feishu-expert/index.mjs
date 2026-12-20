@@ -70,7 +70,7 @@ function compactCache(map, now) {
 
 export function createHandler({ agentId, socket }, { ask = askWorker, send = replyCard, studyIntent = hasStudyIntent,
   bind = bindCard, follow = followWorker, now = Date.now, log = () => {} } = {}) {
-  const memory = new Map(), seen = new Map(), pending = new Set();
+  const memory = new Map(), seen = new Map(), pending = new Set(), clarifications = new Map();
   return async (event, ctx) => {
     const c = event.ctx;
     const session = c?.SessionKey || event.sessionKey;
@@ -79,15 +79,16 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
         !["group", "direct"].includes(c.ChatType) ||
         ![c.SenderId, c.To].every(value => typeof value === "string" && value.trim()) ||
         event.sendPolicy !== "allow" || event.suppressUserDelivery ||
-        event.suppressReplyLifecycle || event.isTailDispatch || event.images?.length) return;
+        event.suppressReplyLifecycle || event.isTailDispatch) return;
     const text = String(c.CommandBody || c.RawBody || c.BodyForAgent || "").trim();
-    if (!text || text.startsWith("/") || (c.InboundEventKind && c.InboundEventKind !== "user_request")) return;
+    if (c.InboundEventKind && c.InboundEventKind !== "user_request") return;
     const key = createHash("sha256").update(JSON.stringify([c.AccountId, session,
       c.ChatType, c.To, c.SenderId, c.MessageThreadId])).digest("hex");
     const message = c.MessageSid || c.MessageSidFull;
     const time = now();
     compactCache(memory, time);
     compactCache(seen, time);
+    compactCache(clarifications, time);
     const done = (status, final = 0) => {
       log(status);
       ctx.recordProcessed("completed", { reason: "catforge_" + status });
@@ -99,6 +100,11 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
     const prior = memory.get(key);
     // A quote of a different card must never silently select the latest SKU.
     const quoted = [c.ReplyToId, c.ReplyToIdFull].filter(Boolean);
+    // The notice has no card receipt. Never attach quoted replies to it.
+    const waiting = clarifications.get(key);
+    clarifications.delete(key);
+    if (!text || text.startsWith("/") || event.images?.length) return;
+    const supplement = !prior && !quoted.length && waiting?.values.includes(text) ? waiting : null;
     const number = short.exec(text);
     const matching = prior && choices(prior).findIndex(q => q === text);
     const index = number ? Number(number[1]) - 1 : matching ?? -1;
@@ -113,7 +119,7 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
     const contextual = !explicit && index < 0 && prior && !model &&
       (change || (study ? /^(?:那)?(?:它|这款|这台)/u.test(text)
         : shortContext.test(text) || (business && contextQuestion.test(text))));
-    if (!explicit && !(prior && index >= 0) && !contextual && !study && !(model && business)) return;
+    if (!supplement && !explicit && !(prior && index >= 0) && !contextual && !study && !(model && business)) return;
     if (prior && (index >= 0 || contextual) && quoted.some(id => prior.message !== id))
       return notice("请针对最新卡片回复，或带上完整型号重新提问。");
     if (contextual && prior.models.length && index < 0) return notice("请先回复卡片序号确定型号。");
@@ -136,7 +142,7 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
             typeof item.answer !== "string" || !item.answer.trim()) return notice(unavailable);
         card = followCard({ question, answer: item.answer });
       } else {
-        let prompt = text.replace(/^专家(?:分析|研究)?[\s，,：:]+/, "");
+        let prompt = supplement ? text + "，" + supplement.prompt : text.replace(/^专家(?:分析|研究)?[\s，,：:]+/, "");
         const selected = prior && index >= 0 ? prior.models[index] : null;
         if (selected) prompt = selectedQuestion(prior, selected);
         else if (contextual && prior.binding && !prior.models.length) {
@@ -148,7 +154,17 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
         } else if (contextual) prompt = "上次问题为「" + prior.prompt + "」。本次问题为「" + text + "」。沿用原型号重新查询。";
         const resume = selected ? continueWith(prior, selected) : undefined;
         result = await ask(socket, prompt, signal, resume, { session: key, origin: message });
-        if (result.clarification) return notice(result.clarification);
+        if (result.clarification) {
+          const offer = result.supplement;
+          if (!offer || selected || contextual || supplement) return notice(result.clarification);
+          signal.throwIfAborted();
+          const field = offer.question === "MR-05" ? "品类" : "成交渠道";
+          const sent = notice("请确认" + field + "。两分钟内直接回复" + offer.values.join("、") +
+            "中的一项，我会保留原问题和机型继续查询。");
+          if (sent.queuedFinal) clarifications.set(key, { ...offer, prompt, until: now() + 120_000 });
+          return sent;
+        }
+        if (supplement && result.question !== supplement.question) return notice(unavailable);
         if (result.text !== result.report + "\n\n" + result.action || !result.version || !result.source)
           throw Error("missing verified brief");
         if (selected && !selectionMatches(prior, result, selected, resume))
