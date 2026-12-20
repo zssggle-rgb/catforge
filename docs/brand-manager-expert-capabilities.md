@@ -323,6 +323,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 ## BA-06
 
+与 PS-01 [联合判断弱销与降价](expert-qa/delivery-contract.md#范围选款和联合问题)时，先核对弱销和恢复，再交付同款同渠道试算。缺渠道保留诊断。
+
 **单品经营诊断**　[问题与 PR](https://github.com/zssggle-rgb/catforge/issues/183) · [调用说明](../apps/gtm-mcp/product-diagnosis.md) · [结构化计算](../apps/gtm-mcp/src/catforge_gtm/product_diagnosis.py) · [冰箱回放](expert-qa/BA-06.md)
 
 - **程序与时机**　BA-05 成交、MR-05 市场位置与 CR-07 竞品动态同版可用后，逐渠道比较本款与大盘其他可比成员、具名同门及主要竞品。给出支持、反例和缺证，并可回查选购关系、份额分母和各自的周成交与采价时间。
@@ -408,6 +410,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 - **本轮交付**　[分题入口](../tools/openclaw/manager-answer/studies/PS-03.mjs)按原问锁定方向和范围。[核价程序](../apps/gtm-mcp/src/catforge_gtm/pricing_review.py)返回 `pricing_review` 1.0，按成交原量额区分反转、同价和收窄，核同题价值、区间交集及未分档反例。传已确认的 `pricing_trial` 和版本才代入假设并逐项撤回。[分题 Skill](../tools/openclaw/skills/catforge-market-map/studies/PS-03.md)仅选原发现与追问。缺整版分界时不判价序。[交付证据](expert-qa/delivery/PS-03.md)区分历史图、模拟周账、独立复核与实际经营验收。
 
 ## PS-01
+
+跟随 BA-06 的条件试算沿用原始幅度和渠道。未指定幅度时标明默认情景。[选款、原条件及反例](../tools/openclaw/manager-answer/joint-study.test.mjs)。
 
 - **#183 联动**　试算条件与调价结论分开。按渠道列明保持销额所需销量及相对基线台数，条件不足时提示补证。冰箱隔离复验，未上线。
 
