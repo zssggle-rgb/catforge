@@ -149,7 +149,7 @@ def execute(plan, checksum, agent, workspace):
         limit = cfg.get("max_calls", 6)
         require(type(limit) is int and 0 < limit <= 6, "预算超限")
         budget = limit - data.get("spent", 0) if reference else (2 if sample else 6)
-        require(budget > 0, "无剩余复核预算")
+        require(budget >= 0 and (budget or (sample and reference)), "无剩余复核预算")
         ask = comparison_order.bounded(data["model"], out / "calls", budget, cfg.get("prior"))
         if reference:
             votes = reference["votes"]
@@ -167,7 +167,6 @@ def execute(plan, checksum, agent, workspace):
         if reference:
             require(all(item == reference["graph"]["products"][s] for s, item in graph["products"].items()),
                     "复用改变旧证据")
-            data["review_limit"] = budget if sample else 1
             decisions = value_facets.review(data, graph, ask, data.get("seed"))
             files["benefits"] = seal(out / "benefits.json", decisions)
             builder.project_benefits(graph, data, decisions)

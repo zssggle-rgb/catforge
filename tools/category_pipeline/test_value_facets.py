@@ -17,7 +17,7 @@ class Comparison(TestCase):
 
     def model(self, stage, instruction, payload):
         if stage == "benefit_catalogue":
-            return dict(topics={"1": [["portable", ["light"]]], "2": [["durable", ["strong"]]]})
+            return dict(topics={"1": [["portable", ["light"], []]], "2": [["durable", ["strong"], []]]})
         return dict(rows={str(i): [1] for group in payload for i, *_ in group["rows"]})
 
     def test_joint_reverse_and_freeze(self):
@@ -34,9 +34,8 @@ class Comparison(TestCase):
 
     def test_no_auto_upgrade(self):
         def incomplete(stage, instruction, payload):
-            if stage == "benefit_check":
-                return dict(rows={"1": [True], "2": [99]})
-            return self.model(stage, instruction, payload)
+            return dict(topics={"1": [["portable", ["light"], ["case"]]],
+                                "2": [["durable", ["strong"], ["shell"]]]})
         plan = facets.review(self.data, self.old, incomplete)
         graph = build.generate(self.data, self.votes, plan)
         check.verify(graph, self.data, self.votes, plan)
@@ -48,7 +47,7 @@ class Comparison(TestCase):
         plan = facets.review(self.data, self.old, self.model)
         graph = build.generate(self.data, self.votes, plan)
         for edit in (lambda v: v["products"]["a"]["fields"]["life"]["paths"].clear(),
-                     lambda v: v["products"]["a"]["fields"]["life"]["proposals"].clear(),
+                     lambda v: v["products"]["a"]["fields"]["life"].update(state="no_match"),
                      lambda v: v["products"]["a"]["reasons"].append("h"),
                      lambda v: v["pairs"]["a"]["b"].update(ghost=["x"]),
                      lambda v: v["by_axis"].clear(),

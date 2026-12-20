@@ -205,15 +205,12 @@ def project_benefits(graph, data, decisions):
     axes = decisions["catalogue"]
     index = {c: [] for c in axes}
     products = {s: dict(local=data["local"][s], fields={}, reasons=[]) for s in graph["products"]}
-    for s, topic, options, key, _ in value_facets.requests(graph, axes):
+    for s, topic, options in value_facets.requests(graph, axes):
         item, output = graph["products"][s], products[s]
         active = item["fields"][topic]["active"]
-        picks = decisions["rows"].get(key)
         paths = {}
-        for i in picks or []:
-            ref, axis = options[i-1]["ref"], options[i-1]["axis"]
-            if axis in paths:
-                continue
+        for option in options:
+            ref, axis = option["ref"], option["axis"]
             source = item["passages"][ref]
             reasons = [h for h in active if ref in item["reasons"][h]["refs"]]
             standards = sorted({r for h in active for r in item["reasons"][h]["standards"]
@@ -223,9 +220,7 @@ def project_benefits(graph, data, decisions):
             paths[axis] = dict(ref=ref, evidence_id=source["evidence_id"], reasons=reasons,
                                standards=standards, basis=basis)
             index[axis].append(s)
-        state = ("supported" if paths else "no_match" if not options else
-                 "unresolved" if picks is None else "not_supported")
-        output["fields"][topic] = dict(proposals=options, request=key, paths=paths, state=state)
+        output["fields"][topic] = dict(paths=paths, state="supported" if paths else "no_match")
         output["reasons"] = sorted(set(output["reasons"]) | {h for z in paths.values() for h in z["reasons"]})
     pairs = {}
     for s, peers in graph["pairs"].items():

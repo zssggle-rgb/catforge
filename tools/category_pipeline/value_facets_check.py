@@ -5,36 +5,25 @@ from intake_check import require
 from run import fingerprint
 
 
-def _review(item, field, topic, axes, result, decisions):
+def _review(item, field, axes, result):
     # Rebuild the shortlist from the original passages, independent of the proposal code.
     hrefs = {h: set(item["reasons"][h]["refs"]) for h in field["active"]}
     rrefs = {r: set(item["questions"].get(r, {}).get("refs", []))
              for h in hrefs for r in item["reasons"][h]["standards"]}
-    options = []
-    for code in sorted(axes):
-        axis = axes[code]
-        choices = {}
-        for ref, original in item["passages"].items():
-            quote = original["text"]
-            matches = {term.casefold() for term in axis["terms"] if term.casefold() in quote.casefold()}
-            if not matches:
-                continue
-            rank = (not any(ref in a for a in hrefs.values()), not any(ref in a for a in rrefs.values()),
-                    -len(max(matches, key=len)), -len(matches), ref)
-            choices[quote] = min(choices.get(quote, rank), rank)
-        for *_, ref in sorted(choices.values())[:2]:
-            options.append(dict(axis=code, ref=ref))
-    payload = [[axes[o["axis"]]["name"], item["passages"][o["ref"]]["text"]] for o in options]
-    key = fingerprint([topic, payload])
-    require(options == result["proposals"] and key == result["request"], "反查候选遗漏或原文错位")
-    picks = decisions.get(key)
-    require(picks is None or (isinstance(picks, list) and all(type(i) is int and 0 < i <= len(options)
-            for i in picks) and picks == sorted(set(picks))), "复核编号不合法")
     expected = {}
-    for i, entry in enumerate(options, 1):
-        if i in (picks or []):
-            expected.setdefault(entry["axis"], entry["ref"])
-    state = "supported" if expected else "not_supported" if picks == [] else "unresolved" if options else "no_match"
+    # Verify object and outcome on the same quoted record, including omitted links.
+    for code, axis in axes.items():
+        choices = []
+        for ref, original in item["passages"].items():
+            quote = original["text"].casefold()
+            terms = [term for term in axis["terms"] if term.casefold() in quote]
+            if not terms or (axis["subjects"] and all(t.casefold() not in quote for t in axis["subjects"])):
+                continue
+            choices.append((not any(ref in a for a in hrefs.values()), not any(ref in a for a in rrefs.values()),
+                            -len(max(terms, key=len)), -len(terms), ref))
+        if choices:
+            expected[code] = min(choices)[-1]
+    state = "supported" if expected else "no_match"
     require(result["state"] == state and result["paths"].keys() == expected.keys(), "遗漏、误增或未知升级")
     for code, ref in expected.items():
         hids = sorted(h for h, refs in hrefs.items() if ref in refs)
@@ -43,7 +32,6 @@ def _review(item, field, topic, axes, result, decisions):
         grade = "shared" if joint else "local" if hids or rids else "elsewhere"
         require(result["paths"][code] == dict(ref=ref, evidence_id=item["passages"][ref]["evidence_id"],
                 reasons=hids, standards=rids, basis=grade), "利益错接其他对象、理由或证据")
-    return key if options else None
 
 
 def verify(graph, data, decisions, counts):
@@ -55,11 +43,12 @@ def verify(graph, data, decisions, counts):
     for c, axis in axes.items():
         q = axis["topic"]
         require(c == "VF-" + fingerprint([data["scope"], q, axis["name"]])[:20]
-                and axis["name"].strip() and axis["terms"] and all(t.strip() for t in axis["terms"])
-                and set(axis) == {"topic", "name", "terms"}, "比较方面跨范围或空白")
+                and axis["name"].strip() and axis["terms"] and all(len(t.strip()) > 1 and not t.isdigit()
+                for t in axis["terms"] + axis["subjects"])
+                and set(axis) == {"topic", "name", "terms", "subjects"}, "比较方面跨范围或空白")
         topics[q][c] = axis
     require(topics.keys() == data["topics"].keys(), "比较目录不完整")
-    reviewed, pairs = set(), {}
+    pairs = {}
     counts["axes"] = len(axes)
     for s, item in sorted(graph["products"].items()):
         output = products[s]
@@ -69,10 +58,8 @@ def verify(graph, data, decisions, counts):
         reasons = set()
         for topic, row in fields.items():
             original = item["fields"][topic]
-            require(set(row) == {"proposals", "request", "paths", "state"}, "分项越界")
-            key = _review(item, original, topic, topics[topic], row, decisions["rows"])
-            if key:
-                reviewed.add(key)
+            require(set(row) == {"paths", "state"}, "分项越界")
+            _review(item, original, topics[topic], row)
             before = ("gap" if not original["paths"] else "direct" if any(
                 p["basis"] == "standard" for p in original["paths"].values()) else "weak")
             counts[before + "_" + row["state"]] += 1
@@ -90,5 +77,5 @@ def verify(graph, data, decisions, counts):
                     for q in fields.keys() & right.keys()}
             pairs[s][other] = {q: v for q, v in same.items() if v}
             counts["benefit_pairs"] += bool(pairs[s][other])
-    require(view["pairs"] == pairs and view["by_axis"] == used and decisions["rows"].keys() == reviewed,
+    require(view["pairs"] == pairs and view["by_axis"] == used,
             "双端借证、反查不符或复核范围错")
