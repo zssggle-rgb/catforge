@@ -15,6 +15,10 @@ const doorMarket = /(?:单门与两门|多门|三门|对开门)冰箱/g;
 
 function match({ prompt, models, category }) {
   if (models.length || neighboring.test(prompt)) return 0;
+  // A period's change in sales mix belongs to MR-04. An undated catalog
+  // question about the number of models in a market still belongs here.
+  if (/占比|各占/.test(prompt) && /周|W\d\d|平台电商|专业电商|成交|升降|上升|下降/i.test(prompt)
+    && !/款数|多少款|机型数|成员数/.test(prompt)) return 0;
   const named = prompt.match(quotedMarket) || prompt.match(doorMarket);
   if (named && (membership.test(prompt) || /的机型|有哪几款/.test(prompt))) return 2;
   if (structure.test(prompt) || /市场(?:都)?有哪些[？?]?$|(?:一款|一台).{0,6}进好几个场/.test(prompt)

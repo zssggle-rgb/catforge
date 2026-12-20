@@ -26,17 +26,39 @@
 - 每个战场按该场成员计实际成交。交叉对照取交集或并集，并集内每个机型、周、渠道仅计一次。补充机型计入基础市场，缺市场归属或冲突在品类分母内单列。没有分配估算。
 - 价带使用指标图公布的固定分界和对应渠道。每个机型、周、渠道按未四舍五入的成交均价分档，缺依据的交易归入未分档。多周中同款可能跨档。价带款数适用于单档覆盖，其合计可能重复。
 
+## 显式两期比较
+
+“最近四周冰箱平台电商的规模和份额怎样变了？”使用以下请求。旧请求不传 `period_comparison` 时仍返回原来的当期构成、原报告及追问编号。
+
+```json
+{"name":"get_market_size","arguments":{"category_code":"REFRIGERATOR","view":"size","period_comparison":true,"channel":"平台电商","weeks":4,"dimension":"market","comparison_metric":"revenue"}}
+```
+
+只在 `view=size` 且不传单一 `brand` 时开启。按各品牌看构成用 `dimension=brand`。问销量时用 `comparison_metric=units`，默认按销额筛选份额变化，量额均列出。每个渠道的 `comparison` 1.0 含以下内容。
+
+| 路径 | 口径 |
+| --- | --- |
+| `units`、`revenue` | 按该指标将成员分为同款、仅本期、仅上期、双期可见但量额不齐、均未见五组。各组列出两期已知量或额、款数、有效格数及周键证据摘要。两期均有观察才分解观察差。无同款时同款差未知，空集合仅在对账加总时贡献零。 |
+| `rows` | 对齐两期分组，以 `key` 和 `label` 区分缺失原因。观察与同款份额分别使用该渠道该期的观察总数和固定同款总数，变化按本期减对比期，单位为百分点。缺组不补零。分界所属周或渠道无依据时 `price_basis_available=false`，保留未分档交易。 |
+| `leaders` | 从全部有可比份额的已归类组分别选最大升幅、最大降幅。按绝对百分点、当期同款指标降序，再按组键升序。无可证变化时为空。 |
+| `members_sha256`、`evidence_sha256` | 分别核对所选 SKU 名单和全体分组的周证据。逐页带回相同渠道、版本、维度、窗口和范围。按 `next_offset` 取齐，核对摘要、`component_count` 和组键唯一性。后页可能只有上期分组，不能用当期 `components` 长度代替页长。 |
+
+指定战场及其交并差后，分母为选定集合。计算它在品类中的份额需要另取同版品类分母。跨渠道占比、历史归属迁移、真实上新或退市均不据此推断。见[本轮开发与复核记录](../../docs/expert-qa/delivery/MR-04.md)。
+
 ## 程序复用
 
 ```python
 from catforge_gtm.market_size import (
-    MarketSlice, SizingFilter, channel_sizes, composition, market_members, read_market_study,
+    MarketSlice, SizingFilter, channel_sizes, compare_components, composition,
+    market_members, read_market_study, split_observation_change,
 )
 
 study = read_market_study(snapshot, SizingFilter(week="26W50"), version=snapshot.version)
 members = market_members(study, MarketSlice(market=market_name, fields=(field_code,)))
 for channel in channel_sizes(study, members):
     brands = composition(study, members, channel, "brand")
+    both_periods = compare_components(study, members, channel, "brand")
+    by_metric = {m: split_observation_change(study, members, channel, m) for m in ("units", "revenue")}
 ```
 
 研究程序可保存 `MarketStudy` 1.0，其中完整授权 `market_map` 和窗口内去重的 `observations` 可按机型、周、渠道重读，保留证据 ID、来源行或内容摘要。渠道结果的证据摘要按同一列表顺序复核。复用前核对版本、方法、授权、比较窗口和选择条件。

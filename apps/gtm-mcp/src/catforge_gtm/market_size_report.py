@@ -19,6 +19,7 @@ from .consumer_map import read_consumer_map
 from .market_competition_report import CompetitionReport, competition_report
 from .market_environment import read_environment
 from .market_environment_report import EnvironmentReport, environment_report
+from .market_period_report import ComparisonPage, comparison_page, comparison_report, comparison_title
 from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, MarketSlice,
                           SizingFilter, Windows, channel_sizes, composition, coverage_counts,
                           market_members, read_market_study)
@@ -42,6 +43,11 @@ class SizingInput(Options, SizingFilter, MarketSlice):
     dimension: Dimension = "market"
     offset: int = Field(0, ge=0, strict=True)
     limit: int = Field(5, ge=1, le=30, strict=True)
+
+
+class PeriodInput(SizingInput):
+    period_comparison: Literal[True] = True
+    comparison_metric: Literal["units", "revenue"] = "revenue"
 
 
 class CompetitionInput(SizingInput):
@@ -81,9 +87,14 @@ class SizingRequest(PricingInput):
     ] = "size"
     rules: OpportunityRules | None = Field(None, description="品牌增长机会比较阈值，用于 opportunity")
     promotion_brief: PromotionInput | None = None
+    period_comparison: bool = Field(False, strict=True, description="按完整成员对照两期观察与同款构成")
+    comparison_metric: Literal["units", "revenue"] = Field("revenue", description="两期构成重点按销量或销额份额选择")
 
     @model_validator(mode="after")
     def pagination(self):
+        require(not self.period_comparison or (self.view == "size" and not self.brand),
+                "两期构成仅适用市场容量查询，不接受单一品牌")
+        require(self.period_comparison or self.comparison_metric == "revenue", "优先指标需开启两期构成")
         require(not self.offset or (self.version and (self.channel or self.brand)),
                 "翻页需固定原版本，市场构成翻页还需指定渠道")
         require(not self.brand or (self.view in ("size", "opportunity", "brand_performance", "brand_risk",
@@ -128,6 +139,9 @@ class SizingRequest(PricingInput):
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         data = super().serialize(handler)
+        if not self.period_comparison:
+            data.pop("period_comparison", None)
+            data.pop("comparison_metric", None)
         if self.promotion_brief is None:
             data.pop("promotion_brief", None)
         else:
@@ -138,6 +152,14 @@ class ChannelPage(ChannelSize):
     components: tuple[Component, ...]
     component_count: int
     next_offset: int | None
+    comparison: ComparisonPage | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.comparison is None:
+            data.pop("comparison", None)
+        return data
 
 
 class SizingData(Record):
@@ -336,6 +358,12 @@ def get_market_size(
     for result in channel_sizes(study, members):
         if query.channel and query.channel != result.channel:
             continue
+        if query.period_comparison:
+            comparison = comparison_page(study, members, result, query)
+            channels.append(ChannelPage(**result.model_dump(), comparison=comparison,
+                                        components=[row.current.observed for row in comparison.rows if row.current],
+                                        component_count=comparison.component_count, next_offset=comparison.next_offset))
+            continue
         rows = composition(study, members, result, query.dimension)
         stop = query.offset + query.limit
         if query.offset and query.offset >= len(rows):
@@ -345,12 +373,17 @@ def get_market_size(
 
     name = query.market or LABELS.get(query.category_code, query.category_code)
     summary = f"{name}所选范围含 {len(members)} 款，成交按观测渠道分别统计。"
+    if query.period_comparison:
+        summary = comparison_title(name, query, len(members), study.windows, channels)
     coverage = coverage_counts(members)
     data = SizingData(scope=snapshot.scope, version=snapshot.version, method_version=study.method_version,
                       summary=summary, edition=study.market_map.edition, band_basis=study.market_map.band_basis,
                       price_period=study.market_map.price_period, weekly_edition=study.weekly_edition,
                       windows=study.windows, selection=selection, coverage=coverage,
                       dimension=query.dimension, channels=channels)
+    if query.period_comparison:
+        identity = PeriodInput.model_validate(query.model_dump(include=set(PeriodInput.model_fields)))
+        return SizingReport(**data.model_dump(), **comparison_report(data, identity))
     writer = Writer()
     for i, channel in enumerate(data.channels):
         current, growth = channel.current, channel.growth
