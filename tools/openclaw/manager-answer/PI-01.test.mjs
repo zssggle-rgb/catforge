@@ -32,6 +32,28 @@ test("PI-01 requests one market and channel before any read and preserves exact 
   assert.throws(() => adapter.verify({}, {args}));
 });
 
+test("PI-01 preserves the requested planning week and asks for an unambiguous weekly code", async () => {
+  for (const text of ["新品冰箱怎么规划？", "新款冰箱怎么规划？", "冰箱新品要不要立项？"]) {
+    for (const [when, week] of [["26W03", "26W03"], ["业务周2026w03", "2026W03"]]) {
+      const prompt = scoped + when + "，" + text;
+      const task = await ask(prompt);
+      assert.equal(task.question, "PI-01");
+      assert.equal(task.prompt, prompt);
+      assert.deepEqual(task.args, { category_code: "REFRIGERATOR", view: "new_product", market: "厨房",
+        channel: "专业电商", weeks: 1, week });
+      for (const other of ["美菱冰箱最近有没有新品？", "上新了吗？", "再查美菱502", "26W04"]) {
+        for (const mixed of [prompt + other, other + "，" + prompt])
+          await assert.rejects(ask(mixed), Clarify, mixed);
+      }
+    }
+    for (const when of ["第3周", "第三周", "26W00", "26W54", "26W03和26W04", "26W03和第4周"])
+      await assert.rejects(dispatch(scoped + when + "，" + text, signal,
+        { read: assert.fail, classify: assert.fail, pick: assert.fail }),
+      e => e instanceof Clarify && e.question === "PI-01" && /周码/.test(e.message), when);
+  }
+  assert.equal((await ask("美菱冰箱26W03最近有没有新品？")).question, "CR-02");
+});
+
 test("PI-01 keeps an open audience question separate from naming an existing audience", async () => {
   const prefix = "专业电商，基础市场「多门冰箱」，请定义一款新冰箱，";
   const ctx = { category:"REFRIGERATOR", models:[], channel:"专业电商", channels:["专业电商"] };
