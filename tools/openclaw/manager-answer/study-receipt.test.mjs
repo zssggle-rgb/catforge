@@ -125,6 +125,37 @@ test("the adapter cannot copy, duplicate, rewrite or substitute facts, headlines
   }
 });
 
+test("keep a paged directory distinct from the full scope and reject a mixed result on a shared tool", () => {
+  const data = map();
+  Object.assign(data.market_map, { offset: 0, next_offset: 10, selection: { channel } });
+  const q = task("MR-03", { channel });
+  assert.match(acceptStudy(q, data).report, /明细已分页/);
+  assert.throws(() => acceptStudy(task("MR-03", { channel: "专业电商" }), data));
+  assert.throws(() => acceptStudy(task("MR-03", { offset: 10 }), data));
+  const layout = { question_id: "PR-04", scope, version, channel };
+  const demand = { question_id: "CI-03", scope, version };
+  const both = receipt({ product_layout: layout, consumer_map: demand });
+  assert.throws(() => acceptStudy(task("PR-04", { channel }), both));
+  assert.throws(() => acceptStudy(task("CI-03"), both));
+});
+
+test("single-product views keep graph identities, even if the summary has no model name", () => {
+  for (const [question, key] of Object.entries({
+    "PR-06": "benchmark", "CI-05": "purchase_decision", "CS-01": "strategy",
+    "CS-02": "campaign", "CS-03": "content_script", "PS-01": "price_adjustment",
+  })) {
+    const item = { question_id: question, scope, version, [key === "benchmark" ? "market" : "product"]: product };
+    const data = receipt({ [key]: item });
+    const args = { [key === "price_adjustment" ? "own" : "sku"]: "品牌甲301" };
+    const q = task(question, args, d => ({
+      subjects: [product.model], primary: d.report.findings,
+    }), ["品牌甲301"]);
+    assert.match(acceptStudy(q, data).report, /品牌甲 AB-301X/);
+    item.question_id = "PR-05";
+    assert.throws(() => acceptStudy(q, data));
+  }
+});
+
 test("distinguish unsupported claims from an actual empty result and retain every limitation", () => {
   const data = map();
   data.provenance.evidence = [];

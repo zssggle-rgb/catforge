@@ -27,9 +27,11 @@ function verifyStudy({ question, tool, skill, args, study: { ctx } }, data) {
     (!args.version || args.version === data.version) && (!ctx.question || ctx.question === question));
   const study = wrapper[question] ? data[wrapper[question]] : data;
   check(record(study) && (!Object.hasOwn(data, "question_id") || data.question_id === question));
+  check(Object.values(wrapper).every(key => key === wrapper[question] || !data[key]?.question_id));
   // SizingData and PortfolioData omit question_id and share get_market_size.
   if (question === "MR-04") {
-    check((args.view ?? "size") === "size" && !args.brand && text(data.dimension) && record(data.coverage) &&
+    check((args.view ?? "size") === "size" && !args.brand && data.dimension === (args.dimension ?? "market") &&
+      record(data.coverage) &&
       Array.isArray(data.channels) && !data.portfolio_coverage);
   } else if (question === "BA-04") {
     check(args.view === "portfolio" && record(data.portfolio_coverage) && record(data.market_coverage) &&
@@ -59,6 +61,7 @@ function verifyStudy({ question, tool, skill, args, study: { ctx } }, data) {
       check(row.weekly_version === data.provenance.weekly_version);
   }
   if (question === "MR-03") check((study.weekly_version ?? null) === (data.provenance.weekly_version ?? null));
+  if (data.compact) check(question === "BA-06" && data.compact === true && text(data.manager_report));
   verifyFilters(args, study, base);
   return { study, base, scope };
 }
@@ -68,15 +71,18 @@ function verifyStudy({ question, tool, skill, args, study: { ctx } }, data) {
 function verifyFilters(args, study, base) {
   const brand = base.brand ?? base.brand_name;
   if (args.brand) check(text(brand) && clean(brand) === clean(args.brand));
+  if (args.compare_channel) check(args.compare_channel === study.compare_channel);
+  if (study.offset != null) check(study.offset === (args.offset ?? 0));
   if (args.channel) {
     if (study.channel != null) check(args.channel === study.channel);
     if (study.selection && "channel" in study.selection) check(args.channel === study.selection.channel);
-    for (const group of [study.channels, study.scenarios, base.retail, base.rows]) {
-      if (Array.isArray(group)) check(group.every(x => !x?.channel || x.channel === args.channel));
+    for (const group of [study.channels, study.scenarios, study.concentration, base.retail, base.rows]) {
+      if (Array.isArray(group)) check(group.every(x => typeof x === "string" || x?.channel === args.channel));
     }
   }
+  const week = value => value?.toUpperCase().replace(/^20(?=\d\dW)/u, "");
+  if (args.week && study.week) check(week(study.week) === week(args.week));
   if (base.windows) {
-    const week = value => value?.toUpperCase().replace(/^20(?=\d\dW)/u, "");
     const { current, previous } = base.windows;
     if (args.weeks) check(current?.length === args.weeks);
     if (args.week) check(week(current?.at(-1)) === week(args.week));
@@ -139,9 +145,7 @@ function matches(requested, item, category) {
   return suffix === full || (category === "REFRIGERATOR" && !!capacity && full.match(/^[A-Z]+-(\d+)/u)?.[1] === capacity);
 }
 
-function verifySubjects({ args, models, question }, { study, base, scope }, subjects) {
-  check(Array.isArray(subjects) && subjects.every(text) && subjects.length === models.length &&
-    new Set(subjects.map(clean)).size === subjects.length);
+function boundModels({ args, models }, { study, base, scope }) {
   const roles = {
     sku: base.product ?? study.market ?? (args.sku ? study.members?.[0] : undefined),
     own: study.identity ?? study.own?.identity ?? base.own?.definition?.product ?? study.product,
@@ -153,35 +157,40 @@ function verifySubjects({ args, models, question }, { study, base, scope }, subj
     check(matches(args[role], item, scope.category_code));
     products.push(item);
   }
-  if (question === "PS-02") {
-    for (const item of study.items) products.push(item.baseline.product, item.baseline.sibling);
-  }
-  const remaining = new Set(subjects.map(clean));
+  const expected = new Map();
   for (const value of models) {
-    const hits = products.filter(p => matches(value, p, scope.category_code) && remaining.has(clean(p.model)));
+    const hits = products.filter(p => matches(value, p, scope.category_code));
     check(hits.length === 1);
-    remaining.delete(clean(hits[0].model));
+    const { model, brand } = hits[0];
+    expected.set(model, [brand, model].filter(text).join(" "));
   }
+  check(products.length === models.length && expected.size === models.length);
+  return expected;
 }
 
 function checkActions(actions) {
   check(Array.isArray(actions) && actions.length >= 1 && actions.length <= 3 &&
     actions.every(s => text(s) && /^建议\S/u.test(s) && s.length <= 120 &&
-      !/[\p{N}\r\n\u2028\u2029%％]|保证|必然|一定|承诺|导致|造成|因为|所以|已经|确保|就能|必将/u.test(s)));
+      !/[\p{N}\r\n\u2028\u2029%％]|保证|必然|一定|承诺(?:销量|收益|利润|增长)|导致|造成|因为|所以|已经|确保|就能|必将/u.test(s)));
   return [...actions];
 }
 
 export function acceptStudy(task, data) {
   const identity = verifyStudy(task, data);
+  const expected = boundModels(task, identity);
   const { original, followUps } = verifyPresentation(data);
   const { summary, manager_report, report: { title, context, focus }, version, analysis_id: source } = data;
   const gaps = [...data.gaps];
+  const { study } = identity;
+  const paged = Boolean(task.args.offset || study.next_offset ||
+    (Array.isArray(study.channels) && study.channels.some(row => row?.next_offset)));
   const { adapter, ctx } = task.study;
   const { subjects, primary, optional = [], headline = summary, actions } = adapter.present(data, ctx);
-  verifySubjects(task, identity, subjects);
+  check(Array.isArray(subjects) && subjects.length === expected.size && new Set(subjects).size === expected.size &&
+    subjects.every(model => expected.has(model)));
   check(Array.isArray(primary) && Array.isArray(optional) && optional.length <= 9 &&
     (!original.size || primary.length) && text(headline) &&
-    [summary, title, context, manager_report, ...Array.from(original.values(), s => s.body)].includes(headline));
+    [summary, title, context, data.compact && manager_report, ...Array.from(original.values(), s => s.body)].includes(headline));
 
   // Compare by reference and project from the verified copy. Neither copied nor
   // mutated findings, invented headlines or additional evidence data may pass.
@@ -196,10 +205,13 @@ export function acceptStudy(task, data) {
   const choices = actions === undefined ? [focus] : checkActions(actions);
   if (!sections.length) sections.push({ label: "资料覆盖", body: "暂无可核对的研究发现。", importance: "核查" });
   if (subjects.some(model => !headline.includes(model))) {
-    sections.unshift({ label: "研究对象", body: subjects.join("、"), importance: "重点" });
+    sections.unshift({ label: "研究对象", body: subjects.map(m => expected.get(m)).join("、"), importance: "重点" });
   }
   const notes = [title, context].filter(s => s !== headline);
   if (headline !== summary && !headline.includes(summary)) notes.unshift(summary);
+  if (paged && ![headline, ...notes].some(s => /本页|当页|翻页|分页/u.test(s))) {
+    notes.push("明细已分页，当前只展示其中一页。");
+  }
   if (notes.length) sections.push({ label: "研究口径", body: notes.join("\n"), importance: "详情" });
   if (gaps.length) sections.push({ label: "资料与限制", body: gaps.join("\n"), importance: "核查" });
   const report = [headline, ...sections.map(s => s.label + "　" + s.body)].join("\n\n");
