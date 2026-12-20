@@ -1,5 +1,6 @@
 import { managerCard, followCard, choices } from "./card.mjs";
 import { askWorker, replyCard } from "./transport.mjs";
+import { continueWith } from "../manager-answer/dispatch.mjs";
 
 const ttl = 15 * 60_000;
 const fallback = "本次未取得可核对的专家卡片，请提供品牌、完整型号和要分析的问题后重试。";
@@ -7,6 +8,7 @@ const short = /^(?:选|看|查看|第|追问)?\s*([1-9]|1[0-2])\s*(?:款|个|题
 const contextQuestion = /^(?:那|再|这款|它|上述|这台|刚才|继续|为什么|具体|哪个渠道|只看)/u;
 const topic = /竞品|竞争|对手|冲击|影响|销量|量价|卖得|低价|价格|降价|调价|成交|表现|目标人群|家庭|需求|客群|解决|对比|比较|取舍|价值|卖点|打动|争顾客|压力|优势|定位|购买|配置|渠道|谁更好|哪些产品|哪些冰箱|替代|哪款好|怎么选|反弹|先查谁|抢走|跟价|销售额|销额|复盘|掉量|便宜|恢复|还用查|核查|抢量|放量|少卖|降额|份额/i;
 const hasModel = /[0-9０-９]{2,}/u;
+const modelOrAlias = /[A-Z]{2,}-\d{2,}|[\p{Script=Han}]{2,}\s*\d{3}(?!\d|\s*(?:元|毫米|mm|台))/iu;
 const productTopic = /画像|主打|宣传|能写|承诺|技术|防串味|嵌入|平嵌|装下|柜位|选购|收纳|分区|备选|榜单|争夺|排名|排第|哪款符合|谁卖|卖得|核心功能|适合谁/u;
 
 function selectedQuestion(prior, selected) {
@@ -79,7 +81,7 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
     const matching = prior && choices(prior).findIndex(q => q === text);
     const index = number ? Number(number[1]) - 1 : matching ?? -1;
     const explicit = /^专家(?:分析|研究)?[\s，,：:]+/.test(text);
-    const contextual = !hasModel.test(text) && prior && contextQuestion.test(text);
+    const contextual = !modelOrAlias.test(text) && prior && contextQuestion.test(text);
     if (!explicit && !(prior && index >= 0) && !contextual &&
         !(hasModel.test(text) && (topic.test(text) || productTopic.test(text)))) return;
     if (prior && (index >= 0 || contextual) && quoted && prior.message !== quoted)
@@ -100,8 +102,12 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
         let prompt = text.replace(/^专家(?:分析|研究)?[\s，,：:]+/, "");
         const selected = prior && index >= 0 ? prior.models[index] : null;
         if (selected) prompt = selectedQuestion(prior, selected);
-        else if (contextual) prompt = "上次问题为「" + prior.prompt + "」。本次问题为「" + text + "」。沿用原型号重新查询。";
-        result = await ask(socket, prompt, signal);
+        else if (contextual && prior.binding && !prior.models.length) {
+          const models = prior.binding.models.join(" 和 ");
+          prompt = models + "，" + text;
+        } else if (contextual) prompt = "上次问题为「" + prior.prompt + "」。本次问题为「" + text + "」。沿用原型号重新查询。";
+        result = await ask(socket, prompt, signal, selected ? continueWith(prior, selected) : undefined);
+        if (result.clarification) return notice(result.clarification);
         if (result.text !== result.report + "\n\n" + result.action || !result.version || !result.source)
           throw Error("missing verified brief");
         if (selected && !selectionMatches(prior, result, selected))

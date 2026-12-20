@@ -20,7 +20,6 @@ function fromMessage(message) {
   if (details?.isError || message.details?.result?.isError || details?.mcpServer !== "catforge" || !data || data.reply) return;
   const preview = data.status === "choose_model";
   const question = data.question_id ?? (preview && data.field === "competitor" ? "CR-07" : null);
-  if (preview && !fields[question]?.includes(data.field)) return;
   const tool = Object.hasOwn(experts, question) && experts[question][0];
   if (!tool || details.mcpTool !== tool) return;
   const expected = "catforge__" + tool;

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { request } from "node:http";
 
-export function askWorker(socketPath, prompt, signal) {
+export function askWorker(socketPath, prompt, signal, resume) {
   return new Promise((resolve, reject) => {
     const req = request({ socketPath, path: "/ask", method: "POST", signal }, res => {
       let data = "";
@@ -18,7 +18,7 @@ export function askWorker(socketPath, prompt, signal) {
       });
     });
     req.on("error", reject);
-    req.end(JSON.stringify({ prompt }));
+    req.end(JSON.stringify({ prompt, resume }));
   });
 }
 

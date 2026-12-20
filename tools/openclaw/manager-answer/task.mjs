@@ -31,10 +31,10 @@ function requireThat(ok, message = "请补充品牌、完整型号及要比较�
 }
 
 function intent(text, count) {
-  if (/冲击|抢量|抢走|跟价|竞争压力|威胁|影响.{0,10}(?:产品|销量|我品|我们)|对手降价/.test(text)) return "CR-07";
-  if (ranking.test(text) && !/销量排名|销售排名|市场排名/.test(text) || rival.test(text)) return "CR-05";
+  if (/冲击|抢量|抢走|跟价|竞争压力|威胁|影响.{0,10}(?:产品|销量|我品|我们)|对手降价|低价.{0,16}影响/.test(text)) return "CR-07";
+  if ((ranking.test(text) && !/销量排名|销售排名|市场排名/.test(text)) || rival.test(text)) return "CR-05";
   if (/先查谁|先看谁|复盘|复制|多款经营/.test(text)) return "BA-05";
-  if (price.test(text) && !shopping.test(text) && !/谁卖|销量|份额/.test(text)) return "BA-05";
+  if (price.test(text) && !shopping.test(text.replace(/价格差异|均价差异/g, "")) && !/谁卖|销量|份额/.test(text)) return "BA-05";
   if (count === 2 && (shopping.test(text) || sales.test(text))) return "CR-06";
   if (count === 1 && consumer.test(text)) return "CI-04";
   if (count === 1 && product.test(text)) return "PR-05";
@@ -43,20 +43,25 @@ function intent(text, count) {
 
 function businessFocus(text) {
   if (/经验|复制|借鉴/.test(text)) return "learning";
+  if (/报价|店铺|链接/.test(text)) return "offers";
+  if (price.test(text)) return "prices";
   if (/恢复|反弹|还用查/.test(text)) return "recovery";
   if (/多少钱|少卖.{0,5}元|销售额.{0,5}多少/.test(text)) return "revenue";
   if (/多少台|几台/.test(text)) return "units";
-  if (/报价|店铺|链接/.test(text)) return "offers";
-  return price.test(text) ? "prices" : "review";
+  return "review";
 }
 
 function conditions(prompt) {
   const channels = unique(prompt.match(/平台电商|专业电商/g) ?? []);
-  const dates = prompt.match(/\d{2,4}W\d\d|(?:最近|近|前|过去)[零一二两三四五六七八九十百\d]+[周月天]/gi) ?? [];
+  const dates = prompt.match(/\d{2,4}W\d\d|(?:最近|近|前|过去)[零一二两三四五六七八九十百\d]+[周月天]|\d{1,4}[年月日]|上月|上周|昨天|昨日|本月|去年/gi) ?? [];
+  requireThat(dates.every(d => /^(?:最近|近|过去)(?:4|四)周$/.test(d)),
+    "当前经营简报按最近四个完整周与前四周对照，暂时无法按指定日期查询。");
   const sizes = [...prompt.replace(/\s+/gu, "").matchAll(/(机身|整机|柜位|柜体|橱柜|预留|开口|空间)?的?(宽|深|厚)(?:度)?(不超过|最多|不能超过|只有|上限为?|最大为?|限制在|不得超过|≤|仅|为)?(\d+(?:\.\d+)?)(厘米|毫米|cm|mm)(以内|以下)?/giu)];
   requireThat(sizes.length <= 1, "请一次指定一个尺寸方向和上限。");
   const dimension = sizes.map(([, object, axis, limit, value, unit, after]) =>
     ({ object, axis, limit: limit || after, value, unit }))[0];
+  requireThat(!/(?:宽|深|厚|高).{0,8}\d+(?:\.\d+)?\s*(?:厘米|毫米|cm|mm)/i.test(prompt) || dimension,
+    "请说明是机身还是柜位，并明确宽度或深度的上限和单位。");
   return { channels, dates, dimension };
 }
 
@@ -76,11 +81,16 @@ async function identify(prompt, classify) {
   const models = suggestion.models.map(x => {
     requireThat(typeof x === "string" && x.length <= 80 && prompt.includes(x));
     if (exact.includes(x.toUpperCase())) return x.toUpperCase();
-    requireThat(x.match(alias)?.[0] === x && rest.includes(x.toUpperCase()));
+    const end = prompt.indexOf(x) + x.length;
+    requireThat(x.match(alias)?.[0] === x && rest.includes(x.toUpperCase()) &&
+      !/[A-Z0-9]/i.test(prompt[end] ?? ""));
     return x;
   });
   requireThat(unique(models).length === models.length && exact.every(x => models.includes(x)));
   models.sort((a, b) => prompt.toUpperCase().indexOf(a.toUpperCase()) - prompt.toUpperCase().indexOf(b.toUpperCase()));
+  const unused = models.reduce((s, model) => s.replaceAll(model.toUpperCase(), ""), rest);
+  requireThat(!alias.test(unused), "机型或数字条件还未确认，请使用完整型号。");
+  requireThat(suggestion.question !== "CR-06" || models.length === 2, "请确认两款产品的完整型号。");
   const question = intent(prompt, models.length) ?? suggestion.question;
   return { question, models, via: "skill" };
 }
@@ -92,16 +102,20 @@ async function identify(prompt, classify) {
 /** @returns {Promise<Task>} */
 export async function plan(prompt, classify, resume) {
   requireThat(typeof prompt === "string" && prompt.trim() && prompt.length <= 1800);
+  const constraints = conditions(prompt);
   const choice = resume ? resumeChoice(prompt, resume) : await identify(prompt, classify);
   const { question, models } = choice;
   const [tool, skill, output] = experts[question];
   const [first, second, ...others] = models;
   requireThat(first && models.length <= 6);
-  const constraints = conditions(prompt);
+  requireThat(second || !sales.test(prompt) || !(consumer.test(prompt) || product.test(prompt)) ||
+    question === "CR-07", "同时涉及产品或人群与经营表现，请先选一项研究。");
   const [channel] = constraints.channels.length === 1 ? constraints.channels : [];
   const required = [output];
   const args = { lookup: "model", compact: true, plan: true };
   if (resume) args.version = resume.version;
+  requireThat(!constraints.dimension || question === "CR-06",
+    "当前尺寸筛选需要指定两款产品，请提供双方型号和尺寸上限。");
   if (question === "BA-05") {
     const focus = businessFocus(prompt);
     Object.assign(args, { own: first, view: "business_performance", focus });
@@ -133,13 +147,14 @@ export async function plan(prompt, classify, resume) {
       Object.assign(args, { sku: first, profile_type: question === "CI-04" ? "consumer_demand" : "product_definition" });
     }
   }
-  return { ...choice, id: randomUUID(), prompt, tool, skill: "catforge-" + skill, required,
+  return { ...choice, id: resume?.id ?? randomUUID(), prompt, tool, skill: "catforge-" + skill, required,
     conditions: constraints, args };
 }
 
 function resumeChoice(prompt, previous) {
   const { models, question, version } = previous;
   requireThat(Object.hasOwn(experts, question) && typeof version === "string" && version &&
+    typeof previous.id === "string" && /^[a-f0-9-]{36}$/i.test(previous.id) &&
     Array.isArray(models) && models.every(x => typeof x === "string" && x && prompt.toUpperCase().includes(x.toUpperCase())) &&
     explicitModels(prompt).every(x => models.includes(x)));
   return { question, models, via: "selection" };
