@@ -6,10 +6,37 @@ import { captureReceipt, resolveFollow } from "./follow-binding.mjs";
 import { Clarify, plan } from "./task.mjs";
 import { studyCatalog } from "./study.mjs";
 
+const named = value => typeof value === "string" && value.trim().length > 0;
+const noMarketMembers = "该品牌在所选市场没有授权机型。";
+
+// A market without members does not mean a model was misspelled. Only
+// known roster errors from the matching study can request a correction.
+function brandLookupFailure(args, detail) {
+  if (!named(args.brand) || !named(args.category_code)) return;
+  const message = detail.replace(/^(?:tool error|Error executing tool get_market_size):\s*/u, "").trim();
+  const competitor = args.view === "competitor_profile" || args.view === "competitor_strategy";
+  if (!competitor && message === "未找到授权主品牌。")
+    return new Clarify("在这个品类的授权范围内未能确认品牌。请核对登记品牌全名和品类，保留原有渠道和时间范围重问。");
+  if (competitor && message === "请指定授权竞品中可核对的主品牌名称。")
+    return new Clarify("在这个品类的授权竞品范围内未能确认品牌。请核对竞争品牌全名和品类后重问。");
+  if (!named(args.market)) return;
+  if (competitor && message === noMarketMembers)
+    return new Clarify("现有授权数据不足以判断这个竞争品牌在所选市场的产品布局。请核对品牌和市场全名。");
+  if (message === "未找到授权市场或战场，请先查询市场地图。")
+    return new Clarify("未能确认所选市场。请先从品类市场地图核对登记名称，保留原品牌和渠道重问。");
+}
+
 // Only recognize fixed routing messages for the tool and scope that sent
 // them. Never echo the server's text or retry a shorter version of the name.
 export function toolFailure(name, args, result) {
   const detail = result.content?.find(x => x.type === "text")?.text ?? "";
+  if (name === "get_market_size" &&
+      ["brand_performance", "brand_risk", "competitor_profile", "competitor_strategy"].includes(args.view)) {
+    if (result.isError !== true || result.content?.length !== 1 || typeof detail !== "string")
+      return Error("unavailable expert data");
+    return brandLookupFailure(args, detail) ?? Error("unavailable expert data");
+  }
+  if (detail.includes(noMarketMembers)) return Error("unavailable expert data");
   if (args.brand && (
     (name === "get_brand_profile" && detail.includes("所选品类的授权目录中没有该品牌，请核对品牌登记名称")) ||
     (name === "get_product_value_map" && detail.includes("该品类的授权目录没有此主品牌，请核对登记名称。")) ||
