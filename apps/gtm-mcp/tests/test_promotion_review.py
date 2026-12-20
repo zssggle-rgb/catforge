@@ -1,8 +1,13 @@
 """Test-only authorized weekly ledgers for PS-02. No live offers."""
 
 import asyncio
+import json
+import shutil
+import subprocess
 from copy import deepcopy
+from dataclasses import replace
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from jsonschema import validate
@@ -137,6 +142,16 @@ def test_participating_sibling_does_not_fall_back_to_historical_price(store):
             build_promotion_plan(portfolio, bad, "电商", plan.brief)
 
 
+def test_equal_totals_with_substituted_week_evidence_are_rejected(store):
+    ledger = study(store)
+    rows = list(ledger.observations)
+    i = next(i for i, r in enumerate(rows) if r.sku == "B" and r.week in ledger.windows.current)
+    rows[i] = rows[i].model_copy(update={"evidence_id": "prior-only"})
+    with pytest.raises(ValueError, match="逐款成交证据"):
+        read_promotion_plan(store, ledger.model_copy(update={"observations": tuple(rows)}),
+                            "电商", PromotionInput.model_validate(BRIEF))
+
+
 @pytest.mark.parametrize("price", [None, 0, Decimal("0.0001")])
 def test_zero_or_missing_sales_never_imply_zero_cost(store, price):
     store.catalog.retail["A"] = tuple(period("A", w, 2, price, "电商") for w in store.weekly_edition.weeks)
@@ -174,3 +189,104 @@ def test_mcp_scope_schema_and_follow_ups(store):
                     assert (await receipt(session, dict(query, follow_up=follow)))["reply"] == suggestion
 
     asyncio.run(run())
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="cross-language verification requires Node")
+def test_authorized_full_roster_and_mcp_promotions_in_node(store):
+    channels = {"电商": "专业电商", "另渠道": "平台电商"}
+    for sku, rows in store.catalog.retail.items():
+        store.catalog.retail[sku] = tuple(t.model_copy(update={"channel": channels[t.channel]}) for t in rows)
+    store.catalog.retail["A"] = tuple(period("A", w, 40, 4000, "专业电商") if i < 4 else row
+                                      for i, (w, row) in enumerate(zip(store.weekly_edition.weeks,
+                                                                       store.catalog.retail["A"], strict=True)))
+    data = replace(store, market_bands=store.market_bands.model_copy(update={"channels": ("专业电商",)}))
+    common = dict(category_code="REFRIGERATOR", weeks=4, channel="专业电商", version=data.version)
+    proof = dict(common, view="portfolio", portfolio_focus="overview")
+    selection = dict(common, view="promotion_plan", promotion_selection=dict(brand="样牌", objective="volume"))
+    confirmed = deepcopy(BRIEF)
+    confirmed["seller_budget_cny"] = "0"
+    confirmed["items"][0]["discounts"][0]["brand_cny"] = "2"
+    confirmed["items"][0]["discounts"][1]["platform_cny"] = "5"
+    trial = dict(common, view="promotion_plan", promotion_brief=confirmed)
+    exclusive = deepcopy(trial)
+    exclusive["promotion_brief"]["items"][0]["can_stack"] = False
+    both = deepcopy(trial)
+    both["promotion_brief"]["items"].append(dict(sku="B", sibling="A", regular_hand_price_cny="90",
+                                                 discounts=[dict(mechanism="direct_rebate", amount_cny="15")]))
+
+    async def run():
+        async with client(cli.application(data, "fixture")) as session:
+            portfolio = await receipt(session, proof)
+            requests = [selection, trial, exclusive, both]
+            return proof, portfolio, [(q, await receipt(session, q)) for q in requests]
+
+    script = r"""
+        import assert from "node:assert/strict";
+        import { readFileSync } from "node:fs";
+        import * as route from "./dispatch.mjs";
+        import { acceptStudy } from "./study-receipt.mjs";
+        import { captureReceipt } from "./follow-binding.mjs";
+        import { managerCard } from "../feishu-expert/card.mjs";
+        const {default:adapter} = await import("./studies/PS-02.mjs");
+        const [proof, portfolio, cases] = JSON.parse(readFileSync(0,"utf8"));
+        const {scope, version, windows, weekly_edition} = portfolio;
+        const roster = portfolio.roster.map(({sku,model,brand})=>({sku,model,brand}));
+        const question="PS-02", weekly_version=weekly_edition.version;
+        const prompts = ["样牌冰箱专业电商做促销，目标冲量，选哪几款？",
+          "样牌冰箱专业电商 XY-505A 参加，XY-600B 作对照，按已确认简报试算两周促销",
+          "样牌冰箱专业电商 XY-505A 参加，XY-600B 作对照，互斥，试算两周促销",
+          "样牌冰箱专业电商 XY-505A、XY-600B 参加，互为对照，试算两周促销"];
+        for (const [i,[request,data]] of cases.entries()) {
+          const prompt=prompts[i];
+          const members=i ? roster.map(m=>({...m,role:"own",requested:m.model})) : [];
+          const approval={question,prompt,scope,weekly_version,request};
+          const ctx={question,prompt,models:members.map(m=>m.model),category:"REFRIGERATOR",
+            channel:proof.channel,channels:[proof.channel],participants:{...approval,members,roster,weeks:windows.current,version}};
+          const args={...adapter.args(ctx),version};
+          assert.deepEqual(args,request);
+          const task={args,question,tool:"get_market_size",skill:"catforge-business-performance",prompt,
+            models:ctx.models,study:{adapter,ctx:{...ctx,args}}};
+          const result=acceptStudy(task,captureReceipt(task.tool,args,data));
+          assert.equal(result.followUps.length,3);
+          assert.ok(result.report.includes("XY-505A"));
+          const key=["试价候选","超过预算","互斥","同场参促"][i];
+          assert.ok(result.report.includes(key) || result.headline.includes(key), result.report);
+          if (route.dispatchConfirmedPromotion) {
+            const calls=[];
+            const answer=await route.dispatchConfirmedPromotion(prompt,new AbortController().signal,{
+              read(tool,query) {
+                calls.push(query);
+                return captureReceipt(tool,query,structuredClone(query.view==="portfolio" ? portfolio : data));
+              },pick:()=>"PICK 0 1 1"
+            },approval);
+            assert.deepEqual(calls,[proof,args]);
+            assert.ok(JSON.stringify(managerCard(answer)).includes(key));
+          }
+          const changes=i ? [
+            d=>d.promotion_plan.items[0].baseline.sibling.model="XY-505A",
+            d=>d.promotion_plan.items[0].baseline.baseline.reported_volume_weeks=3,
+            d=>d.promotion_plan.items[0].offer.discounts[0].brand_cny="1",
+            d=>d.promotion_review.items[0].variants[0].splits[0].seller_cny="0",
+            d=>d.promotion_review.items[0].variants[0].neutral_units="60",
+            d=>d.promotion_review.items[0].variants[0].sibling_order="was_equal",
+            d=>d.promotion_review.budget.budget_cny=null,
+            d=>d.promotion_review.items[0].sibling="A",
+            d=>d.promotion_plan.portfolio_windows.current.reverse(),
+          ] : [
+            d=>d.promotion_selection.members[0].observations[0].amount="10000",
+            d=>d.promotion_selection.members[0].reason="gain",
+            d=>d.promotion_selection.members[0].model="XY-999A",
+            d=>{d.promotion_selection.members.pop();d.promotion_selection.excluded_skus=[];},
+          ];
+          changes.push(d=>d.provenance.evidence[0].field_path="/summary",
+            d=>d.follow_ups[0].answer="可批准参加", d=>d.gaps.pop());
+          for (const edit of changes) {
+            const copy=structuredClone(data);
+            edit(copy);
+            assert.throws(()=>adapter.verify(copy,task.study.ctx));
+          }
+        }
+    """
+    subprocess.run(["node", "--input-type=module", "-e", script], check=True,
+                   cwd=Path(__file__).resolve().parents[3] / "tools/openclaw/manager-answer",
+                   input=json.dumps(asyncio.run(run())), text=True)

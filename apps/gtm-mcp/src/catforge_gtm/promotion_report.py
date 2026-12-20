@@ -97,9 +97,9 @@ def selection_report(selection, query):
     summary += (f"先核 {size} 款试价候选。" if size else "暂未见可优先试价的减量款。") if (
         selection.objective == "volume") else "需先补目标证据，暂不推荐参加款。"
     paths = ["/promotion_selection/candidate_skus", "/promotion_selection/members"]
-    lines = [_member(m) for m in rows[:min(3, size)]]
-    if size > 3:
-        lines.append(f"另有 {size - 3} 款候选，按完整清单核对。")
+    lines = [_member(m) for m in rows[:min(5, size)]]
+    if size > 5:
+        lines.append(f"另有 {size - 5} 款候选，按完整清单核对。")
     if not lines:
         lines = ["不强选参加款。", _member(rows[0])]
     lead = _finding(w, "试销优先项", "".join(lines), *paths)
@@ -143,7 +143,8 @@ def _trial(item, row):
               f"折算销额 {_money(item.revenue_reference_cny)}，常态保额需 {_count(row.regular_neutral_units)}。")
     if row.sibling:
         basis = "同场参促" if row.sibling_basis == "both_participate" else "仅按历史成交均价参照"
-        detail += f"同门 {item.baseline.sibling.model} {basis}。"
+        detail += (f"同门 {item.baseline.sibling.model} {basis}，"
+                   f"基准 {_money(row.sibling_regular_cny)}，对照价 {_money(row.sibling_hand_cny)}。")
         if not item.sibling_same_market:
             detail += "缺同市场依据，不认定实际冲突。"
     for variant in row.variants:
@@ -200,6 +201,8 @@ def promotion_report(plan, query):
         body = "".join(lines)
         if len(body) <= 1200:
             return body
+        if len(lines[0]) > 1150:
+            return "单项条件过长，请逐款核对原方案的优惠金额、出资方和适用条件。"
         return "先列首个情景。" + lines[0] + "其他机型或互斥情景请逐项核对原方案。"
 
     refs = (w.cite("逐款常规价与优惠", "/promotion_plan/items", "确认活动简报"),

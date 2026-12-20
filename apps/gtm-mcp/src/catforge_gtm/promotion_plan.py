@@ -1,5 +1,6 @@
 """PS-02 trial offers based on same-channel PS-01 and BA-04 receipts."""
 
+from collections import defaultdict
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal, localcontext
 from typing import Annotated, Literal
 
@@ -241,6 +242,17 @@ def read_promotion_plan(snapshot: Snapshot, study: MarketStudy, channel: str, br
     prices = {offer.sku: read_price_adjustment(snapshot, Selector(role="own", value=offer.sku), channel=channel,
               step_pct=Decimal(5), sibling=Selector(role="own", value=offer.sibling) if offer.sibling else None,
               version=portfolio.version) for offer in brief.items}
+    # A portfolio row carries both windows. Check the current observations
+    # separately so that equal totals cannot conceal evidence from a prior week.
+    current = defaultdict(list)
+    for row in study.observations:
+        if row.channel == channel and row.week in portfolio.windows.current:
+            current[row.sku].append(row.evidence_id)
+    for base in prices.values():
+        for product, period in ((base.product, base.baseline), (base.sibling, base.sibling_baseline)):
+            if product:
+                require(period and sorted(current[product.sku]) == sorted(period.evidence_ids),
+                        "当前四周逐款成交证据与调价基线不一致")
     with localcontext() as ctx:
         ctx.prec = 64
         return build_promotion_plan(portfolio, prices, channel, brief)
