@@ -3,11 +3,14 @@ import { monday } from "./BA-04-verify.mjs";
 import { marketName, portfolio } from "./market-scope.mjs";
 import { verify } from "./BA-01-verify.mjs";
 
+// Mask the prospective signal, not the whole request. An additional
+// retrospective question still needs to be resolved by the planner.
+const opportunity = /潜在增长|(?:增长|增量)(?:的)?(?:机会|空间|潜力|候选)|增长快[^？?！!。；;]{0,12}份额[^？?！!。；;]{0,3}低/gu;
 function match({ prompt, models }) {
-  const text = prompt.replace(marketName, "");
+  const text = prompt.replace(marketName, "").replace(opportunity, " ");
   if (models.length || portfolio.test(text) ||
-      /本品|我品|风险|机会|增长空间|策略|促销|定价|降价|试算|布局|消费者|需求|竞品|对手|谁吃到|谁受益|跟上|增长往哪走/u.test(text)) return 0;
-  const explanation = /(?:增长|下滑|减少|下降|增量|增减|增收|下跌|掉量|少卖|涨|跌).{0,8}(?:靠|来自|来源|由|原因|怎么来|谁|哪|大盘|份额|结构)|谁.{0,5}(?:拉动|拖累|带动)|(?:哪几?款|哪些产品|哪些机型|哪个系列).{0,9}(?:拉动|拖累|贡献|对冲)|(?:量额|销量|销额|销售额).{0,8}均价.{0,6}份额|均价.{0,10}(?:结构|同款价)|品牌经营表现|品牌增长分解/u;
+      /本品|我品|风险|机会|策略|促销|定价|降价|试算|布局|消费者|需求|竞品|对手|谁吃到|谁受益|跟上|增长往哪走/u.test(text)) return 0;
+  const explanation = /(?:增长|下滑|减少|下降|增量|增减|增收|下跌|掉量|少卖|涨|跌)[^？?！!。；;]{0,8}(?:靠|来自|来源|由|原因|怎么来|谁|哪款|大盘|结构)|谁.{0,5}(?:拉动|拖累|带动)|(?:哪几?款|哪些产品|哪些机型|哪个系列).{0,9}(?:拉动|拖累|贡献|对冲)|(?:量额|销量|销额|销售额).{0,8}均价.{0,6}份额|均价.{0,10}(?:结构|同款价)|品牌经营表现|品牌增长分解/u;
   return explanation.test(text) ? 2 : 0;
 }
 

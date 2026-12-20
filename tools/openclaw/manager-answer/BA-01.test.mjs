@@ -65,3 +65,28 @@ test("position, portfolio and single-product questions are not brand growth deco
   for (const prompt of ["容声冰箱经营风险和机会是什么？", "容声冰箱增长空间有多大？", "容声冰箱产品组合增长靠什么？"])
     assert.equal(study.match({ prompt, models: [] }), 0);
 });
+
+test("MR-02 screening stays separate from an explicit additional growth-source question", () => {
+  const prefix = "近四周容声冰箱只看专业电商，";
+  const ctx = { category: "REFRIGERATOR", channel: "专业电商", channels: ["专业电商"], models: [] };
+  const actual = "增长来自哪里？";
+  for (const question of ["哪些市场容量大、增长快，而品牌份额仍低？哪些市场已占优势但整体趋缓？",
+    "增长潜力主要在哪些市场？", "潜在增长主要在哪些市场？", "增长机会在哪些市场？", "增长空间在哪些市场？"]) {
+    assert.equal(study.match({ ...ctx, prompt: prefix + question }), 0, question);
+    for (const prompt of [prefix + question + actual, prefix + actual + question]) {
+      assert.equal(study.match({ ...ctx, prompt }), 2, prompt);
+      assert.throws(() => study.args({ ...ctx, prompt }), Clarify, prompt);
+    }
+  }
+});
+
+test("BA-01 alone binds a complete named channel and rejects outlet qualifiers", () => {
+  for (const channel of ["专业电商", "平台电商"]) {
+    const ctx = { category: "REFRIGERATOR", channel, channels: [channel], models: [] };
+    const read = qualifier => study.args({ ...ctx,
+      prompt: "近四周容声冰箱只看" + channel + qualifier + "，增长靠大盘、份额还是产品结构？" });
+    assert.deepEqual(read(""), { ...base, channel });
+    for (const extra of ["城南店", "城南站", "城南仓", "华南地区", "中价位", "3000元以上", "高端系列", "的本品"])
+      assert.throws(() => read(extra), Clarify, extra);
+  }
+});
