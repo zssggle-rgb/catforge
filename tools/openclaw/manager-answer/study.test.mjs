@@ -462,7 +462,7 @@ test("brand drivers qualify metrics but cannot replace an independent market req
     assert.equal(task.question, "BA-01");
     assert.deepEqual(task.args, { ...query, category_code: "REFRIGERATOR" });
     for (const extra of ["市场规模有多大？", "市场销量多少？", "市场份额呢？", "市场销量？",
-      "市场销量如何变化？", "份额是否变了？", "大盘销量和销额？", "市场增长了吗？"]) {
+      "市场销量如何变化？", "份额是否变了？", "大盘销量和销额？", "市场增长了吗？", "市场增量有多少？"]) {
       await assert.rejects(route(extra + text, modules), Clarify);
       await assert.rejects(route(text + extra, modules), Clarify);
     }
@@ -503,7 +503,7 @@ if (existsSync(new URL("./studies/BA-01.mjs", import.meta.url))) {
     }
     for (const name of ["容声冰箱", "冰箱美的", "海尔洗衣机"]) {
       for (const channel of ["专业电商", "平台电商"]) {
-        for (const tail of ["增长来自哪里？", "增长来源是什么？", "销量增长来自哪里？",
+        for (const tail of ["增长来自哪里？", "增长来源是什么？", "销量增长来自哪里？", "品牌增量来自哪里？",
           "增长来自大盘还是份额？", "销量、销额、均价和份额如何变化？增长或下滑主要来自哪些产品？",
           "增长靠大盘、份额还是产品结构？", "销额增长来自哪里？", "谁拖累了销量？"]) {
           const text = "近四周" + name + "只看" + channel + "，" + tail;
@@ -513,8 +513,9 @@ if (existsSync(new URL("./studies/BA-01.mjs", import.meta.url))) {
           assert.equal(task.args.weeks, 4);
           assert.ok(name.includes(task.args.brand));
           for (const extra of ["市场规模是多少？", "市场销量多少？", "市场份额呢？", "市场销量？",
-            "市场份额是否上升？", "市场销量如何变化？", "市场销售额变了吗？", "大盘销量和销额？"])
+            "市场份额是否上升？", "市场销量如何变化？", "市场销售额变了吗？", "大盘销量和销额？", "市场增量有多少？"])
             await assert.rejects(plan(text + extra), Clarify, text + extra);
+          await assert.rejects(plan(text.replace(tail, "市场增量有多少？" + tail)), Clarify, text);
         }
       }
     }

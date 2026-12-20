@@ -231,7 +231,9 @@ function driverScope(matches, ctx, constraints) {
     .replace(/销量[、,，](?:销售额|销额)[、,，]均价(?:和|与)份额(?:怎样|如何)变化/gu, " ")
     .replace(/(?:销量|销售额|销额|量额)?(?:增长|下降|下滑|减少|下跌|掉量|增量)(?:或下滑)?(?:的|主要|到底)?(?:来源|来自|原因|怎么来|靠)(?:是?(?:大盘|市场)还是份额)?/gu, " ")
     .replace(/(?:谁|哪些?款|哪些产品|哪些机型)(?:拉动|拖累|带动)了?(?:销量|销售额|销额|量额)/gu, " ");
-  const metric = /规模|容量|增速|市场有多大|(?:份额|占比|销量|销售额|销额|成交额|成交量)(?:是|有|为)?(?:多少|几|呢|如何(?!变化)|多大)/u;
+  // A surviving quantity question has its own target. “品牌增量来自哪里”
+  // was already reduced above, whereas “市场增量有多少” still needs a reply.
+  const metric = /规模|容量|增速|市场有多大|多少|(?:市场|大盘)的?增量|(?:份额|占比|销量|销售额|销额|成交额|成交量|增量)(?:是|有|为)?(?:几|呢|如何(?!变化)|多大)/u;
   // “增长靠” and “产品结构” can suppress MR-04 for the entire prompt.
   // Look for another market objective even when BA-01 is the only match.
   const another = /(?:^|[?？。；;，,])(?:还有|另外|再看|再查|以及)?(?:(?:市场|大盘)的?)?(?:份额|占比|销量|销额|销售额|成交额|成交量|增长)(?:是否|有没有|[？?。；;]|$)/u;
