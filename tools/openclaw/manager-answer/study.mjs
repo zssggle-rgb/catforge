@@ -41,6 +41,8 @@ function subjects(prompt) {
   const found = exact.map(value => [text.indexOf(value), value]);
   const aliases = /([\p{Script=Han}]{2,30})\s*([1-9]\d{1,3})([L升]?)(?![A-Z0-9]|[.％%元台款个名只件套年周月日天万千百折倍点]|毫米|厘米)/gu;
   for (const match of text.matchAll(aliases)) {
+    // A price interval is a filter, never a model alias for the lower bound.
+    if (/^\s*[-–—]\s*\d+(?:元|台|款|周|档)/u.test(text.slice(match.index + match[0].length))) continue;
     const brand = match[1].split(/(?:为什么|如果|请问|帮我|分析|看看|比较|对比|换成|关于|查下|一下|顾客|选择|买|给|与|跟|把|查|看|和|对|比|用|或|选|的(?=.{2})|让|为|问|是|从|将|到|冰箱|竞品|我品|平台电商|专业电商)/u).at(-1);
     if (brand.length < 2 || brand.length > 6 || /(?:近|第|价格|预算|降价|价位|最近|过去|下调|上调|增长|销售|补贴|降至|前|销量|市场|达到|宽度|深度|不超|超过)$/.test(brand)) continue;
     const start = match.index + match[1].length - brand.length;

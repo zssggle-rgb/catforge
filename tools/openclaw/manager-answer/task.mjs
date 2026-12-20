@@ -29,6 +29,21 @@ function requireThat(ok, message = "请补充品牌、完整型号及要比较�
   if (!ok) throw new Clarify(message);
 }
 
+// The catalogue accepts a plain brand + capacity alias only. Never let the
+// classifier, the study adapter or a resumed choice strip a variant from it.
+function checkVariant(prompt) {
+  const text = modelText(prompt);
+  const capacity = /\p{Script=Han}{2,6}\s*[1-9]\d{1,3}(?!\d)(?:L|升(?!级))?/gu;
+  for (const match of text.matchAll(capacity)) {
+    const tail = text.slice(match.index + match[0].length).trimStart();
+    if (/^(?:(?:MM|CM|KG)(?![A-Z0-9版])|%|[-–—]\s*\d+(?:元|台|款|周|档))/u.test(tail) ||
+        (/\D(?:\d{2}|20\d\d)$/u.test(match[0]) && /^W\d{1,2}(?!\d)/u.test(tail))) continue;
+    const suffix = /^(?:[-‐‑–—_]\s*[A-Z0-9]|\(\s*(?:[A-Z0-9]|[^()，。]{1,10}版)|[A-Z](?![A-Z]*-[0-9])|(?:升级|旗舰|标准|青春|增强|高配|低配)版)/u;
+    requireThat(!suffix.test(tail),
+      "简称后还有款型信息，请提供包含后缀的完整型号。");
+  }
+}
+
 function intent(text, count) {
   if (/冲击|抢量|抢走|跟价|竞争压力|威胁|影响.{0,10}(?:产品|销量|我品|我们)|对手降价|低价.{0,16}影响/.test(text)) return "CR-07";
   if ((ranking.test(text) && !/销量排名|销售排名|市场排名/.test(text)) || rival.test(text)) return "CR-05";
@@ -112,6 +127,7 @@ async function identify(prompt, classify) {
 /** @returns {Promise<Task>} */
 export async function plan(prompt, classify, resume, modules) {
   requireThat(typeof prompt === "string" && prompt.trim() && prompt.length <= 1800);
+  checkVariant(prompt);
   // A separated or incomplete variant must not quietly resolve to its base SKU.
   requireThat(!/[A-Z]{2,}-\d{2,}[0-9A-Z-]*(?!\([A-Z0-9]+\))\s*\(\s*[A-Z0-9]/.test(modelText(prompt)),
     "请确认完整型号及括号中的后缀。");

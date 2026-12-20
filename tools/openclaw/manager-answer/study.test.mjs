@@ -81,6 +81,26 @@ function receipt() {
     follow_ups: ["交集", "边界", "去重"].map(question => ({question, answer: "见原图", evidence_refs: ["E0"]})) };
 }
 
+test("a capacity with an unresolved suffix never reads or renders the base product", async () => {
+  const sku = one("CI-05", { args: ({ models, channel }) => ({sku: models[0], lookup: "model", channel}) });
+  for (const variant of ["甲牌505（E）", "乙牌 619 (E)", "甲牌505-E", "丙牌600 E版",
+    "甲牌505L－Ｅ", "甲牌505 (E", "甲牌505E版", "甲牌505升级版", "甲牌505（旗舰版）"]) {
+    for (const modules of [sku, new Map()]) {
+      await assert.rejects(dispatch(variant + "的卖点是什么？", signal, {
+        modules, classify: () => assert.fail("suffix dropped before classification"),
+        read: () => assert.fail("unexpected read"), pick: () => assert.fail("unexpected card"),
+      }), error => error instanceof Clarify && /完整型号/.test(error.message), variant);
+    }
+  }
+  for (const [phrase, expected] of [["甲牌505（专业电商）", "甲牌505"], ["甲牌505L", "甲牌505L"],
+    ["甲牌505 冰箱", "甲牌505"], ["XY-505C（Ｅ）", "XY-505C(E)"]]) {
+    assert.equal((await route("顾客为什么买" + phrase, sku)).args.sku, expected);
+  }
+  for (const prompt of ["冰箱市场3000-5000元", "冰箱市场26W47", "冰箱市场2026W47"]) {
+    assert.deepEqual((await route(prompt)).models, []);
+  }
+});
+
 test("a real dispatcher, renderer and card share a verified study, with no generated facts", async () => {
   const run = reply => dispatch("冰箱市场有哪些？", signal, {
     modules: market, read: (tool, args) => {
