@@ -20,6 +20,10 @@ test("CS-01 recognises priority changes without taking profile, campaign or comp
     assert.equal(study.match(ctx(prompt)), 0, prompt);
   }
   assert.equal(study.match(ctx("两款卖点怎么排", { models: ["A", "B"] })), 0);
+  for (const prompt of ["开会先讲什么？", "我的演讲标题写什么？", "汇报优先说啥？"])
+    assert.equal(study.match(ctx(prompt, { models: [] })), 0);
+  assert.equal(study.match(ctx("这款先讲什么？", { models: [] })), 2);
+  assert.equal(study.match(ctx("卖点怎么排？", { models: [] })), 2);
 });
 
 test("CS-01 keeps joint conditions, model suffixes and explicit choices", () => {
