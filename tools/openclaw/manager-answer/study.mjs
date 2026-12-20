@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { afterChoiceVerb, capacityMentions, Clarify, explicitModels, modelText, requireInput } from "./study-kit.mjs";
+import { capacityMentions, Clarify, explicitModels, modelText, requireInput, subjectPrefix } from "./study-kit.mjs";
 import { jointOrder } from "./joint-study.mjs";
 import { checkParticipants } from "./study-participants.mjs";
 
@@ -42,7 +42,7 @@ function subjects(prompt) {
   const exact = explicitModels(prompt);
   const found = exact.map(value => [text.indexOf(value), value]);
   for (const { prefix, index, end } of capacityMentions(prompt)) {
-    const brand = afterChoiceVerb(prefix).split(/(?:为什么|如果|请问|帮我|分析|看看|比较|对比|换成|关于|查下|一下|顾客|选择|买|给|与|跟|把|查|看|和|对|比|用|或|选|的(?=.{2})|让|为|问|是|从|将|到|冰箱|竞品|我品|平台电商|专业电商)/u).at(-1);
+    const brand = subjectPrefix(prefix, text.slice(end)).split(/(?:为什么|如果|请问|帮我|分析|看看|比较|对比|换成|关于|查下|一下|顾客|选择|买|给|与|跟|把|查|看|和|对|比|用|或|选|的(?=.{2})|让|为|问|是|从|将|到|冰箱|竞品|我品|平台电商|专业电商)/u).at(-1);
     if (brand.length < 2 || brand.length > 6 || /(?:近|第|价格|预算|降价|价位|最近|过去|下调|上调|增长|销售|补贴|降至|前|销量|市场|达到|宽度|深度|不超|超过)$/.test(brand)) continue;
     const start = index + prefix.length - brand.length;
     found.push([start, prompt.slice(start, end)]);

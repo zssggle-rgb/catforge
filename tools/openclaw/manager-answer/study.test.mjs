@@ -310,6 +310,28 @@ test("purchase and rejection verbs remain in the question, outside the selected 
   }
 });
 
+test("comparison verbs stay outside both literal model spans", async () => {
+  const pair = one("PI-02", { args: ({ models, channel }) =>
+    ({ competitor: models[0], own: models[1], lookup: "model", channel }) });
+  for (const clause of ["参考乙牌 ４１２", "对标乙牌 ４１２", "拿乙牌 ４１２做对照", "以乙牌 ４１２为对标",
+    "参考款乙牌 ４１２", "对标款乙牌 ４１２", "跟乙牌 ４１２比"]) {
+    const prompt = "专业电商，" + clause + "，升级甲牌613，下一代怎么改？";
+    const task = await route(prompt, pair);
+    assert.deepEqual(task.models, ["乙牌 ４１２", "甲牌613"], clause);
+    assert.equal(task.prompt, prompt);
+    assert.equal(task.args.channel, "专业电商");
+    await assert.rejects(route(prompt.replace("４１２", "４１２+Pro"), pair), Clarify);
+  }
+  for (const name of ["以甲牌", "拿乙牌", "甲以甲", "乙拿乙"]) {
+    assert.deepEqual((await route(name + "412与甲牌613如何迭代？", pair)).models, [name + "412", "甲牌613"]);
+  }
+  for (const [reference, target] of [["对手乙牌412", "现款甲牌613"], ["参照乙牌412", "我方甲牌613"],
+    ["乙牌412为对标", "本品甲牌613"], ["拿乙牌412当标杆", "改进甲牌613"], ["乙牌412作为参考", "改造甲牌613"]]) {
+    const prompt = reference + "，" + target + "，怎么迭代？";
+    assert.deepEqual((await route(prompt, pair)).models, ["乙牌412", "甲牌613"], prompt);
+  }
+});
+
 test("comparison, week, dimension and price qualifiers survive model routing", async () => {
   const pair = one("PI-02", {args: ctx => ({own: ctx.models[0], competitor: ctx.models[1],
     lookup: "model", channel: ctx.channel})});
@@ -406,9 +428,14 @@ test("selection changes the subject but cannot reinterpret a channel, permission
   }
 });
 
-test("two model selections keep both original SKU keys and roles through the last receipt", async () => {
+for (const phrase of ["甲牌512 对照 乙牌526 怎么迭代？", "拿乙牌526做对照，升级甲牌512，怎么迭代？"]) {
+  test("two selections keep SKU keys and roles through the last receipt — " + phrase, () => checkBothSelections(phrase));
+}
+
+async function checkBothSelections(phrase) {
+  const targetFirst = phrase.startsWith("甲牌");
   const modules = one("PI-02", {
-    args: ({ models }) => ({ lookup: "model", own: models[0], competitor: models[1] }),
+    args: ({ models }) => ({ lookup: "model", own: models[targetFirst ? 0 : 1], competitor: models[targetFirst ? 1 : 0] }),
     present: data => ({ subjects: ["XA-512B", "YB-526A"], primary: data.report.findings }),
   });
   const version = "version-1";
@@ -416,13 +443,14 @@ test("two model selections keep both original SKU keys and roles through the las
     category_code: "REFRIGERATOR", version, brand, model: prefix + suffix, sku: brand + suffix,
   }));
   const own = options("甲牌", "XA-512"), other = options("乙牌", "YB-526");
-  const first = await dispatch("甲牌512 对照 乙牌526 怎么迭代？", signal, { modules,
+  const first = await dispatch(phrase, signal, { modules,
     read: () => ({ status: "choose_model", field: "own", options: own }) });
-  const second = await dispatch("甲牌 XA-512B 对照 乙牌526 怎么迭代？", signal, { modules,
+  const afterOwn = phrase.replace("甲牌512", "甲牌 XA-512B");
+  const second = await dispatch(afterOwn, signal, { modules,
     read: () => ({ status: "choose_model", field: "competitor", options: other }) },
   continueWith(first, first.models[1]));
   const resume = continueWith(second, second.models[0]);
-  const prompt = "甲牌 XA-512B 对照 乙牌 YB-526A 怎么迭代？";
+  const prompt = afterOwn.replace("乙牌526", "乙牌 YB-526A");
   const run = (left, right) => dispatch(prompt, signal, { modules, read: (_, args) => {
     assert.deepEqual(args, { lookup: "model", own: "XA-512B", competitor: "YB-526A", version });
     const data = receipt();
@@ -443,7 +471,7 @@ test("two model selections keep both original SKU keys and roles through the las
   const swapped = structuredClone(resume);
   swapped.studyPicks[0].field = "sibling";
   await assert.rejects(plan(prompt, undefined, swapped, modules), Clarify);
-});
+}
 
 test("only approved question and Skill pairs can load a supplement", () => {
   const reads = [];
