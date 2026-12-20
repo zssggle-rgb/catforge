@@ -36,7 +36,7 @@ def sample():
 
 def model(stage, question, batch):
     if stage == "reason_reverse":
-        return dict(checks=[[i, "部"] for i, *_ in batch])
+        return dict(checks=[[i, "部分支持", "部"] for i, *_ in batch])
     return dict(rows=[[i, "部", "续航", "续航", "携带另核"] for i, *_ in batch])
 
 
@@ -118,7 +118,7 @@ class TestReason(unittest.TestCase):
         data["graph"]["products"]["b"]["conflicts"] = ["measurement"]
         def identical(stage, question, batch):
             if stage == "reason_reverse":
-                return dict(checks=[[i, "同"] for i, *_ in batch])
+                return dict(checks=[[i, "续航", "同"] for i, *_ in batch])
             return dict(rows=[[i, "同", "续航", "长时续航", ""] for i, *_ in batch])
         graph, _, _ = job.build(data, ["a"], identical, 1)
         trial = graph["products"]["a"]["reasons"]["h"]["trials"]["b"]
@@ -137,3 +137,12 @@ class TestReason(unittest.TestCase):
         self.assertEqual(result["review"]["action"], "待核")
         self.assertEqual(result["review"]["excerpt"], "长时续航")
         self.assertTrue(any("20h" in z for _, _, z in result["echoes"]))
+
+    def test_opposite_reading_is_held(self):
+        def opposite(stage, question, batch):
+            if stage == "reason_reverse":
+                return dict(checks=[[i, "目标不同", "异"] for i, *_ in batch])
+            return model(stage, question, batch)
+        graph, _, stats = job.build(sample(), ["a"], opposite, 1)
+        self.assertEqual(stats["待核"], stats["read"])
+        self.assertEqual(graph["products"]["a"]["reasons"]["h"]["trials"]["b"]["review"]["action"], "待核")
