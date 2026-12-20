@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { checkChannelScope, hasUnresolvedVariant, Clarify, explicitModels, modelText } from "./study-kit.mjs";
+import { checkChannelScope, confirmChannelRequest, hasUnresolvedVariant, Clarify, explicitModels, modelText } from "./study-kit.mjs";
 import { planStudy, studyCatalog } from "./study.mjs";
 export { Clarify, explicitModels };
 
@@ -122,12 +122,14 @@ export async function plan(prompt, classify, resume, modules) {
     const study = planStudy(prompt, constraints, intent, resume, modules);
     if (study) {
       requireThat(!store || ["CS-02", "CS-03"].includes(study.question), channelMessage);
+      confirmChannelRequest(prompt, study);
       return study;
     }
     requireThat(!resume, "该项研究已变更，请重新提出完整问题。");
   }
   requireThat(!store, channelMessage);
   const identified = selection || await identify(prompt, classify);
+  confirmChannelRequest(prompt, identified);
   const { question, models } = identified;
   const [tool, skill, output] = experts[question];
   const [first, second, ...others] = models;

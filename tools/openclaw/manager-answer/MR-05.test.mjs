@@ -59,7 +59,9 @@ test("an explicit channel cannot silently absorb an outlet or price filter", asy
     lookup: "model", own: ctx.models[0], channel: ctx.channel }) }]]);
   for (const channel of ["专业电商", "平台电商"]) {
     const start = "容声505只看" + channel;
-    for (const extra of ["城南店", "某站点", "中价位", "高价带", "三千到五千元", "3000至4000这一档", "华东区"])
+    for (const extra of ["城南店", "某站点", "中价位", "高价带", "三千到五千元", "3000至4000这一档", "华东区",
+      "的北京区域", "低价款", "广东省", "自营仓", "，只要两门的，", "，燕尾仓，", "，仅限海岛，", "白色款",
+      "的不同客群", "，降5%保销额，按白色款", "，只看某个组，"])
       await assert.rejects(route(start + extra + "降5%保销额", undefined, modules), Clarify, extra);
     for (const rest of ["降5%保销额", "近四周少卖20台", "如果拿到同档参考份额", "同一档参考份额", "同价位有优势吗？"])
       assert.equal((await route(start + rest, undefined, modules)).args.channel, channel);
