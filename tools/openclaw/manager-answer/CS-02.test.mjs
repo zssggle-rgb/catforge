@@ -6,6 +6,23 @@ import study from "./studies/CS-02.mjs";
 const ctx = phrase => ({ prompt: "容声505" + phrase, models: ["容声505"] });
 const brief = phrase => study.args(ctx(phrase + "，宣传方案怎么做？")).campaign_brief;
 
+test("a locked question can qualify a campaign or script without qualifying the licence", async () => {
+  const { plan } = await import("./task.mjs");
+  for (const [question, action] of [["CS-02", "宣传方案怎么做"], ["CS-03", "写详情页文案"]]) {
+    const ask = clause => plan("甲牌505，" + clause + action +
+      "，完成比较，详情页可用，有同款样机和素材许可", assert.fail);
+    for (const [clause, code] of [["按Q1，", "Q1"], ["围绕Q12，", "Q12"], ["聚焦ｑ２，", "Q2"], ["按 Q1", "Q1"]]) {
+      const task = await ask(clause);
+      assert.equal(task.question, question);
+      assert.equal(task.args.focus_need, code);
+      assert.deepEqual(task.args.campaign_brief.channels[0].resources, ["同款样机", "素材许可"]);
+    }
+    for (const clause of ["按地区限制", "按授权用途", "按渠道", "围绕门店", "按Q1，按用户", "按Q1，Q2",
+      "按Q1商用须另签", "按Q1，按地区限制", "按Q0", "按Q1A"])
+      await assert.rejects(ask(clause), Clarify, clause);
+  }
+});
+
 test("CS-02 routes the original campaign request with no invented operational inputs", async () => {
   const { plan } = await import("./task.mjs");
   const p = "容声505面向小厨房家庭的宣传方案怎么做？";

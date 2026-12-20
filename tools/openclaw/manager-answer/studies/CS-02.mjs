@@ -295,16 +295,19 @@ const briefWords = new RegExp([
   /宣传|传播|推广|方案|计划|物料|安排|渠道|分工|配合|节奏|投放|组织|准备|先做|一次|一波/,
   /帮我|给我|麻烦|请问|请|给|如何|怎么|咋|哪些|什么|写|拟|编|出|一份|一版|一条|一段|一个|做|搞/,
   /导购|脚本|逐镜|分镜|口播|文案|话术|逐句|讲解稿|卖点|品牌|产品|这款|这台|本款|这件/,
-  /Q[1-9]\d*|问题|只看|只讲|面向|面对|针对|关注|担心|在意|家庭|用户|顾客|消费者|目标|为了|希望|记住|想|让/,
+  /问题|只看|只讲|面向|面对|针对|关注|担心|在意|家庭|用户|顾客|消费者|目标|为了|希望|记住|想|让/,
   /可用|能用|开通|已有|仍有|具备|仅限|仅|目前|现在|现|已经|已|被|这台|那台|后来|仍|都|均/,
   /确认|通过|另议|审核|结果|有问题|待核|待定|待确认|未确认|未通过|未|筹备中|等调度|维修中|在外地|原来有|拿不准/,
   /用不了|是否|确定|[尚还](?=未)/,
   /以及|和|与|及|是|为|有|了|的|吗|呢|个|[、:()]/,
 ].map(word => word.source ?? word).join("|"), "gu");
-function checkGrantContext(text, focus) {
+const questionReference = /(?<![A-Z\d])(?:按|围绕|聚焦)?(Q[1-9]\d*)(?![A-Z\d])/gu;
+function checkGrantContext(text, { focus_need, message_focus }) {
   for (const part of clauses(text)) {
     if (rights.test(part) || channelChoice.test(part) || singleState.test(part) || afterDeny.test(part)) continue;
-    const body = focus.terms.reduce((s, word) => s.replaceAll(word, ""), part);
+    // Consume only CS-01's locked selector. Standalone 按 can introduce a usage condition.
+    const clause = part.replace(questionReference, (phrase, code) => code === focus_need ? "" : phrase);
+    const body = message_focus.terms.reduce((s, word) => s.replaceAll(word, ""), clause);
     const rest = body.replace(briefWords, "");
     requireInput(!rest || (resources.some(([, cue]) => cue.test(part)) && afterDeny.test(rest)),
       "素材许可还有未能核对的附加条件，请分开说明用途、可用渠道和当前状态。");
@@ -348,7 +351,7 @@ function args(ctx) {
     .replace(/、(?:担心|关注|在意)(?=串味|分区|保鲜)/g, "和");
   const base = strategy.args({ ...ctx, prompt: filtered });
   if (brief.channels.some(row => row.resources.includes("素材许可")))
-    checkGrantContext(declarationsText, base.message_focus);
+    checkGrantContext(declarationsText, base);
   return { ...base, profile_type: "campaign_plan", campaign_brief: brief };
 }
 
