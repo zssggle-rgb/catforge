@@ -1,8 +1,9 @@
 """CI-05 evidence for shortlist and comparison hypotheses, plus direct accounts."""
 
+from datetime import date
 from typing import Literal
 
-from .catalog import Product, ProductScope, Record, Selector, Text, require
+from .catalog import Product, ProductScope, Record, Selector, Text, known, require
 from .definition import SellingPoint, read_product_definitions
 from .demand import Need, read_consumer_demands
 from .observations import Feedback, Selection, Window
@@ -20,11 +21,30 @@ class Factor(Record):
     need: Need
 
 
+class Participant(Record):
+    sku: Text
+    node: Text
+    model: Text
+    brand: Text
+    role: Literal["own", "competitor"]
+
+
+class Direction(Record):
+    """Keep a verified outcome without exposing an unresolved counterpart."""
+
+    event: Text
+    day: date
+    evidence_id: Text
+    chose_target: bool
+
+
 class DirectEvidence(Record):
     review_window: Window | None = None
     selection_window: Window | None = None
     reasons: tuple[Feedback, ...] = ()
     choices: tuple[Selection, ...] = ()
+    participants: dict[Text, Participant] = {}
+    directions: tuple[Direction, ...] = ()
 
 
 class PurchaseDecision(Record):
@@ -42,9 +62,12 @@ class PurchaseDecision(Record):
     status: DecisionStatus
 
 
-def _direct(observations, sku):
+def _direct(snapshot: Snapshot, sku: str) -> DirectEvidence:
+    observations = snapshot.observations
     if observations is None:
         return DirectEvidence()
+    require(observations.scope == ProductScope(**snapshot.scope.model_dump(include=set(ProductScope.model_fields))),
+            "购买证据超出本次授权版本")
     reasons = []
     for feedback in observations.feedback(sku):
         if feedback.phase != "reason" or not feedback.topic_known:
@@ -52,11 +75,27 @@ def _direct(observations, sku):
         rows = tuple(row for row in feedback.sources
                      if row.confidence == "verified" and row.stance != "unknown")
         reasons.append(feedback.model_copy(update={"sources": rows}))
-    choices = tuple(row for row in observations.selections
-                    if row.chosen and sku in (row.own, row.competitor))
+    choices, directions, participants = [], [], {}
+    catalog = snapshot.catalog
+    for row in observations.selections:
+        if not row.chosen or sku not in (row.own, row.competitor):
+            continue
+        # Observations.bind has already checked both literal models and the
+        # chosen excerpt. Restrict the projection to this same grant.
+        require(row.own in catalog.grant.own and row.competitor in catalog.grant.competitors
+                and row.chosen in (row.own, row.competitor), "选择方向或授权范围错误")
+        pair = [catalog.view(key) for key in (row.own, row.competitor)]
+        if not all(known(item.brand) for item in pair):
+            directions.append(Direction(event=row.event, day=row.day, evidence_id=row.evidence_id,
+                                        chose_target=row.chosen == sku))
+            continue
+        for item in pair:
+            participants[item.sku] = Participant(sku=item.sku, node=item.node, brand=item.brand, model=item.model,
+                                                 role="own" if item.sku == row.own else "competitor")
+        choices.append(row)
     return DirectEvidence(review_window=observations.windows.get("reviews"),
                           selection_window=observations.windows.get("selections"),
-                          reasons=reasons, choices=choices)
+                          reasons=reasons, choices=choices, participants=participants, directions=directions)
 
 
 def read_purchase_decision(snapshot: Snapshot, selector: Selector, *,
@@ -75,17 +114,21 @@ def read_purchase_decision(snapshot: Snapshot, selector: Selector, *,
             for response in criterion.responses:
                 if response.point:
                     point = definition.points.get(response.point.code)
-                    require(point is not None and point.node == response.point.node, "回应卖点未关联同款产品")
+                    require(point is not None and point.node == response.point.node and point.name == response.point.name
+                            and response.quotes and all(q in point.quotes for q in response.quotes),
+                            "回应卖点或引文未关联同款产品")
                     points[point.code] = point
 
-    direct = _direct(snapshot.observations, demand.product.sku)
+    direct = _direct(snapshot, demand.product.sku)
     gaps = list(demand.gaps)
     if not direct.reasons:
         gaps.append("当前范围未取得可核验的消费者自述购买理由。")
-    if not direct.choices:
+    if direct.directions:
+        gaps.append("部分选择记录的品牌身份待核，仅保留选择方向。")
+    elif not direct.choices:
         gaps.append("当前范围未取得有明确选择方向的双型号记录。")
     status = "unavailable"
-    if factors or direct.reasons or direct.choices:
+    if factors or direct.reasons or direct.choices or direct.directions:
         status = "partial" if gaps else "ok"
 
     snapshot.check_current()
