@@ -421,6 +421,56 @@ if (existsSync(new URL("./studies/BA-03.mjs", import.meta.url))) {
   });
 }
 
+test("only the requested battlefield and market can disambiguate a strength assessment", async () => {
+  const text = "最近四周平台电商多门冰箱战场 M4-01 我品在哪个价位更占优";
+  const params = { view: "battlefield_strength", market: "多门冰箱", field: "M4-01", weeks: 4, channel: "平台电商" };
+  const strength = patch => one("CR-04", { args: ctx => {
+    assert.equal(ctx.prompt, text);
+    return { ...params, ...patch };
+  } });
+  const catalog = one("MR-03", { match: ({ prompt }) => prompt.includes("M4-01") ? 2 : 0 });
+  for (const pair of [[...strength(), ...catalog], [...catalog, ...strength()]]) {
+    const task = await route(text, new Map(pair));
+    assert.equal(task.question, "CR-04");
+    assert.deepEqual(task.args, { ...params, category_code: "REFRIGERATOR" });
+  }
+  for (const patch of [{ view: "size" }, { field: undefined }, { field: "M4-03" }, { market: undefined },
+    { market: "三门冰箱" }, { channel: undefined }]) {
+    await assert.rejects(route(text, new Map([...strength(patch), ...catalog])), Clarify);
+  }
+  await assert.rejects(route(text, new Map([...strength(), ...one("MR-03")])), Clarify);
+  await assert.rejects(route(text, new Map([...strength(), ...catalog, ...one("CR-03")])), Clarify);
+  const brand = one("MR-01", { match: ({ prompt }) => /强弱|市场地位/u.test(prompt) ? 2 : 0 });
+  const both = new Map([...brand, ...one("CR-04", { args: () => ({ view: "battlefield_strength" }) })]);
+  assert.equal((await route("冰箱战场强弱如何", both)).question, "CR-04");
+  await assert.rejects(route("冰箱战场强弱如何？市场地位呢？", both), Clarify);
+});
+
+if (existsSync(new URL("./studies/CR-04.mjs", import.meta.url))) {
+  test("installed strength analysis keeps market qualifiers but cannot take over brands or roster requests", async () => {
+    for (const category of ["冰箱", "空调", "洗衣机"]) {
+      for (const goal of ["哪些战场我们强，哪些战场我们弱？", "战场强弱如何"]) {
+        const t = await plan(category + goal);
+        assert.equal(t.question, "CR-04");
+        assert.equal(t.args.market, undefined);
+      }
+    }
+    for (const prefix of ["平台电商", "专业电商", ""]) {
+      const t = await plan(prefix + "最近四周多门冰箱战场M4-01我品在哪个价位更占优");
+      assert.deepEqual(t.args, { category_code: "REFRIGERATOR", view: "battlefield_strength", limit: 15,
+        weeks: 4, market: "多门冰箱", field: "M4-01", ...(prefix && { channel: prefix }) });
+    }
+    for (const p of ["冰箱有哪些战场？哪些价位有优势？", "冰箱战场M4-01优势在哪", "容声冰箱战场强弱如何",
+      "多门冰箱战场M4-01容声在哪个价位更占优", "冰箱战场M4-01有哪些机型，战场强弱如何？",
+      "冰箱哪些战场我们强，顺便列出成员", "冰箱战场强弱如何，仅看高端", "华东冰箱战场强弱如何"]) {
+      await assert.rejects(plan(p), Clarify, p);
+    }
+    assert.equal((await plan("多门冰箱战场M4-01有哪些机型")).question, "MR-03");
+    assert.equal((await plan("冰箱战场谁领先")).question, "CR-03");
+    assert.equal((await plan("容声冰箱市场地位如何")).question, "MR-01");
+  });
+}
+
 test("a channel in a catalog name remains part of the name rather than a transaction filter", async () => {
   const label = "平台电商产品布局", market = "市场为「" + label + "」";
   for (const [id, query] of [
@@ -429,6 +479,7 @@ test("a channel in a catalog name remains part of the name rather than a transac
     ["MR-01", "容声冰箱" + market + "市场份额多少"],
     ["MR-03", "冰箱" + market + "有哪些战场"],
     ["CR-03", "冰箱" + market + "战场M4-01谁领先"],
+    ["CR-04", "冰箱" + market + "战场M4-01我方强弱如何"],
     ["MR-04", "冰箱" + market + "的销量"],
     ["BA-04", "冰箱" + market + "组合销量下降"],
   ]) {
@@ -450,7 +501,7 @@ test("a channel in a catalog name remains part of the name rather than a transac
 
 test("ignoring a quoted channel requires a study that actually binds the complete market name", async () => {
   const prompt = "冰箱市场「专业电商目录」有哪些战场";
-  for (const id of ["MR-03", "CR-01", "BA-04", "MR-04", "CR-03", "MR-01"]) {
+  for (const id of ["MR-03", "CR-01", "BA-04", "MR-04", "CR-03", "MR-01", "CR-04"]) {
     await assert.rejects(route("冰箱市场「平台电商」有哪些战场", one(id, { args: () => ({ market: "平台电商" }) })), Clarify);
     for (const market of [undefined, "不同市场"]) {
       await assert.rejects(route(prompt, one(id, { args: () => ({ market }) })), Clarify, id);
