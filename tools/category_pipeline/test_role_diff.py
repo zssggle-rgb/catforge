@@ -1,0 +1,127 @@
+"""No live models or category-specific expectations."""
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+import role_core
+import role_diff as build
+import role_diff_check as audit
+import role_diff_order as job
+import role_facts
+from test_role_facts import fixture, register
+
+
+def sample():
+    raw = fixture()
+    raw["topics"]["q"]["signals"] = [["P", "有"], ["Q", "低"]]
+    keys = sorted(raw["docs"])
+    facts = role_facts.generate(raw, keys)
+    for product in facts["products"].values():
+        for comparison in product["comparisons"].values():
+            comparison["relation"].update(segment=True, same_brand=False)
+    ranks = dict(a=["b"], b=["a"], c=[], z=[])
+    masks = {k: deepcopy(ranks) for k in facts["topics"]}
+    data = dict(facts=facts, pins={}, original=ranks, grouping={"Q"}, scope={}, nodes=raw["nodes"],
+                masks=masks, model="fake")
+    for s, node in facts["index"].items():
+        node["parameters"]["P"].update(evidence_id=s, raw="有" if s == "a" else "无")
+        node["passages"]["r"]["text"] = ("输出速率12kg/4h" if s == "a" else "输出速率7kg/4h")
+        node["reasons"]["h"]["refs"] = ["r"]
+        for ref in node["passages"].values():
+            ref.setdefault("evidence_id", s)
+    data["core"] = role_core.generate(data, keys, masks)
+    return data
+
+
+class TestDifference(TestCase):
+    def setUp(self):
+        self.data = sample()
+        self.keys = list("abcz")
+        self.votes = [["a", "b", "h", "路", "r", "r"]]
+
+    def checked(self):
+        g = build.generate(self.data, self.keys, self.votes)
+        self.assertEqual(g, build.generate(self.data, self.keys[::-1], self.votes))
+        audit.verify(g, self.data, self.keys, self.votes)
+        return g["products"]["a"]["peers"]["b"]
+
+    def test_rate_and_reverse_evidence(self):
+        row = self.checked()
+        self.assertEqual("reported_rate", row["reasons"]["h"]["decision"])
+        self.assertEqual("无", row["registration"]["P"]["right"]["value"])
+        self.assertEqual(["q"], row["registration"]["P"]["parallel"])
+        self.assertEqual(["r", "12"], row["reasons"]["h"]["rates"][0]["left"])
+        for value in ("输出速率7kg/8h", "输出速率7kg", "其他产品7kg/4h", "输出速率≤7kg/4h", "输出速率12kg/4h另"):
+            self.data["facts"]["index"]["b"]["passages"]["r"]["text"] = value
+            self.assertFalse(build.generate(self.data, self.keys, [])["products"]["a"]["peers"]["b"]
+                             ["reasons"]["h"]["rates"])
+
+    def test_missing_conflicts_and_retrieval(self):
+        node = self.data["facts"]["index"]["b"]
+        for v in (None, "", "-", "未知"):
+            node["parameters"]["P"]["raw"] = v
+            self.assertFalse(self.checked()["registration"])
+        node["parameters"]["P"]["raw"] = "无"
+        node["conflicts"] = [dict(field="P")]
+        self.assertFalse(self.checked()["registration"])
+        self.assertEqual([], audit.screen(self.data, [["a", "b", "h", "路", "r", "ghost"]]))
+        self.assertEqual("部", audit.screen(self.data, [["a", "b", "h", "同", "r", "r"]])[0][3])
+        node["passages"]["r"]["text"] = "输出速率7kg"
+        self.assertEqual("route_candidate", self.checked()["reasons"]["h"]["decision"])
+
+    def test_budget_and_unsupported_answers(self):
+        ask = Mock(return_value={"rows": [[1, "路", 1, 1], [2, "同", 1, 1]]})
+        self.assertFalse(build.review(self.data, self.keys, 0, ask))
+        self.assertEqual(2, len(build.review(self.data, self.keys, 1, ask)))
+        ask.assert_called_once()
+        for output in (None, {}, {"rows": [[1, "路", 1, 1]]*2},
+                       {"rows": [[1, "赢", 1, 1], [2, "同", -1, 1]]}):
+            self.assertFalse(build.review(self.data, self.keys, 1, Mock(return_value=output)))
+        self.assertFalse(build.review(self.data, self.keys, 1, Mock(side_effect=TimeoutError)))
+
+    def test_reject_altered_result(self):
+        graph = build.generate(self.data, self.keys, self.votes)
+        for route, value in [("fields.q.lead", []), ("fields.q.emphasis", ["b"]),
+                             ("peers.b.reasons.h.rates", []), ("peers.b.reasons.h.decision", "unique"),
+                             ("peers.b.reasons.h.review.right", "bad"), ("peers.b.registration", {})]:
+            changed = deepcopy(graph)
+            row = changed["products"]["a"]
+            for key in route.split(".")[:-1]:
+                row = row[key]
+            row[route.split(".")[-1]] = value
+            with self.assertRaises(ValueError):
+                audit.verify(changed, self.data, self.keys, self.votes)
+        with self.assertRaises(ValueError):
+            audit.verify(graph, self.data, self.keys, self.votes*2)
+        with self.assertRaises(ValueError):
+            build.generate(self.data, ["a", "a"], [])
+
+    def test_signed_gate(self):
+        with TemporaryDirectory() as tmp, patch.object(job, "inputs", return_value=self.data), \
+                patch.object(job, "submit", register), patch.object(job.comparison_order, "bounded"):
+            ws = Path(tmp)
+
+            def launch(name, keys, proof=None, cap=0):
+                plan = ws / name / "plan.json"
+                plan.parent.mkdir()
+                sha = job.seal(plan, dict(action=job.ACTION, run_id=name, skus=keys, commit="abc",
+                                         program_sha256=job.program_hash(), pilot=proof, max_calls=cap, batches=0))
+                job.execute(plan, sha, None, ws)
+                return plan.parent / "differences" / name / "manifest.json"
+
+            with self.assertRaisesRegex(ValueError, "先独立"):
+                launch("blocked", self.keys)
+            with self.assertRaisesRegex(ValueError, "预算"):
+                launch("budget", ["a", "b"], cap=21)
+            pilot = launch("pilot", ["a", "b"])
+            path = ws / "check.json"
+            sha = job.seal(path, dict(decision="pass", reviewer="independent", manifest=str(pilot),
+                                      sha256=job.digest(pilot), checks=dict.fromkeys(job.CHECKS, True)))
+            proof = dict(path=str(path), sha256=sha)
+            result = launch("full", self.keys, proof)
+            self.assertEqual(4, job.read(result)["counts"]["products"])
+            (pilot.parent / "reviews.json").write_text("null")
+            with self.assertRaisesRegex(ValueError, "摘要"):
+                launch("tamper", self.keys, proof)
