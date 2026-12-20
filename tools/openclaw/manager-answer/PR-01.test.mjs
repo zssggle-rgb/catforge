@@ -28,6 +28,25 @@ test("brand extraction preserves the spelling and rejects role, subset, price an
   }
 });
 
+test("a restriction beside a brand is not part of its name and may not widen to the category", async () => {
+  const qualifiers = ["今年以来", "上个月", "东北", "西南", "对开门", "直营店的", "在售的", "除开", "只要", "仅考虑",
+    "上季度", "前两个月", "近半年", "年初至今", "去年同期", "北方", "西北", "华中", "十字门", "法式多门",
+    "线上直营", "自营店", "旗舰款", "不考虑", "不包括", "仅挑", "只选", "去掉", "剩下的", "只要高端"];
+  for (const name of ["美的", "西门子", "容声", "上菱"]) {
+    const prompt = name + "冰箱反复提供的核心产品价值编码 VH-1";
+    assert.deepEqual((await route(prompt)).args, { ...base, brand: name, value_code: "VH-1" });
+    for (const qualifier of qualifiers) {
+      for (const question of [qualifier + name + "冰箱主打哪些产品价值", "冰箱" + qualifier + name + "一直在讲什么价值",
+        name + qualifier + "冰箱有哪些价值是多款重复的"]) {
+        assert.throws(() => study.args(ctx(question)), Clarify, question);
+        await assert.rejects(dispatch(question, new AbortController().signal, {
+          classify: () => assert.fail("classification"), read: () => assert.fail("read"), pick: () => assert.fail("pick"),
+        }), Clarify, question);
+      }
+    }
+  }
+});
+
 test("channel and category scopes are not brands, including after a layout clarification", async () => {
   const installed = existsSync(new URL("./studies/PR-04.mjs", import.meta.url));
   const gap = "有哪些价值需求我们没有合适的产品覆盖？";
