@@ -4,12 +4,12 @@ from collections import defaultdict
 from itertools import combinations
 from typing import Literal
 
-from .catalog import MAX_OWN, Material, ProductScope, Record, Selector, Text, canonical_hash, normalized, require
+from .catalog import MAX_OWN, Material, ProductScope, Record, Selector, Text, Weekly, canonical_hash, normalized, require
 from .categories import RoutingError
 from .definition import ProductDefinition, read_product_definitions
 from .knowledge import Knowledge, read_products
 from .market import MarketMember
-from .market_size import (ChannelSize, Component, SizingFilter, Windows, channel_sizes, composition,
+from .market_size import (ChannelSize, Component, MarketStudy, SizingFilter, Windows, channel_sizes, composition,
                           read_market_study, sizing_available)
 from .release import Snapshot
 from .retail import WeeklyEdition
@@ -124,6 +124,7 @@ def _solutions(claim, column, excerpt, by_fact):
 def _proofs(product, definition):
     claims = {d.node: d for d in product.definitions if d.kind == "common_selling_point"}
     materials = {m.evidence_id: m for m in product.materials}
+    require(all(materials[m.evidence_id] == m for m in product.materials), "同一原文编号存在不同材料")
     memberships, expresses = {}, defaultdict(dict)
     for edge in product.relations:
         if edge.domain != "claim":
@@ -135,6 +136,10 @@ def _proofs(product, definition):
         elif edge.name == "表达":
             require(edge.source in materials and edge.target in claims, "通用卖点缺少本款原文端点")
             excerpt = edge.evidence["quote"]
+            source = materials[edge.source]
+            require(isinstance(excerpt, str) and excerpt.strip() and
+                    any(isinstance(v, str) and excerpt in v for v in (source.label, source.value, source.tag)),
+                    "通用卖点引文与厂家原栏不符")
             expresses[edge.target][edge.source, excerpt] = True
     require(memberships.keys() == expresses.keys(), "通用卖点归属缺少对应原文")
     by_fact = _point_index(product, definition)
@@ -151,21 +156,62 @@ def _retail(study, members):
                  for ch in channel_sizes(study, members))
 
 
-def _groups(study, registry, mapped, schemes, unknown):
-    members = {row.sku: row for row in study.market_map.members}
+class ValueRetailIndex:
+    """One authorized study per request. Positions preserve MR-04 evidence ordering."""
+
+    def __init__(self, study: MarketStudy):
+        self.study = study
+        self._members = {m.sku: m for m in study.market_map.members}
+        self._positions: dict[str, list[int]] = defaultdict(list)
+        self.current: dict[tuple[str, str], list[Weekly]] = defaultdict(list)
+        self._retail: dict[tuple[str, ...], tuple[ValueRetail, ...]] = {}
+        now = set(study.windows.current)
+        weeks = now.union(study.windows.previous)
+        seen = set()
+        for position, row in enumerate(study.observations):
+            key = row.sku, row.week, row.channel
+            require(row.sku in self._members and row.channel in study.channels and row.week in weeks and key not in seen,
+                    "成交单元重复或超出授权窗口")
+            seen.add(key)
+            self._positions[row.sku].append(position)
+            if row.week in now:
+                self.current[row.channel, row.sku].append(row)
+
+    def _subset(self, skus):
+        require(all(s in self._members for s in skus), "成员超出授权范围")
+        rows = self.study.observations
+        positions = sorted(i for s in skus for i in self._positions.get(s, ()))
+        subset = self.study.model_copy(update={"observations": tuple(rows[i] for i in positions)})
+        return subset, tuple(self._members[s] for s in skus)
+
+    def retail(self, skus) -> tuple[ValueRetail, ...]:
+        key = tuple(sorted(set(skus)))
+        if key not in self._retail:
+            self._retail[key] = _retail(*self._subset(key))
+        return self._retail[key]
+
+    def channels(self, skus) -> tuple[ChannelSize, ...]:
+        # Deltas need only the channel totals. Reuse an existing value or solution
+        # with the exact same membership, otherwise skip band composition.
+        key = tuple(sorted(set(skus)))
+        if key in self._retail:
+            return tuple(row.channel for row in self._retail[key])
+        return channel_sizes(*self._subset(key))
+
+
+def _groups(index, registry, mapped, schemes, unknown):
     for code, definition in sorted(registry.items()):
         solutions = []
         for key, matches in sorted(schemes[code].items()):
             sku_set = tuple(sorted(matches))
             name = min(matches.values())
-            solutions.append(ValueSolution(solution_id=key, name=name, skus=sku_set,
-                                          retail=_retail(study, tuple(members[sku] for sku in sku_set))))
+            solutions.append(ValueSolution(solution_id=key, name=name, skus=sku_set, retail=index.retail(sku_set)))
         skus = tuple(sorted(mapped[code]))
         solutions.sort(key=lambda entry: (-len(entry.skus), entry.name, entry.solution_id))
         yield ValueGroup(definition=definition, skus=skus, solutions=solutions,
                          solution_unknown=tuple(sorted(unknown[code])),
                          multiple_solutions=sum(len(keys) > 1 for keys in mapped[code].values()),
-                         retail=_retail(study, tuple(members[sku] for sku in skus)))
+                         retail=index.retail(skus))
 
 
 def value_map_available(snapshot: Snapshot) -> bool:
@@ -175,24 +221,54 @@ def value_map_available(snapshot: Snapshot) -> bool:
 def read_product_value_map(snapshot: Snapshot, selection: SizingFilter = SizingFilter(), *,
                            version: str | None = None) -> ProductValueMap:
     """Read the full map once for PR-01, PR-04 and other product range analyses."""
+    return read_value_study(snapshot, selection, version=version)[0]
+
+
+def read_value_study(snapshot: Snapshot, selection: SizingFilter = SizingFilter(), *,
+                     version: str | None = None) -> tuple[ProductValueMap, MarketStudy]:
+    data, index = read_indexed_values(snapshot, selection, version=version)
+    return data, index.study
+
+
+def read_indexed_values(snapshot: Snapshot, selection: SizingFilter = SizingFilter(), *,
+                        version: str | None = None) -> tuple[ProductValueMap, ValueRetailIndex]:
+    """Project PR-05 and the channel comparisons from one unpaged, frozen MR-04 read."""
     if not value_map_available(snapshot):
         raise RoutingError("产品价值地图需要同版通用卖点、产品定义和正式周成交。")
     study = read_market_study(snapshot, selection, version=version)
     market = study.market_map
     own = snapshot.catalog.grant.own
+    authorized = (own | snapshot.catalog.grant.competitors) & snapshot.catalog.products.keys()
+    require(market.matches == market.authorized == len(market.members) == len(authorized)
+            and {m.sku for m in market.members} == authorized and market.version == snapshot.version
+            and market.scope == snapshot.scope and market.edition == snapshot.knowledge.versions["battlefield"]
+            and market.weekly_version == study.weekly_edition.version and study.weekly_edition == snapshot.weekly_edition,
+            "价值地图需要同版完整授权成员及周表")
+    index = ValueRetailIndex(study)
     selectors = [Selector(value=m.sku, role="own" if m.sku in own else "competitor") for m in market.members]
     products, definitions = {}, {}
     for offset in range(0, len(selectors), MAX_OWN):
         batch = selectors[offset:offset + MAX_OWN]
-        products.update(read_products(snapshot, batch, version=market.version).products)
+        sources = read_products(snapshot, batch, version=market.version)
+        require(sources.scope == market.scope and sources.version == market.version
+                and sources.editions == snapshot.knowledge.versions, "产品原文与市场图版本不一致")
+        products.update(sources.products)
         definitions.update(read_product_definitions(snapshot, batch, version=market.version))
+    require(products.keys() == definitions.keys() == authorized, "产品定义未覆盖完整授权成员")
 
     registry, mapped, schemes, unknown = {}, defaultdict(dict), defaultdict(lambda: defaultdict(dict)), defaultdict(set)
     members, overlaps = [], defaultdict(int)
     for row in market.members:
         product = products[row.sku]
+        definition = definitions[row.sku]
+        identity = product.identity
+        require(definition.version == market.version and definition.scope == market.scope
+                and definition.product == identity and (identity.sku, identity.model, identity.brand, identity.node)
+                == (row.sku, row.model, row.brand, row.node)
+                and all(definition.editions.get(k) == snapshot.knowledge.versions[k] for k in ("parsed", "battlefield")),
+                "产品定义与同版成员不一致")
         proofs = {}
-        for claim, evidence in _proofs(product, definitions[row.sku]):
+        for claim, evidence in _proofs(product, definition):
             code = claim.code
             require(registry.setdefault(code, claim) == claim, "通用卖点代码冲突")
             proofs[code] = evidence
@@ -211,11 +287,11 @@ def read_product_value_map(snapshot: Snapshot, selection: SizingFilter = SizingF
                     else "claim_review_missing")
         members.append(ProductValueMember(market=row, role="own" if row.sku in own else "competitor",
                                           coverage=coverage, values=proofs))
-    values = tuple(_groups(study, registry, mapped, schemes, unknown))
+    values = tuple(_groups(index, registry, mapped, schemes, unknown))
     result = ProductValueMap(
         version=market.version, scope=market.scope, editions=snapshot.knowledge.versions,
         weekly_edition=study.weekly_edition, windows=study.windows, price_period=market.price_period,
-        band_basis=market.band_basis, members=members, values=values, retail=_retail(study, market.members),
+        band_basis=market.band_basis, members=members, values=values, retail=index.retail(authorized),
         mapped=sum(member.coverage == "mapped" for member in members),
         multiple_values=sum(len(member.values) > 1 for member in members),
         claim_review_missing=sum(member.coverage == "claim_review_missing" for member in members),
@@ -225,4 +301,4 @@ def read_product_value_map(snapshot: Snapshot, selection: SizingFilter = SizingF
                        for a, b in combinations(sorted(mapped), 2)],
     )
     snapshot.check_current()
-    return result
+    return result, index
