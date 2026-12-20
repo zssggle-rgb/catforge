@@ -96,13 +96,17 @@ def _expect(data, ledger, nodes, s, k):
         if set(a["options"]).intersection(b["lead"]) or set(b["options"]).intersection(a["lead"]):
             return "option_only"
         return "no_joint_lead"
-    known = len(group["total"]["skus"]) - len(group["market_only"])
-    selected = {i for i in joint if len(group["fields"][i]["extended"]["skus"]) < known}
+    selected = set()
+    sizes = []
+    for segment in {left["segment"], right["segment"]}:
+        market = data["purposes"]["segments"][segment]
+        sizes.append(len(market["total"]["skus"]) - len(market["market_only"]))
+        selected.update(q for q in joint if len(market["fields"][q]["extended"]["skus"]) < sizes[-1])
     fields = set(a["conditions"])
     present = fields.intersection(a["parameters"], b["parameters"])
     waived = {q for q in present if a["parameters"][q]["raw"] != b["parameters"][q]["raw"]}
     missing = fields - present
-    if not selected and not present - waived:
+    if not selected and max(sizes) > 1 and not present - waived:
         return "common_only"
     rule = data["config"]["market"]
     ceiling = rule.get("boundary_gap")
@@ -118,8 +122,10 @@ def _expect(data, ledger, nodes, s, k):
                             and lo * (1 + Decimal(str(ceiling))) >= hi)
     if not regular and not weeks:
         return "budget"
-    if not same and (not selected or (waived and len(selected) < 2)):
+    if not same and ((not selected and max(sizes) > 1) or (waived and len(selected) == 1)):
         return "weak_boundary"
+    if not regular and (missing or waived):
+        return "price_only"
     if left["capacity_band"] != right["capacity_band"] and (waived or missing or not fields):
         return "different_scale"
     own = a["own"] is b["own"] is True or bool(a["brand"] and a["brand"] == b["brand"])
@@ -129,18 +135,21 @@ def _expect(data, ledger, nodes, s, k):
         labels.append("price")
         signal = "observe"
     channels = {r["channel"] for r in rows if r["week"] == markets["periods"]["recent"][-1]}
-    if (pressure and set(pressure) == channels and not own and selected and fields and not missing
-            and not waived and a["own"] is not None and b["own"] is not None):
+    pairs = _pairs(group, selected, nodes, s, k) if same else []
+    matches = selected.intersection(q for topics in a["conditions"].values() for q in topics)
+    prices_reversed = Decimal(left["price"]) <= Decimal(right["price"]) and len(weeks) > 1
+    if (pressure and set(pressure) == channels and not own and not missing and not waived
+            and prices_reversed and (pairs or matches)
+            and all(z["brand"] and z["own"] is not None for z in (a, b))):
         signal = "alert"
     if regular:
         drop = all(a["conditions"][q] and joint.isdisjoint(a["conditions"][q]) for q in waived)
         labels.append("direct" if drop and not missing else "functional")
-    pairs = _pairs(group, selected, nodes, s, k) if same else []
     tier = "compare" if regular else "watch"
     if missing or any(not x["brand"] or x["own"] is None for x in (a, b)):
         tier = "review"
     elif not own and regular and same and len(weeks) > 1:
-        if not waived and selected.intersection(q for topics in a["conditions"].values() for q in topics):
+        if not waived and matches:
             tier = "key"
         elif pairs:
             tier = "repeated"

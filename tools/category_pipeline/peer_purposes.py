@@ -90,18 +90,21 @@ def _compare(data, nodes, prices, limits, s, k):
     if not both:
         backup = set(a["options"]) & b["lead"].keys() or set(b["options"]) & a["lead"].keys()
         return "option_only" if backup else "no_joint_lead"
-    # A common benefit stays visible but cannot on its own distinguish two products.
-    specific = [i for i in both if set(segment["total"]["skus"]) - set(segment["market_only"])
-                != set(segment["fields"][i]["extended"]["skus"])]
+    # A lone member cannot establish ubiquity. For a boundary check consult both cohorts.
+    same = a["segment"] == b["segment"]
+    groups = [segment] if same else [segment, data["purposes"]["segments"][b["segment"]]]
+    specific = [i for i in both if any(
+        set(group["total"]["skus"]) - set(group["market_only"]) - set(group["fields"][i]["extended"]["skus"])
+        for group in groups)]
+    sparse = all(len(x["total"]["skus"]) - len(x["market_only"]) == 1 for x in groups)
     unknown, relax = [], []
     for q in sorted(a["conditions"]):
         if q not in a["parameters"] or q not in b["parameters"]:
             unknown.append(q)
         elif a["parameters"][q]["raw"] != b["parameters"][q]["raw"]:
             relax.append(q)
-    if not specific and not (a["conditions"].keys() - set(unknown + relax)):
+    if not specific and not sparse and not (a["conditions"].keys() - set(unknown + relax)):
         return "common_only"
-    same = a["segment"] == b["segment"]
     peers = _independent(a, b, specific, segment) if same else []
     ratio = limits[0 if same else 1]
     if not ratio:
@@ -116,8 +119,10 @@ def _compare(data, nodes, prices, limits, s, k):
                        for o in observed))
     if not regular and not gaps:
         return "budget"
-    if not same and (not specific or (relax and len(specific) == 1)):
+    if not same and ((not specific and not sparse) or (relax and len(specific) == 1)):
         return "weak_boundary"
+    if not regular and (unknown or relax):
+        return "price_only"
     if left["capacity_band"] != right["capacity_band"] and (relax or unknown or not a["conditions"]):
         return "different_scale"
     close = [o for o in observed if o["eligible"]]
@@ -134,8 +139,12 @@ def _compare(data, nodes, prices, limits, s, k):
         kinds.append("price")
         signal = "observe"
     latest = [o for o in observed if o["week"] == last]
-    if (pressure and len(pressure) == len(latest) and not internal and specific and not relax
-            and not unknown and a["conditions"] and None not in (a["own"], b["own"])):
+    linked = any(set(v) & set(specific) for v in a["conditions"].values())
+    # A temporary dip is observable. Reserve alerts for sustained comparability
+    # and reversal of the usual price position across all available channels.
+    if (pressure and len(pressure) == len(latest) and not internal and (linked or peers)
+            and len(weeks) >= 2 and Decimal(b["price"]) >= Decimal(a["price"])
+            and not relax and not unknown and None not in (a["own"], b["own"]) and a["brand"] and b["brand"]):
         signal = "alert"
     if regular:
         # Different implementation of the same promise vs. dropping a separate requirement.
@@ -145,7 +154,6 @@ def _compare(data, nodes, prices, limits, s, k):
     if unknown or None in (a["own"], b["own"]) or not a["brand"] or not b["brand"]:
         priority = "review"
     elif not internal and same and regular and len(weeks) >= 2:
-        linked = any(set(v) & set(specific) for v in a["conditions"].values())
         if not relax and linked:
             priority = "key"
         elif peers:

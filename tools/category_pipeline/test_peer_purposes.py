@@ -26,7 +26,7 @@ def fixture():
                                           spec="mobile", capacity_band=None, price_band=int(price > 100))
         d["roster"][k] = dict(brand_name=k, model_name=k, own=k in "ag", in_pool=k != "a")
         params = {"P.form": dict(raw="round" if k == "c" else "flat"),
-                  "P.route": dict(raw="light" if k in "def" else "lens")}
+                  "P.route": dict(raw="light" if k in "de" else "lens")}
         d["comparison"]["products"][k] = dict(parameters=params)
         d["docs"][k] = dict(groups=dict(reasons=dict(value=dict(whole={
             q: dict(role="核心", sources=[q]) for q in topics}))), passages={q: [q, q] for q in topics})
@@ -110,6 +110,16 @@ class PurposeTests(TestCase):
         d["weekly"].extend([dict(model_code=k, period_label="2", channel="other", quantity_units=1,
                                  amount_cny=100) for k in "ab"])
         self.assertEqual(lookup(compare(d))["b"]["price_signal"], "observe")
+
+    def test_sparse_segment_and_price_only(self):
+        d = fixture()
+        result = compare(d)
+        self.assertIn("a", [e["sku"] for e in result["peers"]["f"]])
+        self.assertEqual(lookup(result)["f"]["priority"], "watch")
+        self.assertEqual(result["pending"]["c"]["f"], "price_only")
+        self.assertFalse(any(e["price_signal"] == "alert" for e in result["peers"]["a"]))
+        d["markets"]["members"]["f"]["capacity_band"] = 1
+        self.assertEqual(compare(d)["pending"]["f"]["a"], "different_scale")
 
     def test_shared_source_nested_and_universal(self):
         d = fixture()
