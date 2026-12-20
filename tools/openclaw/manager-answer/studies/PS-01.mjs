@@ -121,7 +121,6 @@ function step(text) {
 // The price reader has no subset parameter. Account for the full request,
 // including joint questions, rather than maintaining a list of places or SKUs.
 const requestWords = new RegExp([
-  /卖得少|卖得差|卖不动|能解决问题吗|能解决吗|能改善吗|销量(?:为什么|为何|为啥)?(?:下降|下滑|掉|跌)/,
   /冰箱|空调|彩电|电视|电热水器|油烟机|冰柜|洗衣机|REFRIGERATOR|AC|TV|ELECTRIC_WATER_HEATER|RANGE_HOOD|FREEZER|WASHER/,
   /(?:只看|仅看|只算|仅限|限定|就看|单看|只要|限于)?(?:专业|平台)电商|成交渠道|整个渠道|渠道|完整业务周|完整周|最近|过去|当前|现在|目前|本期|近期|近/,
   /同品牌款|同门|兄弟款|竞品|对手|我品|我方|我们|本品|主款|本款(?:升|L)?|这款|该款|这台|它|产品|型号|机型|单品|SKU|对比|比较|对照|参照|参考|以及|还有|同时|另外|分别/,
@@ -135,6 +134,9 @@ const requestWords = new RegExp([
 
 function wholeChannel(text, prompt, models) {
   if (text.includes("\0")) return false;
+  if (asksIfCutHelps(text)) {
+    text = text.replace(/卖得少|卖得差|卖不动|能解决问题吗|能解决吗|能改善吗|销量(?:为什么|为何|为啥)?(?:下降|下滑|掉|跌)/gu, "");
+  }
   const coded = explicitModels(prompt).reduce((rest, code) => rest.replaceAll(code, "\0"), text);
   const parts = models.reduce((rest, model) => rest.replaceAll(normalize(model), "本款"), coded).split("\0");
   return parts.every((part, index) => {
@@ -153,6 +155,11 @@ function wholeChannel(text, prompt, models) {
 function args({ models, prompt, channel, channels = [], dates = [], dimension }) {
   const text = normalize(prompt);
   const { active } = direction(text);
+  // A percentage before an observed outcome belongs to the earlier action.
+  // A later question must not reuse it, even when the direction is the same.
+  const previous = /(?:降价?|涨价?|下调|上调|提价|调低|调高)(?:到|至|了)?(?:\d+(?:\.\d+)?|[一二两三四五六七八九十]+)(?:%|个?点)/u.exec(active);
+  if (previous) requireInput(!/(?:降价|涨价|调价|下调|上调|调低|调高|提价|试价|[降涨](?=\d))/u.test(active.slice(previous.index + previous[0].length)),
+    "请单独说明下一次试价的渠道和幅度，不能把之前的调幅作为本次条件。");
   requireInput(!pastPriceChange(text), "请先核实已发生调价的时间和对照条件，不能用试算判断效果。");
   requireInput(!/利润|毛利|保(?:住|持)?(?:销量|量)|预测|销量会|会多卖|弹性/u.test(text),
     "本题只能试算销额持平门槛。保利润需成本与毛利口径，销量预测需试行或弹性证据。");
