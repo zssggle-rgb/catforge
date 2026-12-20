@@ -6,6 +6,10 @@ import { verifyScript } from "./CS-03-verify.mjs";
 const format = /脚本|分镜|口播|逐镜|逐句|解说词|讲解稿|台词|话术|宣传册|折页|旁白/;
 const media = /短视频|直播|详情页|导购|门店|线下店/;
 const write = /怎么(?:拍|写|讲|说)|如何(?:拍|写|讲|说)|咋(?:拍|写|讲|说)|写|拍一|文案|讲稿|怎么开场|怎么收尾/;
+// A channel-wide licence cannot encode a restricted audience, purpose or
+// distribution right. Do not let a later restriction inherit the earlier grant.
+const restricted = /(?:素材|用途|授权|许可|版权|使用范围|样机|展机)[^,。!?;]{0,9}(?:仅供|只供|限定|[只仅]限|仅能|只能|只准|仅可|只可|只许)|(?:仅供|只供|[只仅]限|限定|只能|仅能|只准|只可|仅可|只许)(?:给|在|用于|供)?(?:公司|团队|店内|内部|内审|培训|预审|个人|私下|非商用)|内部(?:看|使用|流转|预览)|非商用|禁止外传|不得外发/;
+const effectDemo = /(?:实测|实拍|试拍|拍摄|演示|展示|验证|证明).{0,12}(?:效果|实效|装入|放得下|齐平|留缝|除菌|串味|静音|开门|取出抽屉)|(?:实测|效果|实效).{0,6}(?:演示|展示|对比|证明|实拍)/;
 
 function match({ prompt, models }) {
   const text = prompt.replace(/\s/g, "");
@@ -34,6 +38,8 @@ function args(ctx) {
   const raw = normalize(prompt).replaceAll(code, "\u0001");
   requireInput(!/宣传册|手册|折页|海报|图册|宣传单|小红书|抖音|公众号|微博|短信/.test(raw),
     "目前支持短视频、直播、商品详情页和门店导购。其他稿型需单独确认，不能直接替换。");
+  requireInput(!restricted.test(raw), "请明确本渠道能使用的素材。仅限内部或特定用途的许可不能用于一般制作。");
+  requireInput(!effectDemo.test(raw), "目前只能核对同款说明和铭牌。请先提供与效果演示对应的同条件实测和使用许可。");
   requireInput(!/\d+(?:秒|分钟|字|镜|条|段|篇)|百分之百|保证|绝对|一定(?:能|可以)|永不|绝不|下单|转化率|引流|涨粉/.test(raw),
     "请核实制作要求与目标。当前只能按同款资料写分段稿，不能承诺具体效果、时长或篇幅。");
   const { text, audience, scene } = selectedCodes(raw);

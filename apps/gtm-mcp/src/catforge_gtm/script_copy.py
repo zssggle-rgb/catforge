@@ -4,7 +4,7 @@ import re
 from typing import Literal
 
 from .campaign import CampaignMessage, Channel, ChannelPlan, Goal
-from .catalog import Material, Record, Text
+from .catalog import Material, Record, Text, require
 from .message_strategy import INSTALL
 
 Mode = Literal["preview", "documents", "physical"]
@@ -82,6 +82,9 @@ def bind_script_claims(message: CampaignMessage, sources: dict[str, Material], s
 
 def check_shot_resources(channel: ChannelPlan) -> Mode:
     task = channel.task
+    require(not any(re.search(r"仅供|只供|限定|[只仅]限|仅能|只能|只准|仅可|只可|只许|内部|内审|非商用|"
+                              r"禁止|不得|不准|未获|不许|禁拍|限用|另行授权", item) for item in channel.resources),
+            "请先核对本渠道的素材使用范围，单列已许可的资料与撤回项")
     if (channel.origin != "brief" or channel.availability != "available" or not task or task.missing
             or task.status not in ("prepare", "trial") or "素材许可" not in channel.resources):
         return "preview"
