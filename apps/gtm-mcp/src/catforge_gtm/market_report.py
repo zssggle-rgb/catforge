@@ -6,11 +6,14 @@ from typing import Literal
 from pydantic import Field, model_serializer, model_validator
 
 from .brief import Options, Presentation, Writer, answer
-from .catalog import Record, Text, require
+from .catalog import Record, Text, normalized, require
 from .categories import LABELS, RoutingError
+from .identity import Selection, candidates
 from .market import MarketFilter, MarketMap, read_market_map
 from .market_memberships import ParticipationCounts, summarize_memberships
 from .market_size import SizingFilter
+from .position_brief import position_findings
+from .position_comparison import Metric
 from .product_position import ProductPosition, read_product_position
 from .product_space import ProductSpace, SpaceSelection, read_product_space
 from .recommendations import Suggestions
@@ -37,11 +40,24 @@ class MarketViewInput(MarketPositionInput, SpaceSelection):
     view: Literal["map", "position", "space"] = "map"
 
 
-class MarketRequest(MarketViewInput):
+class PositionComparisonOptions(Record):
+    position_comparison: bool = Field(False, strict=True, description="单款按同渠道两期比较观察与同款份额、排名")
+    position_metric: Metric = "revenue"
+    position_field: Text | None = Field(None, description="优先展示本款直接参与的战场编码，不改变同市场分母")
+
+
+class PositionComparisonInput(MarketPositionInput, PositionComparisonOptions):
+    pass
+
+
+class MarketRequest(MarketViewInput, PositionComparisonOptions):
     include_membership_summary: bool = Field(False, strict=True, description="按全部命中款统计战场分布和同款入场证据")
 
     @model_validator(mode="after")
     def position_selection(self):
+        require(not self.position_comparison or self.view == "position", "两期位置比较仅适用于单款位置")
+        require(self.position_comparison or (self.position_field is None and self.position_metric == "revenue"),
+                "仅在比较位置时选择优先战场或指标")
         require(not self.include_membership_summary or (self.view == "map" and not self.sku),
                 "入场统计仅适用于市场或品类名单")
         if self.view in ("position", "space"):
@@ -283,11 +299,42 @@ def _fmt(value):
     return f"{value:,.2f}" if value is not None else "未知"
 
 
-def _position(snapshot: Snapshot, query: MarketRequest) -> PositionReport:
+def _selected_model(snapshot: Snapshot, query: MarketRequest):
+    snapshot.check_current()
+    if query.version and query.version != snapshot.version:
+        raise RoutingError("版本已切换，请重新查询。")
+    choices = candidates({query.category_code: snapshot}, "sku", query.sku, "model", query.category_code)
+    names = {"".join(normalized(x.model).split()) for x in choices}
+    raw = "".join(normalized(query.sku).split())
+    # Model lookups may resolve a refrigerator abbreviation, never an alternate raw SKU key.
+    if (not choices or len(names) != len(choices) or len(names) > 12
+            or any(x.sku == query.sku and raw not in names for x in choices)):
+        raise RoutingError("请核对授权品类及完整型号，同名款请改用授权 SKU。")
+    if len(choices) == 1:
+        return query.model_copy(update={"sku": choices[0].sku, "lookup": "sku"})
+    require(not query.follow_up, "请重新确认选款后再追问")
+    listing = "、".join(f"{x.brand} {x.model}" for x in choices)
+    return Selection(field="sku", requested=query.sku, options=choices,
+                     manager_report=f"对应多款授权机型，请确认完整型号。候选有{listing}。")
+
+
+def _position(snapshot: Snapshot, query: MarketRequest) -> PositionReport | Selection:
+    if query.position_comparison and query.lookup == "model":
+        query = _selected_model(snapshot, query)
+        if isinstance(query, Selection):
+            return query
     windows = SizingFilter(week=query.week, weeks=query.weeks, compare_week=query.compare_week)
     result = read_product_position(snapshot, query.sku, windows, lookup=query.lookup, channel=query.channel,
-                                   version=query.version)
+                                   version=query.version, position_comparison=query.position_comparison)
     member = result.product
+    if query.position_comparison:
+        w, summary, context, questions = position_findings(result, query.position_metric, query.position_field)
+        data = PositionData(**result.model_dump(), summary=summary)
+        identity = PositionComparisonInput.model_validate(
+            query.model_dump(include=set(PositionComparisonInput.model_fields)) | {"sku": member.sku})
+        meta = w.finish(data, "单款市场位置变化", context, "建议先核对缺周和相反信号，再查看各战场的同款分母。",
+                        questions, identity)
+        return PositionReport(**data.model_dump(), **meta)
     summary = (f"{member.model}归入{member.market}，有 {len(member.fields)} 个直接战场。"
                if member.market else f"{member.model} 的基础市场归属待核。")
     data = PositionData(**result.model_dump(), summary=summary)
@@ -354,7 +401,7 @@ def _space(snapshot: Snapshot, query: MarketRequest) -> SpaceReport:
         answer("两个战场如何统计？", "同渠道取本款直接战场的成员并集，再查符合价带和完整周的参考机型。", ref),
     )
     context = ("可比容量和本款成交均价固定。增量用于份额情景比较，需另行核实渠道、供给及业务可达性。")
-    identity = MarketViewInput.model_validate(query.model_dump(exclude={"include_membership_summary"}) | {
+    identity = MarketViewInput.model_validate(query.model_dump(include=set(MarketViewInput.model_fields)) | {
         "sku": model.sku,
     })
     meta = writer.finish(data, "单款市场空间情景", context, "核对参考机型和新增量额成立的条件。",
@@ -362,7 +409,7 @@ def _space(snapshot: Snapshot, query: MarketRequest) -> SpaceReport:
     return SpaceReport(**data.model_dump(), **meta)
 
 
-def get_market_map(snapshots: dict[str, Snapshot], query: MarketRequest) -> MarketReport | PositionReport | SpaceReport:
+def get_market_map(snapshots: dict[str, Snapshot], query: MarketRequest) -> MarketReport | PositionReport | SpaceReport | Selection:
     snap = snapshots.get(query.category_code)
     if not snap or snap.scope.category_code != query.category_code:
         raise RoutingError("请指定已授权的品类。")
