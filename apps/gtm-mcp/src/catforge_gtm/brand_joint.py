@@ -62,6 +62,7 @@ class Trial(Record):
     structure_pct: Decimal | None
     linked_revenue: Decimal | None
     first_code: Text | None
+    positive: int
     unstable: bool
 
 
@@ -81,13 +82,19 @@ class Decision(Record):
     entry: OpportunityEntry | None
     counter: OpportunityEntry | None
     scope: ValueRange | None
-    category: ValueRange
+    category: ValueRange | None
     comparison_index: int | None
     focus_position: BrandRow | None
     peer_position: BrandRow | None
     advantage_pp: Decimal | None
     peer_positive: int | None
     peer_leaders: tuple[Text, ...]
+
+
+class LeadingValue(Record):
+    code: Text
+    title: Text
+    skus: tuple[Text, ...]
 
 
 class BrandJoint(Record):
@@ -102,6 +109,8 @@ class BrandJoint(Record):
     windows: Windows | None
     mapped: int | None
     top_codes: tuple[Text, ...]
+    leaders: tuple[LeadingValue, ...] = ()
+    price_period: Text | None = None
     sources: tuple[Original, ...]
     channels: tuple[Decision, ...]
 
@@ -176,9 +185,10 @@ def _trial(index, channel, profile, brand, values, sku):
     first = min((r for r in rows if r.related.skus), key=_priority, default=None)
     revenue = keep.totals.revenue
     return Trial(removed=sku, model=profile.members[sku].product.model, brand_revenue=base,
-                 remaining=len(keep.skus), reported=keep.reported, revenue=revenue, structure_pct=share(revenue, base),
+                 remaining=len(keep.skus), positive=keep.positive, reported=keep.reported, revenue=revenue,
+                 structure_pct=share(revenue, base),
                  linked_revenue=linked, first_code=first.code if first else None,
-                 unstable=not first or first.code != before.code or len(keep.skus) < 2 or not revenue
+                 unstable=not first or first.code != before.code or len(keep.skus) < 2 or keep.positive < 2
                  or bool(before.same_question.totals.revenue and not linked))
 
 
@@ -266,7 +276,7 @@ def decide(index, profile, values, links, landscape, review, group, peer_rows, l
     first = review.entries[chosen] if order else None
     counter = next((review.entries[i] for i in (*group.losing_share, *group.strong_slow, *added, *group.incomplete)
                     if first and review.entries[i].members_sha256 != first.members_sha256), None)
-    category = value_range(index, profile, values, links, channel, study.market_map.members)
+    category = None if review.market else value_range(index, profile, values, links, channel, study.market_map.members)
     scope = None
     if first:
         p = first.row.position

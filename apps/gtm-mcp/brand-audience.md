@@ -57,6 +57,6 @@ python ops/client.py --category REFRIGERATOR --brand-profile '{"brand":"登记�
 {"category_code":"REFRIGERATOR","brand":"容声","profile_type":"consumer_audience","joint":true,"channel":"专业电商","weeks":4}
 ```
 
-[BrandJoint 1.0](src/catforge_gtm/brand_joint.py) 的 `sources` 保留本版分项查询、路径和分析编号。每个渠道可查 `category` 全品牌及 `scope` 首查市场，`values[].related` 是相关款，`same_question` 是其中有同题依据的机型，`union` 是去重集合，`trials` 保留逐一试删结果。品牌内结构 `structure_pct` 与市场份额 `entry.row.position.brand.revenue_share_pct` 分开。先比对范围和原件，再按原联合分析编号追问。详见[联合交付](../../docs/expert-qa/delivery/wave-4.md)。
+[BrandJoint 1.0](src/catforge_gtm/brand_joint.py) 的 `sources` 保留本版分项查询、路径和分析编号。`leaders` 记录全品牌覆盖首位和并列。每个渠道可查 `scope` 首查市场，只有未限定市场时才给 `category` 全品牌成交，`values[].related` 是相关款，`same_question` 是其中有同题依据的机型，`union` 是去重集合，`trials` 保留逐一试删结果。品牌内结构 `structure_pct` 与市场份额 `entry.row.position.brand.revenue_share_pct` 分开。先比对范围和原件，再按原联合分析编号追问。详见[联合交付](../../docs/expert-qa/delivery/wave-4.md)。
 
 同版详情用 `get_sku_profile` 的 `consumer_demand` 回查。跨品类比较、真实买家占比和品牌策略须另行取证。见[分题验证](../../docs/expert-qa/delivery/CI-01.md)。

@@ -5,23 +5,30 @@ import { monday, weekMs } from "./MR-05-verify.mjs";
 import { marketName } from "./market-scope.mjs";
 
 const audience = /(?:重点|主要)?(?:服务|面向|针对|适合)(?:的)?(?:谁|哪(?:些|类|种|几类)(?:人群|客群|消费者|用户|家庭|人))/u;
-const value = /哪些(?:核心)?(?:产品)?价值(?:既有产品又有|有(?:产品(?:和|及|与|、))?)(?:成交|销售额|销额)(?:的)?(?:支撑|支持|证据|依据)?/u;
+const value = /有?哪些(?:核心)?(?:产品)?价值(?:既有产品又有|有(?:产品(?:和|及|与|、))?)(?:成交|销售额|销额)(?:的)?(?:支撑|支持|证据|依据)?/u;
 const markets = /(?:哪些|哪个|哪几个)(?:细分|基础)?市场(?:最|更)?(?:要|应|值得|应该|需要)?(?:先|优先|重点)?(?:关注|看|核查|复核)/u;
-const peer = /(?:与|和|跟|同)([^，,、；;。？?！!]{1,36}?)(?:相比|对比|比较|比一比|比(?=[，,、；;。？?！!]|哪些市场))/gu;
+const peer = /(?:与|和|跟|同)(?!成交|销额|销售额)([^，,、；;。？?！!]{1,36}?)(?:相比|对比|比较|比一比|比(?=[，,、；;。？?！!]|哪些市场))/gu;
 const general = /^(?:主要|头部|核心|重点)?(?:竞争)?(?:对手|竞品|竞争品牌)$/u;
 const hint = "请指定一个焦点主品牌和品类，成交可限定一个渠道、基础市场及周窗。对手请给一个不同的登记主品牌全名。";
 
 export function brandJoint({prompt, models}) {
   if (models.length) return false;
   const text = prompt.replace(marketName, " ").replace(/\s+/gu, "");
-  return value.test(text) && (audience.test(text) || markets.test(text) ||
-    /^[\p{Script=Han}A-Za-z]{2,12}(?:冰箱|洗衣机|空调|电视|油烟机)哪些(?:产品)?价值有产品和成交支撑[？?。]?$/u.test(text) &&
-      !/^(?:看看|请问|请看|分析|目前|最近|现在|哪些|所有|整个|各种|各类|家用|近|在)/u.test(text));
+  if (!value.test(text)) return false;
+  if (audience.test(text) || markets.test(text)) return true;
+  // A single brand-value question may have an explicit channel, week or
+  // comparison added on a subsequent turn. Category-wide PR-03 stays intact.
+  const single = text.replace(peer, "").replace(/(?:只看|在)?(?:专业|平台)电商[上里中]?的?/gu, "")
+    .replace(periods, "").replace(/[，,、；;。？?！!]/gu, "").trim();
+  const brand = single.match(/^([\p{Script=Han}A-Za-z]{2,12})(?:冰箱|电视|洗衣机|空调|油烟机|电热水器|冰柜|彩电)哪些(?:产品)?价值有产品和成交支撑$/u)?.[1];
+  return !!brand && literalBrand(brand) && !/^(?:看|请|分析|目前|最近|现在|哪些|所有|整个|各种|各类|家用|近|在)/u.test(brand);
 }
+
+const periods = /(?:截至)?(?:20)?\d\dW\d\d(?:(?:对比|比)(?:20)?\d\dW\d\d)?|(?:最近|近|过去)?(?:[一二两三四五六七八九十]{1,2}|\d+)周/giu;
 
 function exactBrand(text) {
   requireInput(/^[\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z\d-]{1,31}$/u.test(text) &&
-    !/对手|竞品|竞争|其他|比较|[和与及或]|顾客|价值|主要|服务|实际|买家|冰箱|行动|顾客|用户|增长|成交/u.test(text), hint);
+    !/对手|竞品|竞争|其他|比较|[和与及或]|顾客|价值|主要|服务|实际|买家|冰箱|行动|用户|增长|成交/u.test(text), hint);
   requireInput(literalBrand(text), hint);
 
   return text;
@@ -34,15 +41,15 @@ export function brandJointArgs(ctx) {
   const core = prompt.replace(marketName, "，").replace(/\s+/gu, "");
   const peers = [...core.matchAll(peer)];
   const who = peers[0]?.[1];
-  const rival = who && !general.test(who) ? exactBrand(who) : undefined;
+  const rival = who && !general.test(who) ?
+    exactBrand(who.replace(/^(?:主要|核心|重点)?(?:竞争对手|竞品|对手|竞争品牌)/u, "")) : undefined;
   requireInput(peers.length <= 1 && names.length <= 1 && names.every(Boolean) &&
     !/只看(?!平台电商|专业电商)|不看|仅看|只要|仅限|除了|排除|否定|实际|真实|买家|意图|策略|配置|价格|价带|同档|补贴|份额|未归|认知|为啥|为什么|投放|销量|别看/u.test(core), hint);
   // Each recognized clause is consumed once. An unconsumed restriction,
   // second brand or second request cannot turn into an unfiltered query.
   const scope = core.replace(peer, "，").replace(audience, "，").replace(value, "，").replace(markets, "，")
     .replace(/(?:只看|在)?(?:专业|平台)电商(?:上|里|中)?的?/gu, "，")
-    .replace(/(?:截至)?(?:20)?\d\dW\d\d(?:(?:对比|比)(?:20)?\d\dW\d\d)?/giu, "，")
-    .replace(/(?:最近|近|过去)?(?:[一二两三四五六七八九十]{1,2}|\d+)周/gu, "，")
+    .replace(periods, "，")
     .replace(/^(?:请问|请|帮我|看看|看下|分析一下|[，,、；;。？?！!])+/u, "")
     .replace(/[，,、；;。？?！!]+/gu, "，").replace(/，$/u, "");
   const match = scope.match(/^(?:在)?(冰箱|空调|彩电|电视|电热水器|油烟机|冰柜|洗衣机)(?:品类|市场)?(?:中|里|内)?，?([^，]+)$/u)
@@ -51,8 +58,7 @@ export function brandJointArgs(ctx) {
   const focus = /^(?:在)?(?:冰箱|空调|彩电|电视|电热水器|油烟机|冰柜|洗衣机)/u.test(scope) ? match[2] : match[1];
   const brand = exactBrand(focus.replace(/^(.{2,})的$/u, "$1"));
   requireInput(!rival || rival.normalize("NFKC").toLowerCase() !== brand.normalize("NFKC").toLowerCase(), hint);
-  const periods = core.match(/(?:截至)?(?:20)?\d\dW\d\d(?:(?:对比|比)(?:20)?\d\dW\d\d)?|(?:最近|近|过去)?(?:[一二两三四五六七八九十]{1,2}|\d+)周/giu) ?? [];
-  const parsed = timing(periods.join("，"));
+  const parsed = timing((core.match(periods) ?? []).join("，"));
 
   return {category_code: category, brand, profile_type: "consumer_audience", limit: 5, joint: true,
     weeks: parsed.weeks, ...(parsed.week && {week: parsed.week}), ...(parsed.compare_week && {compare_week: parsed.compare_week}),
@@ -170,10 +176,19 @@ export function jointRows(data, args, paths) {
   } else check(!j.channels.length && !j.weekly_edition);
   check(new Set(j.channels.map(c => c.channel)).size === j.channels.length);
   const roster = new Set(data.coverage_comparison.roster);
+  check(equal(j.top_codes, j.leaders.map(v => v.code)) &&
+    j.leaders.every(v => named(v.title) && subset(v.skus, roster) && v.skus.length <= j.mapped));
   for (const d of j.channels) {
     check(!j.channel || d.channel === j.channel);
-    verifyRange(d.category, data, roster);
-    check(d.category.brand.skus.length === roster.size);
+    if (j.market) check(d.category === null);
+    else {
+      verifyRange(d.category, data, roster);
+      check(d.category.brand.skus.length === roster.size);
+      for (const v of j.leaders) {
+        const item = d.category.values.find(row => row.code === v.code);
+        check(item?.title === v.title && equal(new Set(item.related.skus), new Set(v.skus)));
+      }
+    }
     if (d.entry) {
       const p = d.entry.row.position;
       check(p.channel === d.channel && (!j.market || p.market === j.market) && digest(d.entry.members_sha256));
@@ -196,10 +211,10 @@ export function jointRows(data, args, paths) {
     check((row.label ?? row.question) === label && row.evidence_refs.length === 1 &&
       e?.field_path === path && e.excerpt === body);
   }
-  const start = j.top_codes.length && j.channels.length ? 2 : 1;
+  const start = j.leaders.length ? 2 : 1;
   check(findings.length === start + 2 * j.channels.length && data.summary.startsWith(findings[0].detail));
   if (start === 2) {
-    cite(findings[1], "价值覆盖", "/joint/channels", findings[1].detail);
+    cite(findings[1], "价值覆盖", "/joint", findings[1].detail);
     check(data.summary === findings[0].detail + findings[1].detail);
   }
   cite(findings[0], "品牌覆盖", "/coverage_comparison", findings[0].detail);

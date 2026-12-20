@@ -1,6 +1,6 @@
 """One repeatable brand brief. Keep the underlying MCP requests and analysis identities."""
 
-from .brand_joint import BrandJoint, Original, decide, link_questions, verify_roster
+from .brand_joint import BrandJoint, LeadingValue, Original, decide, link_questions, verify_roster
 from .brand_value import project_brand_product_value
 from .brand_value_report import describe_brand_value
 from .brief import Writer, answer
@@ -89,7 +89,10 @@ def assemble(snapshot, profile, comparison, query, original):
             results.append(decide(index, profile, values, links, position.landscape, opportunity.review,
                                   group, peer_rows, layout))
     snapshot.check_current()
+    leaders = [LeadingValue(code=r.value.definition.code, title=r.value.definition.title, skus=r.value.skus)
+               for r in breadth.rows if r.value.definition.code in breadth.top_codes] if breadth else []
     return BrandJoint(**params, weekly_edition=study.weekly_edition, windows=study.windows, sources=sources,
+                      price_period=study.market_map.price_period, leaders=leaders,
                       channels=results, peer_status=status, mapped=breadth.mapped if breadth else None,
                       top_codes=breadth.top_codes if breadth else ())
 
@@ -145,7 +148,13 @@ def _related(scope, audience):
         detail += (f"其中{len(linked.skus)}款与{audience}有同题依据，{linked.reported}款报额，"
                    f"合计{_n(linked.totals.revenue)}。如{ex.model}，{task}厂家列出「{ex.solution[:45]}」。")
     else:
-        detail += "没有与首组客群同题的方案证据，不能把成交归到该客群。"
+        detail += "此价值缺与首组客群同题的方案依据。"
+    if not linked.positive:
+        other = next((v for v in scope.values if v.same_question.positive), None)
+        if other:
+            ex = other.example
+            detail += (f"另有{other.title}，{other.same_question.positive}款与{audience}同题且报正销额，"
+                       f"合计{_n(other.same_question.totals.revenue)}，如{ex.model}的「{ex.solution[:36]}」。")
     if scope.revenue_leaders and row.code not in scope.revenue_leaders:
         top = next(v for v in scope.values if v.code in scope.revenue_leaders)
         detail += f"销额居首的是{top.title}（{top.related.positive}款正销额），与覆盖排序不同。"
@@ -169,7 +178,7 @@ def _sensitivity(d):
     if len(scope.trials) > 1:
         detail += f"{len(scope.trials)}款销额并列最高，已逐一试删。"
     detail += (f"去掉{trial.model}后，{scope.values[0].title}余{trial.remaining}款，"
-               f"{trial.reported}款报额，销额{_n(trial.revenue)}，品牌内占比{_n(trial.structure_pct, '%')}。")
+               f"{trial.reported}款报额，{trial.positive}款为正，销额{_n(trial.revenue)}，品牌内占比{_n(trial.structure_pct, '%')}。")
     return detail + ("支持变弱或首位改变，先补证。" if trial.unstable else "仍有多款且首位不变。")
 
 
@@ -187,32 +196,29 @@ def describe_joint(joint, original):
     summary = original.summary
     comparison = original.coverage_comparison
     audience = comparison.groups[0].name if comparison.groups else ""
-    if joint.top_codes and joint.channels:
-        rows = joint.channels[0].category.values
-        first = next(row for row in rows if row.code == joint.top_codes[0])
-        tie = "并列" if len(joint.top_codes) > 1 else ""
-        summary += (f"全品牌{joint.mapped}款有价值依据，{first.title}{tie}覆盖最多"
-                    f"（{len(first.related.skus)}/{joint.mapped}，全部款中{len(first.related.skus)}/{comparison.total}）。")
+    w.add("品牌覆盖", original.summary, "/coverage_comparison", "CI-01 授权名单与客群覆盖", "coverage")
+    if joint.leaders:
+        first = joint.leaders[0]
+        tie = "并列" if len(joint.leaders) > 1 else ""
+        detail = (f"全品牌{joint.mapped}款有价值依据，{first.title}{tie}覆盖最多"
+                  f"（{len(first.skus)}/{joint.mapped}，全部款中{len(first.skus)}/{comparison.total}）。")
+        for d in joint.channels:
+            if d.category:
+                row = next(v for v in d.category.values if v.code == first.code)
+                sale = row.related
+                detail += f"{d.channel}有{sale.reported}款报额，{sale.positive}款为正，销额{_n(sale.totals.revenue)}。"
+        summary += detail
+        w.add("价值覆盖", detail, "/joint", "PR-01 直接价值支持与分渠道报额", "conditional")
     elif joint.mapped == 0:
         summary += "尚无直接价值证据。"
     if comparison.lead_at_risk:
         w.gaps.append("未归类款可能改变客群排序。")
-    coverage = original.summary
-    if joint.top_codes and joint.channels:
-        totals = []
-        for d in joint.channels:
-            row = next(v for v in d.category.values if v.code == joint.top_codes[0])
-            sale = row.related
-            totals.append(f"{d.channel}有{sale.reported}款报额，{sale.positive}款为正，销额{_n(sale.totals.revenue)}")
-        if not joint.market:
-            summary += "这些机型在全品类内分渠道观察，" + "。".join(totals) + "。"
-    w.add("品牌覆盖", coverage, "/coverage_comparison", "CI-01 授权名单与客群覆盖", "coverage")
-    if joint.top_codes and joint.channels:
-        w.add("价值覆盖", summary[len(coverage):], "/joint/channels", "PR-01 直接价值支持与分渠道报额", "conditional")
     if joint.mapped is None:
         w.gaps.append("同版卖点、产品定义或周表未齐，暂不连接价值和成交。")
     if not joint.channels:
         w.gaps.append("无可核对的同版成交渠道，保留产品客群判断。")
+    if joint.channels and not joint.price_period:
+        w.gaps.append("缺同版价带依据，只报市场与战场位置。")
     if joint.peer_status == "unspecified":
         w.gaps.append("未指定对手。可回复“对手是”加登记主品牌全名，继续核对同场差距。")
     elif joint.peer_status != "available":
@@ -221,7 +227,7 @@ def describe_joint(joint, original):
         info = _position(d)
         if joint.mapped is not None:
             info += _related(d.scope, audience)
-            if not joint.market and d.scope and not d.scope.values and d.category.values:
+            if d.category and (not d.scope or not d.scope.values) and d.category.values:
                 info += "另看全品类，" + _related(d.category, audience)
         if joint.peer_status == "available":
             info += _comparison(d, joint.compare_brand)

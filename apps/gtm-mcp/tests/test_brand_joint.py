@@ -76,6 +76,9 @@ def test_full_roster_first_then_page_same_question_and_denominators(paired):
     assert trial.removed == "A" and trial.unstable and trial.remaining == 1
     assert trial.revenue == Decimal("99.999") and trial.structure_pct == 100 and trial.linked_revenue is None
     assert "对手是" in data.text() and "购买原因" in data.text()
+    scoped = report(paired, market="厨房")
+    assert all(d.category is None for d in scoped.joint.channels) and "缺同版价带" in scoped.text()
+    assert scoped.joint.leaders == j.leaders
 
 
 def test_peer_role_and_entrance_are_independent_of_same_market_shares(paired):
