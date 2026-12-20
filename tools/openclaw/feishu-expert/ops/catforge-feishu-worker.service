@@ -1,0 +1,37 @@
+[Unit]
+Description=CatForge bounded OpenClaw Feishu expert
+Requires=catforge-feishu-worker.socket
+Wants=catforge-feishu-mcp.service
+After=network.target catforge-feishu-mcp.service
+
+[Service]
+Type=exec
+DynamicUser=yes
+BindReadOnlyPaths=/opt/catforge-graph-test/runtime/openclaw:/run/catforge-oc
+BindReadOnlyPaths=/opt/catforge-graph-test/runtime/node:/run/catforge-node
+LoadCredential=openclaw.json:/etc/catforge-feishu/worker.json
+LoadCredential=gtm-token:/etc/catforge-feishu/gtm-token
+EnvironmentFile=/opt/catforge-graph-test/config/deepseek.env
+Environment=OPENCLAW_CONFIG_PATH=%d/openclaw.json
+Environment=PATH=/run/catforge-node/bin:/run/catforge-oc/node_modules/.bin:/usr/bin:/bin
+WorkingDirectory=/opt/catforge-feishu/current/tools/openclaw/feishu-expert
+ExecStart=/run/catforge-node/bin/node worker.mjs
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+MemoryMax=1800M
+OOMScoreAdjust=600
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

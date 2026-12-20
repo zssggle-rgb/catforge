@@ -1,0 +1,99 @@
+import { managerCard, followCard, choices } from "./card.mjs";
+import { askWorker, replyCard } from "./transport.mjs";
+
+const ttl = 15 * 60_000;
+const fallback = "本次未取得可核对的专家卡片，请提供品牌、完整型号和要分析的问题后重试。";
+const short = /^(?:选|看|查看|第|追问)?\s*([1-9])\s*(?:款|个|题)?[。？?]?$/;
+const contextQuestion = /^(?:那|再|这款|它|上述|这台|刚才|继续|为什么|具体|哪个渠道|只看)/u;
+const topic = /竞品|竞争|对手|冲击|影响|销量|量价|卖得|低价|价格|降价|调价|成交|表现|目标人群|家庭|需求|客群|解决|对比|比较|取舍|价值|卖点|打动|争顾客|压力|优势|定位|购买|配置|渠道|谁更好|哪些产品|哪些冰箱|替代|哪款好|怎么选/i;
+const hasModel = /[0-9０-９]{2,}/u;
+
+function compactCache(map, now) {
+  for (const [key, row] of map) if (row.until <= now) map.delete(key);
+  if (map.size >= 512) map.delete(map.keys().next().value);
+}
+
+export function createHandler({ agentId, socket }, { ask = askWorker, send = replyCard,
+  now = Date.now, log = () => {} } = {}) {
+  const memory = new Map(), seen = new Map(), pending = new Set();
+  return async (event, ctx) => {
+    const c = event.ctx;
+    if (c?.Provider !== "feishu" || (c.Surface && c.Surface !== "feishu") ||
+        !(c.SessionKey || event.sessionKey || "").startsWith("agent:" + agentId + ":") ||
+        !["group", "direct"].includes(c.ChatType) || !c.SenderId ||
+        !c.To || event.sendPolicy !== "allow" || event.suppressUserDelivery ||
+        event.suppressReplyLifecycle || event.isTailDispatch || event.images?.length) return;
+    const text = String(c.CommandBody || c.RawBody || c.BodyForAgent || "").trim();
+    if (!text || text.startsWith("/") || (c.InboundEventKind && c.InboundEventKind !== "user_request")) return;
+    const key = JSON.stringify([c.AccountId, c.SessionKey, c.ChatType, c.To, c.SenderId, c.MessageThreadId]);
+    const message = c.MessageSid || c.MessageSidFull;
+    const time = now();
+    compactCache(memory, time);
+    compactCache(seen, time);
+    const done = (status, final = 0) => {
+      log(status);
+      ctx.recordProcessed("completed", { reason: "catforge_" + status });
+      ctx.markIdle("catforge_" + status);
+      return { handled: true, queuedFinal: !!final, counts: { tool: 0, block: 0, final } };
+    };
+    const notice = msg => done("notice", Number(!!ctx.dispatcher.sendFinalReply({ text: msg })));
+    if (message && seen.has(message)) return done("duplicate");
+    const prior = memory.get(key);
+    // A quote of a different card must never silently select the latest SKU.
+    const quoted = c.ReplyToId || c.ReplyToIdFull;
+    const number = short.exec(text);
+    const matching = prior && choices(prior).findIndex(q => q === text);
+    const index = number ? Number(number[1]) - 1 : matching ?? -1;
+    const explicit = /^专家(?:分析|研究)?[\s，,：:]+/.test(text);
+    const contextual = !hasModel.test(text) && prior && contextQuestion.test(text);
+    if (!explicit && !(prior && index >= 0) && !contextual && !(hasModel.test(text) && topic.test(text))) return;
+    if (prior && (index >= 0 || contextual) && quoted && prior.message !== quoted)
+      return notice("请针对最新卡片回复，或带上完整型号重新提问。");
+    if (!/^om_[A-Za-z0-9_-]+$/.test(message || "")) return notice(fallback);
+    seen.set(message, { until: time + ttl });
+    if (pending.has(key)) return notice("上一张专家卡片正在生成，请稍后再问。");
+    pending.add(key);
+    if (index < 0 && !contextual) memory.delete(key);
+    const signal = AbortSignal.any([...(ctx.abortSignal ? [ctx.abortSignal] : []), AbortSignal.timeout(230000)]);
+    try {
+      let card, result;
+      if (text.length > 800) return notice("请把问题缩短到 800 字以内。");
+      if (prior && index >= 0 && index >= choices(prior).length) return notice("请回复上一张卡片中列出的序号。");
+      if (prior && index >= 0 && !prior.models.length) {
+        card = followCard(prior.followUps[index]);
+      } else {
+        let prompt = text.replace(/^专家(?:分析|研究)?[\s，,：:]+/, "");
+        const selected = prior && index >= 0 ? prior.models[index] : null;
+        if (selected) prompt = selected + "近期价格有变化吗，对我们哪些产品有影响？这些产品的销量有没有受到冲击？";
+        else if (contextual) prompt = "上次问题为「" + prior.prompt + "」。本次问题为「" + text + "」。沿用原型号重新查询。";
+        result = await ask(socket, prompt, signal);
+        if (result.text !== result.report + "\n\n" + result.action || !result.version || !result.source)
+          throw Error("missing verified brief");
+        if (selected && (result.version !== prior.version || result.models.length ||
+            result.question !== "CR-07" || !result.report.includes(selected)))
+          return notice("候选型号或数据版本已变化，请用完整型号重新查询。");
+        if (contextual && result.version !== prior.version) return notice("图谱版本已更新，请重新指定型号查询。");
+        result.prompt = contextual ? prior.prompt : prompt;
+        card = managerCard(result);
+      }
+      signal.throwIfAborted();
+      const sent = await send(ctx.cfg.channels.feishu, message, card, Boolean(c.MessageThreadId), signal);
+      if (result) memory.set(key, { ...result, message: sent, until: now() + ttl });
+      return done("delivered", 1);
+    } catch (error) {
+      if (ctx.abortSignal?.aborted) return done("cancelled");
+      if (error.message === "busy") return notice("专家正在分析另一项请求，请稍后重试。");
+      log("failed_" + (error.message.startsWith("card rejected") ? "card" : "analysis_or_delivery"));
+      return notice(fallback);
+    } finally { pending.delete(key); }
+  };
+}
+
+export default {
+  id: "catforge-feishu-expert",
+  name: "CatForge 飞书专家卡片",
+  register(api) {
+    const handle = createHandler(api.pluginConfig, { log: s => api.logger.info("catforge-feishu " + s) });
+    api.on("reply_dispatch", handle, { timeoutMs: 240000 });
+  },
+};
