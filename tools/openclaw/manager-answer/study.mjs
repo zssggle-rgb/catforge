@@ -70,6 +70,22 @@ function layoutScope(ctx, leaders) {
   if (!map.adapter.match(Object.freeze({ ...ctx, prompt }))) return layout;
 }
 
+// "价格关系怎么定" is about the ladder, and the extra value of an adjacent
+// model can qualify its price gap. Mask only those phrases for the competing
+// matchers. PS-03 still validates the original prompt, including both channels.
+function ladderScope(ctx, leaders) {
+  if (leaders.length < 2 || ctx.models.length ||
+      leaders.some(row => !["PS-03", "PS-01", "PR-01", "PR-03"].includes(row.id))) return;
+  const ladder = leaders.find(row => row.id === "PS-03");
+  if (!ladder || /[「“"]|试算|试价|调价|降价|涨价|直减|折扣|优惠/u.test(ctx.prompt)) return;
+  const prompt = ctx.prompt
+    .replace(/价格(?:关系|结构|档位|梯度)怎么定/gu, " ")
+    .replace(/((?:相邻|同门|同系列)(?:型号|机型|产品|款)(?:多)?提供)(?:什么|哪些)价值(?=才?值得拉开价差)/gu, "$1 ");
+  if (prompt === ctx.prompt) return;
+  const rest = Object.freeze({ ...ctx, prompt });
+  if (leaders.every(row => row === ladder || row.adapter.match(rest) === 0)) return ladder;
+}
+
 function candidates(ctx, modules) {
   const matches = [];
   for (const [id, adapter] of modules) {
@@ -79,8 +95,8 @@ function candidates(ctx, modules) {
   }
   const best = matches.some(x => x.priority === 2) ? 2 : 1;
   const leaders = matches.filter(x => x.priority === best);
-  const layout = best === 2 && layoutScope(ctx, leaders);
-  return layout ? [layout] : leaders;
+  const scoped = best === 2 && (layoutScope(ctx, leaders) ?? ladderScope(ctx, leaders));
+  return scoped ? [scoped] : leaders;
 }
 
 function context(prompt, constraints) {
