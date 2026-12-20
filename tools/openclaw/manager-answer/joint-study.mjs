@@ -38,13 +38,40 @@ function purchaseInput(ctx) {
   return { originalPrompt: ctx.prompt, prompt, channels, channel: channels[0] };
 }
 
+// Two explicit questions may use wording known to the individual studies
+// but absent from the compact goal cues. Use each adapter for ordering only.
+// Never pass these fragments to args(), the reader or the Skill.
+function separatePositionAndPurchase(matches, ctx, intent) {
+  if (/如果|假如|假设|目标|参考份额|争取空间|试价|调价|降价|涨价|%/u.test(intent)) return;
+  const questions = intent.trim().match(/^([^。!?;]+)\?([^。!?;]+)\??$/u);
+  if (!questions) return;
+  const ordered = [];
+  for (const fragment of questions.slice(1)) {
+    const clause = Object.freeze({ ...ctx, prompt: fragment.trim() });
+    const hits = matches.filter(row => row.adapter.match(clause) === 2);
+    if (hits.length !== 1 || ordered.includes(hits[0])) return;
+    ordered.push(hits[0]);
+  }
+  return ordered;
+}
+
 export function jointOrder(matches, ctx) {
   if (ctx.models.length !== 1 || ctx.channels.length > 1 || matches.length < 2 || matches.length > 3 ||
       !/[，,。？?;；]|以及|同时|另外|还有/u.test(ctx.prompt) ||
-      /不看|不问|不做|先别|无需|不要|只(?:看|问)(?!\s*(?:专业|平台)电商)|不用|已(?:经)?(?:涨|降)|[涨降]了/u.test(ctx.prompt)) return;
+      /不看|不问|不做|先别|无需|不要|只(?:看|问)(?!\s*(?:专业|平台)电商)|不用/u.test(ctx.prompt)) return;
   const intent = intentText(ctx, ctx.prompt);
+  if (matches.some(row => row.priority !== 2)) return;
+  const pair = matches.length === 2 && matches.every(row => ["MR-05", "CI-05"].includes(row.id));
+  if (pair && /别查|别看|不查|不想|不考虑|不谈|不必|忽略|跳过/u.test(intent)) return;
+  // “份额下降了吗” is not a past price cut. Keep any other action in the
+  // sentence, and never apply this exception to a price trial.
+  const actions = pair ? intent.replace(/(?:份额|占比|名次|排名|排位|位次|市场位置)\s*(?:下?降|上?涨)了(?=[吗么呢嘛?;,。!]|$)/gu, "") : ctx.prompt;
+  if (/已(?:经)?(?:涨|降)|[涨降]了/u.test(actions)) return;
   const ordered = matches.map(row => ({ row, index: intent.search(goals.get(row.id) ?? /(?!)/u) }));
-  if (ordered.some(({ row, index }) => row.priority !== 2 || index < 0)) return;
+  if (ordered.some(({ index }) => index < 0)) {
+    if (pair) return separatePositionAndPurchase(matches, ctx, intent);
+    return;
+  }
   const trial = matches.some(row => row.id === "PS-01");
   if (trial && (!/保(?:住|持|持住)?(?:销额|销售额)|持平|需要多卖|要多卖|试算|要不要降|有用吗/u.test(ctx.prompt) ||
     [...ctx.prompt.matchAll(/(?:降|涨|下调|上调)(?:价|低)?\s*\d+(?:\.\d+)?\s*[%％]/gu)].length > 1)) return;
