@@ -158,7 +158,8 @@ CONSUMER_MAP = types.Tool(
 
 BRAND = types.Tool(
     name="get_brand_profile",
-    description="按已授权品类和准确品牌读取品牌画像。consumer_audience 返回人群、共同任务、关注点和机型明细。",
+    description="按已授权品类和准确品牌读取品牌画像。consumer_audience 返回人群、共同任务、关注点和机型明细。"
+                "joint=true 在同版核品牌价值相关款成交和市场优先级，compare_brand 指定一个授权对手。",
     inputSchema=BrandRequest.model_json_schema(),
     outputSchema=BrandAudienceReport.model_json_schema(mode="serialization"), annotations=TOOL.annotations)
 

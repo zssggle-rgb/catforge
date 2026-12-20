@@ -95,6 +95,8 @@ function candidates(ctx, modules) {
   }
   const best = matches.some(x => x.priority === 2) ? 2 : 1;
   const leaders = matches.filter(x => x.priority === best);
+  const joint = leaders.find(row => row.id === "CI-01" && row.adapter.brandJoint?.(ctx));
+  if (joint) return [joint];
   const scoped = best === 2 && (layoutScope(ctx, leaders) ?? ladderScope(ctx, leaders));
   return scoped ? [scoped] : leaders;
 }
@@ -386,7 +388,8 @@ function prepare(selected, ctx, constraints, resume) {
   // Only studies binding a literal market may treat a channel as part of
   // its label. Never edit the original prompt or another study's scope.
   let quotedMarkets;
-  if (["BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03", "CR-04"].includes(question) && ctx.channels.length) {
+  if (ctx.channels.length && ((question === "CI-01" && adapter.brandJoint?.(ctx)) ||
+      ["BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03", "CR-04"].includes(question))) {
     const outside = prompt.replace(marketName, " ");
     const channels = Object.freeze(ctx.channels.filter(name => outside.includes(name)));
     if (channels.length !== ctx.channels.length)
