@@ -7,6 +7,9 @@ from run import fingerprint
 
 
 def verify(result, data):
+    if "comparison" in data:
+        from field_audit import verify as check_purposes
+        return check_purposes(result, data)
     scope, markets, values = data["scope"], data["markets"], data["values"]
     require(result["schema"] == "category-fields-v1" and result["review_status"] == "candidate"
             and result["scope"] == scope == markets["scope"] == values["scope"]

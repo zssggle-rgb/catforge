@@ -27,6 +27,9 @@ def _field_id(scope, segment, driver):
 
 
 def generate(data, ask, workers):
+    if "comparison" in data:
+        from field_markets import generate as purpose_fields
+        return purpose_fields(data, ask, workers)
     scope, values, markets = data["scope"], data["values"], data["markets"]
     members, drivers = markets["members"], values["drivers"]
     require(scope == values["scope"] == markets["scope"], "价值因素与市场的范围不一致")

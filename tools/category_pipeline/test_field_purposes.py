@@ -1,0 +1,114 @@
+"""No external calls. A different category, including a market-only record."""
+from copy import deepcopy
+from unittest import TestCase
+from unittest.mock import Mock
+
+import field_audit
+import field_links
+import field_order
+import field_purposes
+import field_verify
+
+
+def answer(stage, prompt, data):
+    if stage == "field_discovery":
+        return {"purposes": [dict(name=name, question=name, compare=name, drivers=[1], signals=signal)
+                             for name, signal in (("安静聆听", [1]), ("出行续航", []))]}
+    if stage == "field_members":
+        ids = {name: str(i) for i, name, _ in data["purposes"]}
+        return {"rows": [str(i) + " " + " ".join(ids.get(w, "0") for w in text.split())
+                         for i, text in data["reasons"]]}
+    return {}
+
+
+class PurposeTests(TestCase):
+    def setUp(self):
+        scope = dict(project_id="p", category_code="AUDIO", version="v")
+        docs, products, members = {}, {}, {}
+        for sku in "abcdef":
+            members[sku] = dict(segment="m" if sku != "e" else None, recent=dict(units=2, amount="5.40"))
+            if sku == "f":
+                continue
+            whole = {}
+            for i, name in enumerate(["安静聆听", "出行续航"], 1):
+                if (sku == "c" and i == 1) or (sku == "d" and i == 2):
+                    continue
+                ref = "E1" if sku == "a" else "E" + str(i)
+                whole["H" + str(i)] = dict(text=name, sources=[ref], standards=["R"],
+                                            role="重要" if sku == "d" else "核心")
+            docs[sku] = dict(source_sha256=sku, identity=dict(brand=sku), passages={"E1": ["x","原文"],
+                             "E2": ["y","原句"]}, groups=dict(reasons=dict(value=dict(whole=whole))))
+            products[sku] = dict(source_sha256=sku, questions={sku+"/R":dict(codes=["q"])},
+                                 parameters={"P.noise":dict(raw="主动消噪" if sku == "c" else "无")})
+        self.data = dict(scope=scope, pin="sealed", docs=docs, comparison=dict(scope=scope, products=products),
+                         values=dict(scope=scope, sources=dict.fromkeys(docs), drivers=dict(q=dict(name="安静"))),
+                         markets=dict(scope=scope,members=members, segments=dict(m=dict(skus=list("abcdf"),name="小型"))))
+        self.graph = field_links.generate(self.data, answer, 1)
+        self.segment = self.graph["segments"]["m"]
+        self.k = next(k for k,v in self.graph["topics"].items() if v["name"] == "安静聆听")
+
+    def check(self):
+        return field_verify.verify(self.graph, self.data)
+
+    def test_sparse_evidence_and_totals(self):
+        self.assertEqual(self.check()["purposes"], 2)
+        f = self.segment["fields"][self.k]
+        self.assertEqual(f["lead"]["skus"],list("ab"))
+        self.assertEqual(f["extended"]["skus"],list("abd"))
+        self.assertEqual(f["review"],["c"])
+        self.assertEqual(f["configuration"]["skus"],["c"])
+        self.assertEqual(self.graph["unplaced"],["e"])
+        self.assertEqual(self.segment["total"]["units"],10)
+        self.assertEqual(self.segment["market_only"],["f"])
+        self.assertEqual(self.segment["intersections"][0]["separate"],["b"])
+        self.assertFalse(self.segment["intersections"][0]["narrows_both"])
+
+    def test_removing_required_reference_downgrades(self):
+        self.data["docs"]["a"]["passages"] = {}
+        self.graph = field_links.generate(self.data, answer, 1)
+        self.assertEqual(self.check()["missing_source"],2)
+        self.assertNotIn(self.k,self.graph["products"]["a"]["links"])
+
+    def test_overlap_must_not_earn_two_credits(self):
+        self.segment["intersections"][0]["separate"].append("a")
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_wrong_configuration_promotion(self):
+        self.graph["products"]["c"]["links"][self.k]["level"]="lead"
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_inflated_revenue(self):
+        self.segment["fields"][self.k]["lead"]["amount"]="21.60"
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_overlapping_markets_do_not_hide_missing_edge(self):
+        del self.graph["products"]["a"]["links"][self.k]
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_bad_vote_stays_unknown(self):
+        self.assertTrue(all(v is None for v in field_purposes.classify(
+            self.data["docs"],self.graph["topics"],{},Mock(return_value={"rows":["1 900","bad"]}),1).values()))
+        with self.assertRaises(ValueError):
+            field_purposes.catalogue(self.data["docs"],self.data["comparison"]["products"],
+                                     self.data["values"],Mock(return_value={}))
+        self.assertTrue(all(r["agrees"] is None for r in field_audit.challenge(
+            self.graph,self.data,Mock(return_value=[]))))
+
+    def test_replay_and_scope(self):
+        self.data["accepted"]=deepcopy(self.data["audit"])
+        self.data["docs"]=dict(reversed(self.data["docs"].items()))
+        self.assertEqual(field_links.generate(self.data,Mock(side_effect=AssertionError),3),self.graph)
+        self.data["scope"]={"category_code":"other"}
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_pilot_gate(self):
+        with self.assertRaises(ValueError):
+            field_order.approved({},dict(stage="full"),None)
+        with self.assertRaises(ValueError):
+            field_order.approved(dict(pilot=True),dict(stage="pilot"),None)
+        self.assertEqual(field_order.approved({},dict(stage="pilot"),None),(None,0))
