@@ -73,13 +73,23 @@ test("pin names and codes without guessing synonyms or ignoring an added filter"
 });
 
 test("a quoted market is a name, and a quoted value is a selector", async () => {
-  for (const prompt of ["冰箱市场「产品价值」的规模", "冰箱市场「共同卖点」的规模",
-    "冰箱基础市场为“产品价值”的成交规模", '冰箱细分市场 "通用卖点" 销量', "冰箱市场「价值地图」的规模"]) {
+  for (const label of ["产品价值地图", "价值地图", "产品价值", "通用卖点", "共同卖点", "价值图谱", "产品方案"]) {
+    for (const marker of ["", "是", "为", "：", ": "]) {
+      const prompt = "冰箱市场" + marker + "「" + label + "」的成交规模";
+      assert.equal(study.match({ prompt, models: [] }), 0, prompt);
+    }
+  }
+  for (const prompt of ['冰箱基础市场: "价值地图" 销售额', "冰箱基础市场为“产品价值”的成交规模",
+    '冰箱细分市场 "通用卖点" 销量', "冰箱细分市场：“共同卖点”的规模"]) {
     assert.equal(study.match({ prompt, models: [] }), 0, prompt);
   }
-  assert.deepEqual((await route("冰箱价值「分区收纳」的成交规模")).args,
-    { ...defaults, value_title: "分区收纳" });
+  for (const marker of ["", "是", "为", "：", ": "]) {
+    assert.deepEqual((await route("冰箱价值" + marker + "「分区收纳」的成交规模")).args,
+      { ...defaults, value_title: "分区收纳" });
+  }
+  assert.deepEqual((await route("冰箱产品价值地图")).args, defaults);
   await assert.rejects(route("冰箱市场「甲」的产品价值地图"), /完整品类/);
+  await assert.rejects(route("冰箱市场：「甲」的产品价值地图"), /完整品类/);
 });
 
 test("leave adjacent buyer, single product, market and layout questions alone", () => {
