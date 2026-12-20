@@ -1,6 +1,7 @@
 import { requireInput } from "../study-kit.mjs";
 import { monday } from "./CI-03-verify.mjs";
 import { verify } from "./PR-04-verify.mjs";
+import { wantsCoverage } from "./demand-coverage.mjs";
 
 const adjacent = /合并|保留|淘汰|撤掉|移除|停售|退市|下架|上新|新品|新款|补位|改款|开发|策略|涨价|调价|定价|价格体系|倒挂|份额|战场|优势|短板|竞争力|传播|为什么买|谁在买|贡献|拖累|增长|下降|增量|卖点调整/u;
 const market = /(?:基础市场|细分市场|市场)\s*[是为：:]?\s*[「“"][^」”"]+[」”"]/gu;
@@ -10,7 +11,7 @@ const overlap = /定位.{0,5}(?:重叠|重复|重合|相同|一样|撞车)|(?:�
 
 function match({prompt, models}) {
   const topic = prompt.replace(market, " ");
-  if (models.length || adjacent.test(topic)) return 0;
+  if (models.length || adjacent.test(topic) || wantsCoverage(prompt)) return 0;
   if (overlap.test(topic) || /产品布局|布局表|价值覆盖与空缺|同档本品|本品同档|各(?:系列|价位|价带).{0,8}价值组合/u.test(topic)) return 2;
   if (/需求/u.test(topic) && /(?:只有|仅有?)竞品|竞品有.{0,5}(?:我们|我方|本品|自家)没|缺合适的?产品/u.test(topic)) return 2;
   if (supply.test(topic) && (own.test(topic) || /价值需求|需求缺口|产品缺口|产品空缺|没有产品覆盖|竞品有|仅竞品/u.test(topic))) return 2;

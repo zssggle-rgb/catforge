@@ -1,5 +1,7 @@
 import { requireInput } from "../study-kit.mjs";
-import { monday, verify } from "./CI-03-verify.mjs";
+import { monday, verify as verifyDemand } from "./CI-03-verify.mjs";
+import { wantsCoverage } from "./demand-coverage.mjs";
+import { verifyCoverage } from "./demand-coverage-verify.mjs";
 
 const adjacent = /这款|这台|单款|单品|我品|我方|自家|我们|本品|布局|补位|空缺|缺口|机会|竞品|对手|竞争|战场|价带|产品价值地图|宣传|文案|脚本|为什么买|购买原因|满意度|用户评价|新品|应该开发/u;
 const map = /消费者洞察|消费者地图|需求地图|需求图谱|需求组合|消费洞察地图|消费需求地图|需求分组|需求组|客群地图|场景地图/u;
@@ -9,6 +11,7 @@ const marketName = /(?:基础市场|细分市场|市场)\s*[是为：:]?\s*[「�
 
 function match({ prompt, models }) {
   const topic = prompt.replace(marketName, " ");
+  if (!models.length && wantsCoverage(prompt)) return 2;
   if (models.length || adjacent.test(topic)) return 0;
   return map.test(topic) || (demand.test(topic) && business.test(topic)) ? 2 : 0;
 }
@@ -55,6 +58,20 @@ function ranking(text, restricted) {
 
 function args({prompt, category, channels = [], channel, models, dimension: size}) {
   requireInput(category && !models.length && !size, scopeHint);
+  if (wantsCoverage(prompt)) {
+    const text = prompt.normalize("NFKC").replace(/\s+/gu, "");
+    const time = period(text);
+    const named = text.match(/专业电商|平台电商/gu) ?? [];
+    const rest = text.replace(endRE, " ").replace(weeksRE, " ")
+      .replace(/(?:只看|仅看)?(?:专业电商|平台电商)(?:渠道)?|按渠道分别|分渠道|各渠道|按渠道|本期|当周/gu, " ")
+      .replace(/我们(?:的)?|我品|我方|本品|自家|对方|竞争对手|对手|竞品|被|由|占据|占了|占着|接住|承接|已在卖|在卖|只有|仅有|有了/gu, " ");
+    requireInput(named.length <= 1 && channels.length === named.length && channel === named[0] &&
+      !(channel && /分渠道|各渠道|按渠道/u.test(text)) &&
+      !/合计|汇总|相加|合起来|加起来|全渠道|跨渠道|对比|比较|相比|份额|占比|按销量|按成交量|按品牌|只看(?!专业电商|平台电商)/u.test(text)
+      && !time.compare_week && (text.match(weeksRE) ?? []).length <= 1 && !rest.replace(words, ""),
+    "请按完整品类看同题需求，渠道分列或只点名一个，不能合计或另限品牌、市场、价带和机型。");
+    return {category_code: category, view: "demand_coverage", limit: 5, ...time, ...(channel && {channel})};
+  }
   requireInput(!channel && !channels.length && !/全渠道|跨渠道|合并渠道|电商|门店|线上|线下/u.test(prompt) &&
     !(/渠道/u.test(prompt) && /合计|合起来|总计|汇总|相加/u.test(prompt)),
     "需求地图按已发布的渠道分列，不合计。请确认是否按各渠道分别查看。");
@@ -94,9 +111,19 @@ function args({prompt, category, channels = [], channel, models, dimension: size
     ...(Object.keys(filters).length && {path_filter: filters})};
 }
 
+function verify(data, ctx) {
+  return ctx.args.view === "demand_coverage" ? verifyCoverage(data, ctx.args) : verifyDemand(data, ctx);
+}
+
 function present(data, ctx) {
   verify(data, ctx);
   const rows = data.report.findings;
+  if (ctx.args.view === "demand_coverage") {
+    const count = data.consumer_map.channels.length;
+    return {subjects: [], primary: [...rows.slice(0, count + 1), rows.at(-1)], optional: [rows[count + 1]],
+      actions: ["建议先核对主力款同一选购问题的客群、场景和厂家引文。",
+        "建议先补本品缺失的成交记录和价带依据，再判断同档覆盖。"]};
+  }
   if (!data.insights) return {subjects: [], primary: rows.slice(0, 3), optional: rows.slice(3, 6)};
   const hasExample = ctx.args.rank_dimension ? data.insights.dimension_focus :
     data.insights.path_coverage.some(t => t.example);

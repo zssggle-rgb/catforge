@@ -55,8 +55,8 @@ def _who(s):
     for role, scope in (("我品", s.own), ("对手", s.reference)):
         if scope.skus:
             t = scope.current
-            parts.append(f"{role}{len(scope.skus)}款关联{_amount(scope)}（实报{t.revenue_cells}/{t.expected_cells}格）")
-    return ("仅见" if len(parts) == 1 else "") + "，".join(parts) + "有同题回应"
+            parts.append(f"{role}{len(scope.skus)}款，关联销额{_amount(scope)}（实报{t.revenue_cells}/{t.expected_cells}格）")
+    return ("仅见一方同题回应，" if len(parts) == 1 else "双方均有同题回应，") + "。".join(parts)
 
 
 def _headline(g, i):
@@ -121,7 +121,8 @@ def _remove(page):
 def _examples(channels):
     keys = set()
     for c in channels:
-        keys.update((*c.leaders, c.reference_only, c.priority))
+        keys.update((*c.leaders, c.reference_only, c.own_example))
+        keys.update(p.group for p in c.priority)
         if c.overlap:
             keys.update((c.overlap.left, c.overlap.right))
     return keys - {None}
@@ -129,14 +130,17 @@ def _examples(channels):
 
 def _findings(w, page):
     for i, c in enumerate(page.channels):
-        groups = [page.examples[k] for k in c.leaders]
-        if c.reference_only and c.reference_only not in c.leaders:
-            groups.append(page.examples[c.reference_only])
+        show = dict.fromkeys((*c.leaders, c.reference_only, c.own_example))
+        groups = [page.examples[k] for k in show if k]
         text = "".join(_headline(g, i) for g in groups) or "未见可按正销额或实报销量列出的组合。"
+        if c.leading_count > 1:
+            text = f"{c.leading_count}组实报销额并列最高，以下列举代表组合。" + text
         if c.priority:
-            g = page.examples[c.priority]
-            b = next(b for b in g.sales[i].bands if b.investigate)
-            text += f"优先核查{_name(g)}在{b.market}的{b.band}档是否已有合适我品。"
+            if len(c.priority) > 1:
+                text += f"按同档对手实报销额有{len(c.priority)}项并列优先，以下举例。"
+            for b in c.priority[:2]:
+                text += (f"优先核查{_name(page.examples[b.group])}在{b.market}的{b.band}档能否承接{b.title}，"
+                         f"同档对手{_scale(b.reference)}。")
         if not c.bands_available:
             text += "仅列未分档关联成交，不能判断同档缺口。"
         w.add(c.channel, text, f"/consumer_map/channels/{i}", "同题成员、角色与同渠道周成交", "conditional")
@@ -164,8 +168,8 @@ def describe_coverage(study: CoverageStudy, query) -> CoverageReport:
     questions = _findings(w, page)
     summary = " ".join(f"{c.channel}有{c.positive}组关联正销额，另有{c.units_only}组有销量但缺额。"
                        for c in page.channels)
-    if len({c.leaders[:1] for c in page.channels}) > 1:
-        summary += "渠道首组或报送情况不同，分开核查。"
+    if len(page.channels) > 1:
+        summary += "各渠道独立核查，不合计或推断跨渠道优势。"
     if len(page.windows.current) > 1:
         w.gaps.append("仅给所问期间的关联成交，核查同档布局需再指定一个业务周。")
     if not page.value_evidence:

@@ -90,6 +90,15 @@ class Intersection(Record):
     same_question_skus: tuple[Text, ...]
 
 
+class Priority(Record):
+    group: Digest
+    market: Text
+    band: Text
+    value: Text
+    title: Text
+    reference: Observation
+
+
 class ChannelResult(Record):
     channel: Text
     market: Observation
@@ -100,9 +109,11 @@ class ChannelResult(Record):
     individual: dict[Text, Observation]
     positive: int
     units_only: int
+    leading_count: int
     leaders: tuple[Digest, ...]
+    own_example: Digest | None
     reference_only: Digest | None
-    priority: Digest | None
+    priority: tuple[Priority, ...]
     tied_totals: tuple[AdditionalCoverage, ...]
     overlap: Intersection | None
 
@@ -201,14 +212,17 @@ def _largest(groups, links, reach, denominators):
     for skus, keys in sorted(buckets.items(), key=lambda item: -len(item[0])):
         if len(skus) <= size:
             break
-        if len(keys) > 1:
-            best = keys[:2]
-            break
         counts = Counter(k for s in skus for k in by_sku[s])
         if counts:
             other, count = counts.most_common(1)[0]
             if count > size:
                 best, size = [other, keys[0]], count
+        if len(keys) > 1:
+            # A pair sharing all its SKUs cannot be beaten by any smaller group.
+            # Prefer the already found, wider union for an equal-sized intersection.
+            if size < len(skus):
+                best = keys[:2]
+            break
         for sku in skus:
             by_sku[sku].append(keys[0])
     if best:
@@ -222,6 +236,10 @@ def _largest(groups, links, reach, denominators):
         return compare_group_coverage({k: groups[k] for k in best}, links, to_reach, explicit=True)[1]
 
 
+def _paid(row):
+    return bool(row and row.quantity and row.quantity > 0 and row.amount and row.amount > 0)
+
+
 def _bands(study, channel, index, roster, products, needs, answered):
     enabled = len(study.windows.current) == 1 and price_basis_available(study, study.market_map.members, channel)
     segments = {s.name: s for s in study.market_map.markets}
@@ -229,7 +247,7 @@ def _bands(study, channel, index, roster, products, needs, answered):
     for sku, member in roster.items():
         segment = segments.get(member.market)
         row = next(iter(index.current.get((channel, sku), ())), None)
-        if enabled and row and segment and segment.cuts_cny and segment.labels:
+        if enabled and _paid(row) and segment and segment.cuts_cny and segment.labels:
             band = price_band(row, segment.cuts_cny, segment.labels)
             if band:
                 assigned[sku] = band
@@ -254,13 +272,29 @@ def _bands(study, channel, index, roster, products, needs, answered):
             status = ("covered" if ours else "data_unknown" if unresolved else
                       "no_own_in_observed_band" if not cohort else "observed_gap")
             common = set.intersection(*(matches[s] - {None} for s in others)) if others else set()
+            paid = all(any(_paid(r) and r.channel == channel and r.week == study.windows.current[0] and r.sku == s
+                           for r in index.current[channel, s]) for s in others)
             yield BandCheck(market=market, band=band, value=value, own=sorted(ours), reference=sorted(others),
                             unresolved=sorted(unresolved), partial=sorted(partial), status=status,
-                            investigate=bool(not ours and not unresolved and not partial and common))
+                            investigate=bool(not ours and not unresolved and not partial and common and paid))
     return enabled, assigned, inspect
 
 
-def _channel(i, groups, paths, pair, reach, roster, index, products, needs, answered):
+def _priorities(sales, observe, titles):
+    candidates = []
+    for key, group in sales.items():
+        for b in group.bands:
+            if not b.investigate:
+                continue
+            ref = observe(b.reference)
+            if ref.current.units and ref.current.revenue:
+                candidates.append(Priority(group=key, market=b.market, band=b.band, value=b.value,
+                                           title=titles[b.value], reference=ref))
+    maximum = max((p.reference.current.revenue for p in candidates), default=None)
+    return tuple(p for p in candidates if p.reference.current.revenue == maximum)
+
+
+def _channel(i, groups, paths, pair, reach, roster, index, products, needs, answered, titles):
     base = reach(roster).channels[i]
     channel = base.channel
     bands, assigned, inspect = _bands(index.study, channel, index, roster, products, needs, answered)
@@ -290,10 +324,11 @@ def _channel(i, groups, paths, pair, reach, roster, index, products, needs, answ
                                 reference=observe(direct - own), unanswered=observe(members - direct),
                                 complete=observe(complete), increment=increments.get(key), removed=head,
                                 remaining=observe(members - {head}), bands=tuple(inspect(rows, rows[0].need)))
-    positive = [k for k in increments if sales[k].associated.current.revenue]
+    # Break display ties by the stable semantic order, never by the digest of a group.
+    positive = sorted((k for k in sales if sales[k].associated.current.revenue), key=lambda k: increments[k].rank)
     only = next((k for k in positive if not sales[k].own.skus and sales[k].reference.current.revenue), None)
-    candidates = [(observe(b.reference).current.revenue, k) for k, g in sales.items() for b in g.bands if b.investigate]
-    priority = max(candidates, default=(None, None))[1]
+    ours = next((k for k in positive if sales[k].own.skus), None)
+    priority = _priorities(sales, observe, titles)
     overlap = Intersection(left=pair.left, right=pair.right, shared=observe(pair.shared.skus),
                            left_only=observe(pair.left_only.skus), right_only=observe(pair.right_only.skus),
                            union=observe(pair.union.skus), same_question_skus=pair.same_question_skus) if pair else None
@@ -303,6 +338,7 @@ def _channel(i, groups, paths, pair, reach, roster, index, products, needs, answ
                          unclassified=observe(roster.keys() - associated), bands_available=bands, assigned=assigned,
                          individual={sku: observe([sku]) for sku in roster},
                          positive=len(positive), units_only=len(volume_only), leaders=leaders, reference_only=only,
+                         own_example=ours, leading_count=sum(increments[k].rank == 1 for k in positive),
                          priority=priority, tied_totals=ranked.tied_totals, overlap=overlap), sales
 
 
@@ -321,7 +357,8 @@ def project_coverage(snapshot, product, index, consumer, channel=None):
             and len(catalog) == len(market.members) == market.authorized, "需求与周成交授权或版本不一致")
     products = {m.market.sku: m for m in product.members} if product else {}
     if product:
-        require(product.version == consumer.version and product.scope == scope and product.windows == consumer.windows
+        require(product.version == consumer.version and product.windows == consumer.windows
+                and product.scope.model_dump(include=set(ProductScope.model_fields)) == scope.model_dump()
                 and product.weekly_edition == consumer.weekly_edition and product.band_basis == market.band_basis
                 and product.price_period == market.price_period and products.keys() == catalog.keys()
                 and len(products) == len(product.members), "价值与需求的范围不一致")
@@ -351,8 +388,9 @@ def project_coverage(snapshot, product, index, consumer, channel=None):
     groups = {k: reach(s for s, _ in refs) for k, refs in links.items()}
     pair = _largest(groups, links, reach, reach(roster).channels)
     results, observations = [], []
+    titles = {v.definition.code: v.definition.title for v in product.values} if product else {}
     for i in range(len(channels)):
-        result, sales = _channel(i, groups, paths, pair, reach, roster, index, products, needs, answered)
+        result, sales = _channel(i, groups, paths, pair, reach, roster, index, products, needs, answered, titles)
         results.append(result)
         observations.append(sales)
     output = []

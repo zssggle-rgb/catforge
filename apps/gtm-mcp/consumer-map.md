@@ -20,6 +20,19 @@ python ops/client.py --category REFRIGERATOR --consumer-map '{}' --report
 
 地图描述产品资料支持的人群、需要与供应对应关系。分组市场空间是所关联机型的渠道观察成交，实际购买动因、偏好强度和人群规模需要相应消费者证据。没有跨渠道可加依据时，联合份额留空。
 
+## 哪些人群与场景对应的需求有成交，双方如何回应
+
+`get_consumer_map({"category_code":"REFRIGERATOR","view":"demand_coverage","weeks":1,"limit":5})` 返回 CoverageReport。它沿用 CI-03 的 `consumer_map` 回执，提供独立的 CoveragePage 1.0 结构。省略 `channel` 时各已发布渠道分列。传一个已发布渠道时只列该渠道。可选 `week` 和 1 至 13 周的 `weeks`，多周不判断单周价带。不接受对比周、分组筛选或单维排序。
+
+| 回执位置 | 复核方法 |
+| --- | --- |
+| `roster`、`missing`、`channels` | 核全体授权型号、角色、市场、缺失问题、各渠道去重分母和逐款实报。无组合的机型保留在 `unclassified`。 |
+| `groups[].paths` | 按本款问题节点、适用客群、场景、选择标准、回应序号、卖点及同栏厂家原文回查。联合组键由客群码、场景码和任务或回退关注点编码生成。 |
+| `groups[].sales` | 分渠道列关联机型、五项齐备、我品、对手、未证回应、去除一款主力及同档核查。量额各自保留实报格和应报格。 |
+| `channels[].overlap`、`tied_totals`、`priority` | 最大交集的一个实例、同排名合计新增和全部并列优先核查档。按 SKU 并集重算，结合 `examples` 核实首页引用。无可比价带时优先项为空。 |
+
+先算全量，再按组合翻页。续页传原条件、`version` 和 `next_offset`，每页可取 1 至 150 组。使用 [collect_coverage_pages](src/catforge_gtm/demand_coverage_report.py) 核实每页请求、签名、顺序及全量键摘要。`examples` 随各页保留，不能重复累计。追问沿用原请求及版本，以原分析编号和原题取回原答。
+
 ## 查看两组和指定条件下的覆盖
 
 在 `get_consumer_map` 的 `view=demand` 下传入一个品类。默认末周，`week`、`weeks`、`compare_week` 沿用 MR-04 的业务周窗。所有观察渠道分列，不能传入单一 `channel`。例如以下请求比较两个需求组，限定同题场景，优先看销量。名称仅用于说明参数。

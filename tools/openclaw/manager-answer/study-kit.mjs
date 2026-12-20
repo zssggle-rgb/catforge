@@ -161,6 +161,11 @@ export function confirmChannelRequest(prompt, { models, question, args, tool }) 
     "请确认品类、成交渠道和业务周，不能缩小到个别机型。");
     return;
   }
+  // The CI-03 joint view consumes the complete category question, including
+  // the one named channel. Keep the general outlet and price checks above it.
+  if (question === "CI-03" && tool === "get_consumer_map" && args?.view === "demand_coverage" &&
+      !models.length && args.category_code && args.channel === only[1] &&
+      outside.match(/(?:平台|专业)电商/gu)?.length === 1) return;
   // Both brand studies validate the entire scope with the MR-01 parser.
   const landscape = question === "MR-01" && args?.view === "size" && args.brand_landscape === true;
   const opportunity = question === "MR-02" && args?.view === "opportunity" && args.opportunity_review === true;
