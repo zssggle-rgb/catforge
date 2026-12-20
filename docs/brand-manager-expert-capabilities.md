@@ -30,7 +30,7 @@
 | [MR-06](https://github.com/zssggle-rgb/catforge/issues/164) | 市场研究 · SKU | 单款市场空间情景表 | 第4批 | [独立复核通过，已隔离合入](#mr-06) | [get_market_map](../apps/gtm-mcp/market-map.md#mr-06-单款可争取空间) · space | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [CI-01](https://github.com/zssggle-rgb/catforge/issues/165) | 消费者洞察 · 品牌 | 品牌服务人群画像 | 第4批 | [隔离验证](expert-qa/CI-01.md) · [小奥分题交付](expert-qa/delivery/CI-01.md) | [get_brand_profile](../apps/gtm-mcp/brand-audience.md) · consumer_audience | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) · [分题规则](../tools/openclaw/skills/catforge-consumer-demand/studies/CI-01.md) |
 | [CI-02](https://github.com/zssggle-rgb/catforge/issues/166) | 消费者洞察 · 品牌 | 品牌认知画像 | 待数据 | 待数据 | — | — |
-| [CI-03](https://github.com/zssggle-rgb/catforge/issues/167) | 消费者洞察 · 品类 | 消费者洞察地图 | 第3批 | [隔离验证记录](expert-qa/CI-03.md) | [get_consumer_map](../apps/gtm-mcp/consumer-map.md) | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) |
+| [CI-03](https://github.com/zssggle-rgb/catforge/issues/167) | 消费者洞察 · 品类 | 消费者洞察地图 | 第3批 | [隔离验证记录](expert-qa/CI-03.md) · [小奥分题交付](expert-qa/delivery/CI-03.md) | [get_consumer_map](../apps/gtm-mcp/consumer-map.md) · demand | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) · [分题规则](../tools/openclaw/skills/catforge-consumer-demand/studies/CI-03.md) |
 | [CI-04](https://github.com/zssggle-rgb/catforge/issues/168) | 消费者洞察 · SKU | 单款消费者需求画像 | 第1批 | [已隔离验证](#ci-04) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [get_sku_profile](../apps/gtm-mcp/consumer-demand.md) · consumer_demand | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) · [经理简报 1.3](expert-qa/four-brief.md) · [任务分流](expert-qa/task-routing.md) |
 | [CI-05](https://github.com/zssggle-rgb/catforge/issues/169) | 消费者洞察 · SKU | 单款消费者购买决策分析 | 第2批 | [原版验证](expert-qa/CI-05.md) · [本轮交付](expert-qa/delivery/CI-05.md) | [get_sku_profile](../apps/gtm-mcp/purchase-decision.md) · purchase_decision | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) · [分题指引](../tools/openclaw/skills/catforge-consumer-demand/studies/CI-05.md) |
 | [CI-06](https://github.com/zssggle-rgb/catforge/issues/170) | 消费者洞察 · SKU | 单款用户评价分析 | 待数据 | 待数据 | — | — |
@@ -100,6 +100,7 @@
 
 - **来源与方法**　以 MR-04 当前授权周表与全品类成员为基准。复用 CI-04 同题的客群、场景、任务、关注点及本款产品回应。按通用任务或同题通用关注点分组，保留关联、交集与缺失状态。按渠道、周和 SKU 去重对账。
 - **调用与复用**　`get_consumer_map` 传 `{"category_code":"REFRIGERATOR"}`。保存 `structuredContent.consumer_map` 的同版完整页，或用 `read_consumer_map` 直接生成 ConsumerMap 1.0，供 PR-04、BA-03 和 PI-01 按成员与证据回查。
+- **小奥分题交付**　[分题入口](../tools/openclaw/manager-answer/studies/CI-03.mjs)按品类、周窗、指定组及同题条件调用 demand 视图。[研究程序](../apps/gtm-mcp/src/catforge_gtm/consumer_insights.py)在分页前生成 DemandInsights 1.1，保留五维目录、适用客群、同题例证、分渠道量额排序、重复及新增覆盖。与 PR-03 按同版 SKU、题节点及回应核对，交并成交使用 MR-04 同周事实。见[验证边界](expert-qa/delivery/CI-03.md)。
 - **范围**　冰箱全品类隔离验证。分组覆盖对应的是关联机型及观察成交，实际偏好和购买动因需要消费者证据。
 
 ## BA-03
