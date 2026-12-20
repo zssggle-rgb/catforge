@@ -66,7 +66,8 @@ def counter_index(data, sku, allowed):
 
 
 def verify(graph, data, skus, votes):
-    require(graph["schema"] == "reason-comparison-v1" and graph["scope"] == data["scope"]
+    priority = graph["schema"] == "reason-comparison-v2"
+    require((priority or graph["schema"] == "reason-comparison-v1") and graph["scope"] == data["scope"]
             and graph["source"] == data["pin"] and graph["confidence"] == "claims_only"
             and graph["review_status"] == "candidate" and sorted(graph["products"]) == sorted(skus),
             "范围或来源不符")
@@ -104,7 +105,8 @@ def verify(graph, data, skus, votes):
                 slots, extra = trial["slots"], trial["challenge"]
                 require(len(slots) <= 2 and set(slots) <= set(refs[t].values()) and len(extra) <= 2
                         and set(extra) <= refs[t].keys() and trial["prior"] == sorted(paths[t].get(h, []))
-                        and set(trial) <= {"prior", "slots", "challenge", "review", "echoes"}, "证据来源或旧路径不符")
+                        and set(trial) <= ({"prior", "slots", "challenge", "review", "echoes"}
+                                           | ({"business"} if priority else set())), "证据来源或旧路径不符")
                 links = [(k, x, y) for x, y, tokens in trial.get("echoes", []) for k in tokens]
                 require(sorted(links) == sorted((k, local[k], counter[t][k]) for k in local.keys() & counter[t].keys()),
                         "对照原文交集遗漏或串款")
@@ -155,5 +157,92 @@ def verify(graph, data, skus, votes):
             counts[tag + "_legacy"] += before
             counts[tag + "_main_hit"] += main_hit
             counts[tag + "_new"] += not before and supported
+        if priority:
+            check_dispatch(product, item, counts, data["docs"])
     require(not receipts, "判读跨范围")
     return dict(counts)
+
+
+def check_dispatch(product, source, counts, docs):
+    ledger, rows, pool = product["dispatch"], product["reasons"], product["pool"]
+    inherited = {tuple(k) for k in ledger["inherited"]}
+    sent = set(inherited)
+    require(len(sent) == len(ledger["inherited"]), "重复历史检查")
+    risks = {}
+    for t in pool:
+        reasons = []
+        for h, r in sorted(rows.items()):
+            tokens = {v for _, _, terms in r["trials"][t].get("echoes", []) for v in terms}
+            if r["role"] == "核心" and (tokens & cues(r["hypothesis"])[0] or
+                                      any(c.isdigit() for token in tokens for c in token)):
+                reasons.append(h)
+        if len(reasons) > 1:
+            risks[t] = reasons
+    require(product["counterexamples"] == risks, "同一对照的共同线索遗漏或拼接")
+    counts["joint_leads"] += len(risks)
+    main = {t for t in pool if pool[t]["rank"] is not None}
+    gaps = {h for h, r in rows.items() if main and r["role"] == "核心"
+            and any(h in f["active"] for f in source["fields"].values())
+            and not any(r["trials"][t]["prior"] for t in main)}
+    guards = {(h, t): v for h, t, v, _ in ledger["guards"]}
+    require(len(guards) == len(ledger["guards"]) and guards.keys() <= inherited, "复查来源不符")
+    counts["guarded"] += len(guards)
+    def text(t, trial):
+        return list(dict.fromkeys(docs[t]["passages"][ref][1] for ref in list(trial["challenge"]) +
+                    [k for slot in trial["slots"] for k, val in sorted(docs[t]["passages"].items()) if val[0] == slot]))
+    for wave in ledger["waves"]:
+        previous = set(sent)
+        for h, t, kind in wave:
+            require((h, t) not in sent and h in rows and t in pool, "重复送判或越界")
+            row = rows[h]
+            seen = [u for u in main if (h, u) in sent]
+            trial = row["trials"][t]
+            if t not in main:
+                require(kind == ("joint" if h in risks.get(t, []) else "outside") and trial.get("echoes")
+                        and row["role"] == "核心", "榜外范围错误")
+            elif h in gaps:
+                if not seen:
+                    require(kind in ("first", "weak"), "首查归类错误")
+                else:
+                    prior = row["trials"][seen[0]]
+                    require(kind == "retry" and len(seen) == 1 and (h, seen[0]) in previous
+                            and prior.get("review", {}).get("action") not in ("保留", "收窄")
+                            and text(t, trial) != text(seen[0], prior), "重复纠错或无新增证据")
+            else:
+                require(kind == ("partial" if row["role"] == "核心" else "important")
+                        and not trial["prior"], "补查范围错误")
+            sent.add((h, t))
+            counts["sent_" + kind] += 1
+    for h, row in rows.items():
+        choices, checked, useful = set(), set(), set()
+        for t, trial in row["trials"].items():
+            key = h, t
+            available = bool(row["refs"] and (trial["slots"] or trial["challenge"]))
+            state = "未排入" if available else "未召回"
+            if available:
+                choices.add(t)
+            if key in sent:
+                require(available, "无原文仍送判")
+                state = trial.get("review", {}).get("action", "判读无效")
+                checked.add(t)
+            else:
+                require("review" not in trial, "无送判记录")
+            if key in guards:
+                require(state in ("收窄", "保留") and t in main and guards[key] in ("异", "疑", "部", "同"),
+                        "复查越界")
+                if guards[key] in ("异", "疑"):
+                    state = "待核"
+                elif guards[key] == "部":
+                    state = "收窄"
+            require(trial["business"] == state, "判读状态或证据边界错误")
+            if state in ("收窄", "保留"):
+                useful.add(t)
+            counts["status_" + state] += 1
+            sent.discard(key)
+        if h in gaps:
+            counts["gaps"] += 1
+            counts["eligible"] += bool(main & choices)
+            counts["sent_gap"] += bool(main & checked)
+            counts["supported_gap"] += bool(main & useful)
+            counts["outside_only"] += bool(useful and not main & useful)
+    require(not sent, "送判记录孤立")

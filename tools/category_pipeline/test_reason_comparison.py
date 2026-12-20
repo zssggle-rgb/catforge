@@ -7,6 +7,7 @@ import reason_order as job
 import reason_comparison as build
 import reason_check as check
 import reason_challenge as review
+import reason_priority as priority
 
 
 def sample():
@@ -41,6 +42,90 @@ def model(stage, question, batch):
 
 
 class TestReason(unittest.TestCase):
+    @staticmethod
+    def pool():
+        data = sample()
+        data["main"]["a"].append(dict(sku="c", rank=2))
+        data["graph"]["pairs"]["a"]["c"] = dict(axes={})
+        data["graph"]["products"]["a"]["fields"] = {"f": dict(active=["h"])}
+        for pair in data["graph"]["pairs"]["a"].values():
+            pair["axes"]["f"] = dict(both=[])
+        data["graph"]["benefits"].update(products={"a": dict(fields={"f": dict(paths={})})},
+                                          pairs={"a": {"b": {}, "c": {}}})
+        return data
+
+    def test_main_before_numeric_echo_and_one_replacement(self):
+        d = self.pool()
+        # A different route with no matching number participates in the same field.
+        d["graph"]["products"]["c"]["fields"] = {"f": dict(active=["other"])}
+        g, votes, stats = job.build(d, ["a"], model, 1)
+        trace = g["products"]["a"]["dispatch"]
+        self.assertEqual(trace["waves"], [[["h", "c", "weak"]]])
+        self.assertEqual(stats["sent_gap"], 1)
+        self.assertEqual(stats["supported_gap"], 1)
+        rejected = {("a", "h", "c")}, []
+        out, _, counters = job.build(d, ["a"], model, 1, baseline=rejected)
+        self.assertEqual(counters["sent_retry"], 1)
+        rec = out["products"]["a"]["reasons"]["h"]["trials"]
+        self.assertEqual((rec["c"]["business"], rec["b"]["business"]), ("判读无效", "收窄"))
+        done, _, _ = job.build(d, ["a"], model, 1, baseline=({("a", "h", "c")}, votes))
+        self.assertFalse(done["products"]["a"]["dispatch"]["waves"])
+
+    def test_failed_read_falls_back_only_once(self):
+        d = self.pool()
+        g, votes, counts = job.build(d, ["a"], lambda *_: {}, 6)
+        self.assertFalse(votes)
+        self.assertEqual(counts["sent_retry"], 1)
+        self.assertEqual(len(g["products"]["a"]["dispatch"]["waves"]), 2)
+        for mutate in ("state", "kind", "repeat", "guard", "risk"):
+            obj = deepcopy(g)
+            product = obj["products"]["a"]
+            ledger = product["dispatch"]
+            if mutate == "state":
+                product["reasons"]["h"]["trials"]["b"]["business"] = "保留"
+            elif mutate == "kind":
+                ledger["waves"][-1][0][-1] = "first"
+            elif mutate == "repeat":
+                ledger["waves"].append(ledger["waves"][-1])
+            elif mutate == "guard":
+                ledger["guards"].append(["h", "c", "同", "x"])
+            else:
+                product["counterexamples"]["c"] = ["h", "f"]
+            with self.assertRaises(ValueError):
+                check.verify(obj, d, ["a"], votes)
+
+    def test_same_material_not_retried(self):
+        d = self.pool()
+        d["graph"]["products"]["c"]["passages"]["r"]["text"] = "长时续航20h"
+        d["docs"]["c"]["passages"]["r"] = ("x", "长时续航20h")
+        g, _, counts = job.build(d, ["a"], lambda *_: {}, 4)
+        self.assertNotIn("sent_retry", counts)
+        self.assertEqual(counts["status_未排入"], 1)
+
+    def test_cross_reason_leads_are_by_opponent_and_advice_can_only_narrow(self):
+        d = sample()
+        g, votes, _ = job.build(d, ["a"], model, 1)
+        product = g["products"]["a"]
+        row = product["reasons"]["h"]
+        product["reasons"]["second"] = deepcopy(row)
+        self.assertEqual(priority.risks(product), {"b": ["h", "second"]})
+        self.assertEqual(len(priority.guard_queue({"a": product}, votes)), 1)
+        trace = dict(inherited=[["a", "h", "b"]], waves=[], guards=[["a", "h", "b", "异", "x"]])
+        priority.annotate({"a": product}, trace)
+        self.assertEqual(row["trials"]["b"]["business"], "待核")
+        self.assertEqual(row["trials"]["b"]["review"]["action"], "收窄")
+        trace["guards"][0][3] = "同"
+        priority.annotate({"a": product}, trace)
+        self.assertEqual(row["trials"]["b"]["business"], "收窄")
+
+    def test_rotation_and_history(self):
+        d = sample()
+        order = priority.rotate(d, [("a", "h", "c"), ("a", "j", "c"), ("b", "h", "a")])
+        self.assertEqual(order[-1][1], "j")
+        self.assertEqual(job.history(None, d, None), (set(), []))
+        with self.assertRaises(ValueError):
+            job.approved({"pilot": {}}, {"stage": "full"}, None, d)
+
     def test_calendar(self):
         periods = dict(recent=["one"], channels=["online"])
         row = dict(model_code="s", period_label="one", channel="online", amount_cny=12, quantity_units=3)
