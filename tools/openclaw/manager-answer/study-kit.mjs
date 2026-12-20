@@ -6,6 +6,18 @@ export class Clarify extends Error {}
 export const modelText = text => text.replace(/[！-～]/gu, c =>
   String.fromCharCode(c.charCodeAt(0) - 0xfee0)).toUpperCase();
 
+// Treat an observed shortfall and an immediately following proposed remedy
+// as two goals. No sales decline or price change is assumed to be factual.
+const weakSales = /(?:卖得(?:少|差)|卖不动|掉量|销量(?:为什么|为何|为啥)?(?:下降|下滑|掉|跌))了?$/u;
+const proposedCut = /^(?:如果|若|试)?(?:降价|(?:降价?|下调)\d+(?:\.\d+)?%)(?:能解决(?:问题)?吗|能改善吗|有用吗)$/u;
+
+export function asksIfCutHelps(prompt) {
+  const text = modelText(prompt).replace(/\s+/gu, "").replace(/[?。!]$/u, "");
+  const clauses = text.split(/[,?;。]/u);
+  if (clauses.length < 2 || !proposedCut.test(clauses.pop()) || !weakSales.test(clauses.at(-1))) return false;
+  return !/未|没|不(?!动)|无需|别|已降|降价|涨价|调价|试价|竞品|对手|促销|优惠|发券|同门|%/u.test(clauses.join(","));
+}
+
 // Keep hyphenated identifiers intact. A signed price percentage and a week
 // in parentheses are query conditions rather than part of the SKU.
 const codeTail = String.raw`(?:[0-9A-Z]|-(?!\d+(?:\.\d+)?\s*%))*`;

@@ -1,4 +1,4 @@
-import { hasUnresolvedVariant, modelText, requireInput, subjectPrefix } from "../study-kit.mjs";
+import { asksIfCutHelps, hasUnresolvedVariant, modelText, requireInput, subjectPrefix } from "../study-kit.mjs";
 import { verify } from "./BA-06-verify.mjs";
 
 const decline = /少卖|卖少|卖不动|掉量|掉额|下滑|下降|下跌|走弱|回落|销量.{0,3}[跌掉降减]|销(?:售)?额.{0,3}[跌掉降减]|量额双降/u;
@@ -12,6 +12,7 @@ function match({ prompt, models }) {
   // The common capacity parser treats 只 as a quantity unit. Never fall back
   // to an unfiltered review if an alias is immediately followed by 只看.
   if (!models.length && !/本款|这款|这台|单款|单品|机型|型号|经营诊断|\d{2,4}只(?:看|算|统计)/u.test(prompt)) return 0;
+  if (asksIfCutHelps(prompt)) return 2;
   if (/经营诊断|经营变化与原因|市场问题还是|(?:大盘|市场)还是(?:先查)?(?:我品|自己|本款|自身)|(?:自己|本款|自身)还是(?:先查)?(?:大盘|市场)/u.test(prompt)) return 2;
   if (!trial.test(prompt) && /保(?:住)?(?:销(?:售)?额|额|销量|量).{0,9}(?:先查|先看|怎么排|优先核)/u.test(prompt)) return 2;
   if ((peer.test(prompt) || market.test(prompt)) && /同步|同向|反向|也这样|一起跌|一起掉/u.test(prompt)) return 2;
@@ -23,6 +24,7 @@ function match({ prompt, models }) {
 // A list of known locations misses new shops, warehouses and subregions.
 // Consume supported wording on both sides of the channel. Ask about any remainder.
 const phrases = [
+  "卖得差 能解决问题吗 能解决吗 能改善吗",
   "请帮我 帮忙 麻烦 劳驾 请问 帮我 我想知道 想知道 想了解 能不能 能否 给我 一下 看看 看下 查下 看一看 查一查 分析 判断 解释 诊断 复盘 拆分 拆解 核对 核查 排查 确认 比较 对照 相比 对比 检查",
   "冰箱 空调 彩电 电视 电热水器 油烟机 冰柜 洗衣机 REFRIGERATOR RANGE_HOOD ELECTRIC_WATER_HEATER WASHER FREEZER TV AC",
   "型号 机型 本品 我品 单品 单款 这款 这台 这一款 这个 本款 该款 主款 自身 自己 自家 我们 咱们 我方 同门 兄弟款 同品牌款 产品 一款 对手 竞争对手 竞品 主要 竞争 消费者",

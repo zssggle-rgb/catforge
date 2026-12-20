@@ -1,4 +1,4 @@
-import { explicitModels, hasUnresolvedVariant, modelText, requireInput } from "../study-kit.mjs";
+import { asksIfCutHelps, explicitModels, hasUnresolvedVariant, modelText, requireInput } from "../study-kit.mjs";
 import { verify } from "./PS-01-verify.mjs";
 import { spaceGoal } from "./space-intent.mjs";
 
@@ -33,9 +33,17 @@ function match({ prompt }) {
       !/(?:降|涨|试价|调价).{0,35}(?:竞品|对手)/u.test(text)) return 0;
   const intent = text.replace(/(?:销量|份额|排名|销额|销售额|成交量|成交额|均价|成交价|业绩)(?:下降|上涨|下滑|降|涨)\d+(?:\.\d+)?%/gu, "");
   if (cancelled(intent) && (trial.test(intent) || /调价|试价|降价|涨价|下调|上调/u.test(intent))) return 2;
-  if (already.test(text)) return 0;
+  if (pastPriceChange(text)) return 0;
+  if (asksIfCutHelps(text)) return 2;
   if (action.test(intent) || (trial.test(intent) && (target.test(intent) || /如果|假如|打算|考虑|若|试降|试涨|试着|计划/u.test(intent)))) return 2;
   return /(?:降价|涨价|提价|下调|上调|降几个点|涨几个点).{0,14}(?:保额|保住销额|保销额|还得多卖|多卖几台)/u.test(intent) ? 2 : 0;
+}
+
+function pastPriceChange(text) {
+  // In “销量下降了，降价能解决吗”, the past action belongs to units only.
+  return already.test(asksIfCutHelps(text)
+    ? text.replace(/销量(?:为什么|为何|为啥)?下降了(?=[,?;。])/u, "销量下滑")
+    : text);
 }
 
 function participants(prompt, models) {
@@ -127,6 +135,9 @@ const requestWords = new RegExp([
 
 function wholeChannel(text, prompt, models) {
   if (text.includes("\0")) return false;
+  if (asksIfCutHelps(text)) {
+    text = text.replace(/卖得少|卖得差|卖不动|能解决问题吗|能解决吗|能改善吗|销量(?:为什么|为何|为啥)?(?:下降|下滑|掉|跌)/gu, "");
+  }
   const coded = explicitModels(prompt).reduce((rest, code) => rest.replaceAll(code, "\0"), text);
   const parts = models.reduce((rest, model) => rest.replaceAll(normalize(model), "本款"), coded).split("\0");
   return parts.every((part, index) => {
@@ -145,7 +156,12 @@ function wholeChannel(text, prompt, models) {
 function args({ models, prompt, channel, channels = [], dates = [], dimension }) {
   const text = normalize(prompt);
   const { active } = direction(text);
-  requireInput(!already.test(text), "请先核实已发生调价的时间和对照条件，不能用试算判断效果。");
+  // A percentage before an observed outcome belongs to the earlier action.
+  // A later question must not reuse it, even when the direction is the same.
+  const previous = /(?:降价?|涨价?|下调|上调|提价|调低|调高)(?:到|至|了)?(?:\d+(?:\.\d+)?|[一二两三四五六七八九十]+)(?:%|个?点)/u.exec(active);
+  if (previous) requireInput(!/(?:降价|涨价|调价|下调|上调|调低|调高|提价|试价|[降涨](?=\d))/u.test(active.slice(previous.index + previous[0].length)),
+    "请单独说明下一次试价的渠道和幅度，不能把之前的调幅作为本次条件。");
+  requireInput(!pastPriceChange(text), "请先核实已发生调价的时间和对照条件，不能用试算判断效果。");
   requireInput(!/利润|毛利|保(?:住|持)?(?:销量|量)|预测|销量会|会多卖|弹性/u.test(text),
     "本题只能试算销额持平门槛。保利润需成本与毛利口径，销量预测需试行或弹性证据。");
   requireInput(channel && channels.length === 1 && !/全渠道|线上|线下|直播|京东|天猫|自营|其他渠道/u.test(text),
