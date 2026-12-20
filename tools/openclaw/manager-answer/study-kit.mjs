@@ -53,7 +53,8 @@ export function* capacityMentions(prompt) {
     if (match[1].endsWith("低于") || (/(?:价带|价位|价格|档位|电商|市场)$/u.test(match[1]) &&
         /^(?:至低于\d+|及以上)/u.test(text.slice(end)))) continue;
     const tail = afterModel(text.slice(end));
-    const unit = /^(?:[%元台款个名只件套年周月日天万千百折倍点°]|毫米|厘米|(?:MM|CM|KG)(?![A-Z0-9版])|\.\d)/u;
+    // 505只 is a count, while 505只看专业电商 scopes a product lookup.
+    const unit = /^(?:[%元台款个名件套年周月日天万千百折倍点°]|只(?!看\s*(?:专业|平台)电商)|毫米|厘米|(?:MM|CM|KG)(?![A-Z0-9版])|\.\d)/u;
     const range = /^[-~–—至]\s*\d+(?:\.\d+)?\s*(?:元|台|款|周|档|毫米|厘米|MM|CM)/u;
     if (unit.test(tail) || range.test(tail) ||
         (/^(?:\d{2}|20\d\d)$/u.test(match[2]) && /^W\d{1,2}(?!\d)/u.test(tail))) continue;

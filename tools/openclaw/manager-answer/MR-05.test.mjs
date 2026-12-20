@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Clarify, plan } from "./task.mjs";
+import { capacityMentions } from "./study-kit.mjs";
 import { continueWith, dispatch } from "./dispatch.mjs";
 import position from "./studies/MR-05.mjs";
 import purchase from "./studies/CI-05.mjs";
@@ -22,6 +23,24 @@ test("ask for missing category and full model together, then preserve original s
     assert.equal(task.tool, "get_market_map");
     assert.deepEqual(task.args, defaults, prompt);
   }
+});
+
+test("a channel immediately following a capacity alias keeps the SKU, not a count", async () => {
+  for (const channel of ["专业电商", "平台电商"]) {
+    for (const sku of ["容声505", "甲牌 ６１３"]) {
+      const original = "冰箱" + sku + "只看" + channel + "的市场位置是上升还是下降？";
+      const task = await route(original);
+      assert.equal(task.question, "MR-05");
+      assert.deepEqual(task.args, { ...defaults, sku, channel });
+      assert.equal(task.prompt, original);
+      await assert.rejects(route(original.replace("只看", "+Pro只看")), Clarify);
+    }
+  }
+  for (const prompt of ["累计售出505只冰箱", "售出505只，按渠道分列", "最近多卖505台", "价格降至505元"])
+    assert.deepEqual([...capacityMentions(prompt)], [], prompt);
+  await assert.rejects(route("冰箱容声505只看专业电商和平台电商的市场位置"), Clarify);
+  await assert.rejects(route("冰箱容声505只看专业电商某店的市场位置"), Clarify);
+  await assert.rejects(route("冰箱容声505只看专业电商5000元以上的市场位置"), Clarify);
 });
 
 test("recognize the product's existing market without accepting a new denominator", async () => {
