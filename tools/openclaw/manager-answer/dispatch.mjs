@@ -4,6 +4,7 @@ import { selectionScopes } from "./study.mjs";
 import { verifyBrief, renderAnswer } from "./contract.mjs";
 import { acceptStudy, resolvePointer } from "./study-receipt.mjs";
 import { bindFollowUps, inspectReceipt } from "./follow-binding.mjs";
+import { pricingTicket } from "./confirmed-pricing.mjs";
 
 function check(ok) {
   if (!ok) throw Error("inconsistent expert receipt");
@@ -151,6 +152,14 @@ export async function dispatch(prompt, signal, ops, resume) {
   const task = await plan(prompt, ops.classify, resume, ops.modules);
   if (task.additional) return answerJoint(task, signal, ops, runOne);
   return runOne(task, signal, ops);
+}
+
+// Internal only. Chat dispatch and selection continuations cannot opt in.
+export async function dispatchConfirmedPricing(prompt, signal, ops, confirmation) {
+  const { read, modules, pick } = ops;
+  const ticket = await pricingTicket(prompt, signal, read, confirmation);
+  const task = await plan(prompt, undefined, undefined, modules, ticket);
+  return runOne(task, signal, { read, pick });
 }
 
 async function runOne(planned, signal, { read, pick }) {
