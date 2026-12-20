@@ -1,5 +1,22 @@
 # CatForge 品类图谱分段执行
 
+## 复核价值因素的产品与竞品证据（#229 第一步）
+
+在隔离目录运行。输入为已由 OpenClaw 核收的 #142 有向主榜全量计划和清单。执行器沿计划回读同批 #141 战场、品类因素、原始画像、量价和证据，复验上游版本。输出仅供候选审阅，保留上游数据和线上入口。
+
+```sh
+python3 -B tools/category_pipeline/role_evidence_order.py "$PLAN" "$PLAN_SHA256" \
+  --agent "$OPENCLAW" --workspace "$WORKSPACE"
+```
+
+计划填写 `action=ground_driver_evidence`、唯一 `run_id`、`program_sha256`（取 `role_evidence_order.program_hash()`）、`peer_plan` 绝对路径、`peer_plan_sha256`、`peer_manifest_sha256`、`skus`，同时记录代码提交。小样使用跨品牌真子集，含待比较双方和反例。OpenClaw 登记和核收，批次文件保存在计划同目录的 `grounding/<run_id>/`。
+
+独立验收单记录 `manifest` 绝对路径、`sha256`、`reviewer`、`decision=pass`，以及 `checks` 中逐项核实为真的 `anchors`、`counterexamples`、`unknown`、`conflicts`、`reverse`、`replay`。全量计划另传 `pilot` 对象，包含验收单的 `path` 和 `sha256`。全量复验小样并冻结目录、已审数值对象、单品与重叠有向边。小样使用三份匿名目录意见。小样及全量分别最多一批规格疑点，每批前 200 条，未判明对象保持未知。含失败重试的调用上限为小样 6 次、全量 2 次，OpenClaw 登记核收另计。
+
+读取 `graph.json` 时，`products[sku].fields[topic].paths` 按因素分列。仅 `basis=standard` 有目录多数意见及本品选择标准与整机理由共同引用的原文。`supplement` 是经同一理由回查到的卖点线索，`disputed` 是有本地依据但目录意见不足的项。`held` 保留未采用的旧关联。按 SKU 与理由编号去重，引用编号只在本 SKU 内有效。核查 `questions` 与 `reasons` 的共同引用，回到 `passages` 读取原文，避免将复合理由的各部分互相证明。
+
+从 `pairs[sku][peer].axes` 读取两端直接路径 `both`、待回查 `readback`、同目的其他因素 `alternatives` 和同项证据不足 `unknown`。`measures[sku + "/" + slot]` 区分整机待核、其他对象和未知。规格标记不改参数。证据关联不推断实际能力、独有性、优劣、销量归因或市场角色。
+
 ## 按购买目的检查有向竞品候选（#142）
 
 在独立候选目录中运行。旧链继续读取 `category-fields-v1`。新入口只消费已经全量核收的 #141 购买目的图、同源单款、参数证据、分段和周渠道成交。原竞品排名、批准关系和线上入口保持不变。
