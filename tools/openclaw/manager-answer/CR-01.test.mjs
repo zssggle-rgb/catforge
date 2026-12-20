@@ -41,6 +41,18 @@ test("ambiguous brand, extra restrictions or unsupported fields stop before any 
 });
 
 test("leave adjacent and quoted questions with their studies", () => {
+  for (const channel of ["专业电商", "平台电商", ""]) {
+    for (const brand of ["美的", "上菱", "TCL"]) for (const prefix of [brand + "冰箱", "冰箱，" + brand + "的"]) {
+      const prompt = channel + prefix + "产品布局如何";
+      const ctx = { prompt, models: [], category: "REFRIGERATOR", channel, channels: channel ? [channel] : [] };
+      assert.equal(adapter.match(ctx), 2, prompt);
+      assert.deepEqual(adapter.args(ctx), { ...args, brand, ...(channel && { channel }) });
+    }
+    for (const prompt of ["冰箱产品布局如何", "冰箱的产品布局怎么样", "冰箱我方产品布局如何",
+      "多门冰箱产品布局如何", "冰箱市场为「战场产品布局」的机型", "冰箱有哪些战场"]) {
+      assert.equal(adapter.match({ prompt: channel + prompt, models: [] }), 0, prompt);
+    }
+  }
   for (const prompt of ["美菱冰箱份额第一吗", "美菱冰箱近期上新与价位布局变化", "美菱冰箱主要服务谁",
     "美菱冰箱反复提供的核心产品价值", "美菱冰箱哪个战场有优势", "全品类冰箱战场竞争强度",
     "冰箱市场为「对手的价带布局」的份额", "哪些价值需求我方没有覆盖", "竞争对手近期策略变化",

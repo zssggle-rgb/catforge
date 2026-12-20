@@ -16,10 +16,7 @@ const weekNames = ["零", "一", "二", "三", "四", "五", "六", "七", "八"
 function match({ prompt, models }) {
   const text = prompt.replace(marketName, " ");
   if (models.length || adjacent.test(text)) return 0;
-  if (/产品布局/u.test(text)) {
-    const parts = text.replace(/在?(?:专业|平台)电商/gu, "").replace(request, "").split(categoryWord);
-    if (parts.length === 2 && namedBrand(parts[0].trim())) return 2;
-  }
+  if (/产品布局/u.test(text)) return namedBrand(subject(text).brand) ? 2 : 0;
   if (rival.test(text) && /定位|画像|人群|客群|布局|铺|价值|主打|主攻/.test(text)) return 2;
   return focus.test(text) && (layout.test(text) || /品牌定位|移去|去掉|拿掉|靠哪|哪款支撑/.test(text)) ? 2 : 0;
 }
@@ -34,8 +31,20 @@ const restriction = /(?:只看|仅看|仅限|只要|指定|限定|部分|在售|
 
 function namedBrand(brand) {
   return brand && /^[\p{L}][\p{N}\p{L}·-]{1,31}$/u.test(brand) && !restriction.test(brand) &&
-    !/^(?:在|的|哪|怎么|有|都|去掉|拿掉|移去|我|你|您|他|她|它|这|那|该|本公司|某|咱|此|各|整个|当前|最新|授权|目前|现在|全部|到底|部分|同门|自有|同品牌)/u.test(brand) &&
+    !/^(?:在|的|哪|怎么|有|都|去掉|拿掉|移去|我|你|您|他|她|它|这|那|该|本公司|某|咱|此|各|整个|当前|最新|授权|目前|现在|全部|到底|部分|同门|自有|同品牌|产品|查|看|如何|单一|整体|分渠道|区别|比较)/u.test(brand) &&
     !/的.|[零一二两三四五六七八九十几双多单数\d][台款件种个]|对开门|十字门|旗舰款|单品|型号|机型|仅|只|除|自营|直营|区域|[省市]|[东西][南北]|[南北]方|北京|上海|浙江|江苏|山东|福建|四川|河南|\d+升|在售|上架/u.test(brand);
+}
+
+function subject(text) {
+  const plain = text.replace(doors, "冰箱").replace(week, " ").replace(duration, " ")
+    .replace(/在?(?:专业|平台)电商/gu, " ").replace(/截至(?=\s)/gu, " ").trim().replace(request, "");
+  const parts = plain.split(categoryWord);
+  if (parts.length !== 2) return {};
+  const before = parts[0].trim().replace(/[，,:：]$/u, "").trim().replace(/^(.{2,})的$/u, "$1");
+  const tail = parts[1].trim().replace(request, "");
+  if (before && before !== "在") return { brand: before, rest: tail };
+  const brand = tail.match(/^([\p{L}][\p{N}\p{L}·-]{1,31}?)(?=的|在|主要|主攻|产品布局|布局|重点|主打|定位|画像|铺|靠|[，,：:\s])/u)?.[1];
+  return { brand, rest: tail.slice(brand?.length ?? 0) };
 }
 
 function args({ prompt, category, models, channel, channels = [], dimension }) {
@@ -51,15 +60,7 @@ function args({ prompt, category, models, channel, channels = [], dimension }) {
     weeks >= 1 && weeks <= 13 && (!ends.length || Number.isFinite(weekStart(ends[0]))) &&
     !/除外|除了|排除|只看|只要|仅看|限定|仅限|不看|不含|不要|前一|上周|同比|环比|合计|所有渠道|跨渠道|全渠道|M\d+-\d+/iu.test(text),
   "请核对一个完整市场原名和一至十三周的观察期。暂不支持点名单场、价格段、渠道合计或排除条件。");
-  const plain = text.replace(doors, "冰箱").replace(week, " ").replace(duration, " ")
-    .replace(/在?(?:专业|平台)电商/gu, " ").replace(/截至(?=\s)/gu, " ").trim().replace(request, "");
-  const parts = plain.split(categoryWord);
-  requireInput(parts.length === 2, "请写明一个品类。");
-  const before = parts[0].trim().replace(/[，,:：]$/u, "").trim().replace(/^(.{2,})的$/u, "$1");
-  const tail = parts[1].trim().replace(request, "");
-  const prefix = tail.match(/^([\p{L}][\p{N}\p{L}·-]{1,31}?)(?=的|在哪|在|主要|主攻|布局|重点|主打|定位|画像|铺|靠|[，,：:\s])/u);
-  const brand = before && before !== "在" ? before : prefix?.[1];
-  const rest = before && before !== "在" ? tail : tail.slice(brand?.length ?? 0);
+  const { brand, rest } = subject(text);
   requireInput(namedBrand(brand) && rest && !rest.replace(terms, "") && !/^(?:和|跟|与|或|、|以及)/.test(rest),
   "请明确一个授权竞争品牌的登记全名。可以问“美菱冰箱在哪些价带和战场重点布局”。");
   return { category_code: category, view: "competitor_profile", brand, weeks, ...(channel && { channel }),
