@@ -36,7 +36,7 @@
 | [PR-05](https://github.com/zssggle-rgb/catforge/issues/157) | 产品研究 · SKU | 单款产品定义画像 | 第1批 | [已隔离验证](#pr-05) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [get_sku_profile](../apps/gtm-mcp/product-definition.md) · product_definition | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md) · [经理简报 1.3](expert-qa/four-brief.md) · [任务分流](expert-qa/task-routing.md) |
 | [PR-06](https://github.com/zssggle-rgb/catforge/issues/158) | 产品研究 · SKU | 单款能力与同档基准对照表 | 第2批 · 小奥第2批 | [分题开发回放](#pr-06) | [get_sku_profile](../apps/gtm-mcp/product-benchmark.md) · product_benchmark | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/SKILL.md#单款同档能力对照) · [分题](../tools/openclaw/skills/catforge-product-definition/studies/PR-06.md) |
 | [MR-01](https://github.com/zssggle-rgb/catforge/issues/159) | 市场研究 · 品牌 | 品牌市场地位图 | 本轮第4批 | [全图比较开发，待独立复核](#mr-01) | [get_market_size](../apps/gtm-mcp/market-size.md#mr-01-品牌市场地位) · 传 `brand`，默认 `view=size` | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
-| [MR-02](https://github.com/zssggle-rgb/catforge/issues/160) | 市场研究 · 品牌 | 品牌增长空间分布表 | 第5批 | [独立复核通过，已隔离合入](#mr-02) | [get_market_size](../apps/gtm-mcp/market-size.md#mr-02-品牌增长空间) · opportunity | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
+| [MR-02](https://github.com/zssggle-rgb/catforge/issues/160) | 市场研究 · 品牌 | 品牌增长空间分布表 | 第5批 | [本轮开发与证据](#mr-02) | [get_market_size](../apps/gtm-mcp/market-size.md#同款销额分解与筛选对照) · opportunity | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/MR-02.md) |
 | [MR-03](https://github.com/zssggle-rgb/catforge/issues/161) | 市场研究 · 品类 | 品类市场地图 | 第1批 · 小奥第2批 | [分题开发回放](#mr-03) · [成交占比分流](expert-qa/delivery/MR-04.md#点名市场及渠道分母) · [战场分流](expert-qa/delivery/MR-03.md#战场目录与竞争) | [get_market_map](../apps/gtm-mcp/market-map.md) | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) · [分题](../tools/openclaw/skills/catforge-market-map/studies/MR-03.md) |
 | [MR-04](https://github.com/zssggle-rgb/catforge/issues/162) | 市场研究 · 品类 | 市场规模、结构与份额表 | 第2批 | [两期实图已核，入口修订待复核](#mr-04) · [战场分流](expert-qa/delivery/MR-04.md#战场份额与竞争) | [get_market_size](../apps/gtm-mcp/market-size.md) | [catforge-market-map · MR-04](../tools/openclaw/skills/catforge-market-map/studies/MR-04.md) |
 | [MR-05](https://github.com/zssggle-rgb/catforge/issues/163) | 市场研究 · SKU | 单款市场位置表 | 本轮第2批 | [两期比较已隔离复核，简称限定渠道另验](#mr-05) | [get_market_map](../apps/gtm-mcp/market-map.md#mr-05-单款市场位置) · position | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
@@ -331,12 +331,12 @@
 
 ## MR-02
 
-**品牌增长空间分布表**　[冰箱验收](expert-qa/MR-02.md) · [调用说明](../apps/gtm-mcp/market-size.md#mr-02-品牌增长空间)
+**品牌增长空间分布表**　[本轮交付](expert-qa/delivery/MR-02.md) · [历史冰箱验收](expert-qa/MR-02.md) · [调用说明](../apps/gtm-mcp/market-size.md#mr-02-品牌增长空间)
 
-- **程序与时机**　MR-04 的容量及 MR-01 同窗口主品牌地位可用后，运行 [read_brand_opportunity](../apps/gtm-mcp/src/catforge_gtm/brand_opportunity.py)。按逐渠道市场规模、覆盖、同成员增速和相对份额分类，候选范围按机型并集核查。
-- **调用与复用**　`get_market_size` 传 `view=opportunity`、`brand` 和品类。可提供明确筛选阈值，读取 `BrandOpportunity` 1.0 或同版分页回执。
-- **验证边界**　仅冰箱授权观察样本。筛选条件及反例随结果保存，真实产品可达性、连续趋缓和收益待验证。
-- **独立复核**　[PR #222 · 9/10](https://github.com/zssggle-rgb/catforge/pull/222#issuecomment-7870733835)，隔离合入 `7826a32b4ef8`。
+- **程序与时机**　同版 MR-04 成员、周成交与 MR-01 主品牌地位齐备后，[全表筛选](../apps/gtm-mcp/src/catforge_gtm/opportunity_review.py)按渠道核规模、可比覆盖、同款增速和相对品类份额。再分解同款品牌销额差、核对低基数和覆盖敏感性。每渠道对候选成员取并集。
+- **调用与复用**　`get_market_size` 传 `view=opportunity`、`brand` 和品类。显式 `opportunity_review=true` 在 BrandOpportunity 1.0 上增加 OpportunityReview 1.0。[分题程序](../tools/openclaw/manager-answer/studies/MR-02.mjs)核全量、原页和原追问，[Skill](../tools/openclaw/skills/catforge-market-map/studies/MR-02.md)保留反例，可选并集容量。
+- **验证边界**　本轮开发用合成数据，授权冰箱由独立会话串行复核。历史版本不补本版价带。准入、在售和供货均待核，单次低增长不能证明持续趋缓，历史分解不预测收益。
+- **历史独立复核**　[PR #222 · 9/10](https://github.com/zssggle-rgb/catforge/pull/222#issuecomment-7870733835)，隔离合入 `7826a32b4ef8`。
 
 ## MR-01
 [共用分流](expert-qa/delivery-contract.md#品牌与品类分流)保留单品牌的查询范围和原渠道，不改读全部品牌构成。
