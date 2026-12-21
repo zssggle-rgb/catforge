@@ -229,6 +229,7 @@ function battlefieldScope(choice, catalogMatch, ctx) {
 const action = /上新|改款|换代|调价|降价|涨价|提价|调整(?:卖点|文案|价格)|(?:卖点|文案|价格)调整|换卖点/u;
 const actionList = "(?:" + action.source + ")(?:[、和与及或](?:" + action.source + "))*";
 const actionSummary = new RegExp(actionList + "的?情况(?:如何)?(?=$|[，,。？！?!；;])", "gu");
+const bareAction = new RegExp("^" + actionList + "$", "u");
 const observed = new RegExp([
   "(?:有(?:没有)?|是否)过?" + actionList,
   actionList + "(?:有何|有什么|有哪些)?(?:变化|变动|过|了)",
@@ -240,6 +241,11 @@ const observed = new RegExp([
 function checkHistoryConflict(ctx) {
   if (!ctx.category || ctx.models.length) return;
   const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
+  if (text.search(actionSummary) >= 0) {
+    const separate = text.split(/[，,。？！?!；;]/u).some(part =>
+      bareAction.test(part) || /建议|试价|试算|(?:如何|怎么)(?:改|调)/u.test(part));
+    requireInput(!separate, "请确认是追问竞争品牌已发生的动作，还是为我方拟定调整方案。");
+  }
   const other = /(?:我们|我方|我品|我司|自家)[^，,。？?！!；;]{0,20}?(?:调价|跟价|定价|涨价|降价)|(?:怎么|如何)定价|跟价/gu;
   const rest = text.replace(other, " ");
   requireInput(rest === text || (rest.search(observed) < 0 && rest.search(actionSummary) < 0),
