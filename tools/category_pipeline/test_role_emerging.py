@@ -104,6 +104,23 @@ class SupplyTests(TestCase):
         self.assertEqual(track(graph, "lead", "q")["observation"]["status"], "watch")
         self.assertEqual(build.date_key("2025年02周"), build.date_key("25W02"))
 
+    def test_one_missing_record_reverses_growth(self):
+        data = fixture()
+        data["basis"]["scope"] = data["scope"]
+        for s in ("b", "c"):
+            del data["basis"]["profiles"][s]["parameters"]["start"]
+        for node in data["basis"]["profiles"].values():
+            node["sources"] = {}
+        graph = result(data)
+        label = next(iter(graph["groups"]))
+        view = build.inspect_candidate(graph, data["basis"], label, ["lead", "q"])
+        self.assertEqual(view["decision"], "watch")
+        self.assertIn("single_record_sensitive", view["checks"]["warnings"])
+        self.assertEqual(view["observation"]["late"], list("def"))
+        only(graph)["checks"].clear()
+        with self.assertRaises(ValueError):
+            build.inspect_candidate(graph, data["basis"], label, ["lead", "q"])
+
     def test_duplicate_gaps_and_order(self):
         data = fixture()
         data["weekly"].append(data["weekly"][0])

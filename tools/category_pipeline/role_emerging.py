@@ -207,14 +207,17 @@ def inspect_candidate(graph, basis, tag, key):
     require(fingerprint(basis["scope"]) == fingerprint(graph["scope"]), "证据批次不符")
     g = graph["groups"][tag]
     row = g["tracks"][fingerprint(key)]
+    review = g["checks"].get(fingerprint(key))
+    require((row["observation"]["status"] == "candidate") == bool(review), "候选缺独立检查或检查错配")
     alternative = {}
     for s in row["observation"]["earlier_alternatives"]:
         node = basis["profiles"][s]
         require(node["source_sha256"] == g["items"][s]["source"], "旧款来源变化")
         alternative[s] = {k: {"text": slot.get("description"), "ref": slot["evidence_id"]}
                           for k, slot in node["sources"].items() if slot["kind"] == "positioning"}
-    return dict(observation=row["observation"], history=row["history"], references=row["refs"],
-                earlier_positioning=alternative, checks=g.get("checks", {}).get(fingerprint(key)))
+    return dict(decision=review["decision"] if review else row["observation"]["status"],
+                observation=row["observation"], history=row["history"], references=row["refs"],
+                earlier_positioning=alternative, checks=review)
 
 
 def _cohorts(items, r):

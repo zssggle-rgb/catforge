@@ -188,6 +188,10 @@ def screen(group, rules):
         def tally(skus):
             return [len(target & skus), len(skus)]
         warnings = []
+        # Could one missed older claim or one overstated recent claim erase the increase?
+        a, b = len(target & early), len(target & late)
+        if (a + 1)*len(late) >= b*len(early) or a*len(late) >= (b - 1)*len(early):
+            warnings.append("single_record_sensitive")
         if not old or not young or len(target & young)*len(old) <= len(target & old)*len(young):
             warnings.append("first_sale_not_supportive")
         if obs["earlier_alternatives"]:
@@ -213,7 +217,7 @@ def screen(group, rules):
         if (len(turnover) < 3 or not all(x[3] for x in turnover) or
                 not all(x[2]*y[3] < y[2]*x[3] for x,y in zip(turnover,turnover[1:]))):
             warnings.append("no_sustained_unit_share_growth")
-        weak = {"local_only", "limited_standard_support", "first_sale_not_supportive"}
+        weak = {"local_only", "limited_standard_support", "first_sale_not_supportive", "single_record_sensitive"}
         results[code] = dict(first_sale=[tally(old), tally(young)], turnover=turnover, warnings=warnings,
                              decision="watch" if weak.intersection(warnings) else "candidate")
     return results
