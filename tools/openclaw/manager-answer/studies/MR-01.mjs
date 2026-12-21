@@ -29,7 +29,7 @@ const restrictedBrand = new RegExp([
   /全[国省市]|地区|区域|大区|本地|北上广|京津冀|江浙沪|华[东南西北中]|[东西][南北]|[东南西北][区部方]|中部|[省市区县]内|(?:省|市|自治区).+|北京|上海|天津|重庆|河北|山西|内蒙古|辽宁|吉林|黑龙江|江苏|浙江|安徽|福建|江西|山东|河南|湖北|湖南|广东|广西|海南|四川|贵州|云南|西藏|陕西|甘肃|青海|宁夏|新疆|香港|澳门|台湾|广州|深圳|杭州|南京|成都|武汉|苏州/,
 ].map(r => r.source).join("|"), "u");
 
-function literalBrand(text) {
+export function literalBrand(text) {
   return /^[\p{Script=Han}A-Za-z][\p{Script=Han}A-Za-z0-9-]{1,31}$/u.test(text) && !restrictedBrand.test(text);
 }
 
@@ -57,7 +57,7 @@ function match({ prompt, models }) {
   return /市场(?:份额|占比)/u.test(text) && /^(?:我|咱|本品牌|竞争对手|竞争品牌)/u.test(brand ?? "") ? 1 : 0;
 }
 
-function timing(text) {
+export function timing(text) {
   const lengths = [...text.matchAll(length)];
   const end = (text.match(week) ?? []).map(s => s.toUpperCase());
   const n = token => /^\d+$/u.test(token) ? Number(token) : numbers.indexOf(token.replace("两", "二"));

@@ -16,9 +16,10 @@ const approvals = [
   ["budget", /预算/], ["calendar", /档期|日历|排期/], ["review", /产品审核/],
   ["measurement", /观察窗、基线及停止阈值/],
 ];
+const licence = /素材(?:使用)?(?:许可|授权|使用权)|拍摄授权|授权|许可/;
 const resources = [
   ["同款展机", /(?:同款|同型号)?展机/], ["同款样机", /(?:同款|同型号)?样机/],
-  ["素材许可", /素材(?:使用)?(?:许可|授权|使用权)|拍摄授权|授权|许可/], ["页面位", /页面位|详情页位/],
+  ["素材许可", licence], ["页面位", /页面位|详情页位/],
   ["直播间", /直播间/], ["主播", /主播|直播人员/], ["资料核对表", /(?:资料)?核对表/],
   ["同款安装图", /(?:同款|同型号)?安装图/],
 ];
@@ -91,6 +92,7 @@ function resourceState(part, hit) {
 
 function readChannels(text) {
   const rows = new Map(), states = new Map();
+  const pendingLicences = new Set();
   const parts = clauses(text);
   const names = [...new Set([...text.matchAll(media)].map(hit => channelNames[hit[0]]))];
   for (const channel of names) rows.set(channel, { channel, availability: "unknown", resources: [] });
@@ -119,6 +121,7 @@ function readChannels(text) {
       for (const hit of part.matchAll(new RegExp(cue, "g"))) {
         const known = names.filter(key => rows.get(key).resources.includes(name));
         let state = resourceState(part, hit);
+        if (name === "素材许可" && state === null) state = "unknown";
         if (state === "available" && name.startsWith("同款") && !/^同(?:款|型号)/.test(hit[0])) state = null;
         // A later unrecognised qualification cannot inherit permission from
         // an earlier affirmative clause. Preserve a unique referent for ellipsis.
@@ -134,6 +137,11 @@ function readChannels(text) {
         const owner = inferred ? known[0] : current ?? (names.length === 1 ? names[0] : undefined);
         requireInput(owner && local.length <= 1, "请分别说明每种素材属于哪个渠道及是否获准使用。");
         const row = rows.get(owner);
+        if (name === "素材许可") {
+          requireInput(state !== "available" || !pendingLicences.has(owner),
+            "同一渠道的素材许可仍有待核条件，请先确认当前使用范围。");
+          if (state === "unknown") pendingLicences.add(owner);
+        }
         if (state !== "available" && /同款[样展]机/.test(name) && !row.resources.includes(name))
           requireInput(!row.resources.some(key => /同款[样展]机/.test(key)), ambiguous);
         recordResource(row, name, state);
@@ -216,15 +224,110 @@ function withoutSubject(prompt, model) {
   return (trim ? prefix.slice(0, -label.length) : prefix) + text.slice(start + code.length);
 }
 
+// A channel selection can narrow a brief. A licence tied to that channel
+// cannot: the brief has no fields for permitted uses, recipients or regions.
+const campaign = "(?:宣传|传播|推广)(?:方案|计划)";
+const channelChoice = new RegExp("^(?:" + campaign + ")?[只仅](?:做|写|要|用|限|有|选|投|走)?" +
+  "(?:" + media.source + ")(?:(?:和|及|与|、|以及)(?:" + media.source + "))*" +
+  "(?:可用|能用|已开通|已确认可用|(?:导购)?(?:脚本|文案|话术|分镜|口播)|" + campaign + ")?$");
+const useLimit = /只|仅|限|专供|专用|专属|用途|(?:使用|授权|可用)范围|内部|内审|非商用|(?:地区|本地|线上|线下|本店|电商|平台)使用|另行授权/;
+const distribution = /公开|对外|外发|外传|外宣|外用|商用|商业使用|发布|分发|传播(?!方案|计划)|转(?:载|发|授权)|扩散|出街|剪辑|印刷|推广(?!方案|计划)|用于|广告|投流|购买流量/;
+const unclearRights = /未获(?:得)?(?:使用)?(?:授权|许可)|(?:许可|授权)未获|不含.{0,6}投放|不允许投放|使用权存疑|(?:素材|物料).{0,6}不能使用/;
+
+// Channel availability and a withdrawn asset are representable states.
+// A restriction on *using* that asset in a medium is not. Inspect the
+// whole clause before readChannels can assign a later general permission.
+const singleState = new RegExp("^(?:" + deny + ")(?:" + media.source + "|" + assetName + ")$");
+const namedMedia = new RegExp(media.source);
+const useObject = /素材(?!许可|授权|使用权)|物料|图片|资料|内容|文案|海报|照片|视频素材/;
+const useAction = /使用(?!权|许可)|投放|上网|上线|上传|播放|播出|投播|刊登|推送|发送|发到|放到|放在/;
+const forbidden = /禁止|禁用|严禁|不准|不得|不许|不允|不能|不可|不让|无法|未经|未获|未取得|没有|无权|勿|别在/;
+
+function restrictedMaterial(clause) {
+  const part = clause.replace(/素材使用权/g, "素材许可");
+  if (singleState.test(part)) return false;
+  if (uncertainUse.test(part) && /投放权|传播权|使用权|发布权/.test(part)) return true;
+  if (!forbidden.test(part)) return false;
+  if (useObject.test(part) || useAction.test(part)) return true;
+  const rest = part.replace(media, "").replace(/可用|能用/g, "");
+  return namedMedia.test(part) && /在|到|向|上|用|发|投|放|传|播/.test(rest);
+}
+
+function conditionalUse(part) {
+  // Evaluate exceptions in either order, including "短视频不在授权内".
+  if (/授权|许可|版权|使用权/.test(part) &&
+      /(?:不|未|没)(?:含|包|涵盖|覆盖|适用|在|涉及|支持|允许)|排除|除外/.test(part)) return true;
+  const approval = /审批|审核|申请|审查|获批|批准|同意|另审|再审/;
+  const condition = /需|须|要|另|重新|再|单独|先|才可|方可|征得|等候|通过后/;
+  // A status of an identified asset ("素材许可需续约") still belongs to
+  // readChannels; it does not imply a separate approval for publishing.
+  if (!condition.test(part)) return false;
+  if (approval.test(part) && (distribution.test(part) || !approvals.some(([, cue]) => cue.test(part)))) return true;
+  return /许可|授权/.test(part) && (distribution.test(part) || /投放|使用(?!许可|权)|制作|拍摄|演示/.test(part));
+}
+
+// A permission is a resource only when the entire clause denotes its
+// state. In particular an audience inside a usage term is not a channel.
+const rights = /权|许可|有效期|使用期|归属|用途|用于|商用|使用范围/;
+const pendingLicence = new RegExp("^(?:(?:" + licence.source +
+  ")(?:待核|待审核|待确认|需续约|审批中|临时冻结|未确认|申请中)|据说有(?:" + licence.source + "))$");
+const deniedList = new RegExp("^(?:" + deny + ")(?:" + assetName +
+  ")(?:(?:和|及|与|、|以及)(?:" + assetName + "))*$");
+
+function supportedLicence(part) {
+  if (!rights.test(part)) return true;
+  // An owner label must precede the declaration, never interrupt it.
+  const body = part.replace(new RegExp("^(?:" + media.source + ")(?:的)?"), "");
+  const hits = [...body.matchAll(new RegExp(licence, "g"))];
+  if (hits.length !== 1) return false;
+  const [hit] = hits;
+  if (pendingLicence.test(body) || deniedList.test(body)) return true;
+  if (!hit.index && afterDeny.test(body.slice(hit[0].length))) return true;
+  return resourceState(body, hit) === "available" &&
+    !resourceOwner.test(body.slice(0, hit.index).replace(assetList, ""));
+}
+
+// Free prose cannot silently qualify a grant. Account for the other
+// clauses using the brief vocabulary, including CS-01's parsed focus.
+// These tokens cannot establish permission or availability themselves.
+const briefWords = new RegExp([
+  assetName, media.source, ...goals.map(([, cue]) => cue.source), ...approvals.map(([, cue]) => cue.source),
+  /宣传|传播|推广|方案|计划|物料|安排|渠道|分工|配合|节奏|投放|组织|准备|先做|一次|一波/,
+  /帮我|给我|麻烦|请问|请|给|如何|怎么|咋|哪些|什么|写|拟|编|出|一份|一版|一条|一段|一个|做|搞/,
+  /导购|脚本|逐镜|分镜|口播|文案|话术|逐句|讲解稿|卖点|品牌|产品|这款|这台|本款|这件/,
+  /问题|只看|只讲|面向|面对|针对|关注|担心|在意|家庭|用户|顾客|消费者|目标|为了|希望|记住|想|让/,
+  /可用|能用|开通|已有|仍有|具备|仅限|仅|目前|现在|现|已经|已|被|这台|那台|后来|仍|都|均/,
+  /确认|通过|另议|审核|结果|有问题|待核|待定|待确认|未确认|未通过|未|筹备中|等调度|维修中|在外地|原来有|拿不准/,
+  /用不了|是否|确定|[尚还](?=未)/,
+  /以及|和|与|及|是|为|有|了|的|吗|呢|个|[、:()]/,
+].map(word => word.source ?? word).join("|"), "gu");
+const questionReference = /(?<![A-Z\d])(?:按|围绕|聚焦)?(Q[1-9]\d*)(?![A-Z\d])/gu;
+function checkGrantContext(text, { focus_need, message_focus }) {
+  for (const part of clauses(text)) {
+    if (rights.test(part) || channelChoice.test(part) || singleState.test(part) || afterDeny.test(part)) continue;
+    // Consume only CS-01's locked selector. Standalone 按 can introduce a usage condition.
+    const clause = part.replace(questionReference, (phrase, code) => code === focus_need ? "" : phrase);
+    const body = message_focus.terms.reduce((s, word) => s.replaceAll(word, ""), clause);
+    const rest = body.replace(briefWords, "");
+    requireInput(!rest || (resources.some(([, cue]) => cue.test(part)) && afterDeny.test(rest)),
+      "素材许可还有未能核对的附加条件，请分开说明用途、可用渠道和当前状态。");
+  }
+}
+
 function requireSupportedUse(text) {
-  // The brief has no per-shot or per-demonstration grants. A general
-  // material licence must never override a restriction on its use.
+  // Check the whole request before assigning assets to media. Otherwise a
+  // late qualifier can start a new channel, or an earlier one can disappear.
   for (const part of clauses(text)) {
     const use = part.replace(/拍摄授权/g, "素材许可");
-    requireInput(!(/拍|录制|出镜|演示|展示|展出|试用|示范|摄像|录像|上镜|出样|实操/.test(use) &&
-      (uncertainUse.test(use) || /难以|避免|仅|只/.test(use))) &&
-      !/(?:只|仅)(?:能|可|允许|准|限|用|做|给|有|支持|保留|提供|供).*(?:核对表|清单|文字|资料|图文|文案|图片|静态|纸质|说明书)/.test(use),
-    "请先明确哪些物料获准使用、能否拍摄或现场演示。存在用途限制时请单列允许的物料再查询。");
+    if (channelChoice.test(use)) continue;
+    const scope = use.replace(/厨房(?:空间)?有限/g, "小厨房").replace(/只(?=讲|看)/g, "")
+      .replace(/^(?:只|仅仅?)(?:要|想|希望)(?:让)?(?:顾客|用户|消费者)?(?=记住|复述|完成比较|带着条件咨询)/, "")
+      .replace(/[只仅]有(?=(?:同款|同型号)?(?:样机|展机|安装图)|素材许可|素材授权|主播|直播间)/g, "");
+    const demo = /拍|录制|出镜|演示|展示|展出|试用|示范|摄像|录像|上镜|出样|实操/.test(use);
+    requireInput(supportedLicence(use) && !useLimit.test(scope) && !unclearRights.test(use) && !conditionalUse(use) && !restrictedMaterial(use) &&
+      !(distribution.test(use) && uncertainUse.test(use)) &&
+      !(demo && (uncertainUse.test(use) || /难以|避免|仅|只/.test(use))),
+    "请分别说明各渠道能使用哪些素材，是否允许拍摄、演示和公开发布。仅供内审的素材暂不安排对外制作。");
   }
 }
 
@@ -247,6 +350,8 @@ function args(ctx) {
   const filtered = text.replace(new RegExp("(?:" + deny + ")?(?:" + declarations.join("|") + ")(?:" + deny + ")?", "g"), "")
     .replace(/、(?:担心|关注|在意)(?=串味|分区|保鲜)/g, "和");
   const base = strategy.args({ ...ctx, prompt: filtered });
+  if (brief.channels.some(row => row.resources.includes("素材许可")))
+    checkGrantContext(declarationsText, base);
   return { ...base, profile_type: "campaign_plan", campaign_brief: brief };
 }
 

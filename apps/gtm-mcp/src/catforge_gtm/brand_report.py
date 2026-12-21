@@ -2,18 +2,25 @@
 
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from .brand_audience import (
     AudienceSignal, BrandAudience, CoverageComparison, compare_audience_coverage, read_brand_audience,
 )
+from .brand_joint import BrandJoint
+from .brand_joint_report import assemble, describe_joint
+from .market_size import SizingFilter
 from .brief import Options, Presentation, Writer, answer
 from .catalog import Record, Text, canonical_hash, require
 from .categories import LABELS, RoutingError
 from .release import Snapshot
 
 
-class BrandRequest(Options):
+class BrandRequest(Options, SizingFilter):
+    joint: bool = Field(False, strict=True, description="联查同品牌客群、价值、成交和市场优先级，比较须明确对手")
+    compare_brand: Text | None = Field(None, max_length=256)
+    channel: Text | None = None
+    market: Text | None = None
     category_code: Text = Field(max_length=64)
     brand: Text = Field(max_length=256)
     profile_type: Literal["consumer_audience"] = "consumer_audience"
@@ -24,8 +31,21 @@ class BrandRequest(Options):
 
     @model_validator(mode="after")
     def paging(self):
+        if self.joint:
+            require(not self.audience_names, "联合研究从全体客群核对，请单独查询指定人群")
+        else:
+            require(not (self.market or self.channel or self.compare_brand or self.week or self.compare_week)
+                    and self.weeks == 1, "仅联合研究接受市场、对手、渠道和期间")
         require(not self.offset or self.version, "翻页须传原版本")
         return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if not self.joint:
+            for key in ("joint", "channel", "market", "compare_brand", *SizingFilter.model_fields):
+                data.pop(key, None)
+        return data
 
 
 class BrandPage(BrandAudience):
@@ -157,6 +177,18 @@ class BrandData(Record):
     summary: Text
     brand_audience: BrandPage
     coverage_comparison: CoverageComparison
+    joint: BrandJoint | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.joint is None:
+            data.pop("joint", None)
+        return data
+
+    @property
+    def weekly_edition(self):
+        return self.joint and self.joint.weekly_edition
 
     @property
     def scope(self):
@@ -191,6 +223,20 @@ def get_brand_profile(snapshots: dict[str, Snapshot], query: BrandRequest) -> Br
                      local_audiences=[case for case in profile.local_audiences if case.sku in selected],
                      total_skus=total, total_local_audiences=len(profile.local_audiences),
                      offset=start, next_offset=stop if stop < total else None)
+    base = BrandRequest(category_code=query.category_code, brand=profile.brand, version=profile.version,
+                        offset=query.offset, limit=query.limit) if query.joint else query
+    original = _audience_report(profile, comparison, page, base, start, skus)
+    if not query.joint:
+        return original
+    joint = assemble(snapshot, profile, comparison, query, original)
+    summary, w, ctx, focus, questions = describe_joint(joint, original)
+    data = BrandData(version=profile.version, summary=summary, brand_audience=page,
+                     coverage_comparison=comparison, joint=joint)
+    meta = w.finish(data, profile.brand + " · 客群、价值和市场", ctx, focus, questions, query)
+    return _report(data, meta)
+
+
+def _audience_report(profile, comparison, page, query, start, skus):
     w = Writer()
     category = LABELS.get(query.category_code, query.category_code)
     summary = _summary(profile, comparison, category)
@@ -244,11 +290,18 @@ def get_brand_profile(snapshots: dict[str, Snapshot], query: BrandRequest) -> Br
     ctx = f"全品牌产品覆盖，分页明细为第 {start + 1} 至 {start + len(skus)} 款。"
     meta = w.finish(data, title, ctx, "按本款选购问题复核具体型号的依据。", questions,
                     query.model_copy(update={"brand": profile.brand}))
+    return _report(data, meta)
+
+
+def _report(data, meta):
+    page, comparison, summary = data.brand_audience, data.coverage_comparison, data.summary
+    questions = meta["follow_ups"]
     # Pin the rule-based display to the same rows across JSON clients. The full
     # analysis ID also covers product facts whose decimal representation can vary.
     digest = canonical_hash([
         meta["analysis_id"], summary, page.model_dump(mode="json", exclude={"members"}),
         comparison.model_dump(mode="json"), meta["report"].model_dump(mode="json"), meta["gaps"],
         meta["provenance"].model_dump(mode="json"), [item.model_dump(mode="json") for item in questions],
+        *([data.joint.model_dump(mode="json")] if data.joint else []),
     ])
     return BrandReport(**data.model_dump(), **meta, presentation_digest=digest)

@@ -53,7 +53,7 @@ MR-05 为首问，附 CI-05，可带独立的 PS-01 保额试算。用户回复�
 | [MR-04](https://github.com/zssggle-rgb/catforge/issues/162) | 市场研究 · 品类 | 市场规模、结构与份额表 | 第2批 | [两期实图已核，入口修订待复核](#mr-04) · [战场分流](expert-qa/delivery/MR-04.md#战场份额与竞争) | [get_market_size](../apps/gtm-mcp/market-size.md) | [catforge-market-map · MR-04](../tools/openclaw/skills/catforge-market-map/studies/MR-04.md) |
 | [MR-05](https://github.com/zssggle-rgb/catforge/issues/163) | 市场研究 · SKU | 单款市场位置表 | 本轮第2批 | [两期比较已隔离复核，简称限定渠道另验](#mr-05) | [get_market_map](../apps/gtm-mcp/market-map.md#mr-05-单款市场位置) · position | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
 | [MR-06](https://github.com/zssggle-rgb/catforge/issues/164) | 市场研究 · SKU | 单款市场空间情景表 | 本轮第2批 | [同档差距开发，待独立复核](#mr-06) | [get_market_map](../apps/gtm-mcp/market-map.md#mr-06-单款可争取空间) · space | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/SKILL.md) |
-| [CI-01](https://github.com/zssggle-rgb/catforge/issues/165) | 消费者洞察 · 品牌 | 品牌服务人群画像 | 第4批 | [隔离验证](expert-qa/CI-01.md) · [小奥分题交付](expert-qa/delivery/CI-01.md) · [目录原名](expert-qa/delivery/CI-01.md#市场原名与人群条件) | [get_brand_profile](../apps/gtm-mcp/brand-audience.md) · consumer_audience | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) · [分题规则](../tools/openclaw/skills/catforge-consumer-demand/studies/CI-01.md) |
+| [CI-01](https://github.com/zssggle-rgb/catforge/issues/165) | 消费者洞察 · 品牌 | 品牌服务人群画像 | 第4批 | [隔离验证](expert-qa/CI-01.md) · [小奥分题交付](expert-qa/delivery/CI-01.md) · [目录原名](expert-qa/delivery/CI-01.md#市场原名与人群条件) · [第四批联合](expert-qa/delivery/wave-4.md) | [get_brand_profile](../apps/gtm-mcp/brand-audience.md) · consumer_audience | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) · [分题规则](../tools/openclaw/skills/catforge-consumer-demand/studies/CI-01.md) |
 | [CI-02](https://github.com/zssggle-rgb/catforge/issues/166) | 消费者洞察 · 品牌 | 品牌认知画像 | 待数据 | 待数据 | — | — |
 | [CI-03](https://github.com/zssggle-rgb/catforge/issues/167) | 消费者洞察 · 品类 | 消费者洞察地图 | 第3批 | [隔离验证记录](expert-qa/CI-03.md) · [小奥分题交付](expert-qa/delivery/CI-03.md) · [联合回应](expert-qa/delivery/wave-3.md) | [get_consumer_map](../apps/gtm-mcp/consumer-map.md) · demand、demand_coverage | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) · [分题规则](../tools/openclaw/skills/catforge-consumer-demand/studies/CI-03.md) |
 | [CI-04](https://github.com/zssggle-rgb/catforge/issues/168) | 消费者洞察 · SKU | 单款消费者需求画像 | 第1批 | [已隔离验证](#ci-04) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [get_sku_profile](../apps/gtm-mcp/consumer-demand.md) · consumer_demand | [catforge-consumer-demand](../tools/openclaw/skills/catforge-consumer-demand/SKILL.md) · [经理简报 1.3](expert-qa/four-brief.md) · [任务分流](expert-qa/task-routing.md) |
@@ -101,7 +101,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 | --- | --- | --- |
 | [PR-01 品牌产品价值](#pr-01) | 研究指定品牌的跨款支撑，保留品牌和价值编码 | [品牌与品类分流](expert-qa/delivery-contract.md#品牌与品类分流) |
 | [PR-03 产品价值地图](#pr-03) | 研究品类供给与覆盖生意，保留目录原名和查询周期 | [原问及冲突用例](../tools/openclaw/manager-answer/study.test.mjs) |
-| [MR-01 品牌市场地位](#mr-01) | 查看一个主品牌对整个品类的份额，保留所选渠道 | [品牌与品类分流](expert-qa/delivery-contract.md#品牌与品类分流) |
+| [MR-01 品牌市场地位](#mr-01) | 查看指定品牌在整个品类的份额和排名，保留所选渠道 | [品牌与品类分流](expert-qa/delivery-contract.md#品牌与品类分流) |
+| [CI-03 消费者洞察地图](#ci-03) | 按客群、场景或关注点比较关联成交，同一需求口径分渠道列示 | [维度排名与品牌排名](expert-qa/delivery/CI-03.md#维度排名与品牌排名) |
 | [BA-01 品牌增长来源](#ba-01) | 核实指定品牌、市场与渠道后判断增长来自哪里，独立的市场规模问题另行确认 | [增长来源与规模](expert-qa/delivery-contract.md#品牌增长来源与市场规模) |
 | [MR-04 市场容量与份额](#mr-04) | 按品牌或细分市场查看构成，使用同一范围分母 | [品牌与市场对照](../tools/openclaw/manager-answer/study.test.mjs) |
 
@@ -139,6 +140,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 - **小奥交付**　[验收记录](expert-qa/delivery/PR-06.md) · [分题入口](../tools/openclaw/manager-answer/studies/PR-06.mjs)。复用完整 MR-03 和 PR-05 1.0。按请求返回同市场分档清单、逐条件门槛与多数敏感性。缺整张价带表单列 NoBandTable，只有明确要求的本款条件另取证，无同档名单或相对结论，不能直接供 PR-02、PI-02 比较。
 
 ## CI-01
+
+[第四批联合研究](expert-qa/delivery/wave-4.md)沿用 CI-01 入口。显式 `joint=true` 时由 [BrandJoint 1.0](../apps/gtm-mcp/src/catforge_gtm/brand_joint.py)在分页前对照 PR-01 原栏、MR-01 份额和 MR-02 候选，点名对手才查 CR-01 及同场地位。核证后按 [分题 Skill](../tools/openclaw/skills/catforge-consumer-demand/studies/CI-01.md)呈现。
 
 [品牌确认](expert-qa/delivery/CI-01.md#品牌名和查询条件)区分登记品牌和范围限制。未能确认时不进入 Skill 选句。
 
@@ -519,6 +522,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 ## CS-02
 
+**素材用途**　与 [CS-03](#cs-03) 共用[用途核对](../tools/openclaw/manager-answer/studies/CS-02.mjs)。渠道选择可以保留，内审、禁止广告、授权排除和另行审批等限制不得被一般许可覆盖。
+
 [第六批联合取舍 1.0](expert-qa/delivery/wave-6.md)　仅按要求接续选定卖点。目标、传播渠道和可用物料与成交范围分开核。
 
 **单款宣传方案**　[单题验收](expert-qa/CS-02.md) · [调用说明](../apps/gtm-mcp/campaign.md) · [分析程序](../apps/gtm-mcp/src/catforge_gtm/campaign.py)
@@ -530,6 +535,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 - **交付边界**　仅在冰箱快照验证，实际资源、预算、日期和传播结果须由品牌经理另行确认。主干、部署、OpenClaw 实机和业务验收状态单列。
 
 ## CS-03
+
+**制作许可**　短视频、口播、详情页和导购稿沿用 [CS-02 的渠道及用途核对](#cs-02)。用途未对齐时先厘清许可范围，不生成对外制作安排。
 
 [第六批联合取舍 1.0](expert-qa/delivery/wave-6.md)　仅在要求写稿时接同一方案和授权。原文或许可撤回，停用相应台词和画面。
 

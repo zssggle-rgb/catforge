@@ -153,9 +153,11 @@ const channelWords = new RegExp([
 ].map(word => word.source).join("|"), "gu");
 
 export function confirmChannelRequest(prompt, { models, question, args, tool }) {
-  const outside = ["MR-02", "BA-03", "BA-01", "BA-02"].includes(question) ? prompt.replace(marketName, " ") : prompt;
+  const brandJoint = question === "CI-01" && tool === "get_brand_profile" && args?.joint === true && !models.length;
+  const outside = brandJoint || ["MR-02", "BA-03", "BA-01", "BA-02"].includes(question) ? prompt.replace(marketName, " ") : prompt;
   const only = outside.match(/只看\s*((?:平台|专业)电商)/u);
   if (!only) return;
+  if (brandJoint && args.channel === only[1] && args.brand && args.category_code) return;
   const scopedMarket = tool === "get_market_size" && !models.length && args?.channel === only[1] &&
     new Set(outside.match(/(?:平台|专业)电商/gu)).size === 1;
   if (["BA-01", "BA-02", "BA-03"].includes(question)) {
