@@ -1,5 +1,21 @@
 # CatForge 品类图谱分段执行
 
+## 新兴价值候选与持续追踪（#229，PR-03、MR-04、BA-03）
+
+```sh
+python3 -B tools/category_pipeline/role_emerging_order.py "$PLAN" "$PLAN_SHA256" \
+  --agent "$OPENCLAW" --workspace "$WORKSPACE"
+```
+
+计划使用 `action=observe_value_supply`，唯一 `run_id`，程序 `commit`、`role_emerging_order.program_hash()` 对应的 `program_sha256`，以及观察对象 `skus`。`basis.path` 和 `basis.sha256` 指向已验收的全量比较依据独立单。复验来源、回执、周成交、型号和图范围。小样只生成观察对象所在规格组，保留同规格完整分母。全量另以 `pilot.path` 和 `pilot.sha256` 绑定同版小样独立单，逐组比对小样。OpenClaw 登记和核收，执行器不调用分析模型。
+
+- `policy.week_field` 取本品类配置的登记周字段，`windows` 为多个相邻窗口的周数，`unverified` 为待核登记周的周一 ISO 日期列表。登记冲突、早于登记已有成交、缺周或观察期不足时保留未知。按登记周分早晚两批，以首见成交复核。配置、仅卖点、活跃战场及标准路径可提供背景，只有主推、核心理由的因素和单品标准参与候选初筛。
+- 从 `emerging/<run_id>/manifest.json` 按摘要读取图。`role_emerging.inspect_candidate(graph, basis, group_key, key)` 的 `decision` 为独立复核后的结果。`observation.status` 仅为初筛。可读早期配套机型的厂家定位及证据，不能推断厂家当时也用这份文案。分别检查最大贡献品牌、单款错分、首次成交和关联机型的销量占比。缺少持续量份额增长仅提示，不能由销量证明购买动机。
+- `role_emerging.market_view(group, band, *keys)` 对照不同窗口中本款价格带的进入、迁移和退出。多个键取交集。统计按有效画像去重，价格带用各窗口成交均价确定。`source.market_only` 是只有成交口径的型号，未混入语义分母。`group.surges` 仅列机型和品牌同时增加的战场标准路径，排除价位迁移前不得解读为新品增长。
+- 后续可由 `previous.path` 和 `previous.sha256` 指向同版已验收的上期全量独立单。保留原图，按摘要回溯。相同材料不能增加跨期次数，语义或口径不兼容时暂停。只有独立资料、后续观察期、可核新机进入、跨品牌且数量和占比连续两次扩大才记为供给扩散。资料变化、未证实进入和退出另列。消费者选择变化仍须另外查证。
+
+2026-12-21 奥维 A 隔离核验 `fcd3c498`。小样 `em229-hfp-p2` 26 个观察对象、216 份同规格画像，独立单 `702bb327b1d4`。全量 `em229-hfp-f2` 361 款、13 个规格组，清单 `a1d3cd66c55a`、图 `1e895c261dd6`、独立单 `72d4ea635d66`。初筛 76 条，复核保留 26 条、降为观察 50 条。不同层次可能描述相同利益，不按记录数推算新价值种数。小样与全量一致，逆序一致，同源重放未升级。当前只有一份产品语义快照，独立跨期扩散只用合成样本验证。未发布。
+
 ## 单款价值驱动因素的比较依据（#229，PR-03、PR-06、CR-06）
 
 ```sh
