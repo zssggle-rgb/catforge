@@ -91,11 +91,20 @@ def hold_weeks(site, cfg, common_label, ready):
     return dict(weeks=labels, sha256=digest(target), groups=len(frozen.controls))
 
 
-def snapshot(site, cfg, through, folder):
+def profile_sql(cfg, *, include_dates=False):
+    """The impact reader also needs the configured launch dates, absent in v1 hashes."""
     fields = ",".join(f'"slot{i}_{k}"' for i in range(1, 4) for k in ("tag", "title", "desc"))
     material = material_sql(cfg)
+    if include_dates:
+        dates = [ident(k) for k in cfg.facts["inputs"]["sku_attributes"]["parameter_fields"]
+                 if k in {"online_month", "online_week"}]
+        material = material.replace('"write_time"', ",".join(['"write_time"', *dates]), 1)
     require(material.count('"slot4_tag"') == 1, "Manufacturer mapping changed")
-    material = material.replace('"slot4_tag"', fields + ',"slot4_tag"')
+    return material.replace('"slot4_tag"', fields + ',"slot4_tag"')
+
+
+def snapshot(site, cfg, through, folder):
+    material = profile_sql(cfg)
     sql = [export_sql(cfg, year_to_date(through)), material, inventory_sql(cfg, through)]
     query = "\n".join(stmt.split("ROLLBACK;")[0].split("READ ONLY;", 1)[1] for stmt in sql)
     data = pg(site, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n" + query + "\nROLLBACK;")
@@ -170,7 +179,7 @@ def merge_daily(old, incoming, days, floor):
     return [r for k in sorted(prior) for r in prior[k]], pending, delta
 
 
-def fingerprints(scope, material):
+def fingerprints(scope, material, *, business=False):
     """Hashes exclude write timestamps. Preserve original rows separately for evidence."""
     result = {}
     groups = defaultdict(lambda: defaultdict(list))
@@ -180,11 +189,16 @@ def fingerprints(scope, material):
         sku = item["model_code"]
         source = groups[sku]
         roles = [r for r in source["manufacturer"] if any(k.startswith("slot1_") for k in r)]
+        # Keep the original protocol for signed v1 checkpoints. Compare content
+        # separately. A renumbered source must never authorize unattended publication.
+        ignore = {"id"} if business else set()
+        positions = [{k: v for k, v in r.items()
+                      if k.startswith(("slot1_", "slot2_", "slot3_")) or k == "id"
+                      or (business and k == "data_period")} for r in roles]
         result[sku] = dict(
             scope=hash_of([item[k] for k in ("model_name", "brand_name", "own", "in_pool")]),
             attributes=hash_of(effective(source["attributes"], {"write_time"})),
-            manufacturer=hash_of(effective(source["manufacturer"], {"updated_at"} |
+            manufacturer=hash_of(effective(source["manufacturer"], ignore | {"updated_at"} |
                 {k for r in roles for k in r if k.startswith(("slot1_", "slot2_", "slot3_"))})),
-            positioning=hash_of(effective([{k: v for k, v in r.items()
-                if k.startswith(("slot1_", "slot2_", "slot3_")) or k == "id"} for r in roles], set())))
+            positioning=hash_of(effective(positions, ignore)))
     return result
