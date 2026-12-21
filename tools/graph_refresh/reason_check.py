@@ -12,6 +12,24 @@ def _quote(doc, ref):
             and any(t in val for val in doc.slots[i][1:]), "Missing or wrong-side text")
 
 
+def _recall(pair, baseline, expected):
+    if baseline["mode"] == "exact":
+        return {}
+
+    def words(text):
+        return {s.casefold() for s in re.findall(r"(?=(..))", text, re.DOTALL) if s.isalpha()}
+    extras = {}
+    for side, source, opposite in (("旧", pair.old, pair.new), ("新", pair.new, pair.old)):
+        corpus = set().union(*(words(t) for r in opposite.slots.values() for t in r[1:]))
+        for i, (_, title, desc) in source.slots.items():
+            if any((r[1] if side == "旧" else r[2]) == i for r in expected.values()):
+                continue
+            terms = [w for w in (words(title), words(desc)) if w]
+            if terms and max(len(w & corpus) / len(w) for w in terms) <= .2:
+                extras[f"补{side}{i}"] = (side, [i, title or desc])
+    return extras
+
+
 def _review(pair, baseline, row, later, docs, counts):
     require(set(row) == {"sku", "old", "new", "findings", "unresolved", "source_hold"}
             and pair.lane == "history" and pair.old.period < pair.new.period and not pair.reasons
@@ -22,6 +40,7 @@ def _review(pair, baseline, row, later, docs, counts):
     expected = {str(i): a for i, a in enumerate(baseline["observations"]) if a[0] in ("新益", "少证")}
     if expected:
         counts["flagged_pairs"] += 1
+    extra = _recall(pair, baseline, expected)
     seen = set()
     for entry in row["findings"]:
         key, side, decision = (entry[k] for k in ("origin", "side", "decision"))
@@ -36,11 +55,12 @@ def _review(pair, baseline, row, later, docs, counts):
         if back:
             _quote(right, back)
         if key in expected:
-            kind, i, j, _ = expected[key]
-            require((side, ref[0]) == (("新", j) if kind == "新益" else ("旧", i)), "Displaced hypothesis")
+            kind, i, j, note = expected[key]
+            require((side, ref[0]) == (("新", j) if kind == "新益" else ("旧", i))
+                    and ref[1] == note.partition(" → ")[0], "Displaced hypothesis")
             counts[kind + "/" + decision] += 1
         else:
-            require(key.startswith("补") and decision in {"少证", "新增", "补强", "待核"}, "Unknown origin")
+            require(extra.get(key) == (side, ref), "Unknown origin")
             counts["补查/" + decision] += 1
         if decision in ("少证", "新增"):
             require((side == "旧") == (decision == "少证") and not back
@@ -61,7 +81,9 @@ def _review(pair, baseline, row, later, docs, counts):
         require(later[key] == observed, "Backfill or missing follow-up")
         if observed:
             counts["repeated/" + decision] += 1
-    require(expected.keys() <= seen == later.keys(), "Missing historical decision")
+    require((expected.keys() | extra.keys()) == seen == later.keys(), "Missing historical decision")
+    require(row["unresolved"] == [f["origin"] for f in row["findings"] if f["decision"] == "待核"],
+            "Unreported uncertainty")
     counts["unresolved"] += len(row["unresolved"])
     counts["pairs"] += 1
 

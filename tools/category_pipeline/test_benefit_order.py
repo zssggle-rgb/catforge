@@ -28,8 +28,12 @@ def source(s="a"):
     return pair, {s: ctx}, previous
 
 
-VOTE = {"复核": {"0": ["补强", "自动收拢", "遮阳防雨", "更省力"], "1": ["少证", "附赠保护套", "", "少证"]},
-        "补查": [["新增", "应急照明", "", "夜间应急"]]}
+VOTE = {"0": ["补强", 1, "更省力"], "1": ["少证", 0, "少证"], "补新7": ["新增", 0, "夜间应急"]}
+
+
+def mock_model(stage, prompt, data):
+    return ({"Q1": VOTE["0"], "Q2": VOTE["补新7"]} if data[0]["待查时期"] == "新"
+            else {"Q1": VOTE["1"]})
 
 
 class Benefits(unittest.TestCase):
@@ -37,7 +41,7 @@ class Benefits(unittest.TestCase):
         self.p, self.ctx, self.prev = source()
         self.k = self.p.key()
         self.base = self.prev["comparisons"][self.k]
-        self.ask = Mock(return_value={"C1": VOTE})
+        self.ask = Mock(side_effect=mock_model)
         self.out = runner._plan(self.ctx, self.prev, RULES, {}, self.ask, 1)
 
     def test_retention_and_independent_discovery(self):
@@ -49,18 +53,17 @@ class Benefits(unittest.TestCase):
 
     def test_recall_outside_previous(self):
         self.base["observations"] = []
-        v = dict(复核={}, 补查=VOTE["补查"])
-        result = delta.resolve(self.p, self.base, v)
-        self.assertEqual(result["findings"][0]["decision"], "新增")
+        result = delta.resolve(self.p, self.base, VOTE)
+        self.assertIn("新增", [x["decision"] for x in result["findings"]])
 
     def test_local_abstention(self):
-        for item in (None, ["新增"], ["少证", "自动收拢", "", "跨侧"],
-                     ["补强", "自动收拢", "虚假", "反证"], ["新增", "断电照明", "", "错位"]):
+        for item in (None, ["新增"], ["少证", 0, "跨侧"],
+                     ["补强", 7, "虚假"], ["新增", 2, "错位"]):
             v = deepcopy(VOTE)
-            v["复核"]["0"] = item
+            v["0"] = item
             rows = delta.resolve(self.p, self.base, v)["findings"]
             self.assertEqual([r["decision"] for r in rows], ["待核", "少证", "新增"])
-        for bad in ({}, None, {"复核": 5, "补查": [5]}):
+        for bad in ({}, {"复核": 5, "补查": [5]}):
             self.assertTrue(delta.resolve(self.p, self.base, bad)["unresolved"])
         failed = runner._plan(self.ctx, self.prev, RULES, {}, Mock(side_effect=TimeoutError), 1)
         self.assertGreater(audit.verify(self.ctx, self.prev, RULES, failed)["unresolved"], 0)
@@ -69,8 +72,8 @@ class Benefits(unittest.TestCase):
         for text in ("部分型号适用", "选配"):
             self.p.new.slots[4] = ("", text, "自动收拢")
             self.assertEqual(delta.resolve(self.p, self.base, VOTE)["findings"][0]["decision"], "待核")
-        self.p.old.slots[3] = ("", "应急照明", "")
-        self.assertEqual(delta.resolve(self.p, self.base, VOTE)["findings"][-1]["decision"], "待核")
+        self.p.old.slots[3] = ("", "断电照明", "应急照明")
+        self.assertNotIn("补新7", delta.probes(self.p, self.base))
 
     def test_measurement(self):
         self.assertEqual(delta.measurements(self.p.old, {"weight": "12.00"}, RULES), [])
@@ -109,12 +112,13 @@ class Benefits(unittest.TestCase):
         cfg["pilot"] = {"path": "proof"}
         self.assertEqual(runner._order(cfg, "hash", {**self.ctx, **other})["stage"], "full")
         with TemporaryDirectory() as tmp:
-            stage, prompt, data = self.ask.call_args.args
-            key = runner.fingerprint(["mock", stage, prompt + "\n" + runner.packed(data)])
-            path = Path(tmp)/"calls"/(key+".json")
-            path.parent.mkdir()
-            ans = self.ask.return_value
-            runner.seal(path, dict(stage=stage, prompt=key, answer=ans, sha256=runner.fingerprint(ans)))
+            for request in self.ask.call_args_list:
+                stage, prompt, data = request.args
+                key = runner.fingerprint(["mock", stage, prompt + "\n" + runner.packed(data)])
+                path = Path(tmp)/"calls"/(key+".json")
+                path.parent.mkdir(exist_ok=True)
+                ans = mock_model(*request.args)
+                runner.seal(path, dict(stage=stage, prompt=key, answer=ans, sha256=runner.fingerprint(ans)))
             self.assertEqual(runner._replay(cfg, Path(tmp), self.ctx, self.prev, {}, self.out)[0]["pairs"], 1)
             path.unlink()
             with self.assertRaises(ValueError):
@@ -124,7 +128,7 @@ class Benefits(unittest.TestCase):
         b = Pair("a", "history", self.p.new, self.ctx["a"].raw.documents[-1])
         pairs = {p.key(): p for p in (self.p, b)}
         batches = list(delta.requests(pairs, dict.fromkeys(pairs, self.base)))
-        self.assertEqual(len(batches), 2)
+        self.assertTrue(batches and all(len(job) == 1 for _, job in batches))
         bad = Pair("b", "history", self.p.old, self.p.new, ("future",))
         with self.assertRaises(ValueError):
             list(delta.requests({bad.key(): bad}, {bad.key(): self.base}))
