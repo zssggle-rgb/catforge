@@ -67,6 +67,10 @@ test("CR-02 distinguishes conflicting end weeks from a duration or a request for
     error => error instanceof Clarify && /最新业务周/.test(error.message), scope);
   }
   const scoped = { ...base, channel: "平台电商" };
+  for (const action of ["降价", "改款", "提价", "上新", "战略变化", "主推方向", "换代", "换卖点"]) {
+    const prompt = "美菱冰箱截至26W49的最新" + action + "情况如何？";
+    assert.deepEqual((await route(prompt)).args, { ...base, week: "26W49" }, prompt);
+  }
   for (const [scope, args] of [["最新业务周", {}], ["截至26W49，最近两周", {week: "26W49", weeks: 2}],
     ["截至26W49的最新变化", {week: "26W49"}],
     ["最新的产品变化，截至26W49", {week: "26W49"}],
