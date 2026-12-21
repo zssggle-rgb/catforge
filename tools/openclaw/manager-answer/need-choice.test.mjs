@@ -110,6 +110,24 @@ test("wave 6 separates the choice from marketing while retaining all licence qua
   }
 });
 
+test("wave 6 keeps channel corrections distinct from the sales channel and asset grants", async () => {
+  for (const request of ["另写短视频脚本","宣传方案怎么做"]) {
+    const q = "冰箱，专业电商，XY-505A，Q1，"+question+request+"，目标是完成比较，短视频可用，";
+    const assets = "，有同款样机和素材许可";
+    for (const [change,status] of [["已撤回","unavailable"],["已失效","unavailable"],
+      ["待确认","unknown"],["还未确认","unknown"]]) {
+      const {args} = await ask(q+change+assets);
+      assert.equal(args.channel,"专业电商");
+      const [medium] = args.need_choice.campaign.channels;
+      assert.equal(medium.channel,"short_video");
+      assert.equal(medium.availability,status);
+      assert.deepEqual(medium.resources,["同款样机","素材许可"]);
+      await assert.rejects(stop(q+change+"，短视频可用"+assets),
+        e=>e instanceof Clarify && /短视频.*能否使用/.test(e.message),change);
+    }
+  }
+});
+
 test("wave 6 carries script permission withdrawal, regular questions keep their native research", async () => {
   const q = "冰箱，XY-505A，Q1，"+question+"另写短视频脚本，目标是完成比较，短视频可用，有同款样机和素材许可";
   const available = (await ask(q)).args.need_choice;

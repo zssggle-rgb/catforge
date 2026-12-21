@@ -160,6 +160,8 @@ function args(ctx) {
     // Check the entire residual clause. A channel word cannot shield a
     // second audience, region or unsupported hard constraint.
     if (choice.script) checked = checked.replace(/[AU][1-9]\d*/gu," ");
+    if (choice.campaign?.channels.some(c=>c.availability === "unknown"))
+      checked = checked.replace(/(?:还|尚)?(?:待|未)确认/gu," ");
     checked = checked.replace(/宣传|传播|计划|另|附|写|拟|出|短视频|商品详情页|详情页|门店|导购|口播|脚本|分镜|直播间?|旁白|讲解稿|许可|授权|样机|展机|同款|安装图|素材|资料|核对表|目标|完成|记住|复述|带条件咨询|有效咨询|合格咨询|可用|可使用|但|已|暂时|未|没有|不能使用|不能用|撤回|撤下|撤走|过期|失效|待定|待核|审批|确认|批准/gu," ");
   }
   requireKnownScope(checked,words);
