@@ -18,3 +18,7 @@ CLI 可执行 `python -m ops.client --category REFRIGERATOR --market-size '{"bra
 - `reviews` 按渠道以零起始的 `risk`、`opportunity` 指向完整 decisions，缺项为 null。`priority_signals` 按相同顺序保存对应的原信号。先核两期反向、观察冲突及末周恢复，再列持续项，按参照差、组额、份额变动和稳定键排序。逐一移去三期本期销额并列首款，趋势消失或基数不足均单列。双升组按承接、未跟上和缺样本分层，跳过已占风险位的同组，保留下一条与交叠数。单周双升而长窗不支持仅作观察。
 
 完整结果用 `read_brand_risk(snapshot, study, brand, environment)` 生成 BrandRisk 1.0。核对 BA-01、BA-03 同版、同渠道、同范围及窗口输入。按 SKU、期内周序核对各期周行 ID 摘要，整段摘要先按窗口排列。翻页保持原参数及 `version`，传相应 `next_offset`。仅 signals 切页，追问用本页原参数、原分析标识和推荐原句。经理入口默认四周，未指定长度但给定业务周时为单周。渠道间可加性、跨品类依赖与实际行为因果须独立核实。
+
+## 第五批经营复盘
+
+仅 `view=brand_risk` 可选 `operating_goal=units` 或 `revenue`。默认不传，保留独立风险回执及原分析号。指定目标后 `operating_review.checks` 逐渠道返回同目标的全品牌正负向首位、风险组内首位、并列、齐报机型、原环境与风险索引、品牌账和全组环境摘要，及可引用的首查建议。由全名单排序后再按原方式分页。价格与优惠不属于该请求。见[联合复盘](../../docs/expert-qa/delivery/wave-5.md)。

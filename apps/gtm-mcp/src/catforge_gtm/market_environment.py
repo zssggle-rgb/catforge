@@ -5,7 +5,7 @@ from decimal import Decimal
 from itertools import combinations
 from typing import Literal
 
-from .catalog import ProductScope, Record, Text, Weekly, canonical_hash, known, require
+from .catalog import Digest, ProductScope, Record, Text, Weekly, canonical_hash, known, require
 from .consumer_map import ConsumerMap, _basis
 from .environment_changes import (Direction, Reporting, WindowContrast, group_direction, period_ledgers,
                                   reporting_effect, window_contrast)
@@ -15,6 +15,7 @@ from .market_size import (ChannelSize, CoverageCounts, MarketSlice, MarketStudy,
                           market_members, share)
 from .release import Snapshot
 from .retail import WeeklyEdition
+from .review_scope import market_week
 
 
 class Movement(Record):
@@ -73,6 +74,7 @@ class Environment(Record):
     version: Text
     weekly_edition: WeeklyEdition
     market_edition: Text
+    market_week_sha256: dict[Text, Digest]
     source_methods: dict[Text, Text]
     windows: Windows
     selection: MarketSlice
@@ -229,6 +231,7 @@ def read_environment(snapshot: Snapshot, study: MarketStudy, consumer: ConsumerM
                              member_evidence_sha256=canonical_hash(evidence)))
     snapshot.check_current()
     return Environment(scope=scope, version=snapshot.version, weekly_edition=study.weekly_edition,
+                       market_week_sha256={name: market_week(study, members, owned, name) for name in channels},
                        market_edition=study.market_map.edition.manifest_sha256, windows=study.windows,
                        selection=selection, coverage=coverage_counts(members), own_members=len(owned & by_sku.keys()),
                        source_methods={"MR-04": study.method_version, "CI-03": consumer.method_version, "CR-03": "1.1"},
