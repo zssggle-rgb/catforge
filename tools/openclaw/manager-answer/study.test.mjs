@@ -54,6 +54,30 @@ test("declined mixed history and pricing questions never reach classification", 
 });
 
 if (existsSync(new URL("./studies/CR-02.mjs", import.meta.url))) {
+  test("a dated brand action summary is historical, but a second pricing question is not", async () => {
+    const unexpected = () => assert.fail("unexpected read, classification or selection");
+    const clarify = prompt => assert.rejects(dispatch(prompt, signal,
+      { read: unexpected, classify: unexpected, pick: unexpected }), Clarify, prompt);
+    for (const action of ["调价", "调整卖点", "上新和调价", "改款", "降价", "换卖点"]) {
+      const prompt = "美菱冰箱专业电商截至26W49的最新" + action + "情况如何？";
+      const task = await plan(prompt, unexpected);
+      assert.equal(task.question, "CR-02");
+      assert.equal(task.prompt, prompt);
+      assert.deepEqual(task.args, { category_code: "REFRIGERATOR", view: "competitor_strategy",
+        brand: "美菱", weeks: 4, week: "26W49", channel: "专业电商" });
+      for (const advice of ["我们应该跟价吗？", "我方该如何定价？", "还要不要调价？"]) {
+        await clarify(prompt + advice);
+        await clarify(advice + prompt);
+      }
+    }
+    for (const second of ["降价有变化吗", "改款情况怎样", "降价有没有变化", "改款变了吗"]) {
+      const task = await plan("美菱冰箱最近上新情况如何，" + second + "？", unexpected);
+      assert.equal(task.question, "CR-02", second);
+    }
+    for (const q of ["近期如何调价", "最近调价情况如何调整", "最近调价情况如何？另请建议降价",
+      "最近调价情况如何？排除旗舰店", "最近调价情况如何？只看华东"]) await clarify("美菱冰箱" + q);
+  });
+
   test("installed CR-02 distinguishes changes already observed from a proposed SKU action", async () => {
     const unavailable = () => assert.fail("unexpected read, classification or selection");
     const reject = prompt => assert.rejects(dispatch(prompt, signal,
