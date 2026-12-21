@@ -85,6 +85,25 @@ class Benefits(unittest.TestCase):
         with self.assertRaises(ValueError):
             audit.verify(self.ctx, self.prev, RULES, out)
 
+    def test_graph_cannot_rewrite_history(self):
+        guard = runner.benefit_guard
+        ctx = self.ctx["a"]
+        ctx.raw.documents.pop()
+        ctx.index = dict(source="abc", reasons={"H": dict(refs=["E.1"])})
+        nodes = {"a": dict(identity=dict(sku="a"), source_sha256="abc",
+                           sources={"E": dict(slot=7, title="断电照明", description="应急照明")},
+                           passages={"E.1": dict(slot="E", text="应急照明")})}
+        history = deepcopy(self.out["historical"])
+        history[self.k]["findings"][-1]["decision"] = "依据"
+        before = deepcopy(history)
+        result = guard.reconcile(self.ctx, nodes, history)
+        guard.verify(self.ctx, nodes, history, result)
+        self.assertTrue(result[self.k]["补新7"]["keep_for_review"])
+        self.assertEqual(before, history)
+        result[self.k]["补新7"]["graph"][0][2] = "另一款"
+        with self.assertRaises(ValueError):
+            guard.verify(self.ctx, nodes, history, result)
+
     def test_refuse_mutations(self):
         for case in range(9):
             out = deepcopy(self.out)

@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 
+import benefit_guard
 import chain_order
 import change_inputs
 import change_order as upstream
@@ -21,7 +22,7 @@ CHECKS = ("origins", "omissions", "boundaries", "counterexamples", "replay")
 
 
 def program_hash():
-    return fingerprint([upstream.program_hash(), digest(Path(__file__)),
+    return fingerprint([upstream.program_hash(), digest(Path(__file__)), digest(Path(benefit_guard.__file__)),
                         digest(Path(builder.__file__)), digest(Path(audit.__file__))])
 
 
@@ -40,7 +41,7 @@ def inputs(cfg, workspace):
     source = read(path.parents[2] / "plan.json", old["order"]["plan_sha256"])
     scope, contexts, _ = change_inputs.load(source, workspace)
     require(scope == previous["scope"], "来源范围变化")
-    return contexts, previous
+    return contexts, previous, benefit_guard.profiles(source)
 
 
 def _order(cfg, sha, contexts):
@@ -109,42 +110,82 @@ def _replay(cfg, out, contexts, previous, pilot, result):
     return audit.verify(contexts, previous, cfg["rules"], result), files
 
 
+def _check_graph(out, contexts, nodes, result, report):
+    guarded = read(out / "crosscheck.json", report["crosscheck"])
+    history = result["historical"]
+    benefit_guard.verify(contexts, nodes, history, guarded)
+    require(benefit_guard.reconcile(contexts, nodes, history) == guarded, "复核线索不符")
+
+
+def _cache(cfg, workspace):
+    ref = cfg.get("answers")
+    if not ref:
+        return {}, 0
+    path = Path(ref["path"])
+    before = read(path, ref["sha256"])
+    _registered(workspace, before["order"], ref["sha256"])
+    source = read(path.parents[2] / "plan.json", before["order"]["plan_sha256"])
+    require(before["order"]["action"] == ACTION and before["order"]["stage"] == "pilot"
+            and not cfg.get("pilot") and before["calls"] == upstream._calls(path.parent)
+            and all(source[k] == cfg[k] for k in ("upstream", "model", "skus")), "历史答复版本或范围错误")
+    return {Path(name).stem: dict(path=str(path.parent / "calls" / name), sha256=d)
+            for name, d in before["calls"].items() if not name.startswith("attempt-")}, before["spent"]
+
+
+def _spent(out, files, cache, spent):
+    for name in files:
+        item = read(out / "calls" / name)
+        if item.get("reused"):
+            ref = cache[Path(name).stem]
+            require(item == dict(read(Path(ref["path"]), ref["sha256"]), reused=True, usage={}), "答复不符")
+        else:
+            spent += 1
+    return spent
+
+
 def readback(path, sha, workspace, data=None):
     report = read(path, sha)
     order = report["order"]
     _registered(workspace, order, sha)
     cfg = read(path.parents[2] / "plan.json", order["plan_sha256"])
     data = data or inputs(cfg, workspace)
-    all_contexts, previous = data
+    all_contexts, previous, nodes = data
     require(_order(cfg, order["plan_sha256"], all_contexts) == order and cfg["commit"] == report["commit"]
             and report["status"] == "candidate" and sorted(cfg["skus"]) == report["skus"], "登记不符")
     pilot, spent = _pilot(cfg, order, workspace, data)
     result = read(path.parent / "review.json", report["sha256"])
     counts, files = _replay(cfg, path.parent, {s: all_contexts[s] for s in cfg["skus"]}, previous, pilot, result)
+    _check_graph(path.parent, {s: all_contexts[s] for s in cfg["skus"]}, nodes, result, report)
+    cache, prior = _cache(cfg, workspace)
     require(report["counts"] == counts and report["calls"] == files
-            and spent + len(files) == report["spent"] <= cfg["budget"], "复核或预算不符")
+            and _spent(path.parent, files, cache, prior + spent) == report["spent"] <= cfg["budget"], "复核或预算不符")
     return result
 
 
 def execute(path, checksum, agent, workspace):
     cfg = read(path, checksum)
-    all_contexts, previous = inputs(cfg, workspace)
+    all_contexts, previous, nodes = inputs(cfg, workspace)
     order = _order(cfg, checksum, all_contexts)
-    pilot, spent = _pilot(cfg, order, workspace, (all_contexts, previous))
+    pilot, spent = _pilot(cfg, order, workspace, (all_contexts, previous, nodes))
+    cache, prior = _cache(cfg, workspace)
+    spent += prior
     contexts = {s: all_contexts[s] for s in sorted(cfg["skus"])}
     run = order["run_id"]
     out, messages = path.parent / "reviews" / run, path.parent / "orders" / run
     with isolated(messages), isolated(out):
         require(read(submit(agent, workspace, messages, run, "order", order, task=TASK)) == order, "登记变动")
         chain_order._register(out, order)
-        ask = bounded(cfg["model"], out / "calls", cfg["budget"] - spent)
+        ask = bounded(cfg["model"], out / "calls", cfg["budget"] - spent, cache)
         result = _plan(contexts, previous, cfg["rules"], pilot, ask, cfg["workers"])
         counts, calls = _replay(cfg, out, contexts, previous, pilot, result)
+        spent = _spent(out, calls, cache, spent)
         require(digest(path) == checksum and _order(cfg, checksum, all_contexts) == order
-                and spent + len(calls) <= cfg["budget"], "程序、范围或预算变化")
+                and spent <= cfg["budget"], "程序、范围或预算变化")
+        guarded = benefit_guard.reconcile(contexts, nodes, result["historical"])
         report = dict(order=order, commit=cfg["commit"], status="candidate", skus=sorted(contexts),
-                      counts=counts, calls=calls, spent=spent + len(calls),
+                      counts=counts, calls=calls, spent=spent, crosscheck=seal(out / "crosscheck.json", guarded),
                       sha256=seal(out / "review.json", result))
+        _check_graph(out, contexts, nodes, result, report)
         sha = seal(out / "manifest.json", report)
         submit(agent, workspace, messages, run, "ack", receipt(order, sha), task=TASK)
         _registered(workspace, order, sha)
