@@ -1,5 +1,5 @@
 import { requireInput } from "../study-kit.mjs";
-import { marketName } from "./market-scope.mjs";
+import { isChannelList, marketName } from "./market-scope.mjs";
 import { weekStart } from "./PR-03-verify.mjs";
 import { verify } from "./CR-02-verify.mjs";
 
@@ -10,7 +10,6 @@ const categoryWord = /电热水器|油烟机|洗衣机|冰箱|冰柜|空调|彩�
 const doors = /(?:单门与两门|多门|三门|对开门)冰箱/gu;
 const week = /(?:20)?\d\dW\d\d/giu;
 const conjunctions = /还是|以及|或者|[和与及或跟、]/gu;
-const channelList = /^(?:(?:平台|专业)电商)+$/u;
 const latestFinding = new RegExp("最新(?=" + movement.source +
   "|变化|改变|变动|趋势|动作|产品|价格|均价|报价|卖点|文案|情况|布局|销售|经营|成交)", "gu");
 const duration = /(?:每个?窗口?|每期|每段|最近|过去|近)([零一二两三四五六七八九十\d]+)周内?/gu;
@@ -69,7 +68,7 @@ function args({ prompt, category, models, channel, channels = [], dimension }) {
   const markets = [...prompt.matchAll(marketName)].map(m => m[1].trim()).concat(text.match(doors) ?? []);
   // A quoted list of channels is not a registered market, even if a channel
   // is repeated outside the quotes. Never normalize the name sent to MCP.
-  requireInput(!markets.some(name => channelList.test(name.replace(/[\p{P}\p{S}\s]/gu, "").replace(conjunctions, ""))),
+  requireInput(!markets.some(isChannelList),
     "请核对完整的登记市场名称，渠道请在市场名之外单独指定。");
   requireInput(category && !dimension && !models.length && !unsupported.test(text.normalize("NFKC")) &&
     markets.length <= 1 && !markets.includes("") && channels.length <= 1 && (!channel || text.includes(channel)),

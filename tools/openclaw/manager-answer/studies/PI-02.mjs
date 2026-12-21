@@ -20,7 +20,7 @@ const peerPrefix = /(?:竞品|对手|对标|参考|对照|参照)(?:款|机型)?
 const ownSuffix = /^(?:这款|这台|冰箱)?也?(?:作为|用作|当作|作|做|当|是|为)(?:我品|本品|我方|现款)/;
 const peerSuffix = /^(?:这款|这台|冰箱)?也?(?:作为|用作|当作|作|做|当|是|为)(?:竞品|对手|对标|参考|对照|参照|标杆)(?:款|机型)?/;
 
-function roles(prompt, models) {
+export function roles(prompt, models) {
   const [a, b] = models;
   const text = normalize(prompt), first = text.indexOf(normalize(a)), afterA = first + normalize(a).length;
   const second = text.indexOf(normalize(b), afterA);

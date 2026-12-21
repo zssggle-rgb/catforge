@@ -10,6 +10,7 @@ const topics = [
   ["分区", /分区/], ["噪声", /静音|噪[音声]|运行声音/], ["外观", /外观|颜值|面板/],
   ["制冰", /制冰/], ["耐用", /耐用/],
 ];
+const audienceTerms = /老人|老年人|长辈|母婴|宝妈|宝爸|有娃|有孩子|单身|租房|租客|养宠|宠物|新婚|三口之家|多口之家|大家庭|年轻人|学生|独居|品质家庭/g;
 const actionLabels = { lead: "首位候选", support: "辅助", deemphasize: "弱化", hold: "暂缓" };
 const adjacent = /宣传方案|传播方案|宣传计划|投放|物料|脚本|写.{0,6}文案|口播|分镜|讲解稿|迭代|下一代|竞品榜|直接竞品|在投|原来.{0,5}讲|现在.{0,6}在讲/;
 const priceOrResult = /调价|改价|降价|涨价|提价|定价|(?:价格|售价|零售价|价位|成交价).{0,8}(?:调|降|涨|换|改)|(?:调|改|换).{0,6}(?:价格|售价|价位|成交价)|(?:调整?|换|修改|改|优化|重排).{0,8}(?:后|以来|效果|有用|有效|提升|带来|转化|销量|销售额)/;
@@ -30,6 +31,8 @@ function match({ prompt, models }) {
   // Plain speech-writing and meeting questions must stay outside the product workflow.
   if (!models.length && !/卖点|利益点|这款|这台|这件产品/.test(prompt)) return 0;
   if (adjustPoint.test(text.replace(decision, "是否"))) return 2;
+  if (models.length && (topics.some(([, cue]) => cue.test(text)) || text.match(audienceTerms)) &&
+      /首要卖点|第一卖点|首位卖点|最该讲的卖点/.test(text)) return 2;
   if (/(?:首屏|标题|第一句|首句).{0,8}(?:放|留|说|写|打|先讲).{0,3}(?:啥|什么|哪)|(?:卖点|利益点).{0,10}(?:放最前|打头|先提|往后放|该留|该删)|(?:最该|优先|先)(?:讲|说|打|推|强调|突出)(?:什么|啥|哪[个条项一点])/.test(prompt)) return 2;
   if (/(?:调整|重排|弱化|撤下|删掉|别讲|突出|主推|主讲|先讲|先说|先打|首推|放大).{0,7}(?:卖点|利益点)|(?:卖点|利益点).{0,14}(?:先讲|先说|先打|排在?第[一1]|排前|放在?前|摆在?前|摆在?首位|首位|首推|主推|主打|主次|取舍|突出|弱化|撤下|排序|怎么排|删掉|调整|怎么改|怎么讲)/.test(prompt)) return 2;
   return /(?:(?:最该|应该|该|优先|先|重点)(?:先)?(?:讲|说|打|推|强调|突出)|主讲|最该主打)(?:什么|啥|哪[个条项一点])|(?:哪些|什么).{0,3}(?:别讲|该弱化|该撤下)/.test(prompt)
@@ -50,7 +53,7 @@ function messageFocus(text) {
   requireInput(selected.length <= 5 && !exclusion.test(polarity) &&
     !negated.test(markedTopics) && !/#(?:功能)?(?:取消|去掉|删掉|别讲|不讲|就算了)/.test(markedTopics),
     "请明确本次要保留的场景与关注点，暂不按排除条件调整卖点。");
-  const people = text.match(/老人|老年人|长辈|母婴|宝妈|宝爸|有娃|有孩子|单身|租房|租客|养宠|宠物|新婚|三口之家|多口之家|大家庭|年轻人|学生|独居|品质家庭/g) ?? [];
+  const people = text.match(audienceTerms) ?? [];
   const targets = [...new Set(people)];
   for (const target of targets) {
     const markedPeople = polarity.replaceAll("#", "").replaceAll(target, "#");

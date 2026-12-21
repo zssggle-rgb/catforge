@@ -19,6 +19,7 @@ from .demand_report import DemandData, describe_demand
 from .message_strategy import (ACTION_LABELS, MEASUREMENT, MessageFocus, MessageStrategy, build_message_strategy,
                                describe_message, review_message, selected_claim)
 from .purchase_decision import read_purchase_decision
+from .need_choice import ChoiceReport, NeedChoice
 from .purchase_decision_report import PurchaseDecisionData, describe_purchase_decision
 from .recommendations import Suggestions
 from .release import Snapshot
@@ -38,6 +39,8 @@ class ProfileRequest(CategoryInput, Options):
     version: Text | None = Field(default=None, description="指定上次返回的版本，避免混用不同批次")
     focus_need: Text | None = Field(default=None, max_length=64, description="传播方案可传本款 CI-04 选购问题编号")
     message_focus: MessageFocus | None = Field(default=None, description="卖点调整的同题场景、关注点及客群限定")
+    need_choice: NeedChoice | None = Field(None, description="同一需求下核对现款、表达、改款和新品")
+    competitor: Text | None = Field(None, max_length=256, description="联合核对可选的明确对标款")
     campaign_brief: CampaignBrief | None = Field(default=None, description="宣传方案的目标与渠道资源")
     script_brief: ScriptBrief | None = Field(default=None, description="内容脚本选定的渠道及本款同题客群、场景编号")
     channel: Text | None = Field(default=None, max_length=128, description="同档对照使用的 MR-03 已发布渠道")
@@ -46,6 +49,13 @@ class ProfileRequest(CategoryInput, Options):
 
     @model_validator(mode="after")
     def validate_focus(self):
+        require(not self.competitor or self.need_choice and self.competitor != self.sku, "请核对本款及对标款")
+        if self.need_choice:
+            require(self.profile_type == "message_strategy" and self.message_focus
+                    and (self.focus_need or self.message_focus.topics or self.message_focus.audience
+                         or self.conditions or self.need_choice.opening or self.need_choice.need),
+                    "请指定本款选购问题、消费需求或安装条件")
+            require(not self.need_choice.market or self.channel, "全线对照须指定成交渠道")
         require(self.focus_need is None or self.profile_type in ("message_strategy", "campaign_plan", "content_script"),
                 "仅传播方案支持选购问题筛选")
         require(self.message_focus is None or self.profile_type in ("message_strategy", "campaign_plan", "content_script"),
@@ -60,19 +70,19 @@ class ProfileRequest(CategoryInput, Options):
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         data = handler(self)
-        for field in ("focus_need", "message_focus", "campaign_brief", "script_brief"):
+        for field in ("focus_need", "message_focus", "campaign_brief", "script_brief", "need_choice", "competitor"):
             if data.get(field) is None:
                 data.pop(field, None)
         # Benchmark-only fields must not change previously issued profile signatures.
-        if self.profile_type != "product_benchmark":
+        if self.profile_type != "product_benchmark" and not self.need_choice:
             data.pop("channel", None)
             data.pop("conditions", None)
         return data
 
     @model_validator(mode="after")
     def benchmark_selection(self):
-        if self.profile_type == "product_benchmark":
-            require(self.channel is not None, "同档对照需指定 MR-03 已发布渠道")
+        if self.profile_type == "product_benchmark" or self.need_choice:
+            require(self.channel is not None or self.need_choice, "同档对照需指定 MR-03 已发布渠道")
             require(len({c.metric for c in self.conditions}) == len(self.conditions), "同一安装条件重复")
         else:
             require(self.channel is None and not self.conditions, "渠道和安装条件仅用于同档对照")
@@ -282,8 +292,11 @@ def _section(w, pool, d, group, i):
 def get_sku_profile(
     snapshots: dict[str, Snapshot], query: ProfileRequest,
 ) -> (ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport | MessageReport | CampaignReport
-      | ContentScriptReport):
+      | ContentScriptReport | ChoiceReport):
     snap, sel = _lookup(snapshots, query)
+    if query.need_choice:
+        from .need_current import decide_current
+        return decide_current(snap, sel, query)
     if query.profile_type == "product_benchmark":
         benchmark, reference = read_benchmark_profile(
             snap, sel, channel=query.channel, version=query.version, conditions=query.conditions)

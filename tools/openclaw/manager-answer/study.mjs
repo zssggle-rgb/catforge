@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { capacityMentions, Clarify, explicitModels, modelText, requireInput, subjectPrefix } from "./study-kit.mjs";
 import { planReview, reviewIntent } from "./brand-review-plan.mjs";
 import { jointOrder } from "./joint-study.mjs";
+import { needChoice } from "./studies/need-choice.mjs";
 import { checkParticipants } from "./study-participants.mjs";
 import { consumePricingTicket } from "./confirmed-pricing.mjs";
 import { marketName } from "./studies/market-scope.mjs";
@@ -119,6 +120,8 @@ function innovationScope(ctx, leaders) {
 }
 
 function candidates(ctx, modules) {
+  const choice = needChoice(ctx, modules);
+  if (choice) return [choice];
   const matches = [];
   for (const [id, adapter] of modules) {
     const priority = adapter.match(ctx);
@@ -165,7 +168,8 @@ function ensureScope(args, ctx) {
   const channel = args.channel ?? args.trade_channel;
   requireInput(!ctx.channel || ctx.channel === channel, "此项研究不能忽略您指定的渠道，请确认该题支持的渠道范围。");
   requireInput(!channel || ctx.channels.includes(channel), "请明确要查询的渠道。");
-  requireInput(!ctx.dimension || args.conditions?.length, "该问题无法直接套用尺寸条件，请单独确认尺寸范围。");
+  requireInput(!ctx.dimension || args.conditions?.length ||
+    ctx.question === "CS-01" && args.need_choice?.opening, "该问题无法直接套用尺寸条件，请单独确认尺寸范围。");
 }
 
 // Compare the actual requests across a numbered reply. Hide the values in
@@ -533,6 +537,11 @@ function prepare(selected, ctx, constraints, resume) {
   const { id: question, adapter } = selected;
   // Only studies binding a literal market may treat a channel as part of
   // its label. Never edit the original prompt or another study's scope.
+  if (selected.choiceChannels) {
+    const channels = selected.choiceChannels;
+    ctx = { ...ctx, channels, channel: channels.length === 1 ? channels[0] : undefined };
+    constraints = { ...constraints, channels };
+  }
   let quotedMarkets;
   if (ctx.channels.length && ((question === "CI-01" && adapter.brandJoint?.(ctx)) ||
       ["BA-01", "BA-02", "BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-02", "CR-03", "CR-04"].includes(question))) {
