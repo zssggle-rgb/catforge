@@ -20,9 +20,9 @@ TOOLS = {
     "category_research", "claim_groups", "common_claim_graph", "competitor_graph",
     "criterion_graph", "criterion_groups", "fact_graph", "industry_graph", "parsed_graph",
     "scene_graph", "scene_groups", "sku_competition", "sku_profiles", "task_graph",
-    "task_groups", "team_brain", "value_battlefields",
+    "task_groups", "team_brain", "value_battlefields", "graph_refresh", "metric_graph",
 }
-CONFIGS = {"brain", "category-pipeline", "category-research", "fact-graph", "sku-profile"}
+CONFIGS = {"brain", "category-pipeline", "category-research", "fact-graph", "sku-profile", "metric-graph"}
 LINKS = {".agents/skills/" + skill: "../../skills/" + skill
          for skill in ("catforge-sku-profile", "catforge-common-selling-points")}
 

@@ -110,6 +110,9 @@ def catalogues(work, profile, files, model, seed):
 
 
 def material(doc):
+    if doc.get("schema") == "category-intake-v1":
+        from intake import semantic_rows
+        return semantic_rows(doc)
     items = {item["id"]: item for item in doc["items"]}
     slots = doc["source_slots"]
     edges = {(edge["from"], edge["relation"], edge["to"]) for edge in doc["relations"]}

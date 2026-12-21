@@ -1,0 +1,104 @@
+"""Join sealed SKU, claims and needs outputs to verified metrics without publishing."""
+import json
+from pathlib import Path
+from typing import TypedDict
+
+import need_checks
+import need_order
+from intake import read, require
+from run import digest
+
+
+class Inputs(TypedDict):
+    scope: dict
+    skus: list[str]
+    docs: dict
+    claims: dict
+    needs: dict
+    config: dict
+    roster: dict
+    params: dict
+    weekly: list[dict]
+
+
+def _lines(path, checksum):
+    require(not path.is_symlink() and digest(path) == checksum, f"来源变化 {path.name}")
+    with path.open() as stream:
+        for line in stream:
+            yield json.loads(line)
+
+
+def metrics(cfg, scope, identities):
+    path = Path(cfg["metrics"])
+    cert = read(path, cfg["metrics_sha256"])
+    require(cert["status"] == "verified" and all(cert[k] == scope[k] for k in ("category_code", "project_id"))
+            and cfg["config"]["market"]["periods"] == cert["weeks"], "成交版本、周期或范围不符")
+    root = path.parent
+    base = Path(cert["publication"]["metrics"])
+    require(not base.is_absolute() and ".." not in base.parts, "指标目录无效")
+
+    def rows(name):
+        rel = base / (name + ".jsonl")
+        return _lines(root / rel, cert["files"][str(rel)])
+
+    roster = {}
+    for item in rows("roster"):
+        sku = item["model_code"]
+        require(sku and sku not in roster, "机型缺失或重复")
+        roster[sku] = item
+    require(identities.keys() <= roster.keys(), "成交名单缺机型")
+    for sku, info in identities.items():
+        row = roster[sku]
+        require(row["model_name"] == info["model"] and row["brand_name"] == info["brand"],
+                f"名单同码异款 {sku}")
+    # Unprofiled models contribute to the observed pool, never to semantic joins.
+    selected = set(cfg["skus"])
+    if selected == identities.keys():
+        selected.update(roster)
+    observations = []
+    for row in rows("weekly"):
+        fact = row["data"]
+        require(fact["model_code"] in roster, "成交明细不在名单")
+        if fact["model_code"] in selected:
+            observations.append(fact)
+    return {k: roster[k] for k in sorted(selected)}, observations
+
+
+def parameters(cfg, scope, roster):
+    path = Path(cfg["facts"])
+    facts = read(path, cfg["facts_sha256"])
+    require(facts["batch_key"] == scope["fact_snapshot"], "规格和画像不在同一事实批次")
+    result = {s: {} for s in roster}
+    for node in _lines(path.parent / "nodes.jsonl", facts["output_sha256"]["nodes"]):
+        if node["kind"] != "parameter":
+            continue
+        fact = node["data"]
+        sku, key = fact["model_code"], fact["field"]
+        if sku in result:
+            require(key not in result[sku] or result[sku][key] == fact["raw"], "配置事实冲突")
+            result[sku][key] = fact["raw"]
+    return result
+
+
+def sources(cfg):
+    prior, order, scope, folder = need_order.prepare(Path(cfg["needs"]), cfg["needs_sha256"])
+    report = read(folder / "manifest.json", cfg["report_sha256"])
+    require(order == report["order"] and order["stage"] == "full" and report["status"] == "candidate"
+            and report["scope"] == scope and report["skus"] == sorted(prior["skus"]), "须绑定整批需求候选")
+    return prior, scope, folder, report
+
+
+def load(cfg) -> Inputs:
+    prior, scope, folder, report = sources(cfg)
+    docs, claims = need_order.materials(prior, scope)
+    graph = read(folder / "graph.json", report["graph_sha256"])
+    audit = read(folder / "audit.json", report["audit_sha256"])
+    require(need_checks.verify(graph, audit, docs, claims, scope) == report["counts"], "需求图回验失败")
+    identities = {d["identity"]["sku"]: d["identity"] for d in docs}
+    selected = sorted(cfg["skus"])
+    require(set(selected) <= identities.keys() and len(set(selected)) == len(selected), "语义名单越界")
+    roster, weekly = metrics(cfg, scope, identities)
+    return Inputs(scope=scope, skus=selected, docs={d["identity"]["sku"]: d for d in docs
+                                                   if d["identity"]["sku"] in roster},
+                  claims=claims, needs=graph, config=cfg["config"], roster=roster,
+                  params=parameters(cfg, scope, roster), weekly=weekly)
