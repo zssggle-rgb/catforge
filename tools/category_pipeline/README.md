@@ -9,11 +9,14 @@ python3 -B tools/category_pipeline/driver_basis_order.py "$PLAN" "$PLAN_SHA256" 
 
 在隔离目录准备 `action=index_driver_basis`、唯一 `run_id`、`commit`、`driver_basis_order.program_hash()` 对应的 `program_sha256` 和 `skus`。计划的 `plan`、`plan_sha256`、`manifest_sha256` 和 `review_sha256` 对应已验收的全量差异化批次。按同一来源追溯战场归属图、原料清单和五组单品结果。先指定跨品牌小样，仅额外读取其主榜对手的画像。全量通过 `pilot.path` 和 `pilot.sha256` 绑定小样独立验收单，复验小样全部画像与比较记录。OpenClaw 登记与核收，执行器整理材料，不调用分析模型。
 
-读取 `basis/<run_id>/manifest.json`，按其中的 `files.graph` 校验 `graph.json`。在工厂内部使用 `driver_basis` 的三个入口。
+读取 `basis/<run_id>/manifest.json`，按其中的 `files.graph` 校验 `graph.json`。在工厂内部使用 `driver_basis` 的四个入口。
 
 - `card(graph, sku, code)` 从本款的选择标准追溯购买问题、场景、产品回应、技术功能性能、参数、原句和完整出处。按因素稀疏存储，目录中本款没有关联的项返回 `unknown`。仅卖点提及的 `lead_only` 保留同一句指向的其他因素和原卖点，不补造标准。战场参数只作背景。未归类标准、理由和待核关系在 `profiles[sku]` 保留。
 - `compare_driver(graph, sku, peer, code)` 各自查询同一因素。两侧代码不同但共享利益时，额外列出原句线索，保留各自的原始归属。主榜关系的 `union` 含任一方有材料的因素，`right_only_topics` 提示对手主推而本款没有有效关联的战场。
-- `compare_reason(graph, sku, peer, reason)` 回看有向主榜上的核心购买理由。`tier` 按旧双侧引用、同战场同因素标准、共享利益、同战场、未对齐依次计数。各条路径同时保留。`local_standards` 独立返回双方单款标准，不能据此提升待核的战场归属。`unaligned_refs` 与 `needs_context` 供优先核对，未自动否决旧审核。原段落只提供对象与条件。不同方法、承诺与标称值均不能单独证明实测效果、独有或溢价。
+- `compare_pair(graph, sku, peer)` 先读主榜方向摘要。按本品购买理由定位双方引文、线索和相关配置登记。另列仅一侧有主推材料的战场，即使反向未入榜也能读到对方购买理由。多项标准按组保留。标称值同时保留单位和条件待核状态。摘要中的 `recheck_only` 仅在当前无正文时回看过往有效对照的原始条件。
+- `compare_reason(graph, sku, peer, reason)` 按理由展开。旧 `material.tier` 记录来源路径，当前读取层级看 `reading.basis`。对方的 `right.evidence`、`right.leads` 和 `right.review_only` 分别用于查阅正文、寻找查证方向、复核旧引文。卖点、配置和战场线索均不自动成为双方证据。撤回和待核旧引文不得通过旧对照重新进入摘要。原段落只提供对象与条件。不同方法、承诺与标称值均不能单独证明实测效果、独有或溢价。
+
+2026-12-21 奥维 A 隔离候选 `b588fc64` 使用同一封存上游 `df229-f3`。修订后小样 `read229-cmi-p2` 独立单 `c5b9c08633d0`，覆盖 60 款本品、含竞品 192 份画像、282 个方向。通过后全量 `read229-cmi-f1` 清单 `4580fe5aa07d`、图 `2cd2d6760e0d`、独立单 `90dd44db77f9`。小样与全量逐项一致，逆序重建一致。361 款、1,422 个方向、4,557 项中，3,219 项可查对方正文、809 项仅线索、529 项未知。按旧版实际读取的对方引文重算，原来缺引文的 1,143 项有 698 项增加线索，445 项仍未知。另有 195 项旧有引文降为线索或未知。依据分层未增加分析模型调用，OpenClaw 仍负责登记与核收。仅验收比较依据，未切换正式图或专家入口。
 
 2026-12-21 奥维 A 隔离候选以 `0c0b6d2f` 读取 `df229-f3`。小样 `drv229-6qx-p1` 独立单 `b9a7f1c4a440`。全量 `drv229-6qx-f1` 清单 `bdc012910ab0`、图 `56ec5d33f225`、独立单 `992d8ba188c4`。361 款共 3,959 组标准依据，5,531 组仅有卖点。4,557 项主榜理由中 3,055 项有双侧旧引文或同战场比较材料，另有 281 项仅从双方单品标准找回候选。验收范围限来源、分层与查阅能力，尚未验证智能体经营回答、跨品类表现或正式发布。
 
