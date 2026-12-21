@@ -227,10 +227,11 @@ function battlefieldScope(choice, catalogMatch, ctx) {
 // A competitor's observed price or copy change can resemble a request
 // to change our own offer. Only suppress actions tied to an observation.
 const action = /上新|改款|换代|调价|降价|涨价|提价|调整(?:卖点|文案|价格)|(?:卖点|文案|价格)调整|换卖点/u;
-const actionList = "(?:" + action.source + ")(?:[、和与及或](?:" + action.source + "))*";
+const actionList = "(?:" + action.source + ")(?:[、和与及或跟](?:" + action.source + "))*";
 const actionSummary = new RegExp(actionList + "的?情况(?:如何)?(?=$|[，,。？！?!；;])", "gu");
 const observed = new RegExp([
   "(?:有(?:没有)?|是否)过?" + actionList,
+  actionList + "有(?:过吗|吗|没)(?=$|[，,。？！?!；;])",
   actionList + "(?:有何|有什么|有哪些)?(?:变化|变动|过|了)",
   "卖点(?:有(?:没有)?|是否)调整",
 ].join("|"), "gu");
@@ -239,7 +240,8 @@ const observed = new RegExp([
 // explicit observations such as “有过调价吗” and “改款情况怎样”.
 function separateAction(part) {
   if (/我方|我们|我品|我司|自家|建议|试价|试算|(?:如何|怎么)(?:改|调)/u.test(part)) return true;
-  const rest = part.replace(actionSummary, " ").replace(observed, " ");
+  if (part.search(actionSummary) >= 0) return false;
+  const rest = part.replace(observed, " ");
   return action.test(rest) && !/情况|变化|变动|趋势|变了|变没|有没有|是否有/u.test(rest);
 }
 

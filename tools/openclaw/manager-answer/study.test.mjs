@@ -79,7 +79,9 @@ if (existsSync(new URL("./studies/CR-02.mjs", import.meta.url))) {
         await clarify(separate + "？" + history);
       }
     }
-    for (const second of ["降价有变化吗", "改款情况怎样", "降价有没有变化", "改款变了吗", "有过改款吗", "有过调价吗"]) {
+    assert.equal((await plan("美菱冰箱最近上新跟改款情况如何？", unexpected)).question, "CR-02");
+    for (const second of ["降价有变化吗", "改款情况怎样", "降价有没有变化", "改款变了吗", "有过改款吗", "有过调价吗",
+      "改款有吗", "改款有过吗", "改款有没"]) {
       const task = await plan("美菱冰箱最近上新情况如何，" + second + "？", unexpected);
       assert.equal(task.question, "CR-02", second);
     }
