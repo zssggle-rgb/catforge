@@ -1,7 +1,7 @@
 """Public 1.3 DTOs. One checked report feeds structured and text clients."""
-from typing import Literal
+from typing import Generic, Literal, TypeVar
 
-from pydantic import Field, JsonValue, model_validator
+from pydantic import Field, model_validator
 
 from .brief import Options
 from .catalog import Record, Text, require
@@ -142,7 +142,10 @@ class Report(Record):
     sections: tuple[Section, ...] | None = None
 
 
-class Result(Record):
+Payload = TypeVar("Payload")
+
+
+class Result(Record, Generic[Payload]):
     schema_version: Literal["1.3"] = "1.3"
     status: Literal["ok", "partial", "choose_model", "unavailable", "unsupported_view", "stale_analysis"]
     view: Text
@@ -158,7 +161,7 @@ class Result(Record):
     scope: Scope | None = None
     report: Report | None = None
     provenance: Sources | None = None
-    data: dict[str, JsonValue] | None = None
+    data: Payload | None = None
     gaps: tuple[Text, ...] = ()
     follow_ups: tuple[Question, ...] = ()
     reply: Question | None = None

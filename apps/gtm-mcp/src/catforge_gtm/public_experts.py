@@ -15,12 +15,14 @@ from .products import PairRequest, PerformanceRequest, compare, performance
 from .public_business import business
 from .public_competition import dynamics, relations
 from .public_contract import Competition, Monitor, Pair, Question, Result, Scope, Single
+from .public_data import CompetitionData, MonitorData, PairData, SingleData
 from .public_legacy import IMPACT, PAIR, READ_ONLY, SINGLE
 from .public_monitor import overview
 from .public_pair import pair
 from .public_report import Document, subject
 
 METHOD = "gtm-public-1.3.0"
+DATA = {IMPACT: CompetitionData, SINGLE: SingleData, PAIR: PairData, MONITOR: MonitorData}
 VIEWS = {"business_performance", "diagnosis", "competitive_comparison", "dynamics"}
 REGISTRY = {
     IMPACT: (Competition, "按我品正查、按竞品反查。dynamics 核对连续压力，不能据此认定转单。"),
@@ -164,6 +166,7 @@ def _prepare(snapshots, tool, query, token):
         payload.update(report=payload["report"].model_copy(update={"sections": None}),
                        data=to_jsonable_python(doc.data))
     key = hmac.digest(token.encode(), digest.encode(), "sha256")
+    payload["data"] = DATA[tool].model_validate(payload["data"]).model_dump(mode="json", exclude_unset=True)
     return payload, prefix, key, original
 
 
@@ -224,8 +227,8 @@ async def finish(context, prepared, query):
 
 
 def workflows(snapshots, token):
-    schema = Result.model_json_schema(mode="serialization")
     def spec(name, request, description):
+        schema = Result[DATA[name]].model_json_schema(mode="serialization")
         tool = types.Tool(name=name, description=description + " 支持授权编码、完整型号或冰箱品牌加容量。"
                           "detail=full 展开，沿用原 version 和 analysis_id。",
                           inputSchema=request.model_json_schema(), outputSchema=schema, annotations=READ_ONLY)

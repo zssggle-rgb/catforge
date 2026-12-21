@@ -27,14 +27,14 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-async def request(url, token, arguments, verify=False, *, name=TOOL, verify_weekly=False):
+async def request(url, token, arguments, verify=False, *, name=TOOL, verify_weekly=False, public=False):
     verify = verify or verify_weekly
     require(not verify or name == TOOL, "验证模式需要反查工具")
     checks = {}
     if verify:
-        async with httpx.AsyncClient(trust_env=False) as public:
+        async with httpx.AsyncClient(trust_env=False) as unauthenticated:
             for auth in ("", "Bearer invalid"):
-                denied = await public.post(url, headers={"Authorization": auth} if auth else {})
+                denied = await unauthenticated.post(url, headers={"Authorization": auth} if auth else {})
                 require(denied.status_code == 401, "未拒绝无效凭据")
         checks["invalid_auth"] = 401
     headers = {"Authorization": "Bearer " + token}
@@ -47,7 +47,7 @@ async def request(url, token, arguments, verify=False, *, name=TOOL, verify_week
                     checks["session"] = "established"
                 listing = await session.list_tools()
                 tools = [t.name for t in listing.tools]
-                if verify and url == "http://127.0.0.1:8765/mcp/gtm":
+                if verify and public:
                     require(tools == [TOOL, PERFORMANCE, COMPARE, MONITOR], "公网工具清单异常")
                 if verify and MONITOR in tools:
                     overview = await session.call_tool(MONITOR, {})
@@ -249,7 +249,8 @@ def main():
     if not token:
         parser.error("缺少客户端凭据")
     url = f"http://127.0.0.1:{options.port}/mcp/gtm"
-    receipt = asyncio.run(request(url, token, args, options.verify, name=name, verify_weekly=options.verify_weekly))
+    receipt = asyncio.run(request(url, token, args, options.verify, name=name, verify_weekly=options.verify_weekly,
+                                  public=options.port == 8765))
     if options.report:
         if options.monitor:
             print(receipt["text"])

@@ -3,7 +3,9 @@ import asyncio
 import hashlib
 import json
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -11,6 +13,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from catforge_gtm.public_api import public_application
+from catforge_gtm.pair_study import aligned_claim
 from catforge_gtm.public_contract import Competition, Monitor, Pair, Single
 from catforge_gtm.public_legacy import IMPACT, MONITOR, PAIR, SINGLE, legacy
 from test_categories import samples
@@ -179,3 +182,51 @@ def test_window_missing_zero_and_roles():
 def test_request_boundaries(cls, params):
     with pytest.raises(ValueError):
         cls(**params)
+
+
+def test_alias_requires_selection_and_role_and_version():
+    async def run():
+        snaps = collection()
+        ice = snaps[CODE]
+        for sku in ("A", "B"):
+            item = ice.catalog.products[sku]
+            ice.catalog.products[sku] = item.model_copy(update={"brand": "示例", "model": "BCD-510" + sku})
+        alternate = replace(ice, scope=ice.scope.model_copy(update={"category_code": "TV"}))
+        app = public_application({CODE: ice, "TV": alternate}, "fixture")
+        async with app.router.lifespan_context(app), session(app, "1.3") as (c, _, _):
+            for tool, args in [(MONITOR, dict(product="示例510")), (IMPACT, dict(own="示例510")),
+                               (PAIR, dict(own="示例510", competitor="X")), (SINGLE, dict(own="示例510"))]:
+                response = await ask(c, tool, category_code=CODE, **args)
+                assert response["status"] == "choose_model" and "data" not in response
+                assert [x["sku"] for x in response["options"]] == ["A", "B"]
+                assert (await ask(c, tool, category_code=CODE, version="stale", **args))["status"] == "stale_analysis"
+            assert (await ask(c, IMPACT, category_code="TV", own="A"))["status"] == "unsupported_view"
+            assert (await ask(c, SINGLE, category_code="TV", own="B", view="diagnosis"))["status"] == "unsupported_view"
+    asyncio.run(run())
+
+
+def test_only_responses_for_aligned_axes_with_quotes():
+    a = SimpleNamespace(point=SimpleNamespace(name="嵌入"), quotes=["q"], common_codes=["width"], prerequisites=())
+    b = SimpleNamespace(point=None, quotes=(), common_codes=["energy"])
+    need = SimpleNamespace(factor="参数", criteria=[SimpleNamespace(responses=[a, b])])
+    assert "未见直接回应" in aligned_claim("甲", need, ("energy",))
+    assert aligned_claim("甲", need, ("width",)) == "甲主打嵌入"
+
+
+def test_missing_week_and_zero_have_different_pressure_reasons():
+    async def run():
+        for reason in ("missing_weeks", "undefined_price"):
+            snaps = collection()
+            cat = snaps[CODE].catalog
+            old = cat.retail["X"]
+            zero = old[-1].model_copy(update={"quantity": 0, "amount": 0})
+            cat.retail["X"] = old[:-1] if reason == "missing_weeks" else (*old[:-1], zero)
+            app = public_application(snaps, "fixture")
+            async with app.router.lifespan_context(app), session(app, "1.3") as (c, _, _):
+                args = dict(category_code=CODE, competitor="X", view="dynamics", detail="full")
+                r = await ask(c, IMPACT, **args)
+                assert r["status"] == "partial" and r["data"]["signals"][0]["reason"] == reason
+                assert "双方缺少" not in str(r["gaps"])
+                if reason == "undefined_price":
+                    assert r["data"]["signals"][0]["comparisons"][-1]["other_minus_own_cny"] is None
+    asyncio.run(run())
