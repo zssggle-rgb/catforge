@@ -232,21 +232,36 @@ function battlefieldScope(choice, catalogMatch, ctx) {
 // A competitor's observed price or copy change can resemble a request
 // to change our own offer. Only suppress actions tied to an observation.
 const action = /上新|改款|换代|调价|降价|涨价|提价|调整(?:卖点|文案|价格)|(?:卖点|文案|价格)调整|换卖点/u;
-const actionList = "(?:" + action.source + ")(?:[、和与及或](?:" + action.source + "))*";
+const actionList = "(?:" + action.source + ")(?:[、和与及或跟](?:" + action.source + "))*";
+const actionSummary = new RegExp(actionList + "的?情况(?:如何)?(?=$|[，,。？！?!；;])", "gu");
 const observed = new RegExp([
   "(?:有(?:没有)?|是否)过?" + actionList,
+  actionList + "有(?:过吗|吗|没)(?=$|[，,。？！?!；;])",
   actionList + "(?:有何|有什么|有哪些)?(?:变化|变动|过|了)",
   "卖点(?:有(?:没有)?|是否)调整",
 ].join("|"), "gu");
+
+// In a second clause the verb alone never tells us who should act. Keep
+// explicit observations such as “有过调价吗” and “改款情况怎样”.
+function separateAction(part) {
+  if (/我方|我们|我品|我司|自家|建议|试价|试算|(?:如何|怎么)(?:改|调)/u.test(part)) return true;
+  if (part.search(actionSummary) >= 0) return false;
+  const rest = part.replace(observed, " ");
+  return action.test(rest) && !/情况|变化|变动|趋势|变了|变没|有没有|是否有/u.test(rest);
+}
 
 // Mixed requests may be declined by every adapter. Do not let the fallback
 // classifier turn two questions into a claim about a single brand.
 function checkHistoryConflict(ctx) {
   if (!ctx.category || ctx.models.length) return;
   const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
+  if (text.search(actionSummary) >= 0) {
+    requireInput(!text.split(/[，,。？！?!；;]/u).some(separateAction),
+      "请确认是追问竞争品牌已发生的动作，还是为我方拟定调整方案。");
+  }
   const other = /(?:我们|我方|我品|我司|自家)[^，,。？?！!；;]{0,20}?(?:调价|跟价|定价|涨价|降价)|(?:怎么|如何)定价|跟价/gu;
   const rest = text.replace(other, " ");
-  requireInput(rest === text || rest.search(observed) < 0,
+  requireInput(rest === text || (rest.search(observed) < 0 && rest.search(actionSummary) < 0),
     "请分开查询竞争品牌已发生的动作和我方价格问题。");
 }
 
@@ -255,8 +270,11 @@ function historyScope(matches, ctx, constraints) {
   if (!match || !ctx.category || ctx.models.length ||
       matches.some(m => m.priority !== 2 || !["CR-02", "CS-01", "PS-01"].includes(m.id))) return;
   const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
-  if (/怎么|如何|要不要|该不该|建议|打算|计划|试价|试算|假如|如果|应该|需要|将来|明天|下周|[%％]/u.test(text)) return;
-  const prompt = text.replace(observed, " ");
+  // Hide “调价情况如何” only to break a tie. A single study still
+  // handles its full question, including a second historical clause.
+  const intent = matches.length > 1 ? text.replace(actionSummary, " ") : text;
+  if (/怎么|如何|要不要|该不该|建议|打算|计划|试价|试算|假如|如果|应该|需要|将来|明天|下周|[%％]/u.test(intent)) return;
+  const prompt = intent.replace(observed, " ");
   // Price wording can suppress the copy matcher and vice versa. Check
   // for another action even when its adapter was not among the leaders.
   if (prompt === text) return;
