@@ -98,11 +98,11 @@ def _study(snapshots, q, question):
     # presentation, not to the original study's default recommendations.
     args = q.model_dump(exclude={"compact", "prompt", "plan", "with_evidence", "follow_up",
                                  "trade_channel", "focus"})
+    snap = select(snapshots, q)
     if question in ("PR-05", "CI-04"):
         from .profile_study import build
         data = get_sku_profile(snapshots, ProfileRequest.model_validate(args))
     else:
-        snap = select(snapshots, q)
         args.pop("category_code", None)
         if question == "CR-06":
             from .pair_study import build
@@ -115,7 +115,13 @@ def _study(snapshots, q, question):
             if q.own_skus:
                 args["own_skus"] = [value if value in snap.catalog.grant.own else unique(snap, "own", value)
                                     for value in q.own_skus]
+            if snap.category_pack:
+                from .category_reports import relations
+                return relations(snap, q.model_copy(update={"own_skus": args.get("own_skus")}), private=True)
             data = explain_impact(snap, ImpactRequest.model_validate(args))
+    if snap.category_pack:
+        from .category_reports import study
+        return study(snap, data, q, question, build)
     return present(data, q, question, build)
 
 

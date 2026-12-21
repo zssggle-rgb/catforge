@@ -53,7 +53,9 @@ def _profile(profile, product, b, roles, market, drivers, materials):
 
     groups = defaultdict(list)
     for h, reason in b["reasons"].items():
-        members = [code for code in points if set(reason["refs"]) & set(b["points"][code]["basis"])]
+        members = [code for code in points if set(reason["refs"]) & set(b["points"][code]["basis"])
+                   and any(b["demand"].get(k, {}).get("response", {}).get("edges", {}).get(
+                       code, {}).get("role") == "直接回应" for k in reason["standards"])]
         if not members:
             continue
         role = "本款价值主张" if reason["role"] == "核心" else "支撑与配套卖点"
@@ -98,7 +100,8 @@ def _profile(profile, product, b, roles, market, drivers, materials):
             link("audience", key, target, "同题目标客群", local=ref, question=number)
         for h in groups[key]:
             link("battlefield", key, sku + "/" + h, "本题回应产品分组", group=h, **ev)
-        fields = tuple(vp for vp, field in roles.items() if set(field["direct"]) & set(common))
+        fields = tuple(vp for vp, field in roles.items() if set(field["direct"]) & set(common)
+                       or set(field["reasons"]) & set(groups[key]))
         for vp in fields:
             link("battlefield", vp, key, "购买问题支持入场", field=vp, question=number)
         paths = []
@@ -113,9 +116,14 @@ def _profile(profile, product, b, roles, market, drivers, materials):
                                   quote=quotes[code][0]["text"] if code else None,
                                   evidence_ids=tuple(dict.fromkeys(p["evidence_id"] for p in quotes[code])),
                                   fields=fields, conditional=()))
+        links = [{"group": h, "role": b["reasons"][h]["role"], "standard": key}
+                 for h in groups[key] if any(set(b["reasons"][h]["refs"]) & set(b["points"][c]["basis"])
+                                             for c in direct)]
+        levels = {"核心": "核心选购因素", "重要": "重点比较因素", "辅助": "辅助考虑因素"}
+        priority = next((v for k, v in levels.items() if any(x["role"] == k for x in links)), "待核")
         profile.questions.append(Question(node=key, number=number, text=row["question"], factor=concern,
-                                          role="待核", market=market, assignment="品类选择标准",
-                                          role_evidence=(), paths=paths))
+                                          role=priority, market=market, assignment="厂家主张与选择标准直接关联",
+                                          role_evidence=links, paths=paths))
 
 
 def build_projection(snapshot, root, markets, drivers, roles, basis, digest):
@@ -140,6 +148,9 @@ def build_projection(snapshot, root, markets, drivers, roles, basis, digest):
         meta = root["products"][sku]
         b, r = basis["profiles"][sku], roles[sku]
         identity = b["identity"]
+        if identity.get("brand"):
+            product = product.model_copy(update={"brand": identity["brand"]})
+            catalog.products[sku] = product
         require((sku, product.model, meta["source"], segment, segment, set(meta["topics"])) ==
                 (identity["sku"], identity["model"], b["source_sha256"], meta["market"], r["segment"],
                  set(r["fields"])), "品类画像与机型不一致")
@@ -172,10 +183,15 @@ def read_peers(catalog, cards, topics, graph, edition):
         require(node["model"] == catalog.products[sku].model and node["segment"] == card["segment"]
                 and card["outgoing"] == [row["sku"] for row in main[sku]], "跟踪关系与总图不一致")
         rankings.boards[sku] = board
+        card["tracking"] = {}
         for row in main[sku]:
             peer = row["sku"]
             if peer not in cards:
                 continue
+            tracking = {key: row[key] for key in (
+                "rank", "same", "joint", "covered", "other", "backup", "close", "current", "persistent", "unknown")}
+            tracking["same_segment"] = card["segment"] == cards[peer]["segment"]
+            card["tracking"][peer] = tracking
             shared = "、".join(topics[k] for k in row["joint"])
             explanation = f"主要跟踪第{row['rank']}位。" + (f"双方主打{shared}。" if shared else "共同主打待核。")
             ref = f"{edition.version}/tracking/{sku}/{peer}"
