@@ -20,6 +20,10 @@
 
 ## 实现与原件
 
+指定观察周时须含年份，例如 26W03。“第3周”先补问年份，“最近三周”按长度处理。若同时指定周码和最新周，先确认取哪一期。登记名或型号中出现的周码不参与计算。对标的同档参照周由对应的价带资料提供，单列说明，不代替上述经营期。
+
+需求键沿用 CI-03。先用通用任务码。仅当本款该题未映射任务时，才可使用同一条直接回应上的通用关注点码。一个问题可有多条回应，不能把邻近标准的关注点移给首位主张。对标款须满足锁定的那项需求和相同标准、前提，不能凭相同题号或其他共同任务通过。
+
 - [入口](../../../tools/openclaw/manager-answer/studies/need-choice.mjs)在互斥判定之前识别同题多种动作取舍。[单款 Skill](../../../tools/openclaw/skills/catforge-product-definition/studies/CS-01.md)和[全线 Skill](../../../tools/openclaw/skills/catforge-market-map/studies/PI-03.md)沿用分题号。仅从回执选事实、行动与追问，不写入新业绩假设。
 - [当前产品](../../../apps/gtm-mcp/src/catforge_gtm/need_current.py)复用 `get_sku_profile` 的 `profile_type=message_strategy`。传 `sku`、`message_focus`、`need_choice`。按需加 `focus_need`、`conditions`、`competitor`、成交 `channel`。柜位单列 `need_choice.opening`。原厂资料不按成交渠道过滤。每源只比最近一条授权历史稿，日期、出处、标题与同一句所列前提另存，不推测线上现状。只有指定对手和渠道才调用 PI-02 对照。需要传播时传入 `need_choice.campaign` 及可选 `script`，分别复核同版主张与物料绑定。
 - [全线取舍](../../../apps/gtm-mcp/src/catforge_gtm/need_supply.py)复用 `get_market_size` 的 `view=portfolio_plan`，传 `category_code`、`brand`、`market`、`channel`、`line_need` 和可选的 `line_band`、`week`、`weeks`、`compare_week`。不能同时试撤。单款已给基础市场和渠道且能锁定通用任务时同样复核全线。PI-03 的经营期与 PI-01 的末周分开，价带沿用本版规则适用期。以同任务、同价值、同档的直接回应及同一字段下至少两款正成交参考交叉核实，重复标签按 SKU 去重。仅双方均通过且没发现其他现款或待核成员时，才保留补位试验。缺货、工程可行性、成本和需求验证仍须单独查。

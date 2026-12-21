@@ -62,6 +62,24 @@ test("wave 6 binds only channels outside the market, brand and tier, also in a n
   }
 });
 
+test("wave 6 keeps explicit weeks distinct from spans and from model or market codes", async () => {
+  for (const subject of ["品牌「样牌」全线，需求键task:b","XY-526W03A，Q1"]) {
+    const q = "冰箱，专业电商，基础市场「厨房26W05」，"+subject+"，"+question;
+    for (const period of ["第3周","第３周","第三周","W03","26W03和最新"])
+      await assert.rejects(stop(period+"，"+q),e=>e instanceof Clarify && /年份/.test(e.message),period);
+    for (const [term,weeks,week] of [["最近三周",3],["26W03",1,"26W03"],["截至26W08最近四周",4,"26W08"]]) {
+      const {args} = await ask(term+"，"+q);
+      const choice = args.need_choice ?? args;
+      assert.equal(choice.market,"厨房26W05");
+      assert.equal(choice.weeks,weeks);
+      assert.equal(choice.week,week);
+      if (args.need_choice) assert.equal(args.sku,"XY-526W03A");
+    }
+  }
+  const {args} = await ask("冰箱，XY-526W03A，Q1，"+question);
+  assert.equal(args.need_choice.week,undefined);
+});
+
 test("wave 6 retains ownership and scope through both model picks", async () => {
   const choose = (field,brand,prefix) => ({read:()=>({status:"choose_model",field,options:["A","B"].map(s=>({
     brand,model:prefix+s,sku:prefix+s,category_code:"REFRIGERATOR",version:"v1"}))})});

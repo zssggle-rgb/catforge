@@ -37,7 +37,7 @@ const label = /(?:主)?品牌\s*[是为：:]?\s*[「“"]([^」”"]+)[」”"]/
 const door = /(?:单门与两门|多门|三门|对开门)冰箱/gu;
 const task = /(?:需求键|任务键|需求编码)?\s*[「“"]?((?:task|concern):[a-zA-Z0-9_./-]+)[」”"]?/gu;
 const band = /(?:价带|价格带|价档)\s*[是为：:]?\s*[「“"]([^」”"]+)[」”"]/gu;
-const windowWords = /(?:20)?\d\dW\d\d|(?:最近|近|过去|前|各)?(?:[零一二两三四五六七八九十]+|\d+)(?:个)?(?:业务)?周/giu;
+const windowWords = /(?<![A-Z0-9-])(?:20)?\d\dW\d\d(?![A-Z0-9-])|(?:最近|近|过去|前|各)?(?:[零一二两三四五六七八九十]+|\d+)(?:个)?(?:业务)?周/giu;
 const dimensions = /(机身|整机|柜位|橱柜|柜体|预留位?|开口)的?净?([宽深厚])度?(不超过|不能超过|不得超过|最多|最大为?|上限为?|≤|为|仅|只有)?(\d+(?:\.\d+)?)(厘米|毫米|mm|cm)(以内|以下)?/giu;
 const drawer = /(?:开门)?90(?:度|°)(?:开门)?(?:时|能|可|要|须|需|可以|要求)*(?:完整|全部|整只|整个)(?:取出|拿出|抽出|拉出)抽屉/gu;
 const words = new RegExp([
@@ -62,16 +62,22 @@ function filters(ctx) {
     text = text.replace(pattern," ");
     return matches[0]?.[column].trim();
   }
-  const named = take(marketName), simple = take(door, 0);
-  const brand = take(label), need = take(task), tier = take(band);
+  const named = take(marketName), brand = take(label), tier = take(band);
+  const simple = take(door, 0), need = take(task);
   requireInput([named,brand,tier].every(name=>name===undefined || name && !/^(?:专业|平台)电商$/u.test(name)),
     "请核对完整登记名。不能把一个成交渠道当作市场、品牌或价档。");
   requireInput(!(named && simple) && ctx.channels.length <= 1 && !/除外|排除|只做|不做新品|不考虑|不用改|撤款|撤掉机型|试算|移除|淘汰|下架产品|华[南北东西中]|旗舰店|专营店|全渠道|其他渠道|预算|高端|元以内/u.test(text),
     "请保留一项需求和一个交易范围。联合判断不能代为撤款或排除其他现款。");
   const market = named ?? simple;
-  requireInput(!(brand || tier || ctx.dates.length) || market, "品牌、周窗和价带须与一个基础市场一起指定。");
+  // A week-like sequence in the selected model or a registered label
+  // must not set a sales window. A span is distinct from an ordinal week.
+  const outside = scopeText(text,ctx.models);
+  requireInput(!/第[零一二两三四五六七八九十\d]+(?:个)?(?:业务)?周|(?<!\d)W\d{1,2}/u.test(outside) &&
+    !(/最新|本期|当周/u.test(outside) && /\d\dW\d\d/u.test(outside)),
+    "请给出含年份的完整业务周码（如 26W03），或单独查询最新一周。");
+  requireInput(!(brand || tier || outside.match(windowWords)) || market, "品牌、周窗和价带须与一个基础市场一起指定。");
   requireInput(!market || ctx.channel, "请指定专业电商或平台电商，按同渠道复核全线。");
-  const window = periods(text);
+  const window = periods(outside);
   text = text.replace(windowWords," ").replace(/(?:专业|平台)电商/gu," ");
   const choice = { ...window, ...(brand && { brand }), ...(market && {market}),
     ...(tier && {band:tier}), ...(need && {need}) };

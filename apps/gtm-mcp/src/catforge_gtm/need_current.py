@@ -2,6 +2,7 @@
 
 from .catalog import ProductScope, Selector, normalized, require
 from .conditions import Dimension, check_condition
+from .consumer_map import _basis
 from .demand import read_consumer_demands
 from .knowledge import read_products
 from .market_size_report import SizingRequest, get_market_size
@@ -63,14 +64,28 @@ def _published(copies, claim):
             + status + "历史记录不能证明当前仍在投。")
 
 
+def _includes(need, key, response=None):
+    # CI-03 only uses concern codes when no task was mapped. A concern
+    # from another response to the same question must not qualify this one.
+    kind, tags = _basis(need)
+    prefix, _, code = key.partition(":")
+    return kind == prefix and code in tags and (kind == "task" or response is None or
+                                               any(tag.code == code for tag in response.common))
+
+
 def _focus(demand, query):
-    key = query.need_choice.need
-    if not key:
-        return query.focus_need
     matching = [n for n in demand.needs if (not query.focus_need or n.number == query.focus_need)
-                and key in tasks(n)]
-    require(len(matching) == 1, "请核对本款题号与同一通用任务键，不能用另一款的题号")
-    return matching[0].number
+                and _includes(n, query.need_choice.need)]
+    require(matching, "请核对本款题号与同一通用需求键，不能用另一款的题号")
+    require(len(matching) == 1, "该需求对应多个选购问题，请选本款的" + "、".join(n.number for n in matching))
+    return matching[0]
+
+
+def _peer_questions(demand, key, route):
+    return tuple(sorted(n.node for n in demand.needs if any(
+        c.standard == route.standard and any(
+            r.point and r.quotes and r.prerequisites == route.prerequisites and _includes(n, key, r)
+            for r in c.responses) for c in n.criteria)))
 
 
 def _measure(check):
@@ -85,7 +100,7 @@ def _measure(check):
     return f"{target}，{state[check.status]}。"
 
 
-def _comparison(snap, query, own, checks, route, claim):
+def _comparison(snap, query, own, checks, route, claim, keys):
     version = snap.version
     peer, peer_checks, peer_nodes = None, (), ()
     label = "".join(map(_measure, checks))
@@ -111,11 +126,8 @@ def _comparison(snap, query, own, checks, route, claim):
                     and identity(pair.competitor.definition.product) == peer and
                     tuple(o.target for o in p.obstacles) == checks, "对照的机型、条件或版本不一致")
             # A criterion and its prerequisites must travel with each side.
-            peer_nodes = tuple(sorted(n.node for n in pair.competitor.demand.needs
-                                      if claim and set(tasks(n)) & set(tasks(route)) and
-                                      any(c.standard == route.standard and any(
-                                          r.prerequisites == route.prerequisites and r.quotes and r.point
-                                          for r in c.responses) for c in n.criteria)))
+            if claim and len(keys) == 1:
+                peer_nodes = _peer_questions(pair.competitor.demand, keys[0], route)
             matched = [a for a in p.alignments if claim and a.question_nodes[0] == claim.need_node
                        and a.question_nodes[1] in peer_nodes and a.status == "trial"]
             comparable = bool(matched and p.in_group)
@@ -124,6 +136,8 @@ def _comparison(snap, query, own, checks, route, claim):
             peer_checks = tuple(o.competitor for o in p.obstacles if o.competitor is not None)
             refs.update(k for c in peer_checks for o in c.observations for k in o.evidence_ids)
             label += f"对标{peer.model}按相同量法核对。" + "".join(map(_measure, peer_checks))
+            if period:
+                label += f"同档参照取{query.channel}的{period}，不替代全线经营窗口。"
             if comparable and any(o.verdict == "alternative" for o in p.obstacles):
                 label += "有本款未通过而对照款通过的硬限制，优先做同条件改款试验。"
     hard = any(c.status == "fail" for c in checks)
@@ -208,7 +222,8 @@ def decide_current(snap, selector, query):
     focus = query.focus_need
     if choice.need:
         demand, = read_consumer_demands(snap, [selector], version=snap.version).values()
-        focus = _focus(demand, query)
+        selected = _focus(demand, query)
+        focus = selected.number
     common = dict(**base, focus_need=focus, message_focus=query.message_focus)
     original = get_sku_profile(by_category, ProfileRequest(**common, profile_type="message_strategy"))
     strategy = original.strategy
@@ -221,12 +236,15 @@ def decide_current(snap, selector, query):
     route = message.routes[0] if message else None
     keys = (choice.need,) if choice.need else tasks(route) if route else ()
     if claim and choice.need:
-        require(choice.need in tasks(route), "首位主张不属于当前需求")
+        require(selected.node == claim.need_node and any(
+            c.node == claim.criterion_node and any(r.point and r.point.node == claim.point_node
+                and _includes(selected, choice.need, r) for r in c.responses) for c in selected.criteria),
+            "首位主张不属于当前需求的直接回应，请核对选购标准")
     quotes = tuple(q.excerpt for q in message.point.quotes) if message else ()
     checks = tuple(check_condition(current, c) for c in query.conditions)
     hard = any(c.status == "fail" for c in checks)
     uncertain = choice.opening is not None or any(c.status == "unknown" for c in checks)
-    peer, peer_checks, peer_nodes, iteration = _comparison(snap, query, own, checks, route, claim)
+    peer, peer_checks, peer_nodes, iteration = _comparison(snap, query, own, checks, route, claim, keys)
     fact = (f"本款厂家原话「{quotes[0]}」，对应「{route.question}」的标准「{route.standard}」。"
             if message else strategy.gaps[0] if scoped else "仅核实所给尺寸条件，不借其他任务的卖点。")
     if route:

@@ -12,9 +12,10 @@ from jsonschema import validate
 
 from catforge_gtm import cli
 from catforge_gtm.catalog import ProductScope
+from catforge_gtm.demand import Target
 from catforge_gtm.market_size import SizingFilter
 from catforge_gtm.market_size_report import SizingRequest, get_market_size
-from catforge_gtm.need_current import check_copy
+from catforge_gtm.need_current import _peer_questions, check_copy
 from catforge_gtm.need_supply import common_trial, reconcile
 from catforge_gtm.new_product import read_new_product_plan
 from catforge_gtm.observations import CopyRevision, Observations, Window
@@ -172,6 +173,38 @@ def assets(withdrawn=False):
         row["resources"].append("素材许可")
     return dict(weeks=4, campaign=dict(goal="comparison", channels=[row]),
                 script=dict(channel="short_video", audience=None, scene=None))
+
+
+def test_question_codes_cannot_replace_the_locked_task_or_the_selected_response(store, profiles, monkeypatch):
+    identity = dict(product=store.catalog.view("A"), version=store.version, scope=store.scope)
+    definition, demand = [p.model_copy(update=identity) for p in _case(profiles)]
+    need, = demand.needs
+    criterion, = need.criteria
+    response, = criterion.responses
+    selected = Target(node="fit", code="fit", name="嵌入尺寸")
+    linked = response.model_copy(update=dict(common=(selected,), common_codes=("fit",)))
+    criterion = criterion.model_copy(update=dict(responses=(linked,)))
+    need = need.model_copy(update=dict(criteria=(criterion,), tasks=()))
+    demand = demand.model_copy(update=dict(needs=(need,)))
+    monkeypatch.setattr("catforge_gtm.profile.read_product_definitions", lambda *a, **k: {"A": definition})
+    for module in ("profile", "need_current"):
+        monkeypatch.setattr(f"catforge_gtm.{module}.read_consumer_demands", lambda *a, **k: {"A": demand})
+    args = dict(focus_need="Q1", message_focus=KITCHEN, need_choice={"need": "concern:fit"})
+    report = profile(store, **args)
+    assert report.strategy.claim and report.strategy.task_keys == ("concern:fit",)
+    moved = criterion.model_copy(update=dict(responses=(response, linked.model_copy(update={"point": None}))))
+    demand = demand.model_copy(update=dict(needs=(need.model_copy(update=dict(criteria=(moved,))),)))
+    with pytest.raises(ValueError, match="直接回应"):
+        profile(store, **args)
+    # With a task mapped, CI-03 stops using the fallback criterion. A peer
+    # sharing only the other task on the same question cannot take its place.
+    task = need.scenes[0].model_copy(update=dict(tags=(selected,)))
+    demand = demand.model_copy(update=dict(needs=(need.model_copy(update=dict(tasks=(task,))),)))
+    with pytest.raises(ValueError, match="需求键"):
+        profile(store, **args)
+    assert _peer_questions(demand, "task:fit", report.strategy) == (need.node,)
+    assert not _peer_questions(demand, "task:other", report.strategy)
+    assert not _peer_questions(demand, "concern:fit", report.strategy)
 
 
 def test_same_claim_does_not_keep_withdrawn_script_approval(store, profiles, monkeypatch):
