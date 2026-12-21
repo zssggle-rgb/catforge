@@ -83,7 +83,7 @@ def _summary(matches, own, missing, catalog):
         text += f"命中 {row.own.brand or ''} {row.own.model}。"
         if row.direction != "mutual" and catalog.grant.evidence:
             edge = row.own_to_competitor or row.competitor_to_own
-            text += f"{edge.types[0]}，{edge.rationale.reason}"
+            text += f"{edge.types[0]}，{edge.rationale.reason}" if edge.rationale else f"{edge.types[0]}。"
     return count, text
 
 

@@ -11,18 +11,20 @@ from .transport import ENDPOINT, create_app
 
 
 def public_application(snapshots, token, *, developer_grant=None, enable_experts=True):
-    def check():
-        for snapshot in snapshots.values():
-            snapshot.check_current()
+    def build(registry, sources, finish=None):
+        def check():
+            for snapshot in sources.values():
+                snapshot.check_current()
 
-    def build(registry, finish=None):
         return create_app(token, workflows=registry, check_current=check,
                           developer_grant=developer_grant, finish=finish)
 
-    versions = {"1.2": build(legacy(snapshots))}
+    versions = {"1.2": build(legacy(snapshots), snapshots)}
     if enable_experts:
+        from .category_pack import configured
         from .public_experts import finish, workflows
-        versions["1.3"] = build(workflows(snapshots, token), finish)
+        experts = configured(snapshots)
+        versions["1.3"] = build(workflows(experts, token), experts, finish)
 
     @asynccontextmanager
     async def lifespan(app):

@@ -1,0 +1,134 @@
+"""Bind one immutable category edition to an independently authorised weekly release."""
+import hashlib
+import json
+import os
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from .catalog import Digest, Text, canonical_hash, require
+from .release import Snapshot
+
+LAYERS = frozenset("snapshot emerging basis differences roles facts comparisons grounding peers "
+                   "purposes comparison needs claims markets values".split())
+
+
+class Manifest(BaseModel):
+    schema_name: Literal["category-expert-v1"] = Field(alias="schema")
+    edition: Digest
+    category_code: Literal["REFRIGERATOR"]
+    project_id: Text
+    version: Text
+    files: dict[Text, Digest]
+
+
+def _stamp(path):
+    stat = path.lstat()
+    require(not path.is_symlink() and path.is_file(), "图包需要常规文件")
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@dataclass(frozen=True)
+class CategoryPack:
+    edition: str
+    digest: str
+    stamps: dict[Path, tuple[int, ...]]
+    cards: dict
+    broad: dict
+    differences: dict
+    topics: dict
+    drivers: dict
+    weeks: tuple[str, ...]
+
+    def check_current(self):
+        for path, before in self.stamps.items():
+            require(before == _stamp(path), "品类包已变更，需重新装载")
+
+
+def _read(path, digest, stamps, *, parse=True):
+    before = _stamp(path)
+    with path.open("rb") as f:
+        if parse:
+            raw = f.read()
+            actual = hashlib.sha256(raw).hexdigest()
+        else:
+            actual = hashlib.file_digest(f, "sha256").hexdigest()
+    require(actual == digest and before == _stamp(path), "品类包文件校验失败")
+    stamps[path] = before
+    return json.loads(raw) if parse else None
+
+
+def bind(snapshot: Snapshot, path: Path, digest: str) -> Snapshot:
+    """Never follow references to build directories. Keep projections, not graph layers."""
+    from .category_projection import build_projection, read_peers, read_differences
+
+    stamps = {}
+    manifest = Manifest.model_validate(_read(path, digest, stamps))
+    require(set(manifest.files) == {name + ".json" for name in LAYERS}, "图层不完整")
+    scope = snapshot.scope
+    require((scope.project_id, scope.category_code) == (manifest.project_id, manifest.category_code)
+            and snapshot.catalog.grant.evidence, "品类包授权不符")
+
+    def layer(key, parse=True):
+        file = key + ".json"
+        return _read(path.with_name(file), manifest.files[file], stamps, parse=parse)
+
+    root = layer("snapshot")
+    require(root["schema"] == "category-snapshot-v1" and root["edition"] == manifest.edition
+            and all(root["scope"][k] == getattr(manifest, k)
+                    for k in ("project_id", "category_code", "version")), "品类图版本不符")
+    for key in LAYERS - {"snapshot", "markets", "values"}:
+        require(root["assets"][key]["files"]["graph"] == manifest.files[key + ".json"], "图层来源不符")
+    for key in sorted(LAYERS - {"snapshot", "markets", "values", "peers", "roles", "basis", "differences"}):
+        layer(key, False)
+
+    def graph(key, schema):
+        obj = layer(key)
+        require(obj["scope"] == root["scope"] and obj["schema"] == schema, "品类图层混版")
+        return obj
+
+    # Evaluate the large layers sequentially. The weekly series and the grant always
+    # come from the installed service, never from the unfiltered graph.
+    markets = graph("markets", "category-segments-v1")
+    products = root["products"]
+    require(set(markets["members"]) == set(products) | set(root["coverage"]["market_only"])
+            and len(markets["members"]) == root["coverage"]["roster"]
+            and len(products) == root["coverage"]["profiles"], "图包成员不一致")
+    grant = snapshot.catalog.grant
+    allowed = grant.own | grant.competitors
+    require(allowed <= markets["members"].keys(), "授权名单未覆盖")
+    markets.pop("weekly", None)
+    drivers = {k: v["name"] for k, v in graph("values", "category-values-v1")["drivers"].items()}
+    roles = graph("roles", "market-core-base-v1")["products"]
+    catalog, index, cards, topics, edition = build_projection(
+        snapshot, root, markets, drivers, roles, graph("basis", "driver-basis-v2"), digest)
+    del markets, roles
+    choices, rankings, broad, weeks = read_peers(catalog, cards, topics, graph("peers", "category-purpose-peers-v3"), edition)
+    differences = read_differences(cards, graph("differences", "peer-contrast-v2"))
+    pack = CategoryPack(manifest.edition, digest, stamps, cards, broad, differences, topics, drivers, weeks)
+    result = replace(snapshot, version=canonical_hash([snapshot.version, manifest.edition, digest]),
+                     category_pack=pack, catalog=catalog, knowledge=index, choices=choices,
+                     rankings=rankings, market_bands=None)
+    result.check_current()
+    return result
+
+
+def configured(snapshots: dict[str, Snapshot]) -> dict[str, Snapshot]:
+    path = os.getenv("CATFORGE_CATEGORY_PACK")
+    digest = os.getenv("CATFORGE_CATEGORY_PACK_SHA256")
+    if path is None and digest is None:
+        return snapshots
+    code = "REFRIGERATOR"
+    require(path and digest and code in snapshots, "图包路径、摘要及冰箱授权必须同时存在")
+    try:
+        current = snapshots[code]
+        if current.category_pack:
+            require(current.category_pack.digest == digest and Path(path) in current.category_pack.stamps,
+                    "图包已加载，禁止重复绑定")
+            current.check_current()
+            return snapshots
+        return {**snapshots, code: bind(current, Path(path), digest)}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
+        raise ValueError("冰箱品类包校验失败，禁止回退拼接") from exc

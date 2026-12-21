@@ -56,7 +56,7 @@ class OwnCompetitors(Record):
     evidence_visible: bool
 
 
-CHOICE_ORDER = {"直接竞品": 0, "方案竞品": 1, "场景竞品": 2}
+CHOICE_ORDER = {"直接竞品": 0, "方案竞品": 1, "场景竞品": 2, "主要跟踪": 3}
 
 
 def _product(snapshot, sku):

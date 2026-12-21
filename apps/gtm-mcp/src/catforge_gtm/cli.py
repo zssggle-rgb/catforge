@@ -172,8 +172,10 @@ BRAND = types.Tool(
 
 
 def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None = None):
+    from .category_pack import configured
     handlers = {}
-    snapshots = {snapshot.scope.category_code: snapshot}
+    snapshots = configured({snapshot.scope.category_code: snapshot})
+    snapshot = snapshots[snapshot.scope.category_code]
     if snapshot.rankings or snapshot.choices:
         handlers[TOOL.name] = endpoint(TOOL, CategoryImpact, snapshots)
     if snapshot.catalog.grant.evidence:
@@ -202,6 +204,8 @@ def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None 
 
 
 def collection_application(snapshots: dict[str, Snapshot], token: str, *, developer_grant: Path | None = None):
+    from .category_pack import configured
+    snapshots = configured(snapshots)
     if len(snapshots) == 1:
         return application(next(iter(snapshots.values())), token, developer_grant=developer_grant)
 

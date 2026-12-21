@@ -1,0 +1,198 @@
+"""Project authorised category evidence into T2. Never borrow a missing link from another edition."""
+from collections import defaultdict
+from copy import copy
+
+from .catalog import Material, require
+from .choices import Alternative, Choices
+from .ranking import Board, Evidence, Pair, Rankings
+from .semantic import Definition, Edition, Index, Membership, Profile, Question, Relation, Standard
+
+
+def _materials(b):
+    for row in (*b["sources"].values(), *b["audiences"].values()):
+        yield Material(kind=row["kind"], evidence_id=row["evidence_id"], slot=row["slot"],
+                       role=row.get("role"), source="model_point_comparison", raw_row_id=str(row["row_id"]),
+                       label=row.get("title"), value=row.get("description"))
+    for item in b["parameters"].values():
+        yield Material(kind="parameter", evidence_id=item["evidence_id"], source="bx_dim",
+                       label=item["field"], value=item["raw"])
+
+
+def _profile(profile, product, b, roles, market, drivers, materials):
+    sku = product.sku
+    evidence = {m.evidence_id: m for m in materials}
+
+    def define(domain, kind, code, node, title, **attributes):
+        profile.definitions[node] = Definition(domain=domain, kind=kind, node=node, code=code,
+                                               title=title, attributes=attributes)
+        return node
+
+    def link(domain, src, dst, name, **ev):
+        profile.relations.append(Relation(domain=domain, source=src, target=dst, name=name, evidence=ev))
+
+    points = {}
+    quotes = defaultdict(list)
+    for code, row in b["points"].items():
+        for ref in row["basis"]:
+            passage = b["passages"].get(ref)
+            if passage and passage["evidence_id"] in evidence and evidence[passage["evidence_id"]].kind in (
+                    "positioning", "selling_point"):
+                quotes[code].append(passage)
+        if not quotes[code]:
+            continue
+        node = define("parsed", "sku_parsed_selling_point", code, sku + "/" + code,
+                      row["name"], name=row["name"], statement=row["benefit"])
+        points[code] = node
+        for passage in quotes[code]:
+            link("parsed", node, passage["evidence_id"], "提炼自",
+                 evidence_id=passage["evidence_id"], excerpt=passage["text"])
+        for ref in row["parameters"]:
+            item = b["parameters"].get(ref)
+            if item:
+                link("parsed", node, item["evidence_id"], "关联本款参数", field=item["field"])
+
+    groups = defaultdict(list)
+    for h, reason in b["reasons"].items():
+        members = [code for code in points if set(reason["refs"]) & set(b["points"][code]["basis"])]
+        if not members:
+            continue
+        role = "本款价值主张" if reason["role"] == "核心" else "支撑与配套卖点"
+        node = define("battlefield", "sku_product_group", h, sku + "/" + h, reason["text"],
+                      角色=role, 顾客利益=reason["text"], 卖点明细=members)
+        link("battlefield", product.node, node, role, group=h)
+        for code in members:
+            link("battlefield", node, points[code], "产品分组卖点", group=h, point=code)
+        for key in reason["standards"]:
+            groups[key].append(h)
+
+    audiences = set()
+    for key, row in b["standards"].items():
+        number = key.rsplit("/", 1)[-1]
+        require(key == sku + "/" + number, "选择标准归属不符")
+        demand = b["demand"].get(key, {})
+        need, response = demand.get("need", {}), demand.get("response", {})
+        concern = need.get("concern") or row["question"]
+        ev = dict(question=number, position=1, criterion=number)
+        standard = define("criterion", "sku_purchase_standard", number, key + "/criterion", concern,
+                          key=[sku, number, number, 1], native={"本款关注点": concern})
+        link("criterion", key, standard, "采用本款选择标准", **ev)
+        common = tuple(c for c in row["codes"] if c in drivers)
+        for c in common:
+            define("criterion", "common_criterion", c, c, drivers[c], name=drivers[c])
+            link("criterion", standard, c, "归入通用关注点", **ev)
+        for kind, label, rel in (("scene", "场景", "使用场景"), ("task", "任务", "用户任务")):
+            if need.get(kind):
+                node = define(kind, "sku_parsed_" + kind, number, key + "/" + kind, need[kind],
+                              **{"本款" + label: need[kind]})
+                link(kind, key, node, rel, local=number, question=number)
+        for ref in need.get("audience", []):
+            passage = b["passages"].get(ref)
+            if not passage or passage["evidence_id"] not in evidence:
+                continue
+            target = define("audience", "common_audience", ref, sku + "/" + ref, passage["text"],
+                            name=passage["text"])
+            if ref not in audiences:
+                link("audience", product.node, target, "面向目标客群", audience_id=ref,
+                     code=ref, audience=passage["text"], source_ids=[passage["evidence_id"]])
+                audiences.add(ref)
+            link("audience", key, target, "同题目标客群", local=ref, question=number)
+        for h in groups[key]:
+            link("battlefield", key, sku + "/" + h, "本题回应产品分组", group=h, **ev)
+        fields = tuple(vp for vp, field in roles.items() if set(field["direct"]) & set(common))
+        for vp in fields:
+            link("battlefield", vp, key, "购买问题支持入场", field=vp, question=number)
+        paths = []
+        direct = [c for c, edge in response.get("edges", {}).items()
+                  if c in points and edge["role"] == "直接回应"]
+        for code in direct or [None]:
+            if code:
+                link("parsed", key, points[code], "直接回应购买问题", **ev, point=code)
+            paths.append(Standard(position=1, criterion=number, standard=row["compare"] or concern,
+                                  common=common, point=code, response=b["points"][code]["name"] if code else None,
+                                  prerequisites=(), support=response.get("state"),
+                                  quote=quotes[code][0]["text"] if code else None,
+                                  evidence_ids=tuple(dict.fromkeys(p["evidence_id"] for p in quotes[code])),
+                                  fields=fields, conditional=()))
+        profile.questions.append(Question(node=key, number=number, text=row["question"], factor=concern,
+                                          role="待核", market=market, assignment="品类选择标准",
+                                          role_evidence=(), paths=paths))
+
+
+def build_projection(snapshot, root, markets, drivers, roles, basis, digest):
+    edition = Edition(graph="category-expert-v1", version=root["edition"], entry="category-expert-v1",
+                      manifest_sha256=digest, review_status=root["review_status"])
+    index = Index(versions=dict.fromkeys(("parsed", "audience", "scene", "task", "criterion", "battlefield"), edition))
+    catalog = copy(snapshot.catalog)
+    catalog.products, catalog.materials = {}, {}
+    cards = {}
+    topics = {k: v["name"] for k, v in basis["topics"].items()}
+    for sku in sorted(catalog.grant.own | catalog.grant.competitors):
+        product = snapshot.catalog.products[sku].model_copy(update={"facts": ()})
+        catalog.products[sku] = product
+        segment = markets["members"][sku]["segment"]
+        name = markets["segments"][segment]["name"] if segment else None
+        profile = Profile()
+        if segment:
+            profile.memberships.append(Membership(sku=sku, market=name, node=segment, basis=root["edition"]))
+        index.profiles[sku] = profile
+        if sku not in root["products"]:
+            continue
+        meta = root["products"][sku]
+        b, r = basis["profiles"][sku], roles[sku]
+        identity = b["identity"]
+        require((sku, product.model, meta["source"], segment, segment, set(meta["topics"])) ==
+                (identity["sku"], identity["model"], b["source_sha256"], meta["market"], r["segment"],
+                 set(r["fields"])), "品类画像与机型不一致")
+        profile.covered.update(index.versions)
+        for vp, field in r["fields"].items():
+            if not segment:
+                continue
+            profile.memberships.append(Membership(sku=sku, market=name, node=vp, field=vp,
+                                                  name=topics[vp], role={"lead": "主打", "option": "可选"}[field["level"]],
+                                                  basis=root["edition"]))
+        catalog.materials[sku] = tuple(_materials(b))
+        _profile(profile, product, b, r["fields"], name, drivers, catalog.materials[sku])
+        reasons = {h: {**b["reasons"][h], "factors": item["factors"],
+                       "quotes": [b["passages"][ref] for ref in item["refs"] if ref in b["passages"]]}
+                   for h, item in meta["reasons"].items()}
+        cards[sku] = dict(state=meta["profile_state"], limits=meta["limits"], market=name, segment=segment,
+                          fields=r["fields"], reasons=reasons, position=b.get("position"),
+                          outgoing=meta["outgoing"], source=meta["source"])
+    return catalog, index, cards, topics, edition
+
+
+def read_peers(catalog, cards, topics, graph, edition):
+    main = graph["tracking"]["main"]
+    rankings = Rankings(catalog)
+    edges, broad = {}, {}
+    board = Board(graph=edition.graph, version=edition.version, batch=edition.version,
+                  manifest_sha256=edition.manifest_sha256, top_n=10)
+    for sku, card in cards.items():
+        node = graph["nodes"][sku]
+        require(node["model"] == catalog.products[sku].model and node["segment"] == card["segment"]
+                and card["outgoing"] == [row["sku"] for row in main[sku]], "跟踪关系与总图不一致")
+        rankings.boards[sku] = board
+        for row in main[sku]:
+            peer = row["sku"]
+            if peer not in cards:
+                continue
+            shared = "、".join(topics[k] for k in row["joint"])
+            explanation = f"主要跟踪第{row['rank']}位。" + (f"双方主打{shared}。" if shared else "共同主打待核。")
+            ref = f"{edition.version}/tracking/{sku}/{peer}"
+            rankings.pairs[sku, peer] = Pair(outcome="认定", rank=row["rank"],
+                                             evidence=Evidence(evidence_id=ref, explanation=explanation))
+            edges[sku, peer] = Alternative(anchor=sku, peer=peer, types=("主要跟踪",),
+                                           confidence=graph["confidence"], evidence_id=ref,
+                                           review_status=edition.review_status)
+        for row in graph["peers"][sku]:
+            if row["sku"] in cards:
+                broad[sku, row["sku"]] = tuple(row["kinds"])
+        del card["outgoing"]
+    return Choices(edition, frozenset(cards), edges), rankings, broad, tuple(graph["tracking"]["weeks"])
+
+
+def read_differences(cards, graph):
+    return {(sku, peer): {h: {"decision": item["decision"], "evidence": item["evidence_pair"]}
+                          for h, item in data["reasons"].items() if h in cards[sku]["reasons"]}
+            for sku, row in graph["products"].items() if sku in cards
+            for peer, data in row["peers"].items() if peer in cards}

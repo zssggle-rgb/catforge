@@ -8,7 +8,10 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from .category_pack import CategoryPack
 
 from pydantic import Field, model_validator
 
@@ -103,8 +106,11 @@ class Snapshot:
     observations: Observations | None = None
     weekly_edition: WeeklyEdition | None = None
     market_bands: MarketBands | None = None
+    category_pack: "CategoryPack | None" = None
 
     def check_current(self):
+        if self.category_pack:
+            self.category_pack.check_current()
         for path, digest in self.watched:
             require(hashlib.sha256(path.read_bytes()).hexdigest() == digest, "入口已切换，请重新加载")
 
