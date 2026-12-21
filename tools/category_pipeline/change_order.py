@@ -63,6 +63,25 @@ def _calls(out):
     return {p.name: digest(p) for p in entries}
 
 
+def _replay(out, cfg, contexts, groups, pilot, result):
+    """No network fallback. Check that every accepted note came from its exact request."""
+    from claim_induction import packed
+
+    def lookup(stage, instruction, data):
+        key = fingerprint([cfg["model"], stage, instruction + "\n" + packed(data)])
+        path = out / "calls" / (key + ".json")
+        if not path.exists():
+            return {}
+        cache = read(path)
+        require(cache["stage"] == stage and cache["prompt"] == key
+                and cache["sha256"] == fingerprint(cache["answer"]), "模型答复与输入不符")
+        return cache["answer"]
+
+    pairs = [p for ctx in contexts.values() for p in ctx.pairs]
+    actual = change_plan.analyze(pairs[::-1], groups, lookup, 1, pilot.get("comparisons"))
+    require(actual == result["comparisons"], "倒序回放与原始来源、模型回执不一致")
+
+
 def readback(path, sha, workspace):
     report = read(path, sha)
     order = report["order"]
@@ -74,7 +93,9 @@ def readback(path, sha, workspace):
             "版本、名单、调用账单或状态不符")
     scope, contexts, groups = change_inputs.load(cfg, workspace)
     result = read(path.parent / "changes.json", report["sha256"])
-    require(scope == result["scope"] and _audit(result, contexts, groups, _pilot(cfg, order, workspace))
+    pilot = _pilot(cfg, order, workspace)
+    _replay(path.parent, cfg, contexts, groups, pilot, result)
+    require(scope == result["scope"] and _audit(result, contexts, groups, pilot)
             == report["counts"], "清单读回不符")
     return result
 
@@ -97,6 +118,7 @@ def execute(path, checksum, agent, workspace):
         products = {s: change_inputs.entry(c, results) for s, c in contexts.items()}
         plan = dict(scope=scope, mode="plan_only", products=products, comparisons=results)
         counts = _audit(plan, contexts, groups, pilot)
+        _replay(out, cfg, contexts, groups, pilot, plan)
         require(digest(path) == checksum and _order(cfg, checksum) == order
                 and all(digest(Path(cfg[k]["path"])) == cfg[k]["sha256"] for k in ("accepted", "raw")),
                 "输入或程序版本变化")

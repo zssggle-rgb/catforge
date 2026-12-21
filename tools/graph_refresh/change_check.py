@@ -64,6 +64,14 @@ def _verify_pair(pair, row, groups, counts):
             required = {"主推": "emphasis", "依据": "comparison", "新益": "value_review",
                         "少证": "value_review", "待核": "hold", "延续": "wording"}
             require(kind in required and required[kind] in flags, "Reading was not routed")
+            if kind in ("新益", "少证"):
+                quote, sep, _ = note.partition(" → ")
+                source, other = (a[i], b) if kind == "少证" else (b[j], a)
+                require(sep and quote and any(quote in text for text in source[1:]) and not any(
+                    quote in text for v in other.values() for text in v[1:]), "Unverified value change")
+            if kind == "主推":
+                require(i == min(k for k in a if groups[k] == "selling_point") and
+                        j == min(k for k in b if groups[k] == "selling_point"), "Unverified emphasis")
     else:
         require(row["mode"] == "hold" and "hold" in flags, "Reader unavailable, unsafe reuse")
     if row["review_old"] or row["review_new"]:
