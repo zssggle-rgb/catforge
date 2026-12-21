@@ -70,12 +70,16 @@ if (existsSync(new URL("./studies/CR-02.mjs", import.meta.url))) {
         await clarify(advice + prompt);
       }
     }
-    const history = "美菱冰箱最近降价情况如何？";
-    for (const separate of ["建议改款", "我方卖点怎么改", "调整卖点", "卖点调整", "我方该如何调整卖点"]) {
-      await clarify(history + separate + "？");
-      await clarify(separate + "？" + history);
+    for (const first of ["降价", "调价", "调整卖点", "上新"]) {
+      const history = "美菱冰箱最近" + first + "情况如何？";
+      for (const separate of ["建议改款", "我方卖点怎么改", "调整卖点", "卖点调整", "我方该如何调整卖点",
+        "调整卖点呢", "改款呢", "上新还是提价", "我方是否调整卖点", "我方要提价吗", "那改款呢",
+        "上新或者提价呢", "我们要换代吗", "我们该怎么做"]) {
+        await clarify(history + separate + "？");
+        await clarify(separate + "？" + history);
+      }
     }
-    for (const second of ["降价有变化吗", "改款情况怎样", "降价有没有变化", "改款变了吗"]) {
+    for (const second of ["降价有变化吗", "改款情况怎样", "降价有没有变化", "改款变了吗", "有过改款吗", "有过调价吗"]) {
       const task = await plan("美菱冰箱最近上新情况如何，" + second + "？", unexpected);
       assert.equal(task.question, "CR-02", second);
     }

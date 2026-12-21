@@ -229,12 +229,19 @@ function battlefieldScope(choice, catalogMatch, ctx) {
 const action = /上新|改款|换代|调价|降价|涨价|提价|调整(?:卖点|文案|价格)|(?:卖点|文案|价格)调整|换卖点/u;
 const actionList = "(?:" + action.source + ")(?:[、和与及或](?:" + action.source + "))*";
 const actionSummary = new RegExp(actionList + "的?情况(?:如何)?(?=$|[，,。？！?!；;])", "gu");
-const bareAction = new RegExp("^" + actionList + "$", "u");
 const observed = new RegExp([
   "(?:有(?:没有)?|是否)过?" + actionList,
   actionList + "(?:有何|有什么|有哪些)?(?:变化|变动|过|了)",
   "卖点(?:有(?:没有)?|是否)调整",
 ].join("|"), "gu");
+
+// In a second clause the verb alone never tells us who should act. Keep
+// explicit observations such as “有过调价吗” and “改款情况怎样”.
+function separateAction(part) {
+  if (/我方|我们|我品|我司|自家|建议|试价|试算|(?:如何|怎么)(?:改|调)/u.test(part)) return true;
+  const rest = part.replace(actionSummary, " ").replace(observed, " ");
+  return action.test(rest) && !/情况|变化|变动|趋势|变了|变没|有没有|是否有/u.test(rest);
+}
 
 // Mixed requests may be declined by every adapter. Do not let the fallback
 // classifier turn two questions into a claim about a single brand.
@@ -242,9 +249,8 @@ function checkHistoryConflict(ctx) {
   if (!ctx.category || ctx.models.length) return;
   const text = ctx.prompt.replace(marketName, " ").replace(/\s+/gu, "");
   if (text.search(actionSummary) >= 0) {
-    const separate = text.split(/[，,。？！?!；;]/u).some(part =>
-      bareAction.test(part) || /建议|试价|试算|(?:如何|怎么)(?:改|调)/u.test(part));
-    requireInput(!separate, "请确认是追问竞争品牌已发生的动作，还是为我方拟定调整方案。");
+    requireInput(!text.split(/[，,。？！?!；;]/u).some(separateAction),
+      "请确认是追问竞争品牌已发生的动作，还是为我方拟定调整方案。");
   }
   const other = /(?:我们|我方|我品|我司|自家)[^，,。？?！!；;]{0,20}?(?:调价|跟价|定价|涨价|降价)|(?:怎么|如何)定价|跟价/gu;
   const rest = text.replace(other, " ");
