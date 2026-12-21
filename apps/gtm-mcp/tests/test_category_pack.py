@@ -129,6 +129,22 @@ def test_immutable_isolated_projection_and_roles(tmp_path, monkeypatch):
     src.check_current()
 
 
+def test_manufacturer_only_reason_has_no_fabricated_purchase_link():
+    from types import SimpleNamespace
+    from catforge_gtm.category_projection import _materials, _profile as project
+    from catforge_gtm.semantic import Profile
+
+    source = _profile("A", "sample")
+    source["reasons"]["H1"]["standards"] = []
+    for ambiguous in (False, True):
+        if ambiguous:
+            source["points"]["S2"] = dict(source["points"]["S1"])
+        target = Profile()
+        project(target, SimpleNamespace(sku="A", node="sku-a"), source, {}, "market", {}, list(_materials(source)))
+        assert ("A/H1" in target.definitions) == (not ambiguous)
+        assert not any(e.name == "本题回应产品分组" for e in target.relations)
+
+
 def test_default_and_explicit_12_stay_separate(tmp_path, monkeypatch):
     original = samples()
     _pack(tmp_path, original[CODE], monkeypatch)

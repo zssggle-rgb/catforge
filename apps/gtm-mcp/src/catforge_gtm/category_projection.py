@@ -56,6 +56,12 @@ def _profile(profile, product, b, roles, market, drivers, materials):
         members = [code for code in points if set(reason["refs"]) & set(b["points"][code]["basis"])
                    and any(b["demand"].get(k, {}).get("response", {}).get("edges", {}).get(
                        code, {}).get("role") == "直接回应" for k in reason["standards"])]
+        # A manufacturer's benefit can be well sourced before the corresponding
+        # purchase question is known. Do not invent a consumer relation or break ties.
+        if not reason["standards"] and reason["refs"]:
+            matches = [c for c in points if set(reason["refs"]) <= set(b["points"][c]["basis"])]
+            if len(matches) == 1:
+                members = matches
         if not members:
             continue
         role = "本款价值主张" if reason["role"] == "核心" else "支撑与配套卖点"
