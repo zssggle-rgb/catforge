@@ -87,6 +87,24 @@ test("CS-02 clarifies unsupported scopes, conflicts and ambiguous attribution", 
 });
 
 
+test("a channel correction without a repeated name cannot be erased by a later grant", async () => {
+  const { dispatch } = await import("./dispatch.mjs");
+  const signal = new AbortController().signal;
+  const unexpected = () => assert.fail("resolve the channel conflict before any model or tool call");
+  for (const [ask, medium] of [["XY-505A宣传方案怎么做？门店可用", "门店"],
+    ["容声505写短视频脚本，短视频可用", "短视频"], ["甲牌505写短视频脚本", "短视频"]]) {
+    for (const status of ["已撤回", "已失效", "已过期", "不可用", "待确认", "还未确认"]) {
+      const question = ask + "，" + status + "，" + medium + "可用，目标是完成比较，有同款样机和素材许可";
+      await assert.rejects(dispatch(question, signal, { read: unexpected, classify: unexpected, pick: unexpected }),
+        e => e instanceof Clarify && e.message.startsWith(medium) && /能否使用/.test(e.message), question);
+    }
+  }
+  assert.equal(brief("门店可用，已撤回，门店不可用").channels[0].availability, "unavailable");
+  assert.equal(brief("短视频可用，待确认").channels[0].availability, "unknown");
+  assert.deepEqual(brief("短视频可用，已撤回，门店可用，门店可用").channels.map(c => c.availability),
+    ["unavailable", "available"]);
+});
+
 test("CS-02 reconciles later withdrawals before dispatch, separately from uncertain availability", async () => {
   const { plan } = await import("./task.mjs");
   const request = async text => (await plan("容声505宣传方案怎么做，" + text,

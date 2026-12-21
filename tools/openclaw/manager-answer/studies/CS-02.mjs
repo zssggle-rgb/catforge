@@ -91,7 +91,7 @@ function resourceState(part, hit) {
 }
 
 function readChannels(text) {
-  const rows = new Map(), states = new Map();
+  const rows = new Map(), declared = new Set();
   const pendingLicences = new Set();
   const parts = clauses(text);
   const names = [...new Set([...text.matchAll(media)].map(hit => channelNames[hit[0]]))];
@@ -109,12 +109,14 @@ function readChannels(text) {
       // A second mention is evidence about the current state. Only a clear
       // owner label ("门店有展机") can repeat without requalifying a channel.
       if (status === null) {
-        requireInput(!states.has(channel) || word === "直播间" || ownerOnly.test(linked), ambiguous);
+        requireInput(!declared.has(channel) || word === "直播间" || ownerOnly.test(linked), ambiguous);
         continue;
       }
-      requireInput(!states.has(channel) || states.get(channel) === status, "同一渠道的可用状态有冲突，请确认当前状态。");
-      states.set(channel, status);
-      rows.get(channel).availability = status;
+      const row = rows.get(channel);
+      requireInput(!declared.has(channel) || row.availability === status,
+        `${labels[channel]}的使用条件前后不一致，请确认该渠道目前能否使用。`);
+      declared.add(channel);
+      row.availability = status;
     }
     const assets = [];
     for (const [name, cue] of resources) {
@@ -169,7 +171,11 @@ function readChannels(text) {
       const [{ row, name }] = previous;
       const status = afterDeny.test(part) ? "unavailable" : "unknown";
       if (name) recordResource(row, name, status);
-      else row.availability = status;
+      else {
+        // A correction can refer to a channel that was only named in a script request.
+        declared.add(row.channel);
+        row.availability = status;
+      }
       previous = [];
     } else {
       requireInput(!previous.length || isApproval(part) ||
