@@ -296,9 +296,11 @@ def read_indexed_values(snapshot: Snapshot, selection: SizingFilter = SizingFilt
         multiple_values=sum(len(member.values) > 1 for member in members),
         claim_review_missing=sum(member.coverage == "claim_review_missing" for member in members),
         no_confirmed_value=sum(member.coverage == "no_confirmed_value" for member in members),
+        # Category catalogues can have thousands of entries. Only materialize observed
+        # intersections in this edition. Keep the complete old matrix for legacy reads.
         intersections=[ValueIntersection(left=a, right=b, intersection=overlaps[a, b],
                                          union=len(mapped[a]) + len(mapped[b]) - overlaps[a, b])
-                       for a, b in combinations(sorted(mapped), 2)],
+                       for a, b in (sorted(overlaps) if snapshot.category_pack else combinations(sorted(mapped), 2))],
     )
     snapshot.check_current()
     return result, index

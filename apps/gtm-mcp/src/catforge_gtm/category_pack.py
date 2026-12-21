@@ -63,6 +63,7 @@ def _read(path, digest, stamps, *, parse=True):
 def bind(snapshot: Snapshot, path: Path, digest: str) -> Snapshot:
     """Never follow references to build directories. Keep projections, not graph layers."""
     from .category_projection import build_projection, read_peers, read_differences
+    from .category_claims import attach_claims
 
     stamps = {}
     manifest = Manifest.model_validate(_read(path, digest, stamps))
@@ -81,7 +82,7 @@ def bind(snapshot: Snapshot, path: Path, digest: str) -> Snapshot:
                     for k in ("project_id", "category_code", "version")), "品类图版本不符")
     for key in LAYERS - {"snapshot", "markets", "values"}:
         require(root["assets"][key]["files"]["graph"] == manifest.files[key + ".json"], "图层来源不符")
-    for key in sorted(LAYERS - {"snapshot", "markets", "values", "peers", "roles", "basis", "differences"}):
+    for key in sorted(LAYERS - {"snapshot", "markets", "values", "peers", "roles", "basis", "differences", "claims"}):
         layer(key, False)
 
     def graph(key, schema):
@@ -102,9 +103,11 @@ def bind(snapshot: Snapshot, path: Path, digest: str) -> Snapshot:
     markets.pop("weekly", None)
     drivers = {k: v["name"] for k, v in graph("values", "category-values-v1")["drivers"].items()}
     roles = graph("roles", "market-core-base-v1")["products"]
+    basis = graph("basis", "driver-basis-v2")
     catalog, index, cards, topics, edition = build_projection(
-        snapshot, root, markets, drivers, roles, graph("basis", "driver-basis-v2"), digest)
-    del markets, roles
+        snapshot, root, markets, drivers, roles, basis, digest)
+    attach_claims(index, catalog, basis, graph("claims", "checked-claims-v2"))
+    del markets, roles, basis
     choices, rankings, broad, weeks = read_peers(catalog, cards, topics, graph("peers", "category-purpose-peers-v3"), edition)
     differences = read_differences(cards, graph("differences", "peer-contrast-v2"))
     pack = CategoryPack(manifest.edition, digest, stamps, cards, broad, differences, topics, drivers, weeks)
