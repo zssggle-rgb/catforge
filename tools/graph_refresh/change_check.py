@@ -6,6 +6,7 @@ import unicodedata
 from tools.metric_graph.sources import require
 from .material_changes import DATES, clean
 from .change_plan import QUANTITY
+from .counterevidence import overlap
 
 
 def equivalent(t):
@@ -39,6 +40,23 @@ def _verify_pair(pair, row, groups, counts):
         require(not pair.reasons and old.period < new.period, "Later knowledge in historical comparison")
     a, b = old.slots, new.slots
     _quantities(a, b, row["quantities"])
+    claims = {i for i, obs in enumerate(row["observations"]) if obs[0] in ("新益", "少证")}
+    require([v["observation"] for v in row["counterevidence"]] == sorted(claims),
+            "Missing counterevidence search")
+    for item in row["counterevidence"]:
+        kind, _, _, note = row["observations"][item["observation"]]
+        side = "old" if kind == "新益" else "new"
+        opposite = a if kind == "新益" else b
+        refs = []
+        for i in sorted(opposite):
+            for text in opposite[i][1:]:
+                token = overlap(note.partition(" → ")[0], text)
+                if token:
+                    refs.append(dict(slot=i, text=text, common=token))
+        require(item["side"] == side and item["evidence"] == refs and
+                item["screening"] == ("possible_overlap" if refs else "unconfirmed"),
+                "Unsupported certainty or mismatched counterevidence")
+        counts[item["screening"]] += 1
     diff = {i for i in set(a) | set(b) if a.get(i) != b.get(i)}
     require(row["changed_slots"] == sorted(diff), "Changed material omitted")
     for side, name, slots in ((0, "review_old", a), (1, "review_new", b)):

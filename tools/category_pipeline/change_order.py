@@ -24,7 +24,7 @@ def program_hash():
     paths = [root / "change_order.py", root / "change_inputs.py", root / "comparison_order.py",
              root.parent / "sku_profiles/model_api.py"]
     paths += [root.parent / "graph_refresh" / (k + ".py")
-              for k in ("sources", "candidates", "material_changes", "change_plan", "change_check")]
+              for k in ("sources", "candidates", "material_changes", "change_plan", "change_check", "counterevidence")]
     return fingerprint([snapshot_order.program_hash(), {p.name: digest(p) for p in paths}])
 
 
