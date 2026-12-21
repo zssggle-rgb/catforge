@@ -8,6 +8,19 @@ const ask = prompt => plan(prompt, () => { throw Error("unexpected classifier");
 const script = "给容声505写一份面向小厨房家庭的短视频脚本。";
 const signal = new AbortController().signal;
 
+test("CS-03 uses the campaign restrictions even when a general grant follows the restriction", async () => {
+  const unexpected = () => assert.fail("unexpected read or model call");
+  for (const phrase of ["不得外发", "禁止发布", "不可商用", "不能对外投放"]) {
+    const q = "甲牌505，" + phrase + "，短视频可用，有同款样机和素材许可，写短视频脚本";
+    await assert.rejects(dispatch(q, signal, { read: unexpected, pick: unexpected, classify: unexpected }),
+      error => error instanceof Clarify && /使用|发布|许可/.test(error.message), q);
+  }
+  for (const [q, channel] of [["只做门店导购脚本", "store"], ["只写短视频脚本", "short_video"],
+    ["只选直播脚本", "livestream"], ["只做商品详情页讲解稿", "product_page"]]) {
+    assert.equal((await ask("甲牌505，" + q)).args.script_brief.channel, channel);
+  }
+});
+
 test("CS-03 routes the original request and records unknown resources without manufacturing a goal", async () => {
   const t = await ask(script);
   assert.equal(t.question, "CS-03");

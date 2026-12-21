@@ -6,6 +6,23 @@ import study from "./studies/CS-02.mjs";
 const ctx = phrase => ({ prompt: "容声505" + phrase, models: ["容声505"] });
 const brief = phrase => study.args(ctx(phrase + "，宣传方案怎么做？")).campaign_brief;
 
+test("a locked question can qualify a campaign or script without qualifying the licence", async () => {
+  const { plan } = await import("./task.mjs");
+  for (const [question, action] of [["CS-02", "宣传方案怎么做"], ["CS-03", "写详情页文案"]]) {
+    const ask = clause => plan("甲牌505，" + clause + action +
+      "，完成比较，详情页可用，有同款样机和素材许可", assert.fail);
+    for (const [clause, code] of [["按Q1，", "Q1"], ["围绕Q12，", "Q12"], ["聚焦ｑ２，", "Q2"], ["按 Q1", "Q1"]]) {
+      const task = await ask(clause);
+      assert.equal(task.question, question);
+      assert.equal(task.args.focus_need, code);
+      assert.deepEqual(task.args.campaign_brief.channels[0].resources, ["同款样机", "素材许可"]);
+    }
+    for (const clause of ["按地区限制", "按授权用途", "按渠道", "围绕门店", "按Q1，按用户", "按Q1，Q2",
+      "按Q1商用须另签", "按Q1，按地区限制", "按Q0", "按Q1A"])
+      await assert.rejects(ask(clause), Clarify, clause);
+  }
+});
+
 test("CS-02 routes the original campaign request with no invented operational inputs", async () => {
   const { plan } = await import("./task.mjs");
   const p = "容声505面向小厨房家庭的宣传方案怎么做？";
@@ -218,4 +235,117 @@ test("CS-02 cannot use a general licence for restricted footage or demonstration
       assert.equal(read, false);
     }
   }
+});
+
+test("CS-02 stops before a licence restricted by use, channel or recipient can become a general grant", async () => {
+  const { dispatch } = await import("./dispatch.mjs");
+  const signal = new AbortController().signal;
+  const unexpected = () => assert.fail("restricted materials must be clarified before a read or model call");
+  const ops = { read: unexpected, classify: unexpected, pick: unexpected };
+  const campaign = "甲牌505宣传方案怎么做？";
+  const video = "短视频可用，有同款样机和素材许可";
+  const store = "门店可用，有同款展机和素材许可";
+  for (const [base, restrictions] of [
+    [video, ["仅限内部", "只用于培训", "只允许在南京使用", "素材许可仅用于门店", "仅线下", "只对门店开放",
+      "不可商用", "授权只给经销商", "不允许公开", "使用范围待确认", "禁止发布", "限于试用",
+      "素材限门店使用", "限经销商使用", "授权不含广告", "未获使用许可", "不能用于广告", "禁止在电商使用"]],
+    [store, ["仅供经销商培训", "仅限某渠道", "仅限新品", "只做线上", "仅限内审", "内部专用",
+      "不得外发", "仅限本店使用", "不能对外投放", "用途受限", "非商用", "只能内部看",
+      "许可未获批准", "不得转发", "禁止转授权", "使用需另行授权", "素材受限"]],
+  ]) {
+    for (const phrase of restrictions) {
+      for (const question of [phrase + "，" + base, base + "。但" + phrase, base + "，" + phrase + "，产品审核已通过"]) {
+        await assert.rejects(dispatch(campaign + question, signal, ops),
+          error => error instanceof Clarify && /使用|发布/.test(error.message), question);
+      }
+    }
+  }
+  const normal = brief("仅门店可用，有同款展机和素材许可");
+  assert.deepEqual(brief("仅限门店可用，有同款展机和素材许可"), normal);
+  assert.deepEqual(brief("只做门店，有同款展机和素材许可").channels[0].resources, normal.channels[0].resources);
+  assert.deepEqual(brief("只讲小厨房，" + store), normal);
+  assert.deepEqual(brief("宣传方案只做门店").channels.map(row => row.channel), ["store"]);
+  assert.equal(brief("只要顾客记住卖点").goal, "recall");
+  assert.deepEqual(brief("厨房空间有限，" + store), normal);
+  assert.deepEqual(brief("短视频可用，只有同款样机").channels[0].resources, ["同款样机"]);
+  const expired = brief(video + "，素材使用权已过期").channels[0];
+  assert.deepEqual(expired.resources, ["同款样机"]);
+  assert.deepEqual(expired.withdrawn, ["素材许可"]);
+});
+
+test("neither campaign nor script can treat conditional publication as general approval", async () => {
+  const { dispatch } = await import("./dispatch.mjs");
+  const signal = new AbortController().signal;
+  const unexpected = () => assert.fail("no tool or model before clarification");
+  const general = "短视频可用，有同款样机和素材许可，目标是合格咨询";
+  for (const request of ["宣传方案怎么做", "帮我写短视频口播"]) {
+    for (const restriction of ["对外发布须另行审批", "公开发布需要重新获批", "转发需再授权", "需单独取得投放许可",
+      "素材授权不包括短视频", "许可不覆盖线上", "版权不涵盖线上", "未包含投流授权", "素材授权排除了直播",
+      "禁止投放广告", "不得投放广告", "使用前要征得同意", "视频投放另审", "外发要另获批准", "需另行审批"]) {
+      for (const parts of [restriction + "，" + general, general + "，但" + restriction]) {
+        const q = "甲牌505" + request + "？" + parts;
+        await assert.rejects(dispatch(q, signal, { read: unexpected, pick: unexpected, classify: unexpected }),
+          e => e instanceof Clarify && /使用|发布|许可/.test(e.message), q);
+      }
+    }
+  }
+  const scope = brief(general + "，产品审核已通过，不投放门店");
+  assert.deepEqual(scope.confirmed, ["review"]);
+  assert.deepEqual(scope.channels.map(row => row.availability), ["available", "unavailable"]);
+});
+
+test("rights, duration and intended recipients are never campaign channels or unrestricted licences", async () => {
+  const { dispatch } = await import("./dispatch.mjs");
+  const signal = new AbortController().signal;
+  const unexpected = () => assert.fail("clarify the licence before any read");
+  const general = "短视频可用，有同款样机和素材许可，目标是合格咨询";
+  for (const ask of ["宣传方案怎么做", "帮我写短视频口播"]) {
+    for (const clause of ["素材许可是门店培训用的", "版权方拒绝授权", "没有获得素材授权",
+      "素材授权有效期已过", "外发权仍归版权方", "素材用于展会", "投放权被回收", "模板用于渠道培训",
+      "图片权利归他方", "使用期已结束", "授权合同尚未签署", "样片供店员学习", "权利人拒签",
+      "非我方所有", "素材许可和版权方尚有争议", "有素材许可和授权", "商用权待核",
+      "这些图供门店参考", "素材是给经销商看的", "外发要签协议", "投放需协商", "原素材归客户",
+      "要先补签合同", "上架需甲方书面同意", "本次不包括现场口播"]) {
+      for (const text of [clause + "，" + general, general + "，但" + clause]) {
+        const q = "甲牌505" + ask + "？" + text;
+        await assert.rejects(dispatch(q, signal, {read: unexpected, classify: unexpected, pick: unexpected}), Clarify, q);
+      }
+    }
+  }
+  for (const status of ["素材许可待确认", "素材许可需续约", "据说有素材许可", "许可审批中"]) {
+    assert.throws(() => brief("短视频可用，" + status + "，有同款样机和素材许可"), Clarify);
+    assert.deepEqual(brief(general + "，" + status).channels[0].resources, ["同款样机"]);
+  }
+  assert.deepEqual(brief("短视频可用，同款样机可用，素材许可过期").channels[0],
+    {channel: "short_video", availability: "available", resources: ["同款样机"], withdrawn: ["素材许可"]});
+  assert.deepEqual(brief("门店可用，门店有同款展机和素材许可，短视频可用，短视频有素材使用权").channels
+    .map(row => row.resources), [["同款展机", "素材许可"], ["素材许可"]]);
+});
+
+test("a ban on using material on a channel survives an earlier or later general permission", async () => {
+  const { dispatch } = await import("./dispatch.mjs");
+  const signal = new AbortController().signal;
+  const stop = () => assert.fail("read or agent call before clarifying media rights");
+  for (const medium of ["短视频", "门店", "直播", "详情页"]) {
+    const base = medium + "可用，有同款样机和素材许可，目标是合格咨询";
+    for (const request of ["甲牌505宣传方案怎么做？", "甲牌 BCD-505Z(E)帮我写" + medium + "口播？"]) {
+      for (const phrase of ["禁止在" + medium + "使用素材", "素材不得在" + medium + "使用",
+        "不允许在" + medium + "使用素材", "不能在" + medium + "用这份素材", "禁止在" + medium + "中用该素材",
+        "素材不可上网", "严禁在网上使用", "视频投放权未获批", "物料不得在" + medium + "播放",
+        "不允许向" + medium + "投放", "禁止将这份内容放到" + medium, "不准上" + medium,
+        "没有在" + medium + "使用素材的授权", "禁用此素材", "不让投" + medium]) {
+        for (const body of [phrase + "，" + base, base + "，但" + phrase]) {
+          await assert.rejects(dispatch(request + body, signal, { read: stop, classify: stop, pick: stop }),
+            e => e instanceof Clarify && /使用|发布|许可/.test(e.message), request + body);
+        }
+      }
+    }
+  }
+  const row = "短视频可用，有同款样机和素材许可";
+  for (const body of ["不投放门店，" + row, row + "，不投放门店"]) {
+    const { channels } = brief(body);
+    assert.equal(channels.find(c => c.channel === "store").availability, "unavailable");
+    assert.deepEqual(channels.find(c => c.channel === "short_video").resources, ["同款样机", "素材许可"]);
+  }
+  assert.deepEqual(brief(row + "，不能使用同款样机").channels[0].resources, ["素材许可"]);
 });
