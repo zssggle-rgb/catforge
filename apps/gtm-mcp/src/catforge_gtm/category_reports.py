@@ -1,7 +1,10 @@
 """Shared explanations for public 1.3 and the signed OpenClaw study, from the same edition."""
+import re
+
 from pydantic import JsonValue
 
 from .catalog import ProductScope, Record, Text, canonical_hash, require
+from .categories import RoutingError
 from .manager_brief import name
 from .public_contract import Scope
 from .public_report import Document, subject
@@ -195,6 +198,36 @@ def _related(snap, q, key, pool):
     return primary, incoming, extra, order, dict(rankings=ranks, choices=links)
 
 
+def _request_context(q, catalog, pool, key, sections, evidence):
+    from .relation_study import _match
+
+    prompt = q.prompt.rsplit("本次问题为「", 1)[-1]
+    subject = catalog.products[key]
+    subjects = [subject.model]
+    focus = "rankings" if re.search("竞品榜|榜单|上榜|原榜|排第|名次|排名|排在", prompt) else "relations"
+    mentioned = [k for k in pool if _match(catalog.products[k], prompt)]
+    if len(mentioned) > 1:
+        raise RoutingError("请确认需要查询的另一款完整型号或授权编码。")
+    if mentioned:
+        other = mentioned[0]
+        peer = catalog.products[other]
+        subjects.append(peer.model)
+        evidence["specified"] = {"sku": other, "model": peer.model}
+        lines = []
+        if q.view != "choices":
+            for left, right, row in ((subject, peer, evidence["tracking"].get(other)),
+                                     (peer, subject, evidence["reverse"].get(other))):
+                position = f"列第{row['rank']}位" if row else "在本次查询范围内未见名次"
+                lines.append(f"{name(left)}的主要跟踪名单中，{name(right)}{position}。")
+        if other in evidence["broad_only"]:
+            lines.append("两款只有广义关联。")
+        sections.insert(0, ("指定两款", "".join(lines) or f"本次只核对与{name(peer)}的广义关联。"))
+    channels = [c for c in ("平台电商", "专业电商") if c in prompt]
+    if channels:
+        sections.insert(0, ("渠道范围", "、".join(channels) + "未单独发布跟踪名单。以下为跨渠道的型号关系。"))
+    return subjects, focus
+
+
 def relations(snap, q, *, private=False):
     snap.check_current()
     pack, catalog = snap.category_pack, snap.catalog
@@ -241,7 +274,8 @@ def relations(snap, q, *, private=False):
                     models={k: name(catalog.products[k]) for k in order})
     if private:
         refs = ("/category",)
-        draft = Draft(headline=headline, subjects=(product.model,), focus="relations",
+        subjects, focus = _request_context(q, catalog, pool, key, sections, evidence)
+        draft = Draft(headline=headline, subjects=subjects, focus=focus,
                       sections=[part(label, body, *refs) for label, body in sections], options=(),
                       checks=["建议逐款核对同一渠道的成交价、销量和市场份额。"],
                       answers=[follow("哪些产品把本款列为主要跟踪？", labels(incoming) if q.view != "choices"

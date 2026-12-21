@@ -2,14 +2,16 @@
 import asyncio
 import hashlib
 import json
-from dataclasses import replace
 
 import pytest
 
 from catforge_gtm.catalog import Grant
+from catforge_gtm.categories import RoutingError
 from catforge_gtm.category_pack import LAYERS, configured
-from catforge_gtm.category_reports import _directions, _pair_context
+from catforge_gtm.category_reports import _directions, _pair_context, enrich
 from catforge_gtm.expert_dispatch import CategoryImpact, CategoryProfile, dispatch
+from catforge_gtm.public_contract import Pair, Scope, Single
+from catforge_gtm.public_report import Document
 from catforge_gtm.public_api import public_application
 from catforge_gtm.public_legacy import IMPACT
 from catforge_gtm.market import read_market_map
@@ -169,6 +171,31 @@ def test_default_and_explicit_12_stay_separate(tmp_path, monkeypatch):
             async with session(app, "1.2") as (c, _, _):
                 assert await ask(c, IMPACT, competitor="X", category_code=CODE) == legacy
     asyncio.run(run())
+
+
+def test_conditional_explanations_and_requested_rank(tmp_path, monkeypatch):
+    original = samples()
+    _pack(tmp_path, original[CODE], monkeypatch)
+    snapshots = configured(original)
+    snap = snapshots[CODE]
+    req = CategoryImpact(own="A", view="both", compact=True, plan=True,
+                         prompt="样例-冰箱-X在样例-冰箱-A的竞品榜排第几？", with_evidence=True)
+    brief = dispatch(snapshots, req)
+    assert brief.focus == "rankings" and brief.subjects == ("样例-冰箱-A", "样例-冰箱-X")
+    assert "样例-冰箱-X列第2位" in brief.sections[0].body
+    assert "样例-冰箱-A在本次查询范围内未见名次" in brief.sections[0].body
+    for kind in ("product_definition", "consumer_demand"):
+        q = CategoryProfile(sku="A", profile_type=kind, prompt="本款画像", compact=True, plan=True)
+        result = dispatch(snapshots, q)
+        assert "/category" in result.evidence_paths
+    doc = enrich(snap, Single(own="A"), Document("产品", "定位", Scope(category_code=CODE)))
+    assert doc.sources[0].id == "CG" and doc.partial
+    assert doc.sections[0].table.rows[0][-1] == "柜门齐平"
+    pair = enrich(snap, Pair(own="A", competitor="X"), Document("比较", "条件", Scope(category_code=CODE)))
+    assert "第2位" in pair.summary and "依据不足" in pair.findings[-1].text
+    with pytest.raises(RoutingError):
+        dispatch(snapshots, CategoryImpact(competitor="X", own_skus=["X"], compact=True,
+                                           prompt="反查", plan=True))
 
 
 @pytest.mark.parametrize("fault", ["digest", "missing", "scope", "edition", "permission", "link", "partial", "changed"])
