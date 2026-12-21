@@ -1,5 +1,22 @@
 # CatForge 品类图谱分段执行
 
+## 单款价值驱动因素的比较依据（#229，PR-03、PR-06、CR-06）
+
+```sh
+python3 -B tools/category_pipeline/driver_basis_order.py "$PLAN" "$PLAN_SHA256" \
+  --agent "$OPENCLAW" --workspace "$WORKSPACE"
+```
+
+在隔离目录准备 `action=index_driver_basis`、唯一 `run_id`、`commit`、`driver_basis_order.program_hash()` 对应的 `program_sha256` 和 `skus`。计划的 `plan`、`plan_sha256`、`manifest_sha256` 和 `review_sha256` 对应已验收的全量差异化批次。按同一来源追溯战场归属图、原料清单和五组单品结果。先指定跨品牌小样，仅额外读取其主榜对手的画像。全量通过 `pilot.path` 和 `pilot.sha256` 绑定小样独立验收单，复验小样全部画像与比较记录。OpenClaw 登记与核收，执行器整理材料，不调用分析模型。
+
+读取 `basis/<run_id>/manifest.json`，按其中的 `files.graph` 校验 `graph.json`。在工厂内部使用 `driver_basis` 的三个入口。
+
+- `card(graph, sku, code)` 从本款的选择标准追溯购买问题、场景、产品回应、技术功能性能、参数、原句和完整出处。按因素稀疏存储，目录中本款没有关联的项返回 `unknown`。仅卖点提及的 `lead_only` 保留同一句指向的其他因素和原卖点，不补造标准。战场参数只作背景。未归类标准、理由和待核关系在 `profiles[sku]` 保留。
+- `compare_driver(graph, sku, peer, code)` 各自查询同一因素。两侧代码不同但共享利益时，额外列出原句线索，保留各自的原始归属。主榜关系的 `union` 含任一方有材料的因素，`right_only_topics` 提示对手主推而本款没有有效关联的战场。
+- `compare_reason(graph, sku, peer, reason)` 回看有向主榜上的核心购买理由。`tier` 按旧双侧引用、同战场同因素标准、共享利益、同战场、未对齐依次计数。各条路径同时保留。`local_standards` 独立返回双方单款标准，不能据此提升待核的战场归属。`unaligned_refs` 与 `needs_context` 供优先核对，未自动否决旧审核。原段落只提供对象与条件。不同方法、承诺与标称值均不能单独证明实测效果、独有或溢价。
+
+2026-12-21 奥维 A 隔离候选以 `0c0b6d2f` 读取 `df229-f3`。小样 `drv229-6qx-p1` 独立单 `b9a7f1c4a440`。全量 `drv229-6qx-f1` 清单 `bdc012910ab0`、图 `56ec5d33f225`、独立单 `992d8ba188c4`。361 款共 3,959 组标准依据，5,531 组仅有卖点。4,557 项主榜理由中 3,055 项有双侧旧引文或同战场比较材料，另有 281 项仅从双方单品标准找回候选。验收范围限来源、分层与查阅能力，尚未验证智能体经营回答、跨品类表现或正式发布。
+
 ## 具体主竞品的差异化价值候选（#229，PR-03 与 MR-04）
 
 ```sh
