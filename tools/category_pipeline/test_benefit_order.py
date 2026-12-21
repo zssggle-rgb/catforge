@@ -87,6 +87,7 @@ class Benefits(unittest.TestCase):
 
     def test_graph_cannot_rewrite_history(self):
         guard = runner.benefit_guard
+        self.assertEqual(guard._excerpt(["室内使用"], "室内使用\n室内使用", "室内使用\n室内使用"), "室内使用")
         ctx = self.ctx["a"]
         ctx.raw.documents.pop()
         ctx.index = dict(source="abc", reasons={"H": dict(refs=["E.1"])})

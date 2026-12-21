@@ -25,7 +25,7 @@ def _excerpt(matches, left, right):
     for start in sorted(matches):
         at = left.index(start)
         end = at + len(start)
-        while end < len(left) and left[at:end+1] in right:
+        while end < len(left) and left[end] != "\n" and left[at:end+1] in right:
             end += 1
         choices.append(left[at:end])
     return max(choices, key=len)
