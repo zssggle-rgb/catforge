@@ -8,6 +8,7 @@ from unittest.mock import patch
 import category_snapshot as builder
 import snapshot_check as check
 import snapshot_order as job
+import snapshot_sources as sources
 from run import digest, write_state
 from snapshot_sources import Sources, recheck
 
@@ -91,6 +92,73 @@ class SnapshotTests(TestCase):
         write_state(self.root / "manifest.json", {"new": True})
         with self.assertRaises(ValueError):
             recheck(self.data.assets)
+
+    def test_resolve_pinned_lineage_without_selecting_old_outputs(self):
+        # Use disjoint source roots. Only the individual stage validators are doubled.
+        data = self.data
+        keys = sorted(data.roster.keys() - {"z"})
+        docs = {s: sources.read(self.root / ("sku-" + s + ".json")) for s in keys}
+        intake = self.root / "intake" / "a" / "manifest.json"
+        intake.parent.mkdir(parents=True)
+        write_state(intake, dict(data.intake, order=dict(run_id="a", program_sha256="test")))
+        for name in ("facts", "metrics"):
+            write_state(self.root / name, {"batch_key": name})
+
+        def stage(name, params):
+            root = self.root / ("test-" + name)
+            folder = root / name / "r"
+            folder.mkdir(parents=True)
+            plan = root / "plan.json"
+            program = sources.supply.program_hash() if name == "emerging" else "v"
+            write_state(plan, dict(params, action=name, program_sha256=program, commit="sandbox", skus=keys,
+                                   run_id="r"))
+            files = {}
+            for part in (("values", "markets", "peers") if name == "chain" else ("graph",)):
+                target = folder / (part + ".json")
+                write_state(target, {"layer": name + "/" + part})
+                files[part] = digest(target)
+            order = dict(action=name, stage="full", run_id="r", plan_sha256=digest(plan))
+            path = folder / "manifest.json"
+            report = dict(order=order, files=files, scope=data.scope, status="candidate", skus=keys, counts={},
+                          program_sha256=program, commit="sandbox", source={})
+            write_state(path, report)
+            return path, report, plan
+
+        claim, _, _ = stage("claims", {})
+        cfg = dict(claims_manifest=str(claim), claims_sha256=digest(claim),
+                   manifest=str(intake), manifest_sha256=digest(intake))
+        for link, name in reversed(sources.PARENTS):
+            if name == "chain":
+                for key in ("facts", "metrics"):
+                    cfg[key] = str(self.root / key)
+                    cfg[key + "_sha256"] = digest(self.root / key)
+            path, _, plan = stage(name, cfg)
+            label = {"needs": "report", "field_plan": "field_manifest", "peer_plan": "peer_manifest",
+                     "evidence_plan": "evidence_manifest"}.get(link, "manifest")
+            cfg = {link: str(plan), link + "_sha256": digest(plan), label + "_sha256": digest(path)}
+
+        def reference(path):
+            dest = path.parents[2] / "proof.json"
+            write_state(dest, dict(manifest=str(path), sha256=digest(path)))
+            return dict(path=str(dest), sha256=digest(dest))
+
+        basis, _, _ = stage("basis", cfg)
+        end, ticket, _ = stage("emerging", dict(basis=reference(basis)))
+        ref = reference(end)
+        prior = dict(basis=data.basis, pins={}, scope=data.scope, weekly=[])
+        with patch.object(sources.supply, "_accepted", return_value=(ticket, dict(anchors=keys), end)), \
+                patch.object(sources.supply, "inputs", return_value=prior), \
+                patch.object(sources.supply.audit, "verify", return_value={}), \
+                patch.object(sources.chain_inputs, "load", return_value=dict(prior, docs=docs, roster=data.roster)), \
+                patch.object(sources.segment_verify, "verify"):
+            result = sources.load(ref, self.root)
+            self.assertEqual(result.peers, {"layer": "peers/graph"})
+            self.assertEqual(set(result.assets["chain"]["files"]), {"values", "markets"})
+            write_state(self.root / "test-chain" / "chain" / "r" / "peers.json", {})
+            self.assertEqual(sources.load(ref, self.root).edition(), result.edition())
+            write_state(self.root / "test-peers" / "peers" / "r" / "graph.json", {})
+            with self.assertRaises(ValueError):
+                sources.load(ref, self.root)
 
     def test_gate_and_sealed_readback(self):
         cfg = dict(action=job.ACTION, run_id="trial", commit="test", program_sha256=job.program_hash(),

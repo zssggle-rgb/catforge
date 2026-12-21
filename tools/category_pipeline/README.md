@@ -1,5 +1,21 @@
 # CatForge 品类图谱分段执行
 
+## 品类统一候选版本与整图检查（#143，第一、二步）
+
+在隔离目录中运行，复用已签收的第八组全量材料。任何时候都不从各目录里搜索最新文件。每个批次使用单独的目录。
+
+```sh
+python3 -B tools/category_pipeline/snapshot_order.py "$DIR/plan.json" "$PLAN_SHA256" \
+  --agent "$OPENCLAW" --workspace "$WORKSPACE"
+```
+
+- 计划指定 `action=verify_category_snapshot`、唯一 `run_id`、代码 `commit`、`snapshot_order.program_hash()` 对应的 `program_sha256`、`skus` 和 `accepted={path,sha256}`。后者指向新兴价值全量独立验收单。保留上游计划、封存内容及 OpenClaw 登记和核收文件。运行需要原工作区可读。
+- 小样先选跨品牌的部分产品。只缩小检查对象，保留完整市场分母、对手和反向关系。独立核验后签收 `manifest`、`sha256`、`decision=pass`、`reviewer` 和 `checks`，分别确认 `lineage`、`coverage`、`directions`、`drilldown`、`counterexamples`、`replay`。全量计划须增加 `pilot={path,sha256}` 指向此单。程序核对同版同源、重验小样并逐项比较。
+- 在独立进程里调用 `snapshot_order.readback(Path, sha256, workspace)` 读取 `snapshots/<run_id>/manifest.json`。按内容摘要复核来源和跨图关系。旧链只取价值与市场，后续战场、主竞品、比较依据与角色使用已登记的新阶段。缺文件、来源变化或越界时拒绝读回。只读索引依赖原封存文件，内含工厂路径，不可作为对外图包。
+- `edition` 标识共同业务来源，`manifest` 的摘要标识这次执行。查看 `coverage` 时区分成交名单、语义范围和待核项。`products` 按 SKU 列出原有状态、限制、市场、战场、竞品进出方向及理由证据。主榜只比较核心理由，其他理由可由因素代码回到同版 `driver_basis.card` 或 `compare_driver`。观察候选取独立复核后的决定。没有关联的理由保留原文引用。日价和 VOC 未绑定时保持空值，不沿用周成交日期。
+
+2026-12-21 奥维 A 隔离验证 `f37d9bb0`，版本 `e81168637622`。8 款小样独立单 `05b966d0a176`，361 款全量独立单 `a1119c6f63cc`。同版小样与全量一致，逆序重建一致，16 个异常输入均被拒绝。OpenClaw 每批登记和核收各一次，新增建图推理为零。结果限已封存冰箱候选，变化识别、生产增量、正式包与专家接口仍需分开验收。
+
 ## 新兴价值候选与持续追踪（#229，PR-03、MR-04、BA-03）
 
 ```sh
