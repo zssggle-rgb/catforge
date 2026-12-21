@@ -66,6 +66,7 @@ class GraphReleaseTests(unittest.TestCase):
                 self.assertEqual(entry.parent, REPO / "scripts/release")
         files = self.bundle["files"]
         self.assertIn("tools/category_pipeline/acceptance.py", files)
+        self.assertIn("configs/metric-graph/catalog.json", files)
         for required in ("category_pipeline/expert_pack", "graph_refresh/change_plan", "metric_graph/sources"):
             self.assertIn("tools/" + required + ".py", files)
         self.assertTrue(all(k.startswith(("tools/", "configs/", "skills/")) for k in files))

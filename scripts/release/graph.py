@@ -28,7 +28,8 @@ def package(workspace, sha):
             link = entries.getmember(name)
             receiver.require(link.issym() and link.linkname == target, "invalid Git skill alias")
         for item in entries:
-            if not incremental and item.name.startswith(("tools/graph_refresh/", "tools/metric_graph/")):
+            if not incremental and item.name.startswith(("tools/graph_refresh/", "tools/metric_graph/",
+                                                        "configs/metric-graph/")):
                 continue
             if not item.isdir() and receiver.included(item.name):
                 receiver.require(item.isfile(), "non-file inside graph package")
