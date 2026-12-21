@@ -46,6 +46,22 @@ test("wave 6 preserves narrow scope and disallows implicit trials", async () => 
     await assert.rejects(stop("容声505，面向小厨房，"+extra+"，"+question),Clarify,extra);
 });
 
+test("wave 6 binds only channels outside the market, brand and tier, also in a nested request", async () => {
+  for (const subject of ["品牌「样牌」全线，需求键task:b","XY-505A，Q1"]) {
+    const q = "冰箱，基础市场「专业电商专属冰箱」，"+subject+"，"+question;
+    for (const prompt of [q, "专业电商、平台电商，"+q, "专业电商，"+q.replace("专业电商专属冰箱","专业电商"),
+      q.replace("专业电商专属冰箱","厨房").replace(subject,"品牌「专业电商样牌」全线，需求键task:b"),
+      q.replace("专业电商专属冰箱","厨房")+"，价带「专业电商专属」"])
+      await assert.rejects(stop(prompt),Clarify,prompt);
+    for (const channel of ["平台电商","专业电商"]) {
+      const t = await ask(channel+"，"+q);
+      assert.equal(t.args.channel,channel);
+      assert.deepEqual(t.conditions.channels,[channel]);
+      assert.equal((t.args.need_choice ?? t.args).market,"专业电商专属冰箱");
+    }
+  }
+});
+
 test("wave 6 retains ownership and scope through both model picks", async () => {
   const choose = (field,brand,prefix) => ({read:()=>({status:"choose_model",field,options:["A","B"].map(s=>({
     brand,model:prefix+s,sku:prefix+s,category_code:"REFRIGERATOR",version:"v1"}))})});
@@ -70,6 +86,7 @@ test("wave 6 separates the choice from marketing while retaining all licence qua
     const choice = (await ask(q)).args.need_choice;
     assert.deepEqual(choice.campaign.channels[0].resources,["同款样机","素材许可"]);
     assert.equal(!!choice.script,request.includes("脚本"));
+    await assert.rejects(stop(q.replace("素材许可","专业电商素材许可")),Clarify);
     for (const extra of ["，但许可仅限内审","，权属未知","，仅用于直播","，尚未获批","，但用途改为门店"])
       await assert.rejects(stop(q+extra),Clarify,extra);
   }
@@ -85,6 +102,7 @@ test("wave 6 carries script permission withdrawal, regular questions keep their 
   for (const extra of ["，只用西南门店素材","，素材许可或者样机待定","，但不允许实拍","，撤下后拍摄效果"])
     await assert.rejects(stop(q+extra),Clarify,extra);
   for (const [prompt,id] of [["容声505面对小厨房，首要卖点是什么？","CS-01"],["容声505主卖点是什么？","PR-05"],
+    ["容声505面对母婴家庭，首要卖点是什么？","CS-01"],["容声505首要卖点是什么？","PR-05"],
     ["容声505主卖点怎么调？","CS-01"],["给容声505写短视频脚本","CS-03"],["容声505短视频宣传方案怎么做？","CS-02"],
     ["专业电商，跟美菱502比，容声505下一代怎么改？","PI-02"],["专业电商，多门冰箱新品怎么定义？","PI-01"],
     ["专业电商，容声冰箱哪些要补位，哪些要合并或保留？","PI-03"]])

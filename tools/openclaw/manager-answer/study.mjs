@@ -455,6 +455,11 @@ function prepare(selected, ctx, constraints, resume) {
   const { id: question, adapter } = selected;
   // Only studies binding a literal market may treat a channel as part of
   // its label. Never edit the original prompt or another study's scope.
+  if (selected.choiceChannels) {
+    const channels = selected.choiceChannels;
+    ctx = { ...ctx, channels, channel: channels.length === 1 ? channels[0] : undefined };
+    constraints = { ...constraints, channels };
+  }
   let quotedMarkets;
   if (["BA-01", "BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03", "CR-04"].includes(question) && ctx.channels.length) {
     const outside = prompt.replace(marketName, " ");

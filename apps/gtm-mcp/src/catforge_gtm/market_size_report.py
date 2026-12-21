@@ -475,7 +475,7 @@ def get_market_size(
         review = review_coverage(study, sources, basis.analysis_id, query.portfolio_trial)
         if query.line_need:
             from .need_supply import consider_line
-            return consider_line(snapshot, query, sources, review)
+            return consider_line(snapshot, query, study, sources, review)
         return describe_portfolio_plan(sources.plan, query, review)
     if query.brand:
         return _brand_report(study, query)

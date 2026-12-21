@@ -97,6 +97,18 @@ class EvidenceStep(Record):
     evidence_ids: tuple[Text, ...] = ()
 
 
+class Trial(Record):
+    band: Text
+    value: Text
+    field: Text
+    standard: Text
+    prerequisites: tuple[Text, ...]
+    skus: tuple[Text, ...] = Field(min_length=2)
+    models: tuple[Text, ...] = Field(min_length=2)
+    evidence_ids: tuple[Text, ...] = Field(min_length=1)
+    proof_sha256: Digest
+
+
 class Supply(Record):
     need: Text
     label: Text
@@ -111,7 +123,7 @@ class Supply(Record):
     pending: tuple[Text, ...]
     alternatives: tuple[Text, ...]
     union: tuple[Text, ...]
-    value_tests: tuple[tuple[Text, Text], ...]
+    value_tests: tuple[Trial, ...]
     revenue: str | None
     units: str | None
     comparable: bool

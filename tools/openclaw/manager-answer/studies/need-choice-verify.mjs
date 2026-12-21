@@ -37,6 +37,17 @@ function supplyProof(data,request) {
     unique(s.members) && unique(s.alternatives) && unique(s.union) && s.alternatives.every(x=>s.members.includes(x)));
   if (s.value_tests.length || data.decision.outcome === "prototype") {
     check(s.comparable && !s.pending.length && !s.alternatives.length && s.value_tests.length && s.union.length >= 2);
+    for (const t of s.value_tests) {
+      check(t.skus.length===t.models.length && unique(t.skus) && new Set(t.models).size>=2 &&
+        t.skus.every(x=>s.union.includes(x) && !s.members.includes(x)) && t.evidence_ids.length>=2 &&
+        (!choice.band || t.band===choice.band) && digest(t.proof_sha256));
+      if (p) check(r.opportunities.some(g=>g.market===s.market && g.band===t.band && g.need_key===s.need &&
+        g.value_code===t.value && g.direction==="test_new" && g.comparable && g.standards.some(x=>
+          x.standard===t.standard && same(x.prerequisites,t.prerequisites)) &&
+        g.fields.some(f=>f.code===t.field && t.skus.every(x=>f.reference_skus.includes(x))) &&
+        t.skus.every((x,i)=>g.competitors.some(y=>x===y.sku && y.model===t.models[i] &&
+          t.evidence_ids.includes(y.evidence_id) && Number(y.revenue)>0))));
+    }
   }
   const sources = data.decision.sources;
   check(sources.some(x=>x.question_id==="PI-01" && x.period===s.current.at(-1) && digest(x.analysis_id)));

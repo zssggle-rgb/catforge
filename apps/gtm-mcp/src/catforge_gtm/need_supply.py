@@ -1,12 +1,37 @@
 """Intersect PI-03 supply and PI-01 matched responses, preserving their distinct windows."""
 
 from .catalog import require
-from .need_choice import Briefing, Decision, EvidenceStep, LineData, NeedChoice, Supply, report
+from .market_size import market_members
+from .need_choice import Briefing, Decision, EvidenceStep, LineData, NeedChoice, Supply, Trial, report
 from .portfolio_plan_report import describe_portfolio_plan
 from .product_value_report import ValueMapRequest, get_product_value_map
 
 
-def reconcile(plan, review, new, need):
+def common_trial(d, gap, roster):
+    """Require two independent, observed models in the same field after joining the two studies."""
+    cell = d.cell
+    if (d.action != "prototype" or gap.direction != "test_new" or not gap.comparable or not gap.standards
+            or (cell.market, cell.band, cell.need, cell.value) != (gap.market, gap.band, gap.need_key, gap.value_code)
+            or gap.partial or gap.unresolved or gap.other_own or cell.unresolved or cell.own or not cell.own_scope):
+        return None
+    for field in gap.fields:
+        matched = set(field.reference_skus) & set(d.fields.get(field.code, ())) & set(d.supported)
+        peers = {p.sku: p for p in gap.competitors if p.sku in matched and p.sku in cell.market_reference
+                 and p.revenue > 0 and p.sku in roster and (roster[p.sku].model, roster[p.sku].role,
+                     roster[p.sku].band, roster[p.sku].revenue, roster[p.sku].evidence_id)
+                 == (p.model, "competitor", cell.band, p.revenue, p.evidence_id)}
+        if len({p.model for p in peers.values()}) < 2 or len({p.evidence_id for p in peers.values()}) < 2:
+            continue
+        standard = gap.standards[0]
+        order = sorted(peers, key=lambda k: (-peers[k].revenue, k))
+        return Trial(band=cell.band, value=cell.value, field=field.code, standard=standard.standard,
+                     prerequisites=standard.prerequisites, skus=order, models=[peers[k].model for k in order],
+                     evidence_ids=[*standard.evidence_ids, *(peers[k].evidence_id for k in order)],
+                     proof_sha256=d.proof_sha256)
+    return None
+
+
+def reconcile(plan, review, new, need, authorized):
     base, rows = plan.business, new.review
     members = {m.sku: m for m in base.members}
     require((new.version, new.scope, new.channel, new.weekly_edition, new.market, new.week, new.price_period,
@@ -17,8 +42,10 @@ def reconcile(plan, review, new, need):
             and review.weekly_version == new.weekly_edition.version and not review.remove_skus,
             "全线经营窗口、同题末周或授权版本不一致")
     own = {m.identity.sku: m for m in plan.roles}
-    require(len(own) == len(plan.roles) == len(members) == len(base.members) and members.keys() == own.keys()
-            and all(row.identity == members[s] and rows.roster[s].role == "own"
+    expected = {m.sku for m in authorized if m.brand == base.brand}
+    require(len(own) == len(plan.roles) == len(members) == len(base.members) and members.keys() == own.keys() == expected
+            and review.own_count == len(authorized)
+            and all(row.identity == members[s] and s in rows.roster and rows.roster[s].role == "own"
                     and row.identity.brand == base.brand and row.identity.model == rows.roster[s].model
                     and row.market_position.band == rows.roster[s].band for s, row in own.items()),
             "品牌成员、身份或同周价格不一致")
@@ -27,6 +54,7 @@ def reconcile(plan, review, new, need):
                                                         rows.roster[link.sku].band == new.selected_band)}
     pending = {s for s in own if not rows.roster[s].band or not own[s].market_position.pairs}
     pending.update(review.unknown_brand)
+    pending.update(m.sku for m in authorized if not m.brand)
     pending.update(rows.unknown_own_market)
     eligible = {(gap.band, gap.value_code): gap for gap in review.opportunities if gap.need_key == need}
     tests = []
@@ -35,15 +63,8 @@ def reconcile(plan, review, new, need):
         for d in rows.directions:
             c = d.cell
             gap = eligible.get((c.band, c.value))
-            if (d.action != "prototype" or not gap or gap.direction != "test_new" or not gap.comparable
-                    or gap.partial or gap.unresolved or gap.other_own or c.need != need):
-                continue
-            # Require the same priced, observed competitors under the same
-            # field. Repeated tags or a single hero model never count twice.
-            supports = {p.sku for p in gap.competitors if p.revenue > 0 and rows.roster[p.sku].revenue == p.revenue}
-            if any(len(set(field.reference_skus) & set(d.fields.get(field.code, ())) &
-                       set(d.supported) & supports) >= 2 for field in gap.fields):
-                tests.append((c.band, c.value))
+            if gap and (trial := common_trial(d, gap, rows.roster)):
+                tests.append(trial)
     return Supply(
         need=need, label=next((e.need for e in rows.examples), need), brand=base.brand,
         market=new.market, channel=new.channel, weekly_version=review.weekly_version, current=base.windows.current,
@@ -53,7 +74,7 @@ def reconcile(plan, review, new, need):
         units=None if rows.combined.units is None else str(rows.combined.units))
 
 
-def consider_line(snapshot, query, sources, coverage):
+def consider_line(snapshot, query, study, sources, coverage):
     plan = sources.plan
     ordinary = query.model_copy(update={"line_need": None, "line_band": None})
     original = describe_portfolio_plan(plan, ordinary, coverage)
@@ -63,7 +84,8 @@ def consider_line(snapshot, query, sources, coverage):
                               channel=query.channel, week=plan.layout_week, weeks=1, version=plan.version,
                               need=key, band=query.line_band)
     candidate = get_product_value_map({query.category_code: snapshot}, request)
-    s = reconcile(plan, coverage, candidate.new_product_plan, key)
+    authorized = [m for m in market_members(study, plan.business.selection) if m.sku in snapshot.catalog.grant.own]
+    s = reconcile(plan, coverage, candidate.new_product_plan, key, authorized)
     s = s.model_copy(update={"label": sources.layout.needs[key]})
     names = {r.identity.sku: r.identity.model for r in plan.roles}
     other = "、".join(names[k] for k in s.alternatives[:3])
@@ -82,12 +104,17 @@ def consider_line(snapshot, query, sources, coverage):
     if not s.comparable:
         observed = "本版无可比价带，不能确认同档空缺。"
     trial = s.value_tests
-    direction = (f"优先验证{trial[0][0]}档的「{sources.layout.values[trial[0][1]]}」。" if trial else
-                 "尚无同时通过两项研究的补位方向。")
+    direction = "尚无同时通过两项研究的补位方向。"
+    if trial:
+        lead = trial[0]
+        direction = (f"优先验证{lead.band}档的「{sources.layout.values[lead.value]}」。"
+                     f"对照{'、'.join(lead.models[:2])}，按「{lead.standard}」复测。"
+                     + ("须满足" + "、".join(lead.prerequisites) + "。" if lead.prerequisites else ""))
     proof = EvidenceStep(question_id="PI-01", analysis_id=candidate.analysis_id, **scope, period=plan.layout_week,
                          fact=observed + direction, limitation="销量不是需求人数，工程、成本和真实需求仍待核。",
                          reconsider="撤去主对标后若只余单款，先补样本。改款能解决就停止新增。",
-                         evidence_ids=[candidate.new_product_plan.review.combined_sha256])
+                         evidence_ids=[candidate.new_product_plan.review.combined_sha256,
+                                       *(trial[0].evidence_ids if trial else ())])
     outcome, summary = ("supply", "先查同题现款的条件和供给，不急于另开新品。") if other else (
         ("prototype", "先排除缺货和改款可行性，再试新品。") if trial else
         ("verify", "先补本品与同档证据，暂不建议立新品。"))

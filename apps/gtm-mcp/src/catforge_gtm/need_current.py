@@ -2,6 +2,7 @@
 
 from .catalog import ProductScope, Selector, normalized, require
 from .conditions import Dimension, check_condition
+from .demand import read_consumer_demands
 from .knowledge import read_products
 from .market_size_report import SizingRequest, get_market_size
 from .message_strategy import selected_claim
@@ -170,6 +171,8 @@ def _media(snap, common, choice, claim, blocked):
                 "脚本主张、场景或素材与方案不一致")
         script_binding = audit.campaign_binding
         text = " ".join(f"{s.label}　{s.wording} {s.editorial}" for s in script.sections or script.preview_sections)
+        if text and audit.mode == "preview":
+            text = "仅作文字核对，不拍摄、制作或发布。" + text
         stages.append(EvidenceStep(question_id="CS-03", analysis_id=result.analysis_id, version=snap.version,
                                    fact=text or "暂不出镜，先选定客群、使用场景与行动目标。",
                                    limitation=audit.limits, reconsider="素材或许可撤回即停用相应画面和台词。",
@@ -202,8 +205,10 @@ def decide_current(snap, selector, query):
     own = identity(current.identity)
     by_category = {snap.scope.category_code: snap}
     base = dict(sku=sku, category_code=snap.scope.category_code, version=snap.version)
-    demand = get_sku_profile(by_category, ProfileRequest(**base, profile_type="consumer_demand")).demand
-    focus = _focus(demand, query)
+    focus = query.focus_need
+    if choice.need:
+        demand, = read_consumer_demands(snap, [selector], version=snap.version).values()
+        focus = _focus(demand, query)
     common = dict(**base, focus_need=focus, message_focus=query.message_focus)
     original = get_sku_profile(by_category, ProfileRequest(**common, profile_type="message_strategy"))
     strategy = original.strategy

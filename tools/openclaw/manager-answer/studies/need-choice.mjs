@@ -24,10 +24,13 @@ export function needChoice(ctx, modules) {
   if (!switchCue.test(text) || /竞品策略|竞争品牌|竞争对手策略|近期变化|销量|销售额|市占率|降价|涨价|促销|调价|改款后|调整后|复盘|效果如何/u.test(text)) return;
   const goals = [express, iterate, add, current].filter(re => re.test(text));
   if (goals.length < 2 || !/还是|或者|取舍|同一|能否|能不能|现款|优先|有没有必要/u.test(text)) return;
+  if (!goals.includes(express) && !goals.includes(current) && !/还是|或者|取舍|同一|同题/u.test(text)) return;
   const whole = !ctx.models.length && line.test(text);
   const id = whole ? "PI-03" : "CS-01";
   if (modules.get(id) !== (whole ? portfolio : strategy)) return;
-  return { id, adapter, priority: 2 };
+  const outside = ctx.prompt.replace(marketName," ").replace(label," ").replace(band," ");
+  const choiceChannels = Object.freeze(ctx.channels.filter(channel => outside.includes(channel)));
+  return { id, adapter, priority: 2, choiceChannels };
 }
 
 const label = /(?:主)?品牌\s*[是为：:]?\s*[「“"]([^」”"]+)[」”"]/gu;
@@ -46,6 +49,13 @@ const words = new RegExp([
 
 function filters(ctx) {
   let text = ctx.prompt;
+  if (writing.test(text) || planning.test(text)) {
+    for (const clause of text.split(/[，,。！？!?；;]/u)) {
+      if (!/许可|授权|使用权|权属|素材|用途|拍摄|实拍|投放/u.test(clause)) continue;
+      requireInput(!/专业电商|平台电商|基础市场|品牌「|价带「|需求键|任务键|\d{2}W\d{2}/iu.test(clause),
+        "请把成交范围和物料许可分开说明。不能把限渠道的物料当作已获通用许可。");
+    }
+  }
   function take(pattern, column = 1) {
     const matches = [...text.matchAll(pattern)];
     requireInput(matches.length <= 1, "请只核对一个品牌、市场、价带和共用任务。");
@@ -54,6 +64,8 @@ function filters(ctx) {
   }
   const named = take(marketName), simple = take(door, 0);
   const brand = take(label), need = take(task), tier = take(band);
+  requireInput([named,brand,tier].every(name=>name===undefined || name && !/^(?:专业|平台)电商$/u.test(name)),
+    "请核对完整登记名。不能把一个成交渠道当作市场、品牌或价档。");
   requireInput(!(named && simple) && ctx.channels.length <= 1 && !/除外|排除|只做|不做新品|不考虑|不用改|撤款|撤掉机型|试算|移除|淘汰|下架产品|华[南北东西中]|旗舰店|专营店|全渠道|其他渠道|预算|高端|元以内/u.test(text),
     "请保留一项需求和一个交易范围。联合判断不能代为撤款或排除其他现款。");
   const market = named ?? simple;

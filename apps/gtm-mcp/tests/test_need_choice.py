@@ -12,13 +12,19 @@ from jsonschema import validate
 
 from catforge_gtm import cli
 from catforge_gtm.catalog import ProductScope
+from catforge_gtm.market_size import SizingFilter
 from catforge_gtm.market_size_report import SizingRequest, get_market_size
 from catforge_gtm.need_current import check_copy
+from catforge_gtm.need_supply import common_trial, reconcile
+from catforge_gtm.new_product import read_new_product_plan
 from catforge_gtm.observations import CopyRevision, Observations, Window
+from catforge_gtm.portfolio_coverage_review import Standard
 from catforge_gtm.profile import ProfileRequest, get_sku_profile
 from test_iteration_plan import WIDTH, measured
 from test_layout_findings import bundle, linked, sized, snap, valued  # noqa: F401
+from test_message_strategy import profiles  # noqa: F401
 from test_portfolio_coverage_review import store
+from test_script_delivery import FOCUS as KITCHEN, _case
 from test_transport import client
 
 CAT = "REFRIGERATOR"
@@ -61,7 +67,21 @@ def test_sku_and_full_line_keep_different_windows_and_do_not_authorize_removal(s
     def full(snapshot, **changes):
         return get_market_size({CAT: snapshot}, SizingRequest(**(LINE | changes)))
 
+    negative = full(store)
+    assert not negative.decision.supply.alternatives and negative.decision.outcome == "verify"
+    assert any(link.sku == "A" and link.need == "task:b" and link.evidence_ids and not link.fields
+               for link in negative.coverage_review.links)
+    # A has a response but no battlefield. Supply the exact edge from
+    # an existing field to A's own question, never X's question with the same Q1.
+    a, x = [store.knowledge.profiles[s] for s in ("A", "X")]
+    field = next(m for m in x.memberships if m.field == "M1")
+    edge = next(r for r in x.relations if r.name == "购买问题支持入场" and r.source == field.node)
+    a.memberships.append(field.model_copy(update={"sku": "A"}))
+    a.definitions[field.node] = x.definitions[field.node]
+    a.relations.append(edge.model_copy(update={"target": a.questions[0].node}))
     answer = full(store)
+    assert any(link.sku == "A" and link.need == "task:b" and link.fields == ("M1",)
+               for link in answer.coverage_review.links)
     s = answer.decision.supply
     assert s.current == ("26W05", "26W06", "26W07", "26W08") and s.previous[-1] == "26W04"
     assert s.price_period == "26W02" and s.members == ("A", "B") and s.alternatives == ("A",)
@@ -82,6 +102,39 @@ def test_sku_and_full_line_keep_different_windows_and_do_not_authorize_removal(s
     for bad in [dict(brand="其他", market="厨房"), dict(need="task:c")]:
         with pytest.raises(ValueError):
             profile(store, focus_need="Q1", channel="专业电商", need_choice=bad)
+
+
+def test_only_two_independent_peers_in_the_same_field_survive_both_reviews(store):
+    result = get_market_size({CAT: store}, SizingRequest(**LINE))
+    review = result.coverage_review
+    plan = result.portfolio_plan
+    new = read_new_product_plan(store, SizingFilter(week="26W08"), market="厨房", channel="专业电商")
+    with pytest.raises(ValueError, match="成员"):
+        reconcile(plan, review, new.model_copy(update={"selected_need": LINE["line_need"]}),
+                  LINE["line_need"], plan.business.members[:-1])
+    # Synthetic decision boundary. The fixture alone only has one X. Add
+    # another independent match to the two structured paths, then revoke it.
+    gap = next(g for g in review.opportunities if not g.partial and not g.unresolved)
+    decision = next(d for d in new.review.directions if d.cell.need == gap.need_key and d.cell.value == gap.value_code)
+    source, = gap.competitors
+    peer = source.model_copy(update=dict(sku="Z", model="ZZ-555", evidence_id="synthetic-weekly-Z"))
+    roster = new.review.roster | {"Z": new.review.roster["X"].model_copy(
+        update=dict(model=peer.model, evidence_id=peer.evidence_id))}
+    peers = ("X", "Z")
+    field = gap.fields[0].model_copy(update={"reference_skus": peers})
+    standard = Standard(standard="耗电", prerequisites=("同一工况",), support="本规格可核",
+                        evidence_ids=("synthetic-test-X", "synthetic-test-Z"))
+    both = gap.model_copy(update=dict(direction="test_new", comparable=True, standards=(standard,), fields=(field,),
+                                      competitors=(source, peer)))
+    cell = decision.cell.model_copy(update={"market_reference": peers})
+    joint = decision.model_copy(update=dict(cell=cell, action="prototype", fields={field.code: peers}, supported=peers))
+    trial = common_trial(joint, both, roster)
+    assert trial and trial.skus == peers and trial.standard == standard.standard
+    assert common_trial(joint, gap, roster) is None
+    for change in [dict(supported=("X",)), dict(fields={"other": peers}), dict(action="verify")]:
+        assert common_trial(joint.model_copy(update=change), both, roster) is None
+    for change in [dict(evidence_id="another-week"), dict(revenue=0), dict(role="own")]:
+        assert common_trial(joint, both, roster | {"Z": roster["Z"].model_copy(update=change)}) is None
 
 
 def test_copy_conditions_stay_in_one_title_and_in_the_authorized_window(store):
@@ -121,38 +174,53 @@ def assets(withdrawn=False):
                 script=dict(channel="short_video", audience=None, scene=None))
 
 
-def test_same_claim_does_not_keep_withdrawn_script_approval(store):
-    yes = profile(store, focus_need="Q1", need_choice=assets())
-    no = profile(store, focus_need="Q1", need_choice=assets(True))
+def test_same_claim_does_not_keep_withdrawn_script_approval(store, profiles, monkeypatch):
+    # The layout fixture has no guaranteed usable script claim. Feed exact
+    # same-SKU products and contexts to the real CS-01/02/03 builders.
+    identity = dict(product=store.catalog.view("A"), version=store.version, scope=store.scope)
+    definition, demand = [p.model_copy(update=identity) for p in _case(profiles)]
+    monkeypatch.setattr("catforge_gtm.profile.read_product_definitions", lambda *a, **k: {"A": definition})
+    monkeypatch.setattr("catforge_gtm.profile.read_consumer_demands", lambda *a, **k: {"A": demand})
+    focus = dict(focus_need="Q1", message_focus=KITCHEN)
+    yes = profile(store, **focus, need_choice=assets())
+    no = profile(store, **focus, need_choice=assets(True))
     assert yes.analysis_id != no.analysis_id
     assert [s.question_id for s in yes.decision.sources[-2:]] == ["CS-02", "CS-03"]
-    assert yes.strategy.claim == no.strategy.claim
-    if yes.strategy.claim:
-        assert yes.strategy.campaign_binding == yes.strategy.script_binding
-        assert yes.strategy.campaign_binding != no.strategy.campaign_binding
-        assert "素材许可" in no.decision.sources[-2].fact
+    assert yes.strategy.claim and yes.strategy.claim == no.strategy.claim
+    assert yes.strategy.campaign_binding == yes.strategy.script_binding
+    assert yes.strategy.campaign_binding != no.strategy.campaign_binding
+    assert "素材许可" in no.decision.sources[-2].fact
+    assert "镜头只拍型号" in yes.decision.sources[-1].fact and "镜头只拍型号" not in no.decision.sources[-1].fact
+    assert "不拍摄" in no.decision.sources[-1].fact
+    assert yes.decision.outcome == "copy" and "小户型厨房" in yes.decision.sources[0].fact
+    uncertain = profile(store, **focus, need_choice=assets() | dict(opening=dict(axis="宽", value="80", unit="cm")))
+    assert uncertain.decision.outcome == "verify" and uncertain.strategy.claim and not uncertain.strategy.script_binding
+    assert "镜头只拍型号" not in uncertain.text()
     lost = profile(store, message_focus=dict(topics=["串味"], terms=["串味"]), need_choice=assets())
     assert not lost.strategy.claim and not lost.strategy.script_binding
     assert not lost.decision.sources[-1].analysis_id and "撤下" in lost.decision.sources[-1].reconsider
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="requires the manager-answer adapter")
-def test_sdk_joint_choice_replays_the_original_three_answers(store, measured):
+@pytest.mark.parametrize("fixture", ["store", "measured"])
+def test_sdk_joint_choice_replays_the_original_three_answers(request, fixture):
+    # Mutating the pair sample renames A. They must not share a function-scoped catalog.
+    snapshot = request.getfixturevalue(fixture)
+
     async def collect():
         rows = []
         named = PROFILE | dict(sku="XY-505A", lookup="model", focus_need="Q1")
         pair = PROFILE | dict(sku="AB-505EX", lookup="model", competitor="XY-502WW",
                               channel="专业电商", conditions=[WIDTH])
-        examples = [
-            (measured, pair, "冰箱，AB-505EX，对标XY-502WW，专业电商，机身宽不超过600mm，" + GOAL),
-            (store, named, "冰箱，XY-505A，Q1，" + GOAL),
-            (store, named | dict(channel="专业电商", need_choice=dict(weeks=4, market="厨房", need="task:b")),
+        examples = [(pair, "冰箱，AB-505EX，对标XY-502WW，专业电商，机身宽不超过600mm，" + GOAL)] if fixture == "measured" else [
+            (named, "冰箱，XY-505A，Q1，" + GOAL),
+            (named | dict(channel="专业电商", need_choice=dict(weeks=4, market="厨房", need="task:b")),
              "冰箱，XY-505A，Q1，专业电商，基础市场「厨房」，需求键task:b，" + GOAL),
-            (store, LINE, "冰箱，专业电商，基础市场「厨房」，品牌「样牌」全线，需求键task:b，" + GOAL),
-            (store, named | dict(need_choice=assets()),
+            (LINE, "冰箱，专业电商，基础市场「厨房」，品牌「样牌」全线，需求键task:b，" + GOAL),
+            (named | dict(need_choice=assets()),
              "冰箱，XY-505A，Q1，" + GOAL + "另写短视频脚本，目标是完成比较，短视频可用，有同款样机和素材许可。"),
         ]
-        for snapshot, args, prompt in examples:
+        for args, prompt in examples:
             async with client(cli.application(snapshot, "fixture")) as session:
                 name = "get_market_size" if "line_need" in args else "get_sku_profile"
                 tool = next(t for t in (await session.list_tools()).tools if t.name == name)
