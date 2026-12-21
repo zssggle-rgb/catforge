@@ -31,14 +31,14 @@ function priceExamples(data, risk) {
   });
 }
 
-function project(id, result, data, risk) {
+function project(id, result, examples=[]) {
   const keep = result.sections.filter(s => {
     if (["研究口径","资料与限制"].includes(s.label)) return true;
     if (id === "BA-03") return /全范围$/u.test(s.label);
     if (id === "PS-03") return s.label !== "观察缺档";
     return !["品牌范围","授权范围"].includes(s.label);
   });
-  if (id === "PS-03") keep.push(...priceExamples(data,risk));
+  keep.push(...examples);
   const rows = keep.map(s=>({...s, importance:
     /首查与改判$|大盘与份额$/u.test(s.label) ? "重点" : "详情"}));
   if (id !== "BA-01") rows.unshift(note(labels[id],result.headline,id === "PS-03" ? "核查" : "详情"));
@@ -62,14 +62,17 @@ function compose(first, records, gaps, activity) {
   for (const id of ["BA-01","BA-02","PS-03","BA-03"]) {
     const part = records.get(id);
     if (!part) continue;
-    const next = [...blocks, ...part.rows];
+    // A price excerpt selected by risk must not outlive the supporting
+    // risk record if it did not fit. Standalone market prices can still fit.
+    const rows = part.independent && !sources.some(s=>s.question==="BA-02") ? part.independent : part.rows;
+    const next = [...blocks, ...rows];
     const bytes = Buffer.byteLength(JSON.stringify([first.headline,first.action,next.map(r=>[r.label,r.body]),checkItems,
       first.followUps.map(q=>q.question)]));
     if (id !== "BA-01" && (bytes > 15100 || next.length + checkItems.length > 22)) {
       statuses.push({question:id, status:"space", clarification:"完整依据和限制无法同卡展示，请单独核对。"});
       continue;
     }
-    blocks.push(...part.rows);
+    blocks.push(...rows);
     sources.push(part.receipt);
   }
   const sections = [...blocks.filter(r=>r.label.endsWith("首查与改判")),
@@ -105,8 +108,9 @@ export async function answerBrandReview(primary, signal, ops, runOne) {
     signal.throwIfAborted();
     check(!result.models.length && result.source === raw.analysis_id && result.version === raw.version &&
       result.question === task.question && !result.subjects.length);
+    const examples = task.question === "PS-03" ? priceExamples(raw,page("BA-02")) : [];
     records.set(task.question,{data:raw,receipt:receipt(result,planned,raw),
-      rows:project(task.question,result,raw,page("BA-02"))});
+      rows:project(task.question,result,examples),independent:examples.length ? project(task.question,result) : null});
     return result;
   }
   const first = await execute(primary);

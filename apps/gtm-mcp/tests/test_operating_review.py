@@ -4,8 +4,9 @@ import asyncio
 import json
 import shutil
 import subprocess
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -151,6 +152,53 @@ def _queries(data):
             dict(common, view="pricing_ladder", brand="容声", weeks=1, version=data.version)]
 
 
+def _historical(data):
+    return [dict(q, weeks=1, week="26W06", **({} if q["view"] == "pricing_ladder" else {"compare_week": "26W02"}))
+            for q in _queries(data)]
+
+
+def _crossed(data):
+    # Generate each page anew. A bad join must fail even when all individual
+    # presentation IDs, questions and evidence references are self-consistent.
+    changed = replace(data, catalog=copy(data.catalog))
+
+    def emit(query):
+        result = get_market_size({"REFRIGERATOR": changed}, SizingRequest(**query))
+        return result.model_dump(mode="json")
+
+    _, environment, risk, price = _queries(data)
+    _, promotion, proof, trial = _approvals(data)
+    changed.catalog.grant = data.catalog.grant.model_copy(update={"competitors": frozenset("XYC")})
+    result = {"market": [emit(q) for q in (environment, risk, price, proof, trial)]}
+    changed.catalog.grant = data.catalog.grant.model_copy(update={"own": frozenset("ABX"), "competitors": frozenset("YZ")})
+    result["role"] = [emit(q) for q in (environment, risk, price, proof, trial)]
+    changed.catalog.grant = data.catalog.grant
+    for sku in ("A", "B", "X"):
+        rows = tuple(r.model_copy(update={"evidence_id": r.evidence_id + ":other"}) if r.week == "26W08" else r
+                     for r in data.catalog.retail[sku])
+        changed.catalog.retail = {**data.catalog.retail, sku: rows}
+        result[sku] = [emit(q) for q in (environment, risk, price, proof, trial)]
+        if sku != "X":
+            result[sku].append(emit(promotion))
+    return result
+
+
+def _more_plans(data):
+    def run(snapshot):
+        requests = _two_offers(_approvals(snapshot))
+        return [(q, get_market_size({"REFRIGERATOR": snapshot}, SizingRequest(**q)).model_dump(mode="json"))
+                for q in requests]
+
+    extra = replace(data, catalog=copy(data.catalog))
+    extra.catalog.grant = data.catalog.grant.model_copy(update={"own": frozenset("ABX"), "competitors": frozenset("YZ")})
+    extra.catalog.products = data.catalog.products.copy()
+    brand(extra, "X")
+    rows = tuple(r.model_copy(update={"amount": r.quantity * Decimal("94")}) if r.week == "26W08" else r
+                 for r in data.catalog.retail["X"])
+    extra.catalog.retail = {**data.catalog.retail, "X": rows}
+    return run(replace(data, market_bands=None)), run(extra)
+
+
 def test_sdk_independent_receipts_and_authenticated_cards(valued):
     data = _store(valued)
 
@@ -175,7 +223,8 @@ def test_sdk_independent_receipts_and_authenticated_cards(valued):
                 reply = await fetch(dict(queries[0], version=data.version, ai=False, follow_up=follow))
                 assert reply["reply"] == q
                 answers.append(reply)
-            return rows, confirmed, answers, both
+            historic = [(q, await fetch(q)) for q in _historical(data)]
+            return rows, confirmed, answers, both, _crossed(data), _more_plans(data), historic
 
     cases = asyncio.run(read_cases())
     if not shutil.which("node"):
@@ -187,17 +236,17 @@ def test_sdk_independent_receipts_and_authenticated_cards(valued):
         import {captureReceipt, followEvidence, resolveFollow} from "./follow-binding.mjs";
         import {verifyJoin} from "./brand-review-verify.mjs";
         import {managerCard} from "../feishu-expert/card.mjs";
-        const [rows, confirmed, replies, both] = JSON.parse(readFileSync(0,"utf8"));
+        const [rows, confirmed, replies, both, crossed, [noBands,third], historic] = JSON.parse(readFileSync(0,"utf8"));
         const [brand,env,risk,price] = rows.map(x=>x[1]);
         const prompt = "容声冰箱只看专业电商，市场变化对品牌的影响有多大？哪款要先处理，做活动会不会破坏同门价序？";
         const signal = new AbortController().signal;
-        const dispatchReview = async (bad=-1, draft="PICK 0 1 3", change=null) => {
+        const dispatchReview = async (bad=-1, draft="PICK 0 1 3", change=null, cases=rows) => {
           let pos=0,active=false;
-          const answer = await dispatch(prompt,signal,{
+          const answer = await dispatch((cases===historic ? "26W06对比26W02" : "")+prompt,signal,{
             async read(tool,args) {
               assert.equal(tool,"get_market_size");
               assert.ok(!active); active=true;
-              const i=pos++, [query,d]=rows[i];
+              const i=pos++, [query,d]=cases[i];
               assert.deepEqual(args,query);
               assert.ok(!args.pricing_trial && !args.promotion_brief && !args.promotion_selection);
               const input=structuredClone(d);
@@ -209,7 +258,7 @@ def test_sdk_independent_receipts_and_authenticated_cards(valued):
               return captureReceipt(tool,args,input);
             },
             pick(skill,body) {
-              assert.doesNotMatch(JSON.stringify(body),/analysis_id|evidence_sha256|member_sha256|weekly_edition/u);
+              assert.doesNotMatch(JSON.stringify(body),/analysis_id|_sha256|weekly_edition/u);
               return draft;
             }
           });
@@ -217,6 +266,15 @@ def test_sdk_independent_receipts_and_authenticated_cards(valued):
           return answer;
         };
         const brief=await dispatchReview();
+        const past=await dispatchReview(-1,undefined,null,historic);
+        assert.equal(past.binding.studies.length,4);
+        for (const s of past.binding.studies) {
+          assert.deepEqual(s.windows.current,["26W06"]);
+          if (s.question!=="PS-03") assert.deepEqual(s.windows.previous,["26W02"]);
+          if (s.question==="BA-02") assert.deepEqual(s.earlier,[]);
+        }
+        assert.match(past.report,/26W06 单周成交参照/u);
+        managerCard(past);
         assert.equal(brief.source,brand.analysis_id);
         assert.deepEqual(brief.binding.studies.map(s=>s.source).sort(),rows.map(x=>x[1].analysis_id).sort());
         assert.deepEqual(brief.binding.additional.map(x=>x.question),["PS-02"]);
@@ -225,7 +283,7 @@ def test_sdk_independent_receipts_and_authenticated_cards(valued):
         const card=JSON.stringify(managerCard(brief));
         for (const text of ["品牌影响","首查与改判","大盘项","份额项","同期市场","26W08","单周成交参照","未获独立选款","活动前暂停"])
           assert.ok(card.includes(text),text);
-        assert.doesNotMatch(card,/analysis_id|members_sha256|pricing_trial|evidence_sha256|weekly_edition/u);
+        assert.doesNotMatch(card,/analysis_id|_sha256|pricing_trial|weekly_edition/u);
         const proof=followEvidence(brief);
         assert.equal(brief.followUps[0].question,brand.follow_ups[2].question);
         for (const [i,item] of brief.followUps.entries()) {
@@ -262,11 +320,15 @@ def test_sdk_independent_receipts_and_authenticated_cards(valued):
         for (const [d,id,mutation] of [
           [env,"BA-03",d=>d.changes[0].reporting.groups[0].members_sha256="0".repeat(64)],
           [env,"BA-03",d=>d.changes[0].reporting.groups[0].evidence_sha256="0".repeat(64)],
+          [env,"BA-03",d=>d.changes[0].observed.evidence_sha256="0".repeat(64)],
+          [env,"BA-03",d=>d.changes[0].members_sha256="0".repeat(64)],
           [env,"BA-03",d=>d.windows.previous.reverse()],
           [risk,"BA-02",d=>d.operating_review.checks[0].group_skus.push("A")],
           [risk,"BA-02",d=>d.operating_review.checks[0].losses[0].sku="B"],
           [risk,"BA-02",d=>d.operating_review.checks[0].environment_sha256="0".repeat(64)],
           [price,"PS-03",d=>d.pricing_ladder.week="26W07"],
+          [price,"PS-03",d=>delete d.pricing_ladder.members.Z],
+          [price,"PS-03",d=>d.pricing_ladder.members.X.transaction.evidence_id="X:26W07"],
           [price,"PS-03",d=>d.pricing_ladder.members.A.in_brand_scope=false]]) {
           const copy=structuredClone(d);mutation(copy);
           assert.throws(()=>verifyJoin(brand,copy,id,env));
@@ -283,16 +345,56 @@ def test_sdk_independent_receipts_and_authenticated_cards(valued):
           const [q,d]=expected[pos++];assert.deepEqual(args,q);return captureReceipt(tool,args,structuredClone(d));
         },pick(){return "PICK 0 1 1"}},a);
         for (const change of [a=>delete a.promotion.valid_from,a=>a.promotion.valid_until="2026-12-19",
+          a=>delete a.pricing.prompt,a=>a.pricing.question="PS-02",a=>a.pricing.weekly_version="another",
+          a=>a.pricing.request.weeks=4,a=>a.pricing.request.pricing_trial.items[0].source={kind:"PS-02"},
+          a=>a.pricing.request.pricing_trial.items[0].valid_until="2026-12-19",
+          a=>a.pricing.request.pricing_trial.items[0].channel="平台电商",
+          a=>Object.assign(a.promotion.request.promotion_brief.items[0].discounts[0],
+            {condition:"店铺券",mechanism:"direct_rebate"}),
           a=>a.pricing.request.channel="平台电商",a=>a.promotion.request.promotion_brief.items[0].can_stack=false,
           a=>a.pricing.request.pricing_trial.items[0].discounts.reverse(),a=>a.pricing.request.pricing_trial.items[0].sku="B",
           a=>a.pricing.request.pricing_trial.items[0].basis_cny="90",
           a=>a.promotion.request.promotion_brief.items.push({sku:"B"},{sku:"X"})]) {
           const wrong=structuredClone(auth);change(wrong);await assert.rejects(run(wrong));assert.equal(pos,0);
         }
+        for (const [name,variants] of Object.entries(crossed)) {
+          for (const [i,id] of [[1,"BA-03"],[2,"BA-02"],[3,"PS-03"]]) {
+            const replacement=variants[i-1];
+            assert.equal(replacement.version,brand.version);
+            assert.notEqual(replacement.analysis_id,rows[i][1].analysis_id);
+            const partial=await dispatchReview(i,undefined,d=>Object.assign(d,replacement));
+            assert.ok(partial.binding.additional.some(s=>s.question===id && s.status==="unverified"),name+id);
+            assert.ok(followEvidence(partial));
+          }
+          for (const i of variants.length===6 ? [1,2,3] : [2,3]) {
+            const mismatched=structuredClone(confirmed);
+            mismatched[i][1]=variants[i===1 ? 5 : i+1];
+            pos=0;
+            await assert.rejects(run(auth,mismatched),/两份确认未对齐/u);
+            assert.equal(pos,i===2 ? 3 : 4,name+i);
+          }
+        }
+        pos=0;
         const combined=await run(auth);
         assert.equal(pos,4);
         assert.deepEqual(combined.binding.studies.map(s=>s.question),["PS-02","PS-03"]);
-        assert.ok(followEvidence(combined));
+        assert.deepEqual(combined.binding.studies.map(s=>s.portfolio),[confirmed[0][1].analysis_id,confirmed[2][1].analysis_id]);
+        assert.deepEqual(combined.binding.studies.map(s=>s.windows.current.length),[4,1]);
+        const offerProof=followEvidence(combined);
+        assert.equal(offerProof.analysis_id,confirmed[1][1].analysis_id);
+        for (const [i,item] of combined.followUps.entries()) {
+          const selection={number:i+1,question:item.question};
+          assert.deepEqual(await resolveFollow(offerProof,selection,signal,()=>assert.fail()),item);
+          const wrong=await resolveFollow(structuredClone(offerProof),selection,signal,(tool,args)=>
+            captureReceipt(tool,args,{...confirmed[3][1],reply:confirmed[3][1].follow_ups[i]}));
+          assert.ok(wrong.clarification);
+        }
+        for (const [i,cite] of combined.sections[0].citations.entries()) {
+          assert.equal(cite.study,combined.binding.studies[i].question);
+          assert.ok(cite.evidence_refs.length && cite.evidence_refs.every(id=>
+            confirmed[2*i+1][1].provenance.evidence.some(e=>e.evidence_id===id)));
+        }
+        assert.match(combined.sections[0].body,/2026-12-07至2026-12-20.*26W05、26W06、26W07、26W08/u);
         assert.match(combined.report,/暂停该方案/u);
         assert.match(combined.report,/19 台/u);
         assert.match(combined.report,/190.00 元/u);
@@ -307,10 +409,19 @@ def test_sdk_independent_receipts_and_authenticated_cards(valued):
         const joint=await run(pair,both);
         assert.equal(pos,4);
         assert.match(joint.report,/530.00 元/u);
-        assert.doesNotMatch(joint.sections[0].body,/触及停止条件/u);
+        assert.doesNotMatch(joint.sections[0].body,/暂停该方案/u);
         assert.equal(both[3][1].pricing_review.withdrawals.length,3);
         assert.equal(both[3][1].pricing_review.comparisons.find(r=>r.basis==="trial").status,"narrowed");
         managerCard(joint);
+        pos=0;
+        const unpriced=await run(pair,noBands);
+        assert.match(unpriced.sections[0].body,/无法判定活动后价序/u);
+        assert.doesNotMatch(unpriced.sections[0].body,/末周参照下试价出现/u);
+        pos=0;
+        const affected=await run(pair,third);
+        assert.match(affected.sections[0].body,/末周参照下试价出现同价或反转，暂停该方案/u);
+        assert.equal(third[3][1].pricing_review.comparisons.find(r=>r.basis==="trial" && r.status==="reversed").lower_sku,"X");
+        managerCard(affected);
     """
     subprocess.run(["node", "--input-type=module", "-e", script], check=True,
                    cwd=Path(__file__).resolve().parents[3] / "tools/openclaw/manager-answer",

@@ -6,12 +6,13 @@ from typing import Literal
 
 from .brand_drivers import Driver, Mix, reconcile_contributions
 from .brand_position import BrandRow, read_brand_position
-from .catalog import ProductScope, Record, Text, require
+from .catalog import Digest, ProductScope, Record, Text, canonical_hash, require
 from .market_size import ChannelSize, MarketSlice, MarketStudy, Windows, market_members, share
 from .portfolio import Change, GroupContribution, PortfolioMember, SKUContribution, read_portfolio
 from .portfolio_contributions import Direction, ReportingGroup
 from .release import Snapshot
 from .retail import WeeklyEdition, mean
+from .review_scope import market_week
 
 
 class BrandPeriod(Record):
@@ -42,6 +43,8 @@ class MarketContribution(Record):
 
 class BrandPerformanceChannel(Record):
     channel: Text
+    market_members_sha256: Digest
+    market_week_sha256: Digest
     observed: ChannelSize
     market: ChannelSize
     matched: ComparableBrand
@@ -130,7 +133,8 @@ def read_brand_performance(snapshot: Snapshot, study: MarketStudy, brand: str, *
     require(study.observations == tuple(sorted(facts, key=lambda r: (r.channel, r.sku, r.week))) and
             len({(r.channel, r.sku, r.week) for r in facts}) == len(facts), "品牌周行与当版记录不一致")
     selection = MarketSlice(market=market)
-    roster = {m.sku for m in market_members(study, selection)}
+    population = market_members(study, selection)
+    roster = {m.sku for m in population}
     baseline = read_brand_position(study, brand, market=market, channel=channel)
     portfolio = read_portfolio(snapshot, study, selection, brand=brand, channel=channel, brand_universe=True)
     positions = {r.channel: r for r in baseline.rows if r.market == market and r.field is None and r.band is None}
@@ -156,6 +160,8 @@ def read_brand_performance(snapshot: Snapshot, study: MarketStudy, brand: str, *
         series = tuple(g for g in c.groups if g.dimension == "series")
         base = _market_changes(c.products, market_by_sku)
         channels.append(BrandPerformanceChannel(
+            market_members_sha256=canonical_hash(sorted(roster)),
+            market_week_sha256=market_week(study, population, grant.own, c.channel),
             channel=c.channel, observed=c.own, market=c.market, matched=_matched(c),
             current_position=position, previous_position=previous, series=series,
             base_markets=base, products=c.products,

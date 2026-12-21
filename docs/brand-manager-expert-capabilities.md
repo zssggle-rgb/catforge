@@ -65,7 +65,7 @@ MR-05 为首问，附 CI-05，可带独立的 PS-01 保额试算。用户回复�
 | [BA-01](https://github.com/zssggle-rgb/catforge/issues/178) | 经营分析 · 品牌 | 品牌经营表现与增长分解表 | 第5批 | [市场、份额与结构分解 1.0 · 待独立验图](#ba-01) · [联合复盘](expert-qa/delivery/wave-5.md) | [get_market_size](../apps/gtm-mcp/brand-performance.md) · brand_performance | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/BA-01.md) |
 | [BA-02](https://github.com/zssggle-rgb/catforge/issues/179) | 经营分析 · 品牌 | 品牌经营风险与机会清单 | 第5批 | [持续风险、依赖与承接 1.0 · 待独立验图](#ba-02) · [联合复盘](expert-qa/delivery/wave-5.md) | [get_market_size](../apps/gtm-mcp/brand-risk.md) · brand_risk | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/BA-02.md) |
 | [BA-03](https://github.com/zssggle-rgb/catforge/issues/180) | 经营分析 · 品类 | 品类经营环境变化报告 | 第5批 | [报送与同款变化 1.0 · 待独立验图](#ba-03) · [联合复盘](expert-qa/delivery/wave-5.md) | [get_market_size](../apps/gtm-mcp/market-environment.md) · environment | [catforge-market-map](../tools/openclaw/skills/catforge-market-map/studies/BA-03.md) |
-| [BA-04](https://github.com/zssggle-rgb/catforge/issues/181) | 经营分析 · 品类 | 产品组合增减贡献表 | 第3批 | [本品双向贡献 1.1 · 渠道问法待复核](#ba-04) | [get_market_size](../apps/gtm-mcp/portfolio-performance.md) · portfolio | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/BA-04.md) |
+| [BA-04](https://github.com/zssggle-rgb/catforge/issues/181) | 经营分析 · 品类 | 产品组合增减贡献表 | 第3批 | [本品双向贡献 1.1 · 渠道问法待复核](#ba-04) · [活动名册](expert-qa/delivery/wave-5.md) | [get_market_size](../apps/gtm-mcp/portfolio-performance.md) · portfolio | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/BA-04.md) |
 | [BA-05](https://github.com/zssggle-rgb/catforge/issues/182) | 经营分析 · SKU | 单品经营表现与渠道价格表 | 第1批 | [冰箱单品复验](#ba-05) · [经营简报1.3](expert-qa/operating-brief.md) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [analyze_key_product_performance](../apps/gtm-mcp/business-performance.md) · business_performance | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) · [任务分流](expert-qa/task-routing.md) |
 | [BA-06](https://github.com/zssggle-rgb/catforge/issues/183) | 经营分析 · SKU | 单品经营诊断 | 第2批补接 | [量额分解 1.0 · 待独立验图](#ba-06) | [analyze_key_product_performance](../apps/gtm-mcp/product-diagnosis.md) · diagnosis | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/BA-06.md) |
 | [BA-07](https://github.com/zssggle-rgb/catforge/issues/184) | 经营分析 · SKU | 单品经营动作复盘表 | 待数据 | 待数据 | — | — |
@@ -272,6 +272,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 - **小奥第二批**　[分题模块](../tools/openclaw/manager-answer/studies/MR-03.mjs) 按品类及原目录条件调用 `get_market_map`，显式传 `include_membership_summary=true`。保留 MarketMap 1.0，[入场统计](../apps/gtm-mcp/src/catforge_gtm/market_memberships.py) 在分页前复用覆盖和交集方法，输出 `participation` 1.0 的分布、最大值、并列款数、缺口及同款问题关系。按同版名单逐页重建可复用目录。核对市场、规格、同级证据、父市场及原追问后，由[分题 Skill](../tools/openclaw/skills/catforge-market-map/studies/MR-03.md) 选取原例。[开发回放](expert-qa/delivery/MR-03.md) 单列旧稿实测和本轮协议测试。当前版本的独立实图验收、集成及上线另计。
 
 ## BA-04
+
+[第五批复用](expert-qa/delivery/wave-5.md)为四周与单周两份名册附上同一末周的市场成员和逐笔成交摘要。名单、身份或引用变更时不能联合试算。
 
 **产品组合增减贡献表**　[问题与 PR](https://github.com/zssggle-rgb/catforge/issues/181) · [调用说明](../apps/gtm-mcp/portfolio-performance.md) · [研究程序](../apps/gtm-mcp/src/catforge_gtm/portfolio.py) · [冰箱回放](expert-qa/BA-04.md)
 

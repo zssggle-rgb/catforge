@@ -44,6 +44,14 @@ test("offer duration, sales decline and operating periods cannot authorize a tri
   assert.equal(t.review.parts[0].task.args.operating_goal,"units");
   assert.equal(t.review.parts[1].task.args.weeks,1);
   assert.ok(!t.review.parts[1].task.args.pricing_trial);
+  for (const term of ["两周活动","一周的促销","3个业务周发券"]) {
+    const scoped = await route("容声冰箱只看平台电商，哪款要先处理，"+term+"会不会破坏同门价序？");
+    assert.equal(scoped.args.weeks,4);
+    assert.equal(scoped.review.intent.duration,term);
+    assert.equal(scoped.review.parts[1].task.args.weeks,1);
+  }
+  for (const term of ["五周活动","12周活动","最近两周促销","两周活动三周促销"])
+    await assert.rejects(dispatch("容声冰箱专业电商，哪款要先处理，"+term+"会不会破坏同门价序？",abort,{read:fail}),Clarify);
   for(const scope of ["容声冰箱","容声多门冰箱专业电商","容声冰箱市场「平台电商专属冰箱」，只看专业电商"]) {
     const t = await route(scope+"，"+question);
     assert.deepEqual(t.study.sequence,["BA-01","BA-03","BA-02"]);

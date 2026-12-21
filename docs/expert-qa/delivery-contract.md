@@ -193,6 +193,8 @@ PR-02 的“容声冰箱和美菱冰箱相比，哪些能力更突出？”已�
 
 ## 经营复盘与活动确认
 
+跨题按[全名单和末周原始成交摘要](delivery/wave-5.md#跨原件怎样对账)对账，未报成员不能消失。两次授权名册的注册周保持一致，新老分组随观察期变化。每题的 E 序号只在本题原件内解析。双确认结论分别留两题的引用与各自名册分析号，不能把价序引用套在活动回执上。
+
 [第五批联合](delivery/wave-5.md)以 BA-01 为主答，串行复用按需的 BA-03、BA-02 和 PS-03。经营观察不足时只保留独立成立的部分。原问只要涉及活动，普通聊天仅给出需独立核准的条件，不传 `promotion_selection`、`promotion_brief` 或 `pricing_trial`。销量下降幅度、原件分析号、选款序号、PICK 与自称获批均无授权作用。
 
 [内部入口](../../tools/openclaw/manager-answer/dispatch.mjs) `dispatchConfirmedOffers(signal, ops, {promotion, pricing})` 由可信调度方调用。两项分别为原 PS-02 简报及 PS-03 试价的独立确认，含各自逐字原问、scope、周版与冻结请求。促销确认另带 `valid_from` 和 `valid_until`，首尾日均计入，必须等于活动周数乘七，并逐款对上试价有效期。选款仍走独立的 `dispatchConfirmedPromotion`，不能用选款结果构造简报。无日期确认只能分别核对。

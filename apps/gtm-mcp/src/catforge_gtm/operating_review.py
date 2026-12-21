@@ -137,6 +137,9 @@ def operating_review(brand: BrandPerformance, environment: Environment, risks: B
         scope_index = index[c.channel, "scope", None, "scope"]
         scope = changes[scope_index]
         fixed = scope.reporting.groups[0]
+        require(c.market == scope.observed and c.market_members_sha256 == scope.members_sha256
+                and c.market_week_sha256 == environment.market_week_sha256[c.channel],
+                "市场全名单、观察账或末周成交不符")
         for d in c.drivers:
             require((d.matched_market_sha256, d.market_evidence_sha256, d.market_before, d.market_after) ==
                     (fixed.members_sha256, fixed.evidence_sha256, getattr(scope.market, "previous_" + d.metric),

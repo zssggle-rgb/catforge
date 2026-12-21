@@ -3,10 +3,23 @@ import { hash } from "./studies/BA-02-verify.mjs";
 
 const check = ok => { if (!ok) throw Error("经营复盘的版本、证据或对象不一致。"); };
 
+// Same fields and order as review_scope.market_week. A SKU without a sale
+// still belongs to the population and contributes an explicit null.
+export function marketWeek({channel,week,members}) {
+  const keys = Object.keys(members).sort((a,b)=>Buffer.compare(Buffer.from(a),Buffer.from(b)));
+  return hash([channel,week,keys.map(sku=>{
+    const m = members[sku];
+    check(m.sku === sku);
+    return [sku,m.model,m.brand,m.market,m.role,m.transaction];
+  })]);
+}
+
 function scopeRow(brand, c, data) {
   const rows = data.changes.filter(r => r.channel === c.channel && r.kind === "scope");
   const row = rows[0], fixed = row.reporting.groups[0];
   check(rows.length === 1 && row.members === brand.market_members &&
+    equal(row.observed,c.market) && row.members_sha256 === c.market_members_sha256 &&
+    data.market_week_sha256[c.channel] === c.market_week_sha256 &&
     row.market.comparable_skus === c.matched.market_skus);
   for (const d of c.drivers) {
     check(fixed.members_sha256 === d.matched_market_sha256 && fixed.evidence_sha256 === d.market_evidence_sha256 &&
@@ -79,6 +92,7 @@ export function verifyJoin(brand, data, id, environment) {
     const declared = Object.values(record.members).filter(m=>m.brand === brand.brand_name);
     check(!brand.market_name && record.brand === brand.brand_name && equal(channels,[record.channel]) &&
       record.week === brand.windows.current.at(-1) && !record.compare_channel && !data.pricing_review.items.length &&
+      Object.keys(record.members).length === brand.market_members && marketWeek(record) === brand.channels[0].market_week_sha256 &&
       declared.length === roster.length && roster.every(r=>{
         const m = record.members[r.sku];
         return m?.model === r.model && m.brand === brand.brand_name && m.market === r.market && m.in_brand_scope === r.own;

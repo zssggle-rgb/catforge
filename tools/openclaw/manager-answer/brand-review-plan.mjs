@@ -17,15 +17,16 @@ const goals = {
 const matches = new RegExp(Object.values(goals).map(r => "(?:" + r.source + ")").join("|"), "gu");
 const dates = /(?:20)?\d{2}W\d{2}\s*(?:对比|比|对|vs)\s*(?:20)?\d{2}W\d{2}/giu;
 const namedImpact = /(?:市场|大盘)(?:变化|变动|波动|收缩)?对([\p{Script=Han}A-Za-z0-9-]{2,20}(?:冰箱|洗衣机|空调|电视|冰柜))(?:品牌)?(?:的)?影响(?:有多大|多大|是多少|多少|如何|大吗)/u;
-const duration = /做([1-4一二两三四])(?:个)?(?:业务)?周(?:的)?(?:活动|促销)/gu;
+const duration = /(?:做)?([0-9一二两三四五六七八九十]+)(?:个)?(?:业务)?周(?:的)?(?:活动|促销|发券)/gu;
+const activity = term => term.endsWith("发券") ? "发券" : "做活动";
 const message = "请明确要复盘的一个事实主品牌和品类，可指定一个成交渠道和业务周。活动需另核参加款、对照款和优惠条件。";
 
 export function reviewIntent(ctx) {
-  const text = ctx.prompt.replace(marketName, " ").replace(duration, "做活动");
+  const text = ctx.prompt.replace(marketName, " ").replace(duration, activity);
   if (/客服|话术|怎么回复|什么意思|如何解释|顾客问|客户问|原话|转述|翻译|引用|[「」“”"]|活动效果|已发券|上次活动|上次促销/u.test(text)) return false;
   const impact = goals.market.test(text) || namedImpact.test(text), first = goals.priority.test(text);
-  const activity = goals.action.test(text) || goals.order.test(text) || goals.stop.test(text);
-  return impact || (first || goals.performance.test(text)) && activity || first && goals.performance.test(text);
+  const offer = goals.action.test(text) || goals.order.test(text) || goals.stop.test(text);
+  return impact || (first || goals.performance.test(text)) && offer || first && goals.performance.test(text);
 }
 
 function parse(ctx, adapter) {
@@ -37,8 +38,9 @@ function parse(ctx, adapter) {
   const channel = channels[0];
   const objectives = [];
   const durations = [...masked.matchAll(duration)];
-  requireInput(durations.length <= 1, "请分别说明复盘周窗与一次活动的周期。");
-  const normalized = masked.replace(duration,"做活动").replace(namedImpact,"$1市场变化对品牌影响多大");
+  requireInput(durations.length <= 1 && durations.every(d=>/^[1-4一二两三四]$/u.test(d[1]) &&
+    !/(?:近|前|过去)$/u.test(masked.slice(0,d.index))), "请分别说明复盘周窗与一次活动的一至四周周期。");
+  const normalized = masked.replace(duration,activity).replace(namedImpact,"$1市场变化对品牌影响多大");
   const rest = normalized.replace(matches, raw => {
     const kind = Object.keys(goals).find(k => goals[k].exec(raw)?.[0] === raw);
     objectives.push(kind);
