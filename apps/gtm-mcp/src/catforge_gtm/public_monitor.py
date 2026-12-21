@@ -28,7 +28,7 @@ def _cell(week, point):
 def _delta(n, up, down, format_value):
     if n is None:
         return ""
-    return "，比上周" + ("持平" if not n else (up if n > 0 else down) + format_value(abs(n)))
+    return "，与上周持平" if not n else "，比上周" + (up if n > 0 else down) + format_value(abs(n))
 
 
 def overview(snapshots, query, all_weeks):
@@ -69,6 +69,7 @@ def overview(snapshots, query, all_weeks):
         doc.data["category"] = info
     rows = []
     refs = []
+    summaries = []
     for item in result.products:
         who = subject(item, "own" if item.own else "competitor")
         for ch in channels:
@@ -92,18 +93,24 @@ def overview(snapshots, query, all_weeks):
                     line += "。成交均价 " + price(last.average_cny)
                     if prev and latest.previous_evidence_ids:
                         line += _delta(change(last.average_cny, prev.average_cny), "高 ", "低 ", price)
-                doc.add(ch, line + "。", ref)
+                summaries.append(line + "。")
                 if len(cells) > 1:
-                    doc.add(f"{ch}近{count}周销量", " → ".join(qty(c.units) for c in cells), ref)
-                doc.add(f"{ch}最近一周销量环比", pct(last.growth_pct) if last.growth_pct is not None
-                        else "缺少完整相邻周或前周为零，不计算增幅。", ref)
+                    complete = all(c.units is not None for c in cells)
+                    doc.add(f"{ch}近 {count} 周销量", " → ".join(qty(c.units) for c in cells)
+                            + ("，各周均有记录。" if complete else "。"), ref)
+                rate = "相邻周销量不完整或前周为零，不计算增幅。"
+                if last.growth_pct is not None and prev:
+                    rate = f"{last.growth_pct:+.2f}%，前一周为 {qty(prev.units)}。"
+                doc.add(f"{ch}最近一周销量环比", rate, ref)
             rows.extend((item.model, ch, c.week, qty(c.units), price(c.revenue_cny),
                          price(c.average_cny) if c.average_cny is not None else "无法计算", pct(c.growth_pct))
                         for c in cells)
     if not refs:
         refs.append(doc.cite("W", "授权监控清单", [info, result.matches]))
-    if query.product and doc.findings:
-        doc.summary = " ".join(f.text for f in doc.findings if f.title in channels)
+    if query.product and summaries:
+        item = result.products[0]
+        doc.title = f"{item.brand or ''} {item.model} · 周成交"
+        doc.summary = " ".join(summaries)
     elif not query.product:
         doc.summary = f"{info.name}共 {result.matches} 款授权机型，本页 {len(result.products)} 款，截止 {end}。"
         for i, item in enumerate(result.products):

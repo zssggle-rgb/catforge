@@ -4,7 +4,7 @@ from .catalog import Selector
 from .competitor_dynamics import read_competitor_dynamics
 from .impact import ImpactQuery
 from .manager_brief import name
-from .pair_study import aligned_claim, aligned_responses
+from .pair_study import _dimension, aligned_claim, aligned_responses
 from .public_contract import Scope
 from .public_report import Document, change, pct, price, qty, rounded, trading_scope
 
@@ -60,7 +60,9 @@ def pair(snapshot, data):
     if topics:
         title, x, y, check = topics[0]
         intro = f"{title}方面，{left}{x}，{right}{y}。"
-        doc.add("看" + title, intro + check, product, confidence="conditional")
+        detail = _dimension(data.comparison, (left, right), "", "宽") if title == "嵌入安装" else ""
+        doc.add("看" + title, (detail or check) + ("先查安装图，标称机宽不能代替预留净宽。" if detail else ""),
+                product, confidence="conditional")
     else:
         doc.gap("暂无能配对的共同关注点。未匹配不能推断另一款没有该能力。")
     doc.section(f"{len(topics)} 组共同关注点", "逐项对照厂家回应。未匹配不代表没有相应能力。",
@@ -97,7 +99,8 @@ def pair(snapshot, data):
         diff = gaps[1]
         label = ("高 " if diff > 0 else "低 ") + price(abs(diff)) if diff else "相同"
         summary.append(f"近四周{ch}，{left}成交均价比{right}{label}。")
-        doc.add(ch, f"前四周价差 {price(gaps[0])}，近四周 {price(diff)}，末周 {price(gaps[2])}。", ref)
+        doc.add(ch, f"近四周{left}销量 {qty(aa[1].units)}，{right} {qty(bb[1].units)}。"
+                f"前四周价差 {price(gaps[0])}，近四周 {price(diff)}，末周 {price(gaps[2])}。", ref)
         if gaps[2] is not None:
             doc.ask(f"为什么{ch}末周价差和近四周不同？", f"末周价差为 {price(gaps[2])}。"
                     f"近四周两款各用四周总销额除以总销量，价差为 {price(diff)}。", ref)
@@ -121,9 +124,10 @@ def pair(snapshot, data):
                         + f" {n} 款", pct(x), pct(y)) for k, n, x, y in scopes])
     if not matches:
         doc.gap("没有可比成交渠道，暂不能判断价差。")
-    doc.summary = "".join(summary[:2]) + intro + "现有资料不能解释顾客愿为哪项差异多付钱。"
+    doc.summary = ("".join(summary[:2]) or "缺少同渠道可比均价。") + intro + "现有资料不能解释顾客愿为哪项差异多付钱。"
     for title, x, y, check in topics:
         doc.ask(f"比较{title}，两款分别要核什么？", f"{left}{x}，{right}{y}。{check}", product)
     doc.gap("厂家主张不能证明实测效果或购买动机。", partial=False)
-    doc.next_checks.append(topics[0][3] if topics else "先补齐同一选购条件下的产品资料。")
+    doc.next_checks.append(("先核对" + "、".join(t[0] for t in topics[:2]) + "的使用条件，再比较适用性。")
+                           if topics else "先补齐同一选购条件下的产品资料。")
     return doc

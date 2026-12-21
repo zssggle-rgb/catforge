@@ -58,8 +58,12 @@ def _diagnose(doc, report, p, records):
         if latest.units_growth_pct:
             direction = "回升到" if latest.units_growth_pct > 0 else "降至"
         notes.append(f"{ch}末周销量{direction} {qty(latest.current.units)}，{verdict}。")
-        doc.add(ch, f"前四周至近四周销量 {_path(t.recent)}。{verdict}。"
-                f"相对市场的销额差额为 {amount(b.relative_delta)}。", ref, confidence="conditional")
+        detail = f"前四周至近四周销量 {_path(t.recent)}。"
+        if t.latest_units_weight_pct is not None:
+            detail += f"末周占近四周的 {pct(t.latest_units_weight_pct)}。"
+        if vol[0] is not None and vol[2] is not None:
+            detail += f"末周销量份额 {pct(vol[2])}，前四周基线 {pct(vol[0])}。"
+        doc.add(ch, detail, ref, confidence="conditional")
         paths.append((ch, f"{count} 款" if count else "待核", " → ".join(map(pct, vol)),
                       " → ".join(map(pct, rev))))
         splits.append((ch, qty(a.actual), qty(rounded(a.market_delta)), qty(rounded(a.relative_delta)), amount(b.relative_delta)))
@@ -97,7 +101,7 @@ def _diagnose(doc, report, p, records):
         doc.section("同门产品对照", name(report.sibling) + "，分别核对同一渠道，不能推断同门分流。", refs,
                     ("渠道", "本款", "同门"), [(c.channel, _path(c.own), _path(c.sibling))
                                            for c in report.channels if c.sibling])
-    doc.next_checks.append((f"核对{priority}的在售、库存和活动权益。" if priority else "")
+    doc.next_checks.append((f"核对{priority}主要链接的在售、库存、到手价和活动权益。" if priority else "")
                            + "下一完整周按同一名单复查两项份额。")
     doc.gap("成交变化不能确定原因，库存、活动执行和实际转单需另行核实。", partial=False)
 

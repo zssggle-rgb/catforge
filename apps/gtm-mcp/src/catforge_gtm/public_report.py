@@ -17,7 +17,9 @@ def price(value):
 
 
 def qty(value):
-    return "缺报" if value is None else f"{value:,.0f} 台" if value == int(value) else f"{value:,.3f} 台"
+    if value is None:
+        return "缺报"
+    return f"{value:,.3f}".rstrip("0").rstrip(".") + " 台"
 
 
 def pct(value):

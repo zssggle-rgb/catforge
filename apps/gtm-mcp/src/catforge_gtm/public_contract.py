@@ -192,7 +192,9 @@ class Result(Record, Generic[Payload]):
             lines.extend(f"- {s.brand or ''} {s.model}（{s.sku}）" for s in self.options)
         if self.report:
             lines.insert(0, "## " + self.report.title)
-            lines.extend(f"**{f.title}**　{f.text}" for f in self.report.findings)
+            if self.scope.previous and self.scope.current:
+                lines.append("成交对比　" + "–".join(self.scope.previous) + " → " + "–".join(self.scope.current))
+            lines.extend(f"**{f.title}**　{f.text}" for f in self.report.findings if f.text not in self.summary)
             for s in self.report.sections or ():
                 lines.extend(("### " + s.title, s.body))
                 if s.table:

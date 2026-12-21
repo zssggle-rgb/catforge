@@ -132,7 +132,14 @@ def dynamics(snapshot, data, channel):
                    dict(related_own=peers, related_own_count=len(peers)), dict(relations=links, signals=[]))
     r = doc.cite("R", "两向选购关系、选购条件及榜单覆盖", [data.version, links])
     lines = relationships(data.relations)
-    doc.add("竞争关系", lines[0], r, confidence="coverage")
+    choice = links["choices"][0] if len(links["choices"]) == 1 else None
+    if choice and links.get("covered_own"):
+        direction = ("两款互列备选" if choice["own_to_competitor"] and choice["competitor_to_own"]
+                     else "我品将竞品列为备选" if choice["own_to_competitor"] else "竞品将我品列为备选")
+        doc.add("竞争关系", f"已覆盖 {links['covered_own']} 款我品，其中 1 款有选购关联，{direction}。"
+                + choice["basis"].partition("。")[2], r, confidence="coverage")
+    else:
+        doc.add("竞争关系", lines[0], r, confidence="coverage")
     doc.section("为什么进入同一张选购清单", "\n\n".join(lines), [r])
     observations = [(p, ch, row) for p in data.products for ch, row in p.channels.items()
                     if not channel or channel == ch]
@@ -146,7 +153,14 @@ def dynamics(snapshot, data, channel):
         label = name(item.own)
         if i < 3:
             messages.append(f"{label}，{description}" if len(peers) > 1 else description)
-            doc.add(f"{label} · {ch}", _state(row) + "。", ref, confidence="conditional")
+            if row.pressure != "unavailable" and row.review:
+                review = row.review
+                line = (f"近四周销量变化，我品 {pct(review.own.recent.units_growth_pct)}，"
+                        f"竞品 {pct(review.competitor.recent.units_growth_pct)}。")
+                if review.reference:
+                    path = shares(review.reference.peer_units)
+                    line += f"固定样本中竞品销量份额 {pct(path[0])} → {pct(path[1])}。"
+                doc.add(f"{label} · {ch}", line, ref, confidence="conditional")
         if i == 0 and row.review:
             review = row.review
             doc.scope = trading_scope(data.scope.category_code, channels, review.own.recent, signal=data.weeks[-3:])
@@ -173,6 +187,6 @@ def dynamics(snapshot, data, channel):
     doc.ask("为什么报价不能当作成交价？", quote, q)
     doc.ask("哪些产品有直接的选购关系？", " ".join(lines[:2]), r)
     doc.gap("没有顾客转单证据，不能将销量变化归因于竞品。", partial=False)
-    doc.next_checks.append("按同渠道核对下一完整周的销量和价差，再查库存与活动权益。" if messages
+    doc.next_checks.append("先核对同渠道的可购价格、库存和活动权益，下一完整周复查销量和价差。" if messages
                            else "先补齐关系范围与可比周成交。")
     return doc
