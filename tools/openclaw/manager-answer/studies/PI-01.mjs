@@ -54,9 +54,10 @@ function args({ prompt, category, channels = [], channel, models, dimension }) {
   const needs = [...rest.matchAll(needCode)].map(m => m[1]);
   const text = rest.replace(needCode, " ").normalize("NFKC");
   const periods = (text.match(week) ?? []).map(s => s.toUpperCase());
-  requireInput(periods.length <= 1 && periods.every(s => Number.isFinite(weekStart(s))) &&
+  requireInput(!/第[一二三四五六七八九十零\d]+周/u.test(text.replace(/\s+/gu, "")) &&
+    periods.length <= 1 && periods.every(s => Number.isFinite(weekStart(s))) &&
     !(periods.length && /最新|本期|本周|当周/u.test(text)),
-    "新品定义每次只核一个业务周。请给出周次，或按已发布的最新一周查询。");
+    "新品定义每次只核一个业务周。请给出含年份的完整周码（如 26W03），或明确查询最新一周。");
   const task = text.replace(audience, " ");
   requireInput(!/现有|现款|当前|现在|在售|已有|目前|已经|既有|老款|品牌/u.test(text) || task === text,
     "请把拟议新品的目标家庭和现有品牌或机型的服务对象分开核实。");
