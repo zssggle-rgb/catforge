@@ -1,9 +1,34 @@
 """Independent, read-only review of a plan. Do not invoke the classifier or its router."""
 from collections import Counter
 import re
+import unicodedata
 
 from tools.metric_graph.sources import require
 from .material_changes import DATES, clean
+
+
+def equivalent(t):
+    t = re.sub(r"(?<=\d)\s*分贝(?![A-Za-z])", "dB", t)
+    return re.sub(r"(?<=\d)\s+dB(?![A-Za-z])", "dB", " ".join(unicodedata.normalize("NFC", t).split()))
+
+
+def _quantities(a, b, audit):
+    def sources(slots):
+        out = {}
+        for i in sorted(slots):
+            for text in slots[i][1:]:
+                for value in set(re.findall(r"[+-]?\d+(?:\.\d+)?", text)):
+                    out.setdefault(value, []).append([i, text])
+        return out
+    old, new = sources(a), sources(b)
+    expected = {}
+    for value in old.keys() | new.keys():
+        left, right = old.get(value, []), new.get(value, [])
+        if Counter(equivalent(x[1]) for x in left) == Counter(equivalent(x[1]) for x in right):
+            continue
+        label = "new_only" if not left else "old_only" if not right else "check_scope"
+        expected[value] = dict(old=left, new=right, review=label)
+    require(expected == audit, "Missing context, stale value or unsupported number")
 
 
 def _verify_pair(pair, row, groups, counts):
@@ -12,6 +37,7 @@ def _verify_pair(pair, row, groups, counts):
     if pair.lane == "history":
         require(not pair.reasons and old.period < new.period, "Later knowledge in historical comparison")
     a, b = old.slots, new.slots
+    _quantities(a, b, row["quantities"])
     diff = {i for i in set(a) | set(b) if a.get(i) != b.get(i)}
     require(row["changed_slots"] == sorted(diff), "Changed material omitted")
     for side, name, slots in ((0, "review_old", a), (1, "review_new", b)):
@@ -21,10 +47,6 @@ def _verify_pair(pair, row, groups, counts):
     if diff or old.row_id != new.row_id or old.period != new.period:
         require("refresh_sources" in flags, "Stale source")
     for i, j in row["rebind"]:
-        def equivalent(t):
-            import unicodedata
-            t = re.sub(r"(?<=\d)\s*分贝(?![A-Za-z])", "dB", t)
-            return re.sub(r"(?<=\d)\s+dB(?![A-Za-z])", "dB", " ".join(unicodedata.normalize("NFC", t).split()))
         require(groups[i] == groups[j] and all(equivalent(x) == equivalent(y) for x, y in zip(a[i][1:], b[j][1:])),
                 "Unsafe evidence transfer")
         if i != j:
@@ -46,10 +68,7 @@ def _verify_pair(pair, row, groups, counts):
         require(row["mode"] == "hold" and "hold" in flags, "Reader unavailable, unsafe reuse")
     if row["review_old"] or row["review_new"]:
         require("verify_citations" in flags, "Evidence not routed for verification")
-        def numbers(slots):
-            return {num for values in slots.values() for text in values[1:]
-                    for num in re.findall(r"[-+]?\d+(?:\.\d+)?", text)}
-        require(numbers(a) == numbers(b) or "check_limits" in flags, "Changed figures ignored")
+        require(not row["quantities"] or "check_limits" in flags, "Changed figures ignored")
     counts[pair.lane + "_pairs"] += 1
     counts[pair.lane + "_" + row["mode"]] += 1
 
