@@ -22,10 +22,14 @@ def package(workspace, sha):
                                        ".agents/skills"])
     files = {}
     with tarfile.open(fileobj=io.BytesIO(archive)) as entries:
+        # Recreate historical packages byte for byte for probes and rollback.
+        incremental = "tools/category_pipeline/change_inputs.py" in entries.getnames()
         for name, target in receiver.LINKS.items():
             link = entries.getmember(name)
             receiver.require(link.issym() and link.linkname == target, "invalid Git skill alias")
         for item in entries:
+            if not incremental and item.name.startswith(("tools/graph_refresh/", "tools/metric_graph/")):
+                continue
             if not item.isdir() and receiver.included(item.name):
                 receiver.require(item.isfile(), "non-file inside graph package")
                 files[item.name] = entries.extractfile(item).read()
