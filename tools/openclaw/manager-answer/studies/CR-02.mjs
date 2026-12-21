@@ -67,6 +67,10 @@ function args({ prompt, category, models, channel, channels = [], dimension }) {
     markets.length <= 1 && !markets.includes("") && channels.length <= 1 && (!channel || text.includes(channel)),
   "请给出一个品类和登记品牌，可加一个基础市场和一个成交渠道。暂不按单品、活动、排除条件或合计渠道推断策略。");
   const dates = text.match(week) ?? [], spans = [...text.matchAll(duration)];
+  // "截至26W49的最新变化" describes the findings, not a second end week.
+  const periods = text.replace(/\s+/gu, "").replace(week, "指定周");
+  requireInput(!dates.length || !/最新(?:业务)?周|最新[和与及或、](?:截至|截止到)?指定周|指定周[和与及或、]最新/u.test(periods),
+    "请确认按指定周还是按最新业务周核对竞争品牌的变化。");
   const n = spans[0]?.[1].replace("两", "二");
   const weeks = n ? Number(n) || numbers.indexOf(n) : 4;
   requireInput(dates.length <= 1 && spans.length <= 1 && weeks >= 1 && weeks <= 13 &&

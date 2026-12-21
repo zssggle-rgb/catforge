@@ -33,6 +33,23 @@ test("CR-02 preserves the named brand, equal window length and specific channel"
   assert.deepEqual((await route("上菱冰箱近期产品策略有变化吗")).args, { ...base, brand: "上菱" });
 });
 
+test("CR-02 distinguishes conflicting end weeks from a duration or a request for recent changes", async () => {
+  const ask = scope => "美菱冰箱平台电商" + scope + "近期的产品和价格策略变了吗？";
+  const unexpected = () => assert.fail("resolve the end week before reading or picking");
+  for (const scope of ["最新业务周和26W49", "截至26W49，看最新业务周", "最新与 2026w49",
+    "26W49及最新", "最新业务周与截至26W49", "26W49、最新业务周"]) {
+    await assert.rejects(dispatch(ask(scope), new AbortController().signal,
+      {read: unexpected, classify: unexpected, pick: unexpected}),
+    error => error instanceof Clarify && /最新业务周/.test(error.message), scope);
+  }
+  const scoped = { ...base, channel: "平台电商" };
+  for (const [scope, args] of [["最新业务周", {}], ["截至26W49，最近两周", {week: "26W49", weeks: 2}],
+    ["截至26W49的最新变化", {week: "26W49"}],
+    ["市场「最新业务周专属冰箱」截至26W49", {market: "最新业务周专属冰箱", week: "26W49"}]]) {
+    assert.deepEqual((await route(ask(scope))).args, { ...scoped, ...args }, scope);
+  }
+});
+
 test("CR-02 treats a product subset as a filter and a launch question as an action", async () => {
   for (const p of ["美菱冰箱近期有没有上新", "美菱冰箱最近有没有新品？", "美菱冰箱最近是否有新款上市？",
     "美菱冰箱最近一直在推高价款吗"]) assert.deepEqual((await route(p)).args, base);
