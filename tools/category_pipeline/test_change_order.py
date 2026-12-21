@@ -7,7 +7,8 @@ from unittest.mock import Mock
 import change_inputs
 import change_order
 from tools.graph_refresh import change_plan as plan, change_check, sources
-from tools.graph_refresh.material_changes import Record, Document, document
+from tools.graph_refresh.material_changes import Record, Document, document, extract
+from tools.graph_refresh.candidates import impact
 from tools.metric_graph.sources import configuration
 
 
@@ -36,6 +37,73 @@ def make(ctx, reader=None):
 
 
 class Changes(unittest.TestCase):
+    @staticmethod
+    def packet():
+        cfg = configuration("TV")
+        row = dict(model_code="x", model_name="model", brand_name="brand", own=False, in_pool=True)
+        spec = cfg.facts["inputs"]["sku_selling_points"]
+        slots = {col.format(slot=i): "" for g in spec["slot_groups"] for i in g["slots"]
+                 for col in spec["slot_columns"].values()}
+        period = "2025-01"
+        material = dict(slots, id=7, model_code="x", data_period=period, brand="brand", model_name="model",
+                        category=cfg.facts["category"]["price_labels"][0], slot1_title="随身", slot4_title="折叠")
+        attrs = dict(model_code="x", model_name="model", brand_name="owner", sub_brand_name="brand")
+        entries = [dict(source="attributes", row=attrs), dict(source="manufacturer", row=material)]
+        old = sources.fingerprints([row], entries)
+        material["id"] = 12
+        return dict(project_id=cfg.project, category_code="TV", roster=[row], material=entries,
+                    inventory={"x": [dict(period=period, id=7, model="model", brand="brand", category=material["category"])]},
+                    positions={}, baseline=old, before={"x": dict(period=period, row_id=7, attributes={},
+                    claims=[dict(slot=4, tag="", title="折叠", description="")])},
+                    control=impact(old, sources.fingerprints([row], entries)))
+
+    def test_renumber_with_only_prior_digest(self):
+        packet = self.packet()
+        records, groups = extract(packet, ["x"])
+        r = records["x"]
+        self.assertEqual(r.holds, [])
+        self.assertEqual(r.remap, [["2025-01", 7, 12]])
+        self.assertEqual(r.prior.slots, r.documents[-1].slots)
+        self.assertEqual(groups[4], "selling_point")
+        packet["material"][1]["row"]["slot1_title"] = "户外"
+        r = extract(packet, ["x"])[0]["x"]
+        self.assertIn("missing_prior_position", r.holds)
+        self.assertIsNone(r.prior)
+        packet["control"] = {}
+        with self.assertRaises(ValueError):
+            extract(packet, ["x"])
+
+    def test_ambiguous_duplicate_identity_and_loss(self):
+        for change, reason in [("duplicate", "ambiguous_records"), ("loss", "source_withdrawn"),
+                               ("identity", "identity"), ("period", "period")]:
+            data = self.packet()
+            cells = data["material"]
+            if change == "duplicate":
+                cells.append(deepcopy(cells[-1]))
+            elif change == "loss":
+                cells.pop()
+            elif change == "period":
+                cells[1]["row"]["data_period"] = "2025-14"
+            else:
+                cells[1]["row"]["brand"] = "other"
+            data["control"] = impact(data["baseline"], sources.fingerprints(data["roster"], cells))
+            r = extract(data, ["x"])[0]["x"]
+            self.assertIn(reason, r.holds)
+            self.assertEqual(change_inputs.entry(change_inputs._context(r, None, None, {}, False),
+                                                 {})["status"], "hold")
+
+    def test_first_sighting_and_ineligible_are_distinct(self):
+        data = self.packet()
+        for k in ("inventory", "before", "baseline"):
+            data[k].clear()
+        data["control"] = {"x": ["entered"]}
+        r = extract(data, ["x"])[0]["x"]
+        for excluded, expected in ((False, "new"), (True, "hold")):
+            ctx = change_inputs._context(r, None, None, {}, excluded)
+            entry = change_inputs.entry(ctx, {})
+            self.assertEqual(entry["status"], expected)
+            change_check.verify({"x": ctx}, GROUPS, dict(mode="plan_only", products={"x": entry}, comparisons={}))
+
     def test_identity_and_empty(self):
         cfg = configuration("TV")
         sql = sources.profile_sql(cfg, include_dates=True)
