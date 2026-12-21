@@ -11,7 +11,7 @@ function canonical(v) {
     .map(k => JSON.stringify(k) + ":" + canonical(v[k])).join(",") + "}";
   return JSON.stringify(v);
 }
-const hash = v => createHash("sha256").update(canonical(v)).digest("hex");
+export const hash = v => createHash("sha256").update(canonical(v)).digest("hex");
 const digest = v => /^[a-f0-9]{64}$/u.test(v);
 const count = v => Number.isSafeInteger(v) && v >= 0;
 const unique = xs => xs.length === new Set(xs).size;
@@ -28,6 +28,11 @@ function identity(data, args) {
     operation: "intersection", coverage: "all", week: args.week ?? null, weeks: args.weeks ?? 1,
     compare_week: args.compare_week ?? null, channel: args.channel ?? null, category_code: args.category_code,
     dimension: "market", offset: args.offset ?? 0, limit: args.limit ?? 5, displayed_summary: args.displayed_summary ?? null };
+  if (Object.hasOwn(args, "operating_goal")) {
+    check(["units","revenue"].includes(args.operating_goal) && data.operating_review?.method_version === "1.0" &&
+      data.operating_review.goal === args.operating_goal && data.operating_review.checks.length === data.reviews.length);
+    query.operating_goal = args.operating_goal;
+  } else check(data.operating_review == null);
   check(Object.keys(args).every(k => Object.hasOwn(query, k) ? equal(args[k], query[k]) :
     k === "version" ? data.version === args.version : k === "ai" && args.ai === false));
   check(data.question_id === "BA-02" && schema_version === "1.2" && data.method_version === "1.0" &&
@@ -181,7 +186,8 @@ function compare(a,b) {
 
 function references(data) {
   const {report:{findings}, provenance:{evidence}, reviews, decisions, concentration} = data;
-  check(findings.length === reviews.length*3+1 && evidence.length === findings.length);
+  const checks = data.operating_review?.checks ?? [];
+  check(findings.length === reviews.length*3+1+checks.length && evidence.length === findings.length);
   function cite(i, label, path) {
     const row = findings[i], ref = evidence[i];
     check(row.label === label && ref.field_path === path && ref.excerpt === row.detail &&
@@ -206,7 +212,13 @@ function references(data) {
     }
   }
   check(next === data.priority_signals.length && data.follow_ups.length === 3);
-  cite(findings.length-1,"授权范围","/brand_members");
+  cite(3*reviews.length,"授权范围","/brand_members");
+  for (const [i,r] of checks.entries()) {
+    const slot = 3*reviews.length+1+i;
+    check(r.channel === reviews[i].channel && r.risk_index === reviews[i].risk &&
+      r.detail === findings[slot].detail && digest(r.brand_sha256) && digest(r.environment_sha256));
+    cite(slot,r.channel+"首查与改判","/operating_review/checks/"+i);
+  }
   const base = Math.max(0,concentration.findIndex(c=>c.matched_skus));
   for (const [j,q] of data.follow_ups.entries()) {
     const row = findings[3*base+j];

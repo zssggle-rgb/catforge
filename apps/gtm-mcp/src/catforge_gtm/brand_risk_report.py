@@ -1,13 +1,17 @@
 """BA-02 ranks on the complete population and cites the same rows on every page."""
 
+from pydantic import model_serializer
+
 from .brand_risk import BrandRisk, RiskSignal
 from .brief import Presentation, Writer, answer
 from .catalog import Text
 from .categories import RoutingError
 from .environment_changes import difference
+from .operating_review import OperatingReview
 
 
 class BrandRiskPage(BrandRisk):
+    operating_review: OperatingReview | None = None
     summary: Text
     offset: int
     limit: int
@@ -15,6 +19,14 @@ class BrandRiskPage(BrandRisk):
     next_offset: int | None
     priority_signals: tuple[RiskSignal, ...]
     limitations: tuple[Text, ...]
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        # Preserve standalone analysis IDs and original follow-up references.
+        data = handler(self)
+        if self.operating_review is None:
+            data.pop("operating_review", None)
+        return data
 
 
 class BrandRiskReport(BrandRiskPage, Presentation):
@@ -170,7 +182,7 @@ def _findings(writer, data, i):
     return refs
 
 
-def brand_risk_report(data: BrandRisk, query):
+def brand_risk_report(data: BrandRisk, query, review: OperatingReview | None = None):
     if query.offset and query.offset >= len(data.signals):
         raise RoutingError("该页超出品牌经营风险与机会范围。")
     stop = query.offset + query.limit
@@ -182,10 +194,15 @@ def brand_risk_report(data: BrandRisk, query):
     writer.gaps.append("市场、战场与需求组可能交叠。关联成交不能证明偏好或动作效果，移除增量不代表停售。")
     page = BrandRiskPage(**data.model_dump(exclude={"signals"}), summary=_summary(data), signal_count=len(data.signals),
                          signals=data.signals[query.offset:stop], next_offset=stop if stop < len(data.signals) else None,
-                         offset=query.offset, limit=query.limit, priority_signals=priority, limitations=writer.gaps)
+                         offset=query.offset, limit=query.limit, priority_signals=priority, limitations=writer.gaps,
+                         operating_review=review)
     refs = [_findings(writer, page, i) for i in range(len(page.reviews))]
     writer.add("授权范围", f"市场共{page.market_members}款，品牌{page.brand_members}款，其中本品{page.brand_own_members}款。",
                "/brand_members", "BA-01 事实主品牌授权范围", "coverage")
+    if review:
+        for i, check in enumerate(review.checks):
+            writer.add(check.channel + "首查与改判", check.detail, f"/operating_review/checks/{i}",
+                       "同组品牌款与环境账", "conditional" if check.reason != "coverage" else "coverage")
     base = next((i for i, c in enumerate(page.concentration) if c.matched_skus), 0)
     channel = page.concentration[base].channel
     questions = ("移去首款增量还增长吗？", "怎样核对持续失份额与反证？", "哪些增长值得核实承接？")

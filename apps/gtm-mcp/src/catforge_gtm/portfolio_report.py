@@ -3,12 +3,13 @@
 from typing import Literal
 
 from .brief import Presentation, Writer, answer
-from .catalog import ProductScope, Record, Text, canonical_hash, require
+from .catalog import Digest, ProductScope, Record, Text, canonical_hash, require
 from .categories import RoutingError
 from .market_size import CoverageCounts, MarketSlice, Windows, market_members
 from .portfolio import GroupContribution, Portfolio, PortfolioChannel, PortfolioMember
 from .portfolio_contributions import ChannelLedger, MemberKey, PortfolioFocus, contribution_ledgers
 from .retail import WeeklyEdition
+from .review_scope import market_week
 
 
 class PortfolioPage(PortfolioChannel):
@@ -112,7 +113,7 @@ def portfolio_report(portfolio: Portfolio, query) -> PortfolioReport:
 
 
 class ContributionPage(PortfolioPage, ChannelLedger):
-    pass
+    market_week_sha256: Digest
 
 
 class ContributionData(PortfolioData):
@@ -304,6 +305,7 @@ def _page_groups(channel, ledger):
 
 def contribution_report(snapshot, study, portfolio, query):
     ledgers = contribution_ledgers(snapshot, study, portfolio, query.channel)
+    population = market_members(study, portfolio.selection)
     roster = [MemberKey(sku=m.sku, model=m.model, brand=m.brand, market=m.market, series=m.series,
                         registered_online_week=m.registered_online_week, member_sha256=canonical_hash(m.model_dump(mode="json")))
               for m in portfolio.members]
@@ -316,6 +318,7 @@ def contribution_report(snapshot, study, portfolio, query):
         shown.update(p.sku for p in rows)
         ledger = ledgers[c.channel]
         pages.append(ContributionPage(**c.model_dump(exclude={"products", "groups"}), **ledger.model_dump(),
+                                      market_week_sha256=market_week(study, population, snapshot.catalog.grant.own, c.channel),
                                       groups=_page_groups(c, ledger),
                                       products=rows, product_count=len(c.products),
                                       next_offset=stop if stop < len(c.products) else None))
@@ -338,7 +341,7 @@ def contribution_report(snapshot, study, portfolio, query):
                             summary=scope + window, limitations=limitations, portfolio_focus=query.portfolio_focus,
                             members=[m for m in portfolio.members if m.sku in shown], roster=roster, channels=pages,
                             offset=query.offset, limit=query.limit,
-                            market_members_sha256=canonical_hash(sorted(m.sku for m in market_members(study, portfolio.selection))))
+                            market_members_sha256=canonical_hash(sorted(m.sku for m in population)))
     writer = Writer()
     writer.gaps.extend(limitations)
     series = sum(m.series is not None for m in portfolio.members)

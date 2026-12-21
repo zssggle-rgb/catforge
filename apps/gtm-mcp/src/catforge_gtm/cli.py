@@ -123,6 +123,7 @@ MARKET_SIZE = types.Tool(
                 "view=portfolio_plan 查看单渠道本品分工、缺档和替换验证条件。"
                 "view=brand_performance 指定 brand 查看分渠道品牌量价、份额和贡献。"
                 "view=brand_risk 指定 brand 查看单款贡献集中度、持续失份额和增长机会。"
+                "经营复盘可附 operating_goal=units 或 revenue 核对组内与全品牌拖累，不能据此发起促销。"
                 "view=competitor_strategy 查看竞争品牌同成员成交变化与可核动作。"
                 "view=pricing_ladder 查看冰箱单周成交价带、系列价差与渠道关系。"
                 "view=promotion_plan 按单个渠道和促销简报试算活动价和投入条件。",
