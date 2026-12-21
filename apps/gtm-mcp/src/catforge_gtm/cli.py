@@ -239,7 +239,16 @@ def main():
     source.add_argument("--sample", action="store_true")
     source.add_argument("--release", type=Path)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--public-api", choices=("1.2", "1.3"), default=os.getenv("CATFORGE_PUBLIC_API"),
+                        help="仅公开四个工具，指定最高业务版本。未指定时使用独立专家入口。")
     args = parser.parse_args()
+    if args.public_api not in (None, "1.2", "1.3"):
+        parser.error("不支持的对外版本")
+    if args.release and args.port == 8765 and args.public_api is None:
+        # A bundle-only upgrade must never expose the private agent registry.
+        args.public_api = "1.2"
+    if args.public_api and args.sample:
+        parser.error("对外接口需要发布清单")
     token = os.environ.get("CATFORGE_GTM_TOKEN")
     if not token and os.environ.get("CREDENTIALS_DIRECTORY"):
         token = (Path(os.environ["CREDENTIALS_DIRECTORY"]) / "gtm-token").read_text().strip()
@@ -247,9 +256,16 @@ def main():
         parser.error("请设置 CATFORGE_GTM_TOKEN")
     developer = os.environ.get("CATFORGE_GTM_DEVELOPER_GRANT")
     try:
-        app = (application(sample(), token) if args.sample else
-               collection_application(load_collection(args.release), token,
-                                      developer_grant=Path(developer) if developer else None))
+        if args.sample:
+            app = application(sample(), token)
+        else:
+            snapshots = load_collection(args.release)
+            grant = Path(developer) if developer else None
+            if args.public_api:
+                from .public_api import public_application
+                app = public_application(snapshots, token, developer_grant=grant, enable_experts=args.public_api == "1.3")
+            else:
+                app = collection_application(snapshots, token, developer_grant=grant)
     except (ValueError, OSError, TypeError, KeyError):
         parser.error("无法载入已授权数据，请核对发布清单、凭据和图包")
     uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)

@@ -30,7 +30,7 @@ class CategoryInput(Record):
                                        description="品类代码。可先用 query_monitored_products 列出当前可用范围。")
 
 
-class MonitorRequest(CategoryInput):
+class MonitorFields(Record):
     product: Text | None = Field(default=None, max_length=256, description="可选，授权 SKU 编码或完整型号")
     lookup: Literal["sku", "model"] = "sku"
     channel: Text | None = Field(default=None, max_length=128)
@@ -43,6 +43,10 @@ class MonitorRequest(CategoryInput):
         if self.category_code is None and (self.product or self.channel or self.version or self.offset):
             raise ValueError("请先指定品类")
         return self
+
+
+class MonitorRequest(MonitorFields, CategoryInput):
+    pass
 
 
 class CategoryInfo(Record):

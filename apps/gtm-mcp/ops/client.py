@@ -32,9 +32,9 @@ async def request(url, token, arguments, verify=False, *, name=TOOL, verify_week
     require(not verify or name == TOOL, "验证模式需要反查工具")
     checks = {}
     if verify:
-        async with httpx.AsyncClient(trust_env=False) as public:
+        async with httpx.AsyncClient(trust_env=False) as unauthenticated:
             for auth in ("", "Bearer invalid"):
-                denied = await public.post(url, headers={"Authorization": auth} if auth else {})
+                denied = await unauthenticated.post(url, headers={"Authorization": auth} if auth else {})
                 require(denied.status_code == 401, "未拒绝无效凭据")
         checks["invalid_auth"] = 401
     headers = {"Authorization": "Bearer " + token}
@@ -248,6 +248,8 @@ def main():
         parser.error("缺少客户端凭据")
     url = f"http://127.0.0.1:{options.port}/mcp/gtm"
     receipt = asyncio.run(request(url, token, args, options.verify, name=name, verify_weekly=options.verify_weekly))
+    if options.verify and options.port == 8765:
+        require(receipt["tools"] == [TOOL, PERFORMANCE, COMPARE, MONITOR], "公网工具清单异常")
     if options.report:
         if options.monitor:
             print(receipt["text"])

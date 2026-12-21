@@ -11,6 +11,7 @@ Group=catforge-gtm-mcp
 LoadCredential=gtm-token:/etc/catforge-gtm-mcp/token
 Environment=CATFORGE_GTM_DEVELOPER_GRANT=/srv/catforge-gtm-mcp/access/developer.json
 WorkingDirectory=/srv/catforge-gtm-mcp/active/app/src
+Environment=CATFORGE_PUBLIC_API=1.3
 ExecStart=/srv/catforge-gtm-mcp/runtime/py/bin/python -B -s -m catforge_gtm.cli --release /srv/catforge-gtm-mcp/active/release.json --port 8765
 Restart=on-failure
 RestartSec=5
