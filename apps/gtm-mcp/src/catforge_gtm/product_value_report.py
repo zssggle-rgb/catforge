@@ -241,6 +241,9 @@ def _page(data, query):
         raise RoutingError("超出查询范围，请重新获取起始页。")
     summary = (f"{selected.definition.title}关联 {selected.members} 款，已有 {selected.solutions} 种本款方案表述。"
                if selected else f"授权 {len(data.members)} 款，{data.mapped} 款关联 {len(data.values)} 项已发布共同价值。")
+    if not selected and data.editions["claim"].graph == "category-expert-v1":
+        summary = (f"授权 {len(data.members)} 款，{data.mapped} 款关联 {len(data.values)} 项厂家卖点比较组。"
+                   "仅列出有共同机型的交集。宣传覆盖不能证明购买动机。")
     return ValueMapPage(
         scope=data.scope, version=data.version, summary=summary,
         editions=data.editions, weekly_edition=data.weekly_edition,
