@@ -5,7 +5,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from pydantic import Field
+from pydantic import Field, PositiveInt, model_validator
 
 from .catalog import (Catalog, Digest, Material, Product, ProductScope, Record, Text, Weekly,
                       known, normalized, require, weekly_fact)
@@ -23,12 +23,41 @@ def mean(quantity, amount):
     return (amount / quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def price_band(row: Weekly, cuts: tuple[int, ...], labels: tuple[str, ...]) -> str | None:
+    if not cuts or not row.quantity or not row.amount:
+        return None
+    # Use the exact ratio. A value on a cut belongs to the higher band.
+    return labels[sum(row.amount >= cut * row.quantity for cut in cuts)]
+
+
 class WeeklyEdition(Record):
     version: Digest
     weeks: tuple[Text, ...] = Field(min_length=1)
     release_sha256: Digest
     input_sha256: Digest
     weekly_sha256: Digest
+
+
+class MarketBands(Record):
+    """Published market boundaries. Never learn thresholds from the caller's subset."""
+
+    facts: Digest
+    battle: Digest
+    summary_sha256: Digest
+    config_sha256: Digest
+    period: Text
+    channels: tuple[Text, ...] = Field(min_length=1)
+    cuts: dict[Text, tuple[PositiveInt, ...]]
+    labels: dict[Text, tuple[Text, ...]]
+
+    @model_validator(mode="after")
+    def ordered(self):
+        require(self.cuts.keys() == self.labels.keys() and len(set(self.channels)) == len(self.channels),
+                "价格带范围不符")
+        for name, values in self.cuts.items():
+            require(list(values) == sorted(set(values)) and len(self.labels[name]) == len(values) + 1
+                    and len(set(self.labels[name])) == len(self.labels[name]), "价格带分界或标签错误")
+        return self
 
 
 class ManufacturerClaim(Record):
@@ -180,14 +209,14 @@ def _points(rows, expected):
     return tuple(result)
 
 
-def series(snapshot, sku, channel=None):
+def series(snapshot, sku, channel=None, *, include_totals: bool = True):
     require(snapshot.catalog.grant.evidence, "未授权周表资料")
     snapshot.catalog.view(sku)
     rows = [r for r in snapshot.catalog.retail.get(sku, ()) if channel is None or r.channel == channel]
     rows.sort(key=lambda r: (monday(r.week), r.channel))
     channels = sorted({r.channel for r in rows})
     require(len({(monday(r.week), r.channel) for r in rows}) == len(rows), "重复渠道周")
-    return Series(sku=sku, observations=rows, totals=_points(rows, set(channels)),
+    return Series(sku=sku, observations=rows, totals=_points(rows, set(channels)) if include_totals else (),
                   channels={c: _points([r for r in rows if r.channel == c], {c}) for c in channels})
 
 

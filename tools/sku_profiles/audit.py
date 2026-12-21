@@ -7,7 +7,7 @@ import json
 import math
 import statistics
 
-from analysis import digest, facts, index, require
+from analysis import digest, index, packed, require
 from compact import excerpts
 from five_dimensions import BUYING_ROLES
 from profile_engine import load, save, write
@@ -42,12 +42,22 @@ def verify_source_identity(result,record,sku,product,cfg,manifest):
             and result["project_id"] == cfg["project_id"] and result["review_status"] == "candidate",
             "事实批次、品类、项目或候选状态不符")
 
-    source = facts(product, cfg, sku)
     slots = result["source_slots"]
-    require(slots.keys() == source["source_slots"].keys() and result["parameters"] == source["parameters"],
-            "厂家栏目或本款参数不符")
-    for ref, original in source["source_slots"].items():
-        require(all(slots[ref].get(k) == v for k, v in original.items()), f"厂家原文有差异 {ref}")
+    require(set(slots) == {f"E{row['slot']}" for row in product["statements"]}, "厂家栏目不符")
+    for row in product["statements"]:
+        ref = f"E{row['slot']}"
+        actual = slots[ref]
+        evidence = f"{cfg['statement_source']}:{row['row_id']}:{row['slot']}"
+        require(actual.get("evidence_id") == evidence and
+                all(k in actual and packed(actual[k]) == packed(v) for k, v in row.items()),
+                f"厂家原文有差异 {ref}")
+    params = result["parameters"]
+    require(set(params) == {"P." + key for key in product["parameters"]}, "本款参数不符")
+    for key, value in product["parameters"].items():
+        param = params["P." + key]
+        require(set(param) == {"field", "raw", "evidence_id"} and param["field"] == key
+                and packed(param["raw"]) == packed(value)
+                and param.get("evidence_id") == f"{cfg['parameter_source']}:{sku}:{key}", f"本款参数不符 {key}")
 
 
 def verify_item_quotes(items, snippets):

@@ -67,7 +67,14 @@ def deepseek(prompt, config):
     try:
         opener = request.build_opener(NoRedirect())
         with opener.open(call, timeout=config["timeout_seconds"]) as response:
-            choice = json.load(response)["choices"][0]
+            payload = json.load(response)
+            if "_usage" in config:
+                stats = payload.get("usage") or {}
+                config["_usage"].update({k: v for k, v in stats.items()
+                                         if k in {"prompt_tokens", "completion_tokens", "total_tokens",
+                                                  "prompt_cache_hit_tokens", "prompt_cache_miss_tokens"}
+                                         and type(v) is int and v >= 0})
+            choice = payload["choices"][0]
     except error.HTTPError as exc:
         if exc.code == 429:
             raise RateLimited("DeepSeek API rate limited the task (HTTP 429)") from None

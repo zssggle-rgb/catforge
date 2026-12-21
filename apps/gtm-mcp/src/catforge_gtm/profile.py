@@ -2,14 +2,25 @@
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_serializer, model_validator
 
-from .brief import Options, Presentation, Writer
-from .catalog import ProductScope, Record, Selector, Text, known
+from .benchmark import InstallationCondition, read_benchmark_profile
+from .benchmark_report import BenchmarkData, describe_benchmark
+from .brief import Options, Presentation, Writer, answer
+from .campaign import CampaignBrief, CampaignChannel, build_campaign
+from .campaign_report import CampaignData, describe_campaign
+from .catalog import ProductScope, Record, Selector, Text, known, require
 from .categories import CategoryInput, RoutingError
+from .content_script import ScriptBrief, build_content_script
+from .content_script_report import ContentScriptData, describe_content_script
 from .definition import ProductDefinition, read_product_definitions
 from .demand import read_consumer_demands
 from .demand_report import DemandData, describe_demand
+from .message_strategy import (ACTION_LABELS, MEASUREMENT, MessageFocus, MessageStrategy, build_message_strategy,
+                               describe_message, review_message, selected_claim)
+from .purchase_decision import read_purchase_decision
+from .need_choice import ChoiceReport, NeedChoice
+from .purchase_decision_report import PurchaseDecisionData, describe_purchase_decision
 from .recommendations import Suggestions
 from .release import Snapshot
 
@@ -19,9 +30,63 @@ SECTIONS = {"core": "核心价值", "support": "配套价值", "endorsement": "�
 class ProfileRequest(CategoryInput, Options):
     sku: Text = Field(max_length=256, description="已授权的我品或竞品编码。按完整型号查询时设置 lookup=model")
     lookup: Literal["sku", "model"] = "sku"
-    profile_type: Literal["product_definition", "consumer_demand"] = Field(
-        default="product_definition", description="产品提供什么选 product_definition，为谁解决什么问题选 consumer_demand")
+    profile_type: Literal[
+        "product_definition", "consumer_demand", "purchase_decision", "message_strategy", "campaign_plan",
+        "product_benchmark", "content_script",
+    ] = Field(
+        default="product_definition",
+        description="产品定义、消费者需求、购买决策、卖点调整、宣传方案、内容脚本或冰箱同档能力对照")
     version: Text | None = Field(default=None, description="指定上次返回的版本，避免混用不同批次")
+    focus_need: Text | None = Field(default=None, max_length=64, description="传播方案可传本款 CI-04 选购问题编号")
+    message_focus: MessageFocus | None = Field(default=None, description="卖点调整的同题场景、关注点及客群限定")
+    need_choice: NeedChoice | None = Field(None, description="同一需求下核对现款、表达、改款和新品")
+    competitor: Text | None = Field(None, max_length=256, description="联合核对可选的明确对标款")
+    campaign_brief: CampaignBrief | None = Field(default=None, description="宣传方案的目标与渠道资源")
+    script_brief: ScriptBrief | None = Field(default=None, description="内容脚本选定的渠道及本款同题客群、场景编号")
+    channel: Text | None = Field(default=None, max_length=128, description="同档对照使用的 MR-03 已发布渠道")
+    conditions: tuple[InstallationCondition, ...] = Field(
+        default=(), max_length=3, description="同档对照选填的机身宽深及 90° 抽屉条件")
+
+    @model_validator(mode="after")
+    def validate_focus(self):
+        require(not self.competitor or self.need_choice and self.competitor != self.sku, "请核对本款及对标款")
+        if self.need_choice:
+            require(self.profile_type == "message_strategy" and self.message_focus
+                    and (self.focus_need or self.message_focus.topics or self.message_focus.audience
+                         or self.conditions or self.need_choice.opening or self.need_choice.need),
+                    "请指定本款选购问题、消费需求或安装条件")
+            require(not self.need_choice.market or self.channel, "全线对照须指定成交渠道")
+        require(self.focus_need is None or self.profile_type in ("message_strategy", "campaign_plan", "content_script"),
+                "仅传播方案支持选购问题筛选")
+        require(self.message_focus is None or self.profile_type in ("message_strategy", "campaign_plan", "content_script"),
+                "仅卖点调整、宣传方案和内容脚本支持同题场景限定")
+        require(self.campaign_brief is None or self.profile_type in ("campaign_plan", "content_script"),
+                "仅宣传方案与内容脚本支持目标与渠道资源")
+        require(not self.campaign_brief or not self.campaign_brief.requires_review or self.message_focus is not None,
+                "请传入本次宣传方案的卖点条件，核对撤回和投放确认")
+        require(self.script_brief is None or self.profile_type == "content_script", "仅内容脚本支持具体客群及场景筛选")
+        return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        for field in ("focus_need", "message_focus", "campaign_brief", "script_brief", "need_choice", "competitor"):
+            if data.get(field) is None:
+                data.pop(field, None)
+        # Benchmark-only fields must not change previously issued profile signatures.
+        if self.profile_type != "product_benchmark" and not self.need_choice:
+            data.pop("channel", None)
+            data.pop("conditions", None)
+        return data
+
+    @model_validator(mode="after")
+    def benchmark_selection(self):
+        if self.profile_type == "product_benchmark" or self.need_choice:
+            require(self.channel is not None or self.need_choice, "同档对照需指定 MR-03 已发布渠道")
+            require(len({c.metric for c in self.conditions}) == len(self.conditions), "同一安装条件重复")
+        else:
+            require(self.channel is None and not self.conditions, "渠道和安装条件仅用于同档对照")
+        return self
 
 
 class ProfileData(Record):
@@ -52,6 +117,99 @@ class ProfileReport(ProfileData, _CompleteReport):
 
 class DemandReport(DemandData, _CompleteReport):
     pass
+
+
+class BenchmarkReport(BenchmarkData, _CompleteReport):
+    pass
+
+
+class PurchaseDecisionReport(PurchaseDecisionData, _CompleteReport):
+    pass
+
+
+class CampaignReport(CampaignData, _CompleteReport):
+    pass
+
+
+class ContentScriptReport(ContentScriptData, _CompleteReport):
+    pass
+
+
+class MessageData(Record):
+    version: Text
+    scope: ProductScope
+    summary: Text
+    status: Literal["draft", "partial", "unavailable"]
+    strategy: MessageStrategy
+
+
+class MessageReport(MessageData, _CompleteReport):
+    pass
+
+
+def _review_questions(strategy, writer, summary, ref):
+    first = writer.findings[0].evidence_refs[0]
+    other = next((i for i, m in enumerate(strategy.messages) if i and m.action == "support"), None)
+    if other is None and len(strategy.messages) > 1:
+        other = 1
+    if strategy.selection == "selected" and other is not None:
+        alternative = strategy.messages[other]
+        second = answer("为什么不先讲另一项？", f"「{alternative.point.name}」{alternative.reason}",
+                        first, writer.findings[other].evidence_refs[0])
+    elif strategy.selection == "selected":
+        second = answer("发布前要核对什么？", strategy.reviews[0].limits[-1], first)
+    else:
+        second = answer("还缺什么才能决定？", strategy.gaps[0][:1200],
+                        writer.cite(strategy.gaps[0], "/strategy/gaps/0", "选购条件核对"))
+    measure = writer.cite(MEASUREMENT, f"/strategy/gaps/{strategy.gaps.index(MEASUREMENT)}", "验证方法")
+    return (answer("这款的首位卖点怎么选？", summary[:1200], ref, first),
+            second, answer("怎么验证卖点调整？", MEASUREMENT, measure))
+
+
+def _describe_strategy(strategy, query):
+    w = Writer()
+    summary = "当前缺少同时有客群、场景和产品利益依据的首位卖点。"
+    focused = strategy.message_focus is not None
+    if focused:
+        selected_claim(strategy)
+    if strategy.status == "draft":
+        lead = strategy.messages[0]
+        route = lead.routes[0]
+        summary = (f"建议先讲{route.concern}。{strategy.reviews[0].suggestion} {lead.reason}" if focused else
+                   f"首位候选围绕「{lead.proposed_angle}」展开，供品牌经理审核。")
+    elif strategy.selection == "choose":
+        summary = "暂不合并不同场景的卖点。" + strategy.gaps[0]
+    elif focused and not any(m.routes for m in strategy.messages):
+        summary = "在所选条件下暂不推荐首位卖点。" + strategy.gaps[0]
+    elif focused:
+        summary = "暂不推荐首位卖点，先补齐同题客群、场景、产品利益和适用条件。"
+    for i, msg in enumerate(strategy.messages):
+        label = f"{ACTION_LABELS[msg.action]} · {msg.point.name}"
+        detail = review_message(msg) if focused else describe_message(msg)
+        w.add(label, detail, f"/strategy/messages/{i}", "同题直接产品依据及传播建议",
+              "conditional" if msg.confidence == "conditional" else "coverage")
+    for ref in strategy.unmapped_originals:
+        material = strategy.sources[ref]
+        key = ref.replace("~", "~0").replace("/", "~1")
+        w.add("待核厂家原文", str(material.value or material.label), f"/strategy/sources/{key}",
+              "厂家资料", "coverage")
+    w.gaps.extend(strategy.gaps)
+    questions = ()
+    focus = "核对同题依据、在投材料和实际渠道。"
+    if w.findings:
+        ref = w.cite(summary, "/summary", "首位建议")
+        questions = _review_questions(strategy, w, summary, ref) if focused else (
+            answer("这款的首位卖点怎么选？", summary[:1200], ref),
+            answer("发布前要核对哪些资料？", "核对厂家原文、适用条件、配置差异及在投材料。", ref),
+            answer("怎么验证卖点调整？", "可在同渠道、同类受众条件下比较卖点理解率与合格咨询率。", ref),
+        )
+    data = MessageData(version=strategy.version, scope=strategy.scope, summary=summary,
+                       status=strategy.status, strategy=strategy)
+    title = f"{strategy.product.model} · 卖点调整方案"
+    context = "供品牌经理审核。原卖点来自厂家资料，实际传播效果需独立验证。"
+    meta = w.finish(data, title, context, focus, questions,
+                    query.model_copy(update={"sku": strategy.product.sku, "category_code": strategy.scope.category_code}))
+    return MessageReport(**data.model_dump(), **meta)
 
 
 def _lookup(snapshots, query):
@@ -131,12 +289,43 @@ def _section(w, pool, d, group, i):
         pool.offer("extra", 5, f"配套价值「{group.benefit}」具体怎么实现？", text, ref)
 
 
-def get_sku_profile(snapshots: dict[str, Snapshot], query: ProfileRequest) -> ProfileReport | DemandReport:
+def get_sku_profile(
+    snapshots: dict[str, Snapshot], query: ProfileRequest,
+) -> (ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport | MessageReport | CampaignReport
+      | ContentScriptReport | ChoiceReport):
     snap, sel = _lookup(snapshots, query)
+    if query.need_choice:
+        from .need_current import decide_current
+        return decide_current(snap, sel, query)
+    if query.profile_type == "product_benchmark":
+        benchmark, reference = read_benchmark_profile(
+            snap, sel, channel=query.channel, version=query.version, conditions=query.conditions)
+        return BenchmarkReport(**describe_benchmark(benchmark, query, reference))
+
+    if query.profile_type == "purchase_decision":
+        decision = read_purchase_decision(snap, sel, version=query.version)
+        return PurchaseDecisionReport(**describe_purchase_decision(decision, query))
     if query.profile_type == "consumer_demand":
         demand, = read_consumer_demands(snap, [sel], version=query.version).values()
         return DemandReport(**describe_demand(demand, query))
     d, = read_product_definitions(snap, [sel], version=query.version).values()
+    if query.profile_type in ("message_strategy", "campaign_plan", "content_script"):
+        demand, = read_consumer_demands(snap, [sel], version=d.version).values()
+        if query.profile_type == "content_script":
+            brief = query.campaign_brief or CampaignBrief()
+            task = query.script_brief or ScriptBrief()
+            if task.channel and not brief.channels:
+                brief = brief.model_copy(update={"channels": (CampaignChannel(channel=task.channel),)})
+            query = query.model_copy(update={"campaign_brief": brief, "script_brief": task,
+                                             "message_focus": query.message_focus or MessageFocus()})
+        strategy = build_message_strategy(d, demand, focus_need=query.focus_need, message_focus=query.message_focus)
+        if query.profile_type == "message_strategy":
+            return _describe_strategy(strategy, query)
+        campaign = build_campaign(strategy, query.campaign_brief or CampaignBrief())
+        if query.profile_type == "campaign_plan":
+            return CampaignReport(**describe_campaign(campaign, query))
+        script = build_content_script(strategy, campaign, query.script_brief or ScriptBrief())
+        return ContentScriptReport(**describe_content_script(script, query))
     w = Writer()
     summary = _summary(d)
     pool = Suggestions(query.displayed_summary or summary)

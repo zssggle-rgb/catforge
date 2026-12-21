@@ -1,20 +1,40 @@
 # CatForge GTM MCP
 
+### 专家分支的竞争场景简报
+
+在[六项专家研究的指定视图](../../docs/expert-qa/wave1-business.md)传 `compact=true`。例如调用 `analyze_new_competitor_impact`，参数为 `{"competitor":"美菱502","view":"dynamics","compact":true}`。允许传授权编码、完整型号、品牌与型号，冰箱另支持品牌加容量。跨品类重名时显式传 `category_code`。选择结果包含 `status=choose_model` 时展示 `options` 和 `manager_report`，请用户确认型号或链接。多款预览不能替代单款结果。
+
+简报 1.2 将事实正文和可选的 `next_checks` 分开。直接渲染正文，需要时从同次结果中追加一条核查建议。OpenClaw 通过[单轮客户端与受限插件](../../docs/expert-qa/wave1-business.md#经理简报的交付与复验)交付。普通聊天原稿仍需核对。
+
+已定位单款后展示 `structuredContent.manager_report`。将同次结果的 `follow_ups` 作为推荐提问，沿用工具、明确视图、机型、范围和 `version`，传 `follow_up={"analysis_id":"原分析编号","question":"原问题"}`，读取 `reply`。程序复用、查证和审计按同一明确视图去掉 `compact` 读取完整结构。新增视图先在隔离环境验收，接入前检查目标服务工具签名。
+
 多品类正式服务共用 `/mcp/gtm`。先调用 `query_monitored_products`，空参数返回已开放的品类、授权本品和竞品数量、支持的分析、周次、渠道和各自版本。传 `{"category_code":"RANGE_HOOD","limit":10}` 可查看油烟机实报量价和首批机型。用 `next_offset` 继续分页，或传 `product` 指定 SKU 编码，传完整型号时加 `"lookup":"model"`。每一行只统计同渠道、同周的授权机型，未报与零销量分开，量额名单不一致时均价为空。仅监控品类可以查竞品量价，不能用池外本品作对照。
 
 新批次机型范围为有有效卖点的本品及价格监控成员，按机型去重后应用访问授权。`own` 表示本品，`in_pool` 表示价格监控成员，旧数据未声明时保留未知。目录的本品数只统计可查的本品。仅有厂家资料的补充本品可查原文与实报量价，不补造购买问题或竞品关系。
 
-以下分析入口在多品类模式下均接受 `category_code`，可省略并用唯一匹配的授权编码或完整型号选品类。重名时指定品类，追问沿用该品类和版本。跨品类对照会被拒绝。旧版单品类包和样例维持原有工具协议。
+以下分析入口在多品类模式下均接受 `category_code`。市场地图必须指定品类，其他分析可省略并用唯一匹配的授权编码或完整型号选品类。重名时指定品类，追问沿用该品类和版本。跨品类对照会被拒绝。旧版单品类包和样例维持原有工具协议。
 
 按[专家能力登记表](../../docs/brand-manager-expert-capabilities.md)查找分析程序与 Skill。先调用 `tools/list` 确认当前授权和图包实际提供哪些工具。
 
-| 工具 | 用途 | 样例包的 arguments |
+| 工具 | 用途 | arguments 示例 |
 | --- | --- | --- |
-| `analyze_new_competitor_impact` | 反查与指定竞品争取同一次购买的我品 | `{"competitor":"X"}` |
-| `analyze_key_product_performance` | 复盘一个我品，可指定同门 | `{"own":"A","sibling":"B"}` |
-| `compare_products` | 对比一款我品和一款竞品的配置、卖点、同周同渠道量价 | `{"own":"A","competitor":"X"}` |
+| [`analyze_new_competitor_impact`](competitor-relations.md) | CR-05，从我品查备选竞品，或从竞品反查涉及的我品 | `{"own":"A"}` 或 `{"competitor":"X"}` |
+| [`analyze_key_product_performance`](business-performance.md) | 复盘一个我品，可指定同门。BA-05 视图查询单款近四周、近十三周成交及店铺报价 | `{"own":"A","view":"business_performance"}` |
+| [`analyze_key_product_performance`](product-diagnosis.md) | BA-06，逐渠道与大盘、同门、主要竞品对照并列可核线索 | `{"own":"A","sibling":"B","view":"diagnosis"}` |
+| [`compare_products`](competitive-comparison.md) | CR-06，双品选购问题、产品价值、同渠道成交及观察份额 | `{"own":"A","competitor":"X","view":"competitive_comparison"}` |
+| [`compare_products`](iteration-plan.md) | PI-02，基于同档能力、需求和双品对照查看冰箱迭代候选 | `{"own":"A","competitor":"X","channel":"专业电商","view":"iteration_plan"}` |
 | [`get_sku_profile`](product-definition.md) | PR-05，按同一规则查看授权我品或竞品的单款产品定义、价值、卖点、登记配置和原文 | `{"sku":"A","profile_type":"product_definition"}` |
 | [`get_sku_profile`](consumer-demand.md) | CI-04，目标人群、场景、任务、需求与本款直接回应 | `{"sku":"A","profile_type":"consumer_demand"}` |
+| [`get_sku_profile`](purchase-decision.md) | CI-05，候选入选条件、比较因素和可核验的消费者自述 | `{"sku":"A","profile_type":"purchase_decision"}` |
+| [`get_brand_profile`](brand-audience.md) | CI-01，按冰箱授权目录读取品牌服务人群、共同任务、关注点和机型明细 | `{"brand":"登记品牌","category_code":"REFRIGERATOR"}` |
+| [`get_market_map`](market-map.md) | MR-03，规格与价格带、战场成员、交集及单款回查。需要授权战场图，样例包不含此图 | `{"category_code":"REFRIGERATOR"}` |
+| [`get_market_size`](market-environment.md) | BA-03，逐渠道看市场、需求关联货品、竞争与本品变化 | `{"category_code":"REFRIGERATOR","view":"environment"}` |
+| [`get_market_size`](portfolio-performance.md) | BA-04，逐渠道查看授权本品组合及单款增减贡献 | `{"category_code":"REFRIGERATOR","view":"portfolio","weeks":4}` |
+| [`get_market_size`](brand-performance.md) | BA-01，逐渠道看品牌量价、份额和增长来源 | `{"category_code":"REFRIGERATOR","view":"brand_performance","brand":"样例品牌"}` |
+| [`get_market_size`](brand-risk.md) | BA-02，逐渠道看单款集中度、持续失份额与增长线索 | `{"category_code":"REFRIGERATOR","view":"brand_risk","brand":"样例品牌"}` |
+| [`get_market_size`](market-competition.md) | CR-03，战场领先品牌、接近对手、集中度和可比变化 | `{"category_code":"REFRIGERATOR","view":"competition"}` |
+| [`get_market_size`](market-size.md) | MR-04，按授权成员计算周成交、同成员增速与构成份额。需要授权市场图和正式周表 | `{"category_code":"REFRIGERATOR","dimension":"brand"}` |
+| [`get_consumer_map`](consumer-map.md) | CI-03，消费者需求分组、同题依据、关联机型、交集及观察成交 | `{"category_code":"REFRIGERATOR"}` |
 
 T7 和 T8 在进程内复用[产品知识读取](product-knowledge.md)和[双款产品比较](product-comparison.md)。顾客取舍及带价选择见 [T6 用户原声设计](t6-voc.md)。
 

@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from jsonschema import validate
 
-from catforge_gtm.cli import PAIR, PERFORMANCE, PROFILE, TOOL, application
+from catforge_gtm.cli import BRAND, MARKET, PAIR, PERFORMANCE, PROFILE, TOOL, application
 from catforge_gtm.observations import CopyRevision
 from catforge_gtm.products import PairRequest, PerformanceRequest, compare, performance
 from catforge_gtm.sample import sample
@@ -78,7 +78,7 @@ def test_dependent_capabilities(tmp_path, bundle):
     async def run():
         async with client(application(snap, "fixture")) as session:
             tools = (await session.list_tools()).tools
-            assert [t.name for t in tools] == [PERFORMANCE.name, PROFILE.name]
+            assert [t.name for t in tools] == [PERFORMANCE.name, PROFILE.name, MARKET.name, BRAND.name]
             assert (await session.call_tool(PAIR.name, {"own": "A", "competitor": "X"})).isError
     asyncio.run(run())
 

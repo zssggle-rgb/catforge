@@ -3,20 +3,29 @@
 from collections import Counter
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .analysis import Report, analyze
 from .catalog import Product, Query, Record, Scope, Text, require
 from .choices import Alternative, ChoiceScope
+from .own_competitors import OwnCompetitors, read_own_competitors
 from .release import Snapshot
 from .semantic import Edition
 
 
 class ImpactQuery(Query):
+    competitor: Text | None = Field(default=None, max_length=256, description="按竞品反查。传编码或完整型号。")
+    own: Text | None = Field(default=None, max_length=256, description="从我品查竞品。传编码或完整型号。")
     view: Literal["auto", "choices", "rankings", "both"] = Field(
         default="auto",
         description="auto 优先查选购图。choices 只查选购，rankings 只查原榜，both 分列两种口径。top_n 只影响原榜。",
     )
+
+    @model_validator(mode="after")
+    def one_subject(self):
+        require((self.own is None) != (self.competitor is None), "请选择一个我品或一个竞品")
+        require(self.own is None or self.own_skus is None, "从我品查询时请只指定一个我品")
+        return self
 
 
 class Match(Record):
@@ -74,7 +83,7 @@ def _summary(matches, own, missing, catalog):
         text += f"命中 {row.own.brand or ''} {row.own.model}。"
         if row.direction != "mutual" and catalog.grant.evidence:
             edge = row.own_to_competitor or row.competitor_to_own
-            text += f"{edge.types[0]}，{edge.rationale.reason}"
+            text += f"{edge.types[0]}，{edge.rationale.reason}" if edge.rationale else f"{edge.types[0]}。"
     return count, text
 
 
@@ -123,9 +132,14 @@ def _choices(snapshot, query):
                   matches=matches, uncovered_own=missing, no_link_own=no_link)
 
 
-def impact(snapshot: Snapshot, query: ImpactQuery) -> Impact | Report:
+def impact(snapshot: Snapshot, query: ImpactQuery) -> Impact | Report | OwnCompetitors:
     snapshot.check_current()
     require(query.version in (None, snapshot.version), "数据版本已切换")
+    if query.own is not None:
+        result = read_own_competitors(snapshot, own=query.own, lookup=query.lookup,
+                                      view=query.view, top_n=query.top_n)
+        snapshot.check_current()
+        return result
     if query.view == "rankings" or (query.view == "auto" and snapshot.choices is None):
         return analyze(snapshot, query)
     require(snapshot.choices is not None, "未绑定选购图")

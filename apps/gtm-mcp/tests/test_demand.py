@@ -5,9 +5,12 @@ import asyncio
 import pytest
 from jsonschema import validate
 
+from catforge_gtm.campaign import CampaignBrief, build_campaign
 from catforge_gtm.catalog import Material, Selector
 from catforge_gtm.cli import PROFILE, application, collection_application
+from catforge_gtm.definition import CORE, read_product_definitions
 from catforge_gtm.demand import ConsumerDemand, read_consumer_demands
+from catforge_gtm.message_strategy import MessageStrategy, build_message_strategy
 from catforge_gtm.profile import ProfileRequest, get_sku_profile
 from catforge_gtm.semantic import Definition, Relation
 from test_categories import samples
@@ -57,6 +60,106 @@ def snap(tmp_path, bundle):
 
 def report(s, sku="A"):
     return get_sku_profile({"REFRIGERATOR": s}, ProfileRequest(**{**ARGS, "sku": sku}))
+
+
+def test_mcp_exposes_message_strategy_with_the_same_evidence(snap):
+    anchor = snap.catalog.products["A"].node
+    product = snap.knowledge.profiles["A"]
+    point = next(d for d in product.definitions.values() if d.kind == "sku_parsed_selling_point")
+    product.definitions["M1"].attributes.update({"角色": CORE, "卖点明细": [point.code]})
+    product.relations.extend((
+        Relation(domain="battlefield", source=anchor, target="M1", name=CORE, evidence={"group": "M1"}),
+        Relation(domain="battlefield", source="M1", target=point.node, name="产品分组卖点",
+                 evidence={"group": "M1", "point": point.code}),
+    ))
+    selector = Selector(role="own", value="A")
+    definition = read_product_definitions(snap, [selector])["A"]
+    demand = read_consumer_demands(snap, [selector])["A"]
+    expected = build_message_strategy(definition, demand, focus_need="Q1")
+
+    async def run():
+        async with client(application(snap, "fixture")) as session:
+            tool = next(t for t in (await session.list_tools()).tools if t.name == PROFILE.name)
+            args = dict(sku="A", profile_type="message_strategy", focus_need="Q1")
+            validate(args, tool.inputSchema)
+            result = await session.call_tool(tool.name, args)
+            assert not result.isError
+            data = result.structuredContent
+            validate(data, tool.outputSchema)
+            assert MessageStrategy.model_validate(data["strategy"]) == expected
+            assert expected.status == "draft" and "首位候选" in result.content[0].text
+            assert "适用" in result.content[0].text and len(data["follow_ups"]) == 3
+            alias = await session.call_tool(tool.name, dict(args, sku="A型-1", lookup="model", version=snap.version))
+            assert alias.structuredContent == data
+            target = {"audience": "重视节能"}
+            focused = await session.call_tool(tool.name, dict(args, message_focus=target))
+            assert not focused.isError
+            review = focused.structuredContent
+            validate(review, tool.outputSchema)
+            assert review["analysis_id"] != data["analysis_id"]
+            assert review["strategy"]["message_focus"]["audience"] == target["audience"]
+            # The fixture explicitly says the unit is unresolved. An audience match alone
+            # must not upgrade this to a publishable claim.
+            assert "建议改为" not in review["report"]["findings"][0]["detail"]
+            assert "单位" in review["report"]["findings"][0]["detail"]
+            assert review["strategy"]["selection"] == "missing"
+            assert review["strategy"]["reviews"][0]["suggestion"] is None
+            assert review["strategy"]["messages"][0]["action"] == "hold"
+            assert review["strategy"]["messages"][0]["routes"][0]["need_number"] == "Q1"
+            for wrong in (dict(args, message_focus={"topics": ["未知"]}),
+                          dict(sku="A", profile_type="product_definition", message_focus=target)):
+                denied = await session.call_tool(tool.name, wrong)
+                assert denied.isError and not denied.structuredContent
+            no_focus = await session.call_tool(tool.name, dict(sku="X", profile_type="message_strategy"))
+            assert not no_focus.isError and no_focus.structuredContent["status"] == "partial"
+            brief = {"goal": "comparison", "channels": [{"channel": "product_page", "availability": "available"}]}
+            campaign_args = dict(args, profile_type="campaign_plan", campaign_brief=brief)
+            validate(campaign_args, tool.inputSchema)
+            campaign = await session.call_tool(tool.name, campaign_args)
+            assert not campaign.isError
+            validate(campaign.structuredContent, tool.outputSchema)
+            plan = build_campaign(expected, CampaignBrief.model_validate(brief))
+            assert campaign.structuredContent["campaign"] == plan.model_dump(mode="json")
+            assert "商品详情页" in campaign.content[0].text and "观察指标" in campaign.content[0].text
+            focused_request = dict(campaign_args, message_focus=target)
+            scoped = await session.call_tool(tool.name, focused_request)
+            assert not scoped.isError
+            validate(scoped.structuredContent, tool.outputSchema)
+            result = scoped.structuredContent
+            assert result["campaign"]["delivery"]["selection"] == "missing"
+            assert result["campaign"]["message"] is None and not result["campaign"]["pace"]
+            assert result["campaign"]["channels"][0]["task"]["status"] == "blocked"
+            assert result["campaign"]["delivery"]["message_focus"]["audience"] == target["audience"]
+            question = result["follow_ups"][1]
+            repeated = await session.call_tool(tool.name, dict(focused_request, version=result["version"],
+                follow_up={"analysis_id": result["analysis_id"], "question": question["question"]}))
+            assert repeated.structuredContent["reply"] == question
+            assert repeated.structuredContent["analysis_id"] == result["analysis_id"]
+            incomplete = await session.call_tool(tool.name, dict(campaign_args, sku="X", focus_need=None))
+            assert incomplete.structuredContent["status"] == "partial"
+            assert incomplete.structuredContent["campaign"]["message"] is None
+            script_args = dict(campaign_args, profile_type="content_script", script_brief={"channel": "product_page"})
+            validate(script_args, tool.inputSchema)
+            script = await session.call_tool(tool.name, script_args)
+            # The unit is unresolved in this fixture. Even without an explicit
+            # message_focus, the script must retain the upstream hold.
+            assert not script.isError and script.structuredContent["status"] == "partial"
+            validate(script.structuredContent, tool.outputSchema)
+            held = script.structuredContent["content_script"]
+            assert held["review"]["selection"] == "missing"
+            assert not held["sections"] and not held["preview_sections"] and not held["review"]["claims"]
+            assert "暂不出稿" in script.content[0].text
+            for bad in [dict(args, version="stale"), dict(args, category_code="TV"), dict(args, sku="no grant"),
+                        dict(args, focus_need="Q99"), dict(args, profile_type="consumer_demand"),
+                        dict(args, campaign_brief=brief), dict(campaign_args, version="stale"),
+                        dict(campaign_args, script_brief={}), dict(script_args, script_brief={"scene": "U99"})]:
+                denied = await session.call_tool(tool.name, bad)
+                assert denied.isError and not denied.structuredContent
+            snap.catalog.grant = snap.catalog.grant.model_copy(update={"evidence": False})
+            denied = await session.call_tool(tool.name, args)
+            assert denied.isError and not denied.structuredContent
+
+    asyncio.run(run())
 
 
 def test_common_labels_are_not_people_and_context_is_local(snap):

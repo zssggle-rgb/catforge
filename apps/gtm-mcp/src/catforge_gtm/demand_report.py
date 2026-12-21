@@ -57,6 +57,9 @@ def _summary(d):
             return "当前资料没有可展示的目标人群或选购问题。"
         return "当前仅能核对厂家写明的目标人群，尚无本款选购问题。"
     main = _join(n.factor for n in d.needs if n.role == "核心选购因素")
+    if any(e.graph == "category-expert-v1" for e in d.editions.values()):
+        intro = f"从厂家核心主张看，优先核对{main}。" if main else "未找到直接关联核心主张的选购依据。"
+        return intro + f"本款共 {len(d.needs)} 个选购问题，不能据此推定实际购买动机。"
     intro = f"核心选购问题围绕{main}展开。" if main else "资料未标明核心选购因素。"
     return intro + f"本款共有 {len(d.needs)} 个选购问题。"
 

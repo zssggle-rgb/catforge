@@ -1,16 +1,26 @@
 """Read-only T7 and T8 workflows. Computations share T2 knowledge and T5 time series."""
 
 from collections import defaultdict
+from decimal import Decimal
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_serializer, model_validator
 
+from .benchmark import InstallationCondition
 from .brief import Options, Presentation, Writer
+from .business_performance import business_report
 from .catalog import Material, Product, ProductScope, Record, Selector, Text, require
+from .categories import RoutingError
 from .choices import Alternative
 from .comparison import ComparisonData, Placement, compare_products, product_side
+from .competitive_comparison import competitive_report, read_competitive_comparison
+from .identity import candidates
+from .iteration_plan import iteration_report, read_iteration
 from .knowledge import read_t7
 from .observations import CopyRevision, Feedback, PriceChoice, Window
+from .price_adjustment import read_price_adjustment
+from .price_adjustment_report import price_report
+from .product_diagnosis import concise, diagnosis_report, read_diagnosis
 from .release import Snapshot
 from .recommendations import Suggestions
 from .retail import Difference, Series, WeeklyEdition, compare_series, monday, series
@@ -29,11 +39,58 @@ class ProductRequest(Options):
 
 
 class PerformanceRequest(ProductRequest):
+    own: Text = Field(max_length=256, description="必填。授权我品编码，或 lookup=model 时传完整型号、冰箱品牌加容量简称")
+    compact: bool = Field(False, strict=True, description="经营诊断或单品量价可用。智能体优先传 true，返回诊断与引用，省略原始明细。")
     sibling: Text | None = Field(default=None, max_length=256, description="可选的同门我品，使用相同查找方式")
+    view: Literal["overview", "business_performance", "diagnosis", "price_adjustment"] = Field(
+        default="overview", description="按视图选择单款总览、量价、经营诊断或调价试算")
+    competitor: Text | None = Field(default=None, max_length=256, description="调价案的授权竞品")
+    price_step_pct: Decimal | None = Field(default=None, ge=Decimal("0.01"), le=20, decimal_places=2,
+                                          description="上下调试算的对称幅度，缺省以 5% 进行比较")
+
+    @model_validator(mode="after")
+    def price_inputs(self):
+        require(not self.compact or self.view in ("diagnosis", "business_performance"), "请选择诊断或量价视图")
+        if self.view == "price_adjustment":
+            require(self.channel, "调价案需指定已发布成交渠道")
+        else:
+            require(self.competitor is None and self.price_step_pct is None, "竞品和试算幅度仅用于调价案")
+        return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if not self.compact:
+            data.pop("compact", None)
+        if self.view != "price_adjustment":
+            data.pop("competitor", None)
+            data.pop("price_step_pct", None)
+        return data
 
 
-class PairRequest(ProductRequest):
+class PairInput(ProductRequest):
     competitor: Text = Field(max_length=256, description="授权竞品编码或完整型号")
+
+
+class PairRequest(PairInput):
+    view: Literal["overview", "competitive_comparison", "iteration_plan"] = "overview"
+    conditions: tuple[InstallationCondition, ...] = Field(default=(), max_length=3)
+
+    @model_validator(mode="after")
+    def iteration_conditions(self):
+        if self.view == "iteration_plan":
+            require(self.channel is not None, "产品迭代需指定同档对照渠道")
+            require(len({c.metric for c in self.conditions}) == len(self.conditions), "同一安装条件重复")
+        else:
+            require(not self.conditions, "安装条件仅用于产品迭代")
+        return self
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.view != "iteration_plan":
+            data.pop("conditions", None)
+        return data
 
 
 class Profile(Record):
@@ -397,10 +454,50 @@ def _result(w, snapshot, query, own, other=None, pair=None, selections=(), place
         context += f" · 周成交 {weeks[0]} 至 {weeks[-1]}（图谱已去重）"
         if snapshot.choices:
             context += f" · 选购关系 {snapshot.scope.period}"
-    return ProductReport(**data.model_dump(), **w.finish(data, title, context, focus, qa, query))
+    # Keep overview continuation IDs compatible with the original T7 request.
+    # The sibling identity is already in the report, as it was before view routing.
+    original_query = ProductRequest(**query.model_dump(exclude={"view", "sibling"})) if single else query
+    return ProductReport(**data.model_dump(), **w.finish(data, title, context, focus, qa, original_query))
+
+
+def resolve_short_name(snapshots, query: PerformanceRequest):
+    code = getattr(query, "category_code", None)
+    if code not in (None, "REFRIGERATOR") or "REFRIGERATOR" not in snapshots:
+        return query
+    if any(s.catalog.matching(query.selector(query.own)) for k, s in snapshots.items() if not code or code == k):
+        return query
+    hits = candidates(snapshots, "own", query.own, query.lookup, "REFRIGERATOR")
+    if not hits:
+        return query
+    if len(hits) > 1:
+        choices = "、".join(f"{p.model}（{p.sku}）" for p in hits[:8])
+        raise RoutingError(f"简称对应多款授权冰箱，请确认完整型号或 SKU 后再查询。候选有 {choices}")
+    target = hits[0]
+    update = {"own": target.model if query.lookup == "model" else target.sku}
+    if hasattr(query, "category_code"):
+        update["category_code"] = "REFRIGERATOR"
+    return query.model_copy(update=update)
 
 
 def performance(snapshot: Snapshot, query: PerformanceRequest):
+    if query.version and query.version != snapshot.version:
+        raise RoutingError("请使用原结果顶层 version，不能用周表版本或 analysis_id 代替。版本切换后重新查询。")
+    query = resolve_short_name({snapshot.scope.category_code: snapshot}, query)
+    if query.view == "price_adjustment":
+        peer = query.selector(query.competitor, "competitor") if query.competitor else None
+        sibling = query.selector(query.sibling) if query.sibling else None
+        plan = read_price_adjustment(snapshot, query.selector(query.own), channel=query.channel,
+                                     step_pct=query.price_step_pct or Decimal(5), competitor=peer,
+                                     sibling=sibling, version=query.version)
+        return price_report(plan, query)
+    if query.view == "business_performance":
+        require(query.sibling is None, "单品量价视图只接受一款型号")
+        return business_report(snapshot, query.selector(query.own), query, channel=query.channel, version=query.version)
+    if query.view == "diagnosis":
+        sibling = query.selector(query.sibling) if query.sibling else None
+        data = read_diagnosis(snapshot, query.selector(query.own), sibling, channel=query.channel, version=query.version)
+        report = diagnosis_report(data, query.model_copy(update={"compact": False}))
+        return concise(report) if query.compact else report
     sibling = (query.selector(query.sibling),) if query.sibling else ()
     result = read_t7(snapshot, query.selector(query.own), portfolio=sibling, version=query.version)
     require(len(result.products) == 1 + len(sibling), "请指定不同的同门型号")
@@ -413,7 +510,13 @@ def performance(snapshot: Snapshot, query: PerformanceRequest):
 def compare(snapshot: Snapshot, query: PairRequest):
     pair = compare_products(snapshot, query.selector(query.own), query.selector(query.competitor, "competitor"),
                             version=query.version)
+    if query.view == "competitive_comparison":
+        return competitive_report(read_competitive_comparison(snapshot, pair, channel=query.channel), query)
+    if query.view == "iteration_plan":
+        comparison = read_competitive_comparison(snapshot, pair, channel=query.channel)
+        return iteration_report(read_iteration(snapshot, query, comparison), query)
     own, other = pair.left.identity.sku, pair.right.identity.sku
     selections = snapshot.observations.choices(own, other) if snapshot.observations else ()
-    return _result(Writer(), snapshot, query, _profile(snapshot, own, query.channel),
+    baseline = PairInput.model_validate(query.model_dump(exclude={"view"}))
+    return _result(Writer(), snapshot, baseline, _profile(snapshot, own, query.channel),
                    _profile(snapshot, other, query.channel), pair, selections)

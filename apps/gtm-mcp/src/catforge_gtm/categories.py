@@ -2,7 +2,7 @@
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from .catalog import Record, Selector, Text, require
 from .release import Snapshot
@@ -18,11 +18,19 @@ class RoutingError(ValueError):
 
 
 class CategoryInput(Record):
+    @field_validator("category_code", mode="before")
+    @classmethod
+    def normalize_category(cls, value):
+        if not isinstance(value, str):
+            return value
+        raw = value.strip()
+        return next((k for k, label in LABELS.items() if raw == label), raw.upper())
+
     category_code: Text | None = Field(default=None, max_length=64,
                                        description="品类代码。可先用 query_monitored_products 列出当前可用范围。")
 
 
-class MonitorRequest(CategoryInput):
+class MonitorFields(Record):
     product: Text | None = Field(default=None, max_length=256, description="可选，授权 SKU 编码或完整型号")
     lookup: Literal["sku", "model"] = "sku"
     channel: Text | None = Field(default=None, max_length=128)
@@ -35,6 +43,10 @@ class MonitorRequest(CategoryInput):
         if self.category_code is None and (self.product or self.channel or self.version or self.offset):
             raise ValueError("请先指定品类")
         return self
+
+
+class MonitorRequest(MonitorFields, CategoryInput):
+    pass
 
 
 class CategoryInfo(Record):

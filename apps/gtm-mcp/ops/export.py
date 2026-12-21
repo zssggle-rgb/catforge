@@ -91,7 +91,22 @@ def add_manufacturer_claims(rows, nodes, selected, catalog):
             and all(rows[sku].get("claims") for sku in selected))
 
 
-def export_weekly(plan, destination, grant, purchase_manifest):
+def export_bands(node, destination, release, batch):
+    """Bind the metric graph's definition without changing the weekly file used by own choices."""
+    data, scope = node["data"], release["scope"]
+    canonical = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    require(node["id"] == "band_basis:" + hashlib.sha256(canonical).hexdigest()
+            and node["batch_id"] == batch and node["project_id"] == scope["project_id"]
+            and node["category_code"] == scope["category_code"] and data["period"] == scope["period"]
+            and data["facts"] == scope["fact_manifest_hash"]
+            and data["battle"] == release["knowledge"]["battlefield"]["manifest_sha256"]
+            and "market_bands_sha256" not in release)
+    path = destination / "market-bands.json"
+    write(path, data)
+    release["market_bands_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def export_weekly(plan, destination, grant, purchase_manifest, release):
     """Only the authorized subset of the published G2 ledger crosses into the service."""
     pointer = Path(plan["metric_release"])
     seal = pointer.resolve(strict=True)
@@ -187,7 +202,10 @@ def export_weekly(plan, destination, grant, purchase_manifest):
             add_manufacturer_claims(by_code, map(json.loads, graph_nodes.splitlines()),
                                     selected | competitors | moved, manifest["pool"].get("catalog", {}))
         allowed_pairs = allowed - selected - competitors - moved
+        battlefield = release.get("knowledge", {}).get("battlefield")
         for node in map(json.loads, graph_nodes.splitlines()):
+            if node["kind"] == "band_basis" and battlefield and not plan.get("monitor_only"):
+                export_bands(node, destination, release, info["version"])
             if node["kind"] == "choice":
                 pair = [node["data"][key] for key in ("anchor", "peer")]
                 if set(pair) <= allowed_pairs and len(set(pair) & set(grant["own"])) == 1:
@@ -322,7 +340,7 @@ def export(plan: Plan, destination: Path, current):
         (destination / "observations.json").write_bytes(raw)
         release["observations_sha256"] = plan["observations_sha256"]
     if "metric_release" in plan or "metric_release_sha256" in plan:
-        release["metric_weekly_sha256"] = export_weekly(plan, destination, grant, choice["manifest_sha256"])
+        release["metric_weekly_sha256"] = export_weekly(plan, destination, grant, choice["manifest_sha256"], release)
     if plan.get("supplemental_own"):
         require("metric_weekly_sha256" in release)
         release["supplemental_own"] = sorted(plan["supplemental_own"])

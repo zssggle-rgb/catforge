@@ -7,6 +7,26 @@ from run import digest, fingerprint, write_state
 from scope import latest_statement, load_config, normalized, read_rosters, resolve, source_rows
 
 
+def from_intake(doc):
+    """Keep the signed slot key, text offsets, and local identities. No inferred SKU links."""
+    g = doc["groups"]
+    facts = g["facts"]["value"]
+    points = g["product"]["value"]["points"]
+    directions = g["demand"]["value"]["directions"]
+    rows = g["links"]["value"]["rows"]
+    for key, item in sorted(facts["source_slots"].items()):
+        if item["kind"] != "selling_point":
+            continue
+        ref = (doc["identity"]["sku"] + "/" + key)
+        origin = facts["origins"][key]
+        quotes = {str(i): quote for i, (_, _, _, quote) in enumerate(origin["anchors"], 1)}
+        anchors = {key + "." + i for i in quotes}
+        linked = {s: p for s, p in points.items() if anchors.intersection(p["basis"])}
+        questions = {r: rows[r]["state"] for r, q in directions.items() if anchors.intersection(q["refs"])}
+        yield ref, dict(identity=doc["identity"], slot=key, evidence=item, origin=origin, quotes=quotes,
+                        points=linked, questions=questions, input_sha256=doc["source_sha256"])
+
+
 def freeze(options, destination):
     cfg, _ = load_config(Path(options["fact_config"]))
     if "inventory" in options:

@@ -48,7 +48,8 @@ def _delay(message, minimum):
     return max(minimum, seconds)
 
 
-def run_queue(batch, skus, policy):
+def run_queue(batch, skus, policy, *, outcomes=None):
+    counter_name = "已返回" if outcomes else "已校验"
     def event(kind, **details):
         line = json.dumps({"时间": now(), "事件": kind, **details}, ensure_ascii=False)
         with (batch.out / "调度记录.jsonl").open("a", encoding="utf-8") as output:
@@ -111,9 +112,13 @@ def run_queue(batch, skus, policy):
                     consecutive_failed = 0
                     if not throttled and capacity < policy.max_workers and successes >= policy.initial_workers:
                         capacity = policy.max_workers
-                        event("提高并发", 已校验=done, 并行上限=capacity)
+                        event("提高并发", **{counter_name: done}, 并行上限=capacity)
                     if successes == 1 or done % 10 == 0:
                         batch.report()
-                        event("进度", 已校验=done, 本次范围=len(skus), 并行上限=capacity)
-    event("结束", 已校验=done, 待复核=failed, 本次范围=len(skus))
+                        event("进度", **{counter_name: done},
+                              本次范围=len(skus), 并行上限=capacity)
+    if outcomes:
+        event("结束", **outcomes(), 本次范围=len(skus))
+    else:
+        event("结束", 已校验=done, 待复核=failed, 本次范围=len(skus))
     return failed
