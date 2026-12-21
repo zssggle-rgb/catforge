@@ -5,6 +5,7 @@ import unicodedata
 
 from tools.metric_graph.sources import require
 from .material_changes import DATES, clean
+from .change_plan import QUANTITY
 
 
 def equivalent(t):
@@ -17,7 +18,7 @@ def _quantities(a, b, audit):
         out = {}
         for i in sorted(slots):
             for text in slots[i][1:]:
-                for value in set(re.findall(r"[+-]?\d+(?:\.\d+)?", text)):
+                for value in {"".join(x.split()) for x in QUANTITY.findall(equivalent(text))}:
                     out.setdefault(value, []).append([i, text])
         return out
     old, new = sources(a), sources(b)
@@ -44,6 +45,14 @@ def _verify_pair(pair, row, groups, counts):
         refs = [link[side] for link in row["rebind"]] + row[name]
         require(sorted(refs) == sorted(slots), "Missing or repeated evidence")
     flags = set(row["actions"])
+    heads = [[i, *slots[i][1:]] for slots in (a, b)
+             for i in sorted(k for k in slots if groups[k] == "selling_point")[:1]]
+    if len(heads) == 2 and len({equivalent(t or d) for _, t, d in heads}) > 1:
+        lead = row["lead"]
+        require([lead.get("old"), lead.get("new")] == heads and
+                (not lead.get("review_order") or "emphasis" in flags), "Lost lead evidence")
+    else:
+        require(not row["lead"], "Spurious promotion change")
     if diff or old.row_id != new.row_id or old.period != new.period:
         require("refresh_sources" in flags, "Stale source")
     for i, j in row["rebind"]:

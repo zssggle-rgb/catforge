@@ -31,6 +31,7 @@ class Decision(TypedDict):
     actions: list[str]
     observations: list
     quantities: dict
+    lead: dict
     mode: str
 
 
@@ -100,12 +101,14 @@ def decide(pair, groups, notes=None):
     old = sorted(a.keys() - {i for i, _ in links})
     new = sorted(b.keys() - {j for _, j in links})
     auto = automatic(pair, groups)
+    lead = lead_evidence(pair, groups)
+    quantities = quantity_audit(pair)
     actions = set()
     if pair.old.row_id != pair.new.row_id or pair.old.period != pair.new.period or changed:
         actions.add("refresh_sources")
     if changed:
         actions.add("wording")
-    if any(i != j for i, j in links):
+    if any(i != j for i, j in links) or lead.get("review_order"):
         actions.add("emphasis")
     mode = "exact" if auto else "semantic"
     if not auto:
@@ -122,20 +125,50 @@ def decide(pair, groups, notes=None):
         if "待核" in kinds:
             actions.add("hold")
         # Removed/added figures may require a check even when the reader overlooked them.
-        if quantity_audit(pair):
+        if quantities:
             actions.add("check_limits")
         if old or new:
             actions.add("verify_citations")
     return Decision(old=pair.old.reference(), new=pair.new.reference(), changed_slots=changed, rebind=links,
-                    review_old=old, review_new=new, actions=sorted(actions), quantities=quantity_audit(pair),
+                    review_old=old, review_new=new, actions=sorted(actions), quantities=quantities, lead=lead,
                     observations=[] if auto else notes, mode=mode)
+
+
+def lead_evidence(pair, groups):
+    """A different lead line is observable. A strategic repositioning is not."""
+    def first(doc):
+        return next(([i, *doc.slots[i][1:]] for i in sorted(doc.slots) if groups[i] == "selling_point"), [])
+    left, right = first(pair.old), first(pair.new)
+    if not left or not right or normal(left[1] or left[2]) == normal(right[1] or right[2]):
+        return {}
+    # Search the opposite titles for a stronger match. A lead is never auto-rebound.
+    def closest(head, other):
+        def terms(text):
+            t = normal(text).casefold()
+            return {t[n:n+2] for n in range(len(t)-1)}
+        src = terms(head[1] or head[2])
+        scores = {}
+        for i, (_, title, body) in other.slots.items():
+            if groups[i] == "selling_point":
+                dst = terms(title or body)
+                scores[i] = len(src & dst) / max(1, len(src | dst))
+        top = max(scores.values(), default=0)
+        return [i for i in sorted(scores) if top and scores[i] == top]
+    later = closest(left, pair.new)
+    prior = closest(right, pair.old)
+    moved = ((len(later) == 1 and right[0] not in later) or (len(prior) == 1 and left[0] not in prior))
+    return dict(old=left, new=right, old_match=later, new_match=prior, review_order=moved)
+
+
+# Unit spelling is part of the evidence key. Never combine equal digits across units.
+QUANTITY = re.compile(r"[-+]?\d+(?:\.\d+)?(?:\s*(?:[a-zA-Z°℃℉μΩ㎡³²%‰]+|分钟|小时|秒|天|周|个月|年|次|倍|级|米|厘米|毫米|升|克|公斤|度))?")
 
 
 def figures(doc):
     values = defaultdict(list)
     for slot, (_, title, body) in sorted(doc.slots.items()):
         for text in (title, body):
-            for token in sorted(set(re.findall(r"[-+]?\d+(?:\.\d+)?", text))):
+            for token in sorted({re.sub(r"\s", "", v) for v in QUANTITY.findall(normal(text))}):
                 values[token].append([slot, text])
     return dict(values)
 

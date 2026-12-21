@@ -63,6 +63,22 @@ def _calls(out):
     return {p.name: digest(p) for p in entries}
 
 
+def _cache(cfg, workspace):
+    # A prior experiment can supply exact, digest-pinned provider answers only.
+    # It cannot supply a decision or satisfy the pilot approval gate.
+    if not cfg.get("answers"):
+        return {}
+    ref = cfg["answers"]
+    path = Path(ref["path"])
+    old = read(path, ref["sha256"])
+    _registered(workspace, old["order"], ref["sha256"])
+    before = read(path.parents[2] / "plan.json", old["order"]["plan_sha256"])
+    require(old["order"]["action"] == ACTION and old["calls"] == _calls(path.parent) and
+            all(before[k] == cfg[k] for k in ("raw", "accepted", "model")), "历史调用来源不符")
+    return {Path(name).stem: dict(path=str(path.parent / "calls" / name), sha256=sha)
+            for name, sha in old["calls"].items() if not name.startswith("attempt-")}
+
+
 def _replay(out, cfg, contexts, groups, pilot, result):
     """No network fallback. Check that every accepted note came from its exact request."""
     from claim_induction import packed
@@ -113,7 +129,7 @@ def execute(path, checksum, agent, workspace):
         require(read(request) == order, "登记变动")
         chain_order._register(out, order)
         pairs = [pair for ctx in contexts.values() for pair in ctx.pairs]
-        ask = bounded(cfg["model"], out / "calls", cfg["limit"])
+        ask = bounded(cfg["model"], out / "calls", cfg["limit"], _cache(cfg, workspace))
         results = change_plan.analyze(pairs, groups, ask, cfg["workers"], pilot.get("comparisons"))
         products = {s: change_inputs.entry(c, results) for s, c in contexts.items()}
         plan = dict(scope=scope, mode="plan_only", products=products, comparisons=results)
@@ -123,7 +139,7 @@ def execute(path, checksum, agent, workspace):
                 and all(digest(Path(cfg[k]["path"])) == cfg[k]["sha256"] for k in ("accepted", "raw")),
                 "输入或程序版本变化")
         calls = _calls(out)
-        require(len(calls) <= cfg["limit"], "模型预算超出")
+        require(len(calls) <= cfg["limit"], "调用记录预算超出")
         report = dict(order=order, commit=cfg["commit"], status="candidate", skus=sorted(contexts),
                       counts=counts, calls=calls, sha256=seal(out / "changes.json", plan))
         sha = seal(out / "manifest.json", report)
