@@ -67,7 +67,6 @@ def _profile(profile, product, b, roles, market, drivers, materials):
         for key in reason["standards"]:
             groups[key].append(h)
 
-    audiences = set()
     for key, row in b["standards"].items():
         number = key.rsplit("/", 1)[-1]
         require(key == sku + "/" + number, "选择标准归属不符")
@@ -87,17 +86,6 @@ def _profile(profile, product, b, roles, market, drivers, materials):
                 node = define(kind, "sku_parsed_" + kind, number, key + "/" + kind, need[kind],
                               **{"本款" + label: need[kind]})
                 link(kind, key, node, rel, local=number, question=number)
-        for ref in need.get("audience", []):
-            passage = b["passages"].get(ref)
-            if not passage or passage["evidence_id"] not in evidence:
-                continue
-            target = define("audience", "common_audience", ref, sku + "/" + ref, passage["text"],
-                            name=passage["text"])
-            if ref not in audiences:
-                link("audience", product.node, target, "面向目标客群", audience_id=ref,
-                     code=ref, audience=passage["text"], source_ids=[passage["evidence_id"]])
-                audiences.add(ref)
-            link("audience", key, target, "同题目标客群", local=ref, question=number)
         for h in groups[key]:
             link("battlefield", key, sku + "/" + h, "本题回应产品分组", group=h, **ev)
         fields = tuple(vp for vp, field in roles.items() if set(field["direct"]) & set(common)
@@ -170,6 +158,48 @@ def build_projection(snapshot, root, markets, drivers, roles, basis, digest):
                           fields=r["fields"], reasons=reasons, position=b.get("position"),
                           outgoing=meta["outgoing"], source=meta["source"])
     return catalog, index, cards, topics, edition
+
+
+def attach_needs(index, catalog, cards, graph):
+    """A shared audience tag is only usable when the same question names it."""
+    for sku, card in cards.items():
+        profile = index.profiles[sku]
+        node = catalog.products[sku].node
+        local = graph["products"][sku]
+        require(local["source_sha256"] == card["source"], "需求与产品资料版本不符")
+        sources = {m.evidence_id for m in catalog.materials[sku] if m.kind == "audience_text"}
+        audiences = defaultdict(list)
+
+        def define(kind, tag):
+            title = graph["catalogue"][kind + "s"][tag]["name"]
+            profile.definitions[tag] = Definition(domain=kind, kind="common_" + kind, code=tag, node=tag,
+                                                  title=title, attributes={"name": title})
+
+        for slot, group in local["audiences"].items():
+            source = group["source"]["evidence_id"]
+            if source not in sources:
+                continue
+            for tag, quote in group["quotes"].items():
+                if not quote or tag not in group["codes"]:
+                    continue
+                define("audience", tag)
+                key = slot + "/" + tag
+                profile.relations.append(Relation(domain="audience", source=node, target=tag, name="面向目标客群",
+                    evidence=dict(audience_id=key, code=tag, audience=quote, source_ids=[source])))
+                audiences[tag].append(key)
+        for q in profile.questions:
+            codes = graph["questions"].get(q.node, {}).get("codes", {})
+            for tag in codes.get("audiences", []):
+                for key in audiences[tag]:
+                    profile.relations.append(Relation(domain="audience", source=q.node, target=tag, name="同题目标客群",
+                                                       evidence=dict(local=key, question=q.number)))
+            for kind, label in (("task", "任务"), ("scene", "场景")):
+                origin = q.node + "/" + kind
+                if origin in profile.definitions:
+                    for tag in codes.get(kind + "s", []):
+                        define(kind, tag)
+                        profile.relations.append(Relation(domain=kind, source=origin, target=tag,
+                                                          name="归入通用" + label, evidence={}))
 
 
 def read_peers(catalog, cards, topics, graph, edition):

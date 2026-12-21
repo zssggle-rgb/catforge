@@ -106,7 +106,10 @@ def bind(snapshot: Snapshot, path: Path, digest: str) -> Snapshot:
         snapshot, root, markets, drivers, roles, graph("basis", "driver-basis-v2"), digest)
     del markets, roles
     choices, rankings, broad, weeks = read_peers(catalog, cards, topics, graph("peers", "category-purpose-peers-v3"), edition)
+    require(len(weeks) >= 4 and len(set(weeks)) == len(weeks), "主要跟踪观察窗口不完整")
     differences = read_differences(cards, graph("differences", "peer-contrast-v2"))
+    from .category_projection import attach_needs
+    attach_needs(index, catalog, cards, graph("needs", "category-needs-v1"))
     pack = CategoryPack(manifest.edition, digest, stamps, cards, broad, differences, topics, drivers, weeks)
     result = replace(snapshot, version=canonical_hash([snapshot.version, manifest.edition, digest]),
                      category_pack=pack, catalog=catalog, knowledge=index, choices=choices,
