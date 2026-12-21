@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { capacityMentions, Clarify, explicitModels, modelText, requireInput, subjectPrefix } from "./study-kit.mjs";
 import { jointOrder } from "./joint-study.mjs";
+import { planReview, reviewIntent } from "./brand-review-plan.mjs";
 import { checkParticipants } from "./study-participants.mjs";
 import { consumePricingTicket } from "./confirmed-pricing.mjs";
 import { marketName } from "./studies/market-scope.mjs";
@@ -137,7 +138,7 @@ function context(prompt, constraints) {
 export function hasStudyIntent(prompt, modules = available) {
   if (!modules.size || typeof prompt !== "string" || prompt.length > 1800) return false;
   const { ctx } = context(prompt, { channels: unique(prompt.match(/平台电商|专业电商/g) ?? []), dates: [] });
-  return riskConflict(ctx, modules) ||
+  return modules.has("BA-01") && reviewIntent(ctx) || riskConflict(ctx, modules) ||
     candidates(ctx, modules).some(x => x.priority === 2 || ctx.models.length || ctx.category);
 }
 
@@ -437,6 +438,10 @@ export function planStudy(prompt, constraints, originalIntent, resume, modules =
   const participants = pricing && consumePricingTicket(pricing, prompt);
   if (!modules.size && !participants) return;
   const { ctx, scope } = context(prompt, constraints);
+  if (!participants && modules.has("BA-01") && reviewIntent(ctx)) {
+    requireInput(!resume, "经营复盘不沿用选款，请重新提供品牌和品类。");
+    return planReview(ctx, modules, row => prepare(row, ctx, constraints));
+  }
   if (modules.has("CR-02")) checkHistoryConflict(ctx);
   requireInput(!riskConflict(ctx, modules), "请分开核查品牌经营风险与市场机会筛选。");
   const matches = candidates(ctx, modules);

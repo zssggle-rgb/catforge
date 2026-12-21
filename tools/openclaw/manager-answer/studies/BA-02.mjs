@@ -47,8 +47,9 @@ function present(data, {prompt}) {
   const first = dependence.test(prompt) && !risk.test(prompt) ? [0, 1, 2] :
     /增长点/u.test(prompt) && !risk.test(prompt) ? [2, 1, 0] : [1, 2, 0];
   requireInput(data.reviews.length <= 2, "请指定一个成交渠道核查风险。");
-  return {subjects: [], primary: first.flatMap(n => data.reviews.map((_, j) => rows[3 * j + n])),
-    optional: rows.slice(-1), actions: ["建议先核对周报、在售与恢复信号，再看同组份额和主力款。",
+  const coverage = 3 * data.reviews.length;
+  return {subjects: [], primary: [...rows.slice(coverage+1), ...first.flatMap(n => data.reviews.map((_, j) => rows[3 * j + n]))],
+    optional: [rows[coverage]], actions: ["建议先核对周报、在售与恢复信号，再看同组份额和主力款。",
       "建议按同一渠道和名单，在下一等长窗口复核增长是否持续。"]};
 }
 

@@ -1,5 +1,7 @@
 import { plan, explicitModels, Clarify } from "./task.mjs";
 import { answerJoint } from "./joint-study.mjs";
+import { answerBrandReview } from "./brand-review.mjs";
+import { confirmedOffers } from "./confirmed-offers.mjs";
 import { selectionScopes } from "./study.mjs";
 import { verifyBrief, renderAnswer } from "./contract.mjs";
 import { acceptStudy, resolvePointer } from "./study-receipt.mjs";
@@ -150,6 +152,7 @@ export function continueWith(prior, selected) {
 // gap must not cause a second question to take its place.
 export async function dispatch(prompt, signal, ops, resume) {
   const task = await plan(prompt, ops.classify, resume, ops.modules);
+  if (task.review) return answerBrandReview(task, signal, ops, runOne);
   if (task.additional) return answerJoint(task, signal, ops, runOne);
   return runOne(task, signal, ops);
 }
@@ -168,6 +171,11 @@ export function dispatchConfirmedPricing(prompt, signal, ops, confirmation) {
 
 export function dispatchConfirmedPromotion(prompt, signal, ops, confirmation) {
   return confirmed(prompt, signal, ops, confirmation, promotionTicket);
+}
+
+// Internal caller supplies two independent approvals. Chat never invokes this.
+export function dispatchConfirmedOffers(signal, ops, confirmations) {
+  return confirmedOffers(confirmations, signal, ops, dispatchConfirmedPromotion, dispatchConfirmedPricing);
 }
 
 export function dispatchConfirmedPortfolio(prompt, signal, ops, confirmation) {

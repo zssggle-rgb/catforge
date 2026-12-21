@@ -25,6 +25,7 @@ from .market_period_report import ComparisonPage, comparison_page, comparison_re
 from .market_size import (ChannelSize, Component, CoverageCounts, Dimension, MarketSlice,
                           SizingFilter, Windows, channel_sizes, composition, coverage_counts,
                           market_members, read_market_study)
+from .operating_review import Goal, operating_review
 from .opportunity_brief import opportunity_findings
 from .opportunity_review import OpportunityReview, prioritize_opportunities
 from .portfolio import read_portfolio
@@ -73,6 +74,10 @@ class OperatingInput(BrandInput):
     ] = "size"
 
 
+class ReviewInput(OperatingInput):
+    operating_goal: Goal
+
+
 class ContributionInput(OperatingInput):
     portfolio_focus: PortfolioFocus = "overview"
 
@@ -118,6 +123,7 @@ class SizingRequest(PricingInput, LandscapeOptions):
     portfolio_trial: PortfolioTrial | None = Field(None, description="仅产品线布局中已确认的多款联合移除假设")
     promotion_selection: SelectionInput | None = Field(None, description="促销选款按事实品牌和目标核查，与已选款简报互斥")
     portfolio_focus: PortfolioFocus | None = Field(None, description="仅 portfolio 的组合增减贡献、系列、新老款或换档")
+    operating_goal: Goal | None = Field(None, description="仅品牌风险复盘，按销量或销额核查全品牌与风险组的首要贡献款")
     period_comparison: bool = Field(False, strict=True, description="按完整成员对照两期观察与同款构成")
     comparison_metric: Literal["units", "revenue"] = Field("revenue", description="两期构成重点按销量或销额份额选择")
 
@@ -158,6 +164,7 @@ class SizingRequest(PricingInput, LandscapeOptions):
         if self.view == "environment":
             require(self.dimension == "market", "经营环境视图同时返回市场、战场和需求组，无需选择构成维度")
         require(self.portfolio_focus is None or self.view == "portfolio", "组合重点仅适用于本品组合")
+        require(self.operating_goal is None or self.view == "brand_risk", "经营复盘目标仅适用于品牌风险")
         if self.view == "portfolio":
             require(self.dimension == "market", "组合视图返回全部贡献分组，无需选择构成维度")
             require(not self.offset or self.channel, "组合明细翻页需固定原渠道")
@@ -195,6 +202,8 @@ class SizingRequest(PricingInput, LandscapeOptions):
                 data.pop(key, None)
         if self.portfolio_focus is None:
             data.pop("portfolio_focus", None)
+        if self.operating_goal is None:
+            data.pop("operating_goal", None)
         if self.portfolio_trial is None:
             data.pop("portfolio_trial", None)
         if not self.opportunity_review:
@@ -443,8 +452,13 @@ def get_market_size(
         brand = read_brand_performance(snapshot, study, query.brand, market=query.market, channel=query.channel)
         consumer = read_consumer_map(snapshot, window, version=study.market_map.version)
         environment = read_environment(snapshot, study, consumer, MarketSlice(market=query.market), channel=query.channel)
-        prior_query = OperatingInput.model_validate(query.model_dump(exclude={"rules"}))
-        return brand_risk_report(read_brand_risk(snapshot, study, brand, environment), prior_query)
+        risk = read_brand_risk(snapshot, study, brand, environment)
+        args = query.model_dump(exclude={"rules"})
+        if query.operating_goal:
+            review = operating_review(brand, environment, risk, query.operating_goal)
+            snapshot.check_current()
+            return brand_risk_report(risk, ReviewInput.model_validate(args), review)
+        return brand_risk_report(risk, OperatingInput.model_validate(args))
     selection = MarketSlice(market=query.market, fields=query.fields, operation=query.operation,
                             coverage=query.coverage)
     if query.view == "portfolio":
