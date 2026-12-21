@@ -498,7 +498,7 @@ function prepare(selected, ctx, constraints, resume) {
   // its label. Never edit the original prompt or another study's scope.
   let quotedMarkets;
   if (ctx.channels.length && ((question === "CI-01" && adapter.brandJoint?.(ctx)) ||
-      ["BA-01", "BA-02", "BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-03", "CR-04"].includes(question))) {
+      ["BA-01", "BA-02", "BA-03", "BA-04", "MR-04", "MR-03", "MR-01", "MR-02", "CR-01", "CR-02", "CR-03", "CR-04"].includes(question))) {
     const outside = prompt.replace(marketName, " ");
     const channels = Object.freeze(ctx.channels.filter(name => outside.includes(name)));
     if (channels.length !== ctx.channels.length)

@@ -33,11 +33,35 @@ test("CR-02 preserves the named brand, equal window length and specific channel"
   assert.deepEqual((await route("上菱冰箱近期产品策略有变化吗")).args, { ...base, brand: "上菱" });
 });
 
+test("CR-02 keeps a registered market literal separate from the requested trade channel", async () => {
+  for (const inside of ["平台电商", "专业电商"]) {
+    const market = inside + "专属冰箱";
+    for (const channel of ["", "平台电商", "专业电商"]) {
+      const prompt = "美菱冰箱" + channel + "市场「" + market + "」截至26W49每期两周有调价吗？";
+      const task = await route(prompt);
+      assert.equal(task.question, "CR-02");
+      assert.equal(task.prompt, prompt);
+      assert.deepEqual(task.conditions.channels, channel ? [channel] : []);
+      assert.deepEqual(task.args, { ...base, week: "26W49", weeks: 2, market, ...(channel && { channel }) });
+    }
+  }
+  const unexpected = () => assert.fail("ask for a single market and channel before calling a tool");
+  for (const scope of ["专业电商市场「专业电商」", "平台电商基础市场为“ 平台电商 ”", "市场「专业电商」",
+    "市场「平台电商、专业电商」", "市场「专业 电商」", "市场「专业电商和平台电商」",
+    "专业电商和平台电商市场「平台电商专属冰箱」", "平台电商市场「专业电商专属冰箱」市场「新冰箱」",
+    "平台电商市场「专业电商专属冰箱」只看京东", "市场「平台电商专属冰箱」不含专业电商"]) {
+    const prompt = "美菱冰箱" + scope + "近期的产品和价格策略变了吗？";
+    await assert.rejects(dispatch(prompt, new AbortController().signal,
+      { read: unexpected, classify: unexpected, pick: unexpected }), Clarify, prompt);
+  }
+});
+
 test("CR-02 distinguishes conflicting end weeks from a duration or a request for recent changes", async () => {
   const ask = scope => "美菱冰箱平台电商" + scope + "近期的产品和价格策略变了吗？";
   const unexpected = () => assert.fail("resolve the end week before reading or picking");
   for (const scope of ["最新业务周和26W49", "截至26W49，看最新业务周", "最新与 2026w49",
-    "26W49及最新", "最新业务周与截至26W49", "26W49、最新业务周"]) {
+    "26W49及最新", "最新业务周与截至26W49", "26W49、最新业务周", "最新的业务周和26W49相比",
+    "最新跟26W49相比", "26W49还是最新", "最新还是截至26W49", "最新，和26W49相比", "26W49跟最新相比"]) {
     await assert.rejects(dispatch(ask(scope), new AbortController().signal,
       {read: unexpected, classify: unexpected, pick: unexpected}),
     error => error instanceof Clarify && /最新业务周/.test(error.message), scope);
@@ -45,6 +69,7 @@ test("CR-02 distinguishes conflicting end weeks from a duration or a request for
   const scoped = { ...base, channel: "平台电商" };
   for (const [scope, args] of [["最新业务周", {}], ["截至26W49，最近两周", {week: "26W49", weeks: 2}],
     ["截至26W49的最新变化", {week: "26W49"}],
+    ["最新的产品变化，截至26W49", {week: "26W49"}],
     ["市场「最新业务周专属冰箱」截至26W49", {market: "最新业务周专属冰箱", week: "26W49"}]]) {
     assert.deepEqual((await route(ask(scope))).args, { ...scoped, ...args }, scope);
   }

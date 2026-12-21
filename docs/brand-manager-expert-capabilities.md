@@ -195,8 +195,7 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 **竞争品牌动作与策略研判表**　[单题 Issue](https://github.com/zssggle-rgb/catforge/issues/172) · [调用](../apps/gtm-mcp/competitor-strategy.md) · [程序](../apps/gtm-mcp/src/catforge_gtm/competitor_strategy.py) · [隔离验收](expert-qa/CR-02.md)
 
-- **观察范围**　[已验三窗分解](https://github.com/zssggle-rgb/catforge/pull/311#issuecomment-7895065173)只用一个末周。指定周与最新业务周并列时先确认，窗长独立保留。
-
+- **观察范围**　[已验三窗分解](https://github.com/zssggle-rgb/catforge/pull/311#issuecomment-7895065173)只用一个末周。指定周与最新业务周并列时先确认，窗长独立保留。登记市场名称原样传入，成交渠道只从名称外提取，缺省时分渠道核对。
 - **来源与时机**　用 CR-01 同版冰箱品牌画像选择市场和机型，CR-07 读取同条件采价与同源文案变化，另取已登记上线周。成交按同渠道比较三个窗口均报齐量额的同一组机型。
 - **调用与复用**　`get_market_size` 传 `{"category_code":"REFRIGERATOR","brand":"登记主品牌","view":"competitor_strategy","weeks":4}`。保存 `StrategyData 1.0` 和三个周窗、条件、动作证据及同成员分母。实际策略和配置历史作为待核项。
 - **本轮交付**　[三窗复核](../apps/gtm-mcp/src/catforge_gtm/strategy_checks.py)按品牌、观察周及渠道生成 `strategy_checks 1.1`，保留全样本和同款、前期权重价格项、销量结构项、大盘方向、移除并列首款、动作去重与时间边界。[分题入口](../tools/openclaw/manager-answer/studies/CR-02.mjs)和[补充 Skill](../tools/openclaw/skills/catforge-competitor-strategy/studies/CR-02.md)保留完整品牌与门型，区分既往变化、单类机型限定与调整建议，固定反例与原答。
