@@ -3,6 +3,7 @@ import { managerCard, followCard, choices } from "./card.mjs";
 import { askWorker, bindCard, followWorker, replyCard } from "./transport.mjs";
 import { continueWith } from "../manager-answer/dispatch.mjs";
 import { explicitModels, modelText } from "../manager-answer/study-kit.mjs";
+import { continueBrand } from "../manager-answer/studies/brand-joint.mjs";
 import { hasStudyIntent } from "../manager-answer/study.mjs";
 
 const ttl = 15 * 60_000;
@@ -111,13 +112,14 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
     const explicit = /^专家(?:分析|研究)?[\s，,：:]+/.test(text);
     if (!explicit && index < 0 && serviceRequest.test(text)) return;
     const change = text.match(channelChange);
+    const brandUpdate = !explicit && index < 0 && continueBrand(prior, text, change);
     const model = explicitModels(text).length > 0 || alias.test(modelText(text));
     const business = topic.test(text) || productTopic.test(text) || oralProduct.test(text) || oralAudience.test(text);
     const study = !explicit && index < 0 && !change && studyIntent(text);
     // A fresh category/brand question can start with 那 or 再. It must not
     // inherit the previous SKU or get stuck on its candidate selection.
     const contextual = !explicit && index < 0 && prior && !model &&
-      (change || (study ? /^(?:那)?(?:它|这款|这台)/u.test(text)
+      (brandUpdate || change || (study ? /^(?:那)?(?:它|这款|这台)/u.test(text)
         : shortContext.test(text) || (business && contextQuestion.test(text))));
     if (!supplement && !explicit && !(prior && index >= 0) && !contextual && !study && !(model && business)) return;
     if (prior && (index >= 0 || contextual) && quoted.some(id => prior.message !== id))
@@ -145,6 +147,7 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
         let prompt = supplement ? text + "，" + supplement.prompt : text.replace(/^专家(?:分析|研究)?[\s，,：:]+/, "");
         const selected = prior && index >= 0 ? prior.models[index] : null;
         if (selected) prompt = selectedQuestion(prior, selected);
+        else if (brandUpdate) prompt = brandUpdate;
         else if (contextual && prior.binding && !prior.models.length) {
           const models = prior.binding.models.join(" 和 ");
           if (change) {
@@ -165,6 +168,7 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
           if (sent.queuedFinal) clarifications.set(key, { ...offer, prompt, until: now() + 120_000 });
           return sent;
         }
+        if (brandUpdate && (result.question !== "CI-01" || result.version !== prior.version)) return notice(unavailable);
         if (supplement && result.question !== supplement.question) return notice(unavailable);
         if (result.text !== result.report + "\n\n" + result.action || !result.version || !result.source)
           throw Error("missing verified brief");
@@ -173,7 +177,7 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
         if (selected) result.confirmed = [...(prior.confirmed ?? []), selected];
         if (contextual && result.version !== prior.version) return notice("图谱版本已更新，请重新指定型号查询。");
         result = { ...result, followUps: result.followUps.map(({ question }) => ({ question })),
-          prompt: contextual && !result.binding && !result.models.length ? prior.prompt : prompt };
+          prompt: contextual && !brandUpdate && !result.binding && !result.models.length ? prior.prompt : prompt };
         card = managerCard(result);
       }
       signal.throwIfAborted();

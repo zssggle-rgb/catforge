@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { requireInput } from "../study-kit.mjs";
+import { brandJoint, brandJointArgs, jointRows } from "./brand-joint.mjs";
 import { marketName } from "./market-scope.mjs";
 
 // Use the same vocabulary to route, end the brand span and consume the
@@ -205,7 +206,7 @@ function verifyComparison(data, args, groups, counts) {
   const {brand_audience: page, coverage_comparison: table} = data;
   const {members, ...header} = page;
   const payload = [data.analysis_id, data.summary, header, table, data.report, data.gaps,
-    data.provenance, data.follow_ups];
+    data.provenance, data.follow_ups, ...(data.joint ? [data.joint] : [])];
   verify(createHash("sha256").update(canonical(payload)).digest("hex") === data.presentation_digest);
   verify(table.method_version === "1.1" && table.groups.length === groups.size &&
     table.total === page.total_skus && table.classified === counts.size &&
@@ -307,6 +308,7 @@ function legacyQuestions(data, paths, coverage) {
 }
 
 function audienceRows(data, args) {
+  verify(!!data.joint === !!args.joint);
   const {groups, counts} = verifyPage(data, args);
   const {coverage_comparison: table, brand_audience: page, report, provenance} = data;
   const paths = new Map(provenance.evidence.map(e => [e.evidence_id, e]));
@@ -337,6 +339,7 @@ function audienceRows(data, args) {
     return {primary: [coverage, ...rows.slice(0, 2)], optional: rows.slice(2, 4)};
   }
   verifyComparison(data, args, groups, counts);
+  if (args.joint) return jointRows(data, args, paths);
   const overlapPaths = ["/coverage_comparison/tag_buckets"];
   if (table.pair) overlapPaths.push("/coverage_comparison/pair");
   const expectedPaths = [overlapPaths, ["/coverage_comparison/missing_models"],
@@ -365,13 +368,17 @@ function audienceRows(data, args) {
 
 
 export default {
+  brandJoint,
   match({prompt, models}) {
+    if (brandJoint({prompt, models})) return 2;
     // A catalog name can contain “谁” after the market marker “为”.
     // Mask it only for intent. All filters still reach args verbatim.
     const subject = prompt.replace(marketName, " ");
     return !models.length && !adjacent.test(subject) && !buyerOrPerception.test(subject) && audience.test(subject) ? 2 : 0;
   },
-  args({prompt, models, category, channel, channels, dates, dimension}) {
+  args(ctx) {
+    if (brandJoint(ctx)) return brandJointArgs(ctx);
+    const {prompt, models, category, channel, channels, dates, dimension} = ctx;
     requireInput(!models.length && category, "请给出要查看服务人群的一个品牌和品类。");
     requireInput(!channel && !channels.length && !dates.length && !dimension && !buyerOrPerception.test(prompt) &&
       !/渠道|电商|线上|门店|价位|价带|系列|跨品类|各品类|多品类|最近|去年|今年|上半年|下半年|季度|只看|仅看|排除|剔除|[0-9０-９]+(?:元|升|[Ll]|款|周)|占比|比例|销量|成交/u.test(prompt),
@@ -386,6 +393,7 @@ export default {
   },
   present(data, {args}) {
     const rows = audienceRows(data, args);
+    if (args.joint) return {subjects: [], ...rows};
     return {
       subjects: [], ...rows,
       actions: [data.brand_audience.no_common_audience_skus.length

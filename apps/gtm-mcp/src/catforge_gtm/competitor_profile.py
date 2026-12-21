@@ -11,7 +11,7 @@ from .competitor_layout import LayoutComparison, rank_brand_layouts
 from .competitor_layout_brief import describe_layouts
 from .market_size import (ChannelSize, Component, MarketSlice, MarketStudy, SizingFilter, Windows, channel_sizes,
                           composition, market_members)
-from .product_value import ProductValueMember, read_product_value_map
+from .product_value import ProductValueMap, ProductValueMember, read_product_value_map
 from .portfolio import registered_series
 from .release import Snapshot
 from .retail import WeeklyEdition
@@ -84,7 +84,8 @@ class CompetitorProfileReport(CompetitorProfile, Presentation):
 
 
 def read_competitor_profile(snapshot: Snapshot, study: MarketStudy, selection: SizingFilter, *, brand: str,
-                            market: str | None = None, channel: str | None = None) -> CompetitorProfile:
+                            market: str | None = None, channel: str | None = None,
+                            value_map: ProductValueMap | None = None) -> CompetitorProfile:
     all_brand = [m for m in market_members(study) if known(m.brand) == brand]
     if not any(m.sku in snapshot.catalog.grant.competitors for m in all_brand):
         raise RoutingError("请指定授权竞品中可核对的主品牌名称。")
@@ -93,7 +94,10 @@ def read_competitor_profile(snapshot: Snapshot, study: MarketStudy, selection: S
     skus = {m.sku for m in selected}
     if not skus:
         raise RoutingError("该品牌在所选市场没有授权机型。")
-    value_map = read_product_value_map(snapshot, selection, version=study.market_map.version)
+    if value_map is None:
+        value_map = read_product_value_map(snapshot, selection, version=study.market_map.version)
+    require(value_map.version == study.market_map.version and value_map.scope == study.market_map.scope,
+            "竞品价值与市场图版本不符")
     value_members = tuple(m for m in value_map.members if m.market.sku in skus)
     require(value_map.windows == study.windows and value_map.weekly_edition == study.weekly_edition
             and tuple(m.market for m in value_members) == selected
