@@ -75,6 +75,18 @@ test("CR-02 distinguishes conflicting end weeks from a duration or a request for
   }
 });
 
+test("CR-02 rejects lists of channels and competing end weeks in either order", async () => {
+  const unexpected = () => assert.fail("clarify the scope before routing to a tool");
+  for (const join of ["和", "跟", "与", "及", "还是", "或者", "、", "以及", "，"]) {
+    for (const scope of ["市场「专业电商" + join + "平台电商」", "市场「平台电商" + join + "专业电商」",
+      "最新的" + join + "26W49的相比", "26W49的" + join + "最新的相比"]) {
+      const prompt = "美菱冰箱的产品和价格策略，" + scope + "变了吗？";
+      await assert.rejects(dispatch(prompt, new AbortController().signal,
+        { read: unexpected, classify: unexpected, pick: unexpected }), Clarify, prompt);
+    }
+  }
+});
+
 test("CR-02 treats a product subset as a filter and a launch question as an action", async () => {
   for (const p of ["美菱冰箱近期有没有上新", "美菱冰箱最近有没有新品？", "美菱冰箱最近是否有新款上市？",
     "美菱冰箱最近一直在推高价款吗"]) assert.deepEqual((await route(p)).args, base);

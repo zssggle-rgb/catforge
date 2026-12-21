@@ -9,7 +9,9 @@ const change = /近期|最近|过去|近来|变化|改变|变动|变了|变没|�
 const categoryWord = /电热水器|油烟机|洗衣机|冰箱|冰柜|空调|彩电|电视机?/gu;
 const doors = /(?:单门与两门|多门|三门|对开门)冰箱/gu;
 const week = /(?:20)?\d\dW\d\d/giu;
+const conjunctions = /还是|以及|或者|[和与及或跟、]/gu;
 const channelList = /^(?:(?:平台|专业)电商)+$/u;
+const latestFinding = /最新(?=变化|改变|变动|趋势|动作|产品|策略|价格|均价|报价|卖点|文案|上新|调价|情况|布局|销售|经营)/gu;
 const duration = /(?:每个?窗口?|每期|每段|最近|过去|近)([零一二两三四五六七八九十\d]+)周内?/gu;
 const numbers = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二", "十三"];
 const request = /^(?:专家分析|请问|麻烦|请你|请|帮我|给我|想了解|我想知道|分析一下|分析|看看|看一下|查一下|查下|看下|说说|主品牌|品牌|竞争品牌|竞争对手|对手|竞品|近期|最近|近来|[，,、：:\s])+/u;
@@ -66,16 +68,15 @@ function args({ prompt, category, models, channel, channels = [], dimension }) {
   const markets = [...prompt.matchAll(marketName)].map(m => m[1].trim()).concat(text.match(doors) ?? []);
   // A quoted list of channels is not a registered market, even if a channel
   // is repeated outside the quotes. Never normalize the name sent to MCP.
-  requireInput(!markets.some(name => channelList.test(name.replace(/以及|或者|[和与及或、,，/／+＋\s]/gu, ""))),
+  requireInput(!markets.some(name => channelList.test(name.replace(/[\p{P}\p{S}\s]/gu, "").replace(conjunctions, ""))),
     "请核对完整的登记市场名称，渠道请在市场名之外单独指定。");
   requireInput(category && !dimension && !models.length && !unsupported.test(text.normalize("NFKC")) &&
     markets.length <= 1 && !markets.includes("") && channels.length <= 1 && (!channel || text.includes(channel)),
   "请给出一个品类和登记品牌，可加一个基础市场和一个成交渠道。暂不按单品、活动、排除条件或合计渠道推断策略。");
   const dates = text.match(week) ?? [], spans = [...text.matchAll(duration)];
   // "截至26W49的最新变化" describes the findings, not a second end week.
-  const periods = text.replace(/\s+/gu, "").replace(week, "指定周")
-    .replace(/[,，]/gu, "").replace(/还是|以及|或者|[和与及或跟、]/gu, "和");
-  requireInput(!dates.length || !/最新的?(?:业务)?周|最新和(?:截至|截止到)?指定周|指定周和最新|最新(?:相比|呢)/u.test(periods),
+  const periods = text.replace(/[\s的,，]/gu, "").replace(week, "指定周").replace(conjunctions, "和");
+  requireInput(!dates.length || (!periods.includes("指定周和最新") && !periods.replace(latestFinding, "").includes("最新")),
     "请确认按指定周还是按最新业务周核对竞争品牌的变化。");
   const n = spans[0]?.[1].replace("两", "二");
   const weeks = n ? Number(n) || numbers.indexOf(n) : 4;
