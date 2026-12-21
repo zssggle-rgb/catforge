@@ -39,6 +39,8 @@ def _position(pack, card):
     message += "主打" + "、".join(main) + "。" if main else "目前未确认主打主题。"
     if options:
         message += "可选关注点包括" + "、".join(options[:4]) + "。"
+    if card.get("role_summary"):
+        message += card["role_summary"]
     return message
 
 
@@ -241,7 +243,7 @@ def relations(snap, q, *, private=False):
         refs = ("/category",)
         draft = Draft(headline=headline, subjects=(product.model,), focus="relations",
                       sections=[part(label, body, *refs) for label, body in sections], options=(),
-                      checks=["逐款核对同一渠道的成交价、销量和市场份额。"],
+                      checks=["建议逐款核对同一渠道的成交价、销量和市场份额。"],
                       answers=[follow("哪些产品把本款列为主要跟踪？", labels(incoming) if q.view != "choices"
                                       else "本次只查询广义关联。", *refs),
                                follow("哪些仅有广义关联？", labels(extra[:6]) if q.view in ("choices", "both")
