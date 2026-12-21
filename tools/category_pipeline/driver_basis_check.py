@@ -228,12 +228,19 @@ def _read_reason(graph, s, t, h, summary, counts):
                ("reported", row["rates"]), ("prior", row["prior"])) if visible else (
                ("claim", claims), ("configuration", params), ("topic", topics), ("unknown", True))
     basis = next(name for name, enabled in options if enabled)
+    recheck = sorted(check.intersection(row["previous_refs"])) if (
+        row["inherited"] in ("保留", "收窄") and not visible) else []
     require(guide == dict(basis=basis, refs=sorted(visible), claims=claims, parameters=sorted(params),
+                          recheck=recheck,
                           related=topics, review=sorted(check), multiple=multiple)
             and view["criteria"] == criteria and view["registration"] == params,
             "比较依据缺漏、线索升级或多项标准被合并")
+    focus = set().union(*claims.values())
+    slots = {b["passages"][r]["slot"] for r in recheck}
     require(summary == dict(question=a["reasons"][h]["text"], basis=basis, multiple=multiple,
                             parameters=sorted(params), left_refs=a["reasons"][h]["refs"],
+                            leads_only={r: b["passages"][r] for r in focus or leads},
+                            recheck_only={slot: b["sources"][slot] for slot in slots},
                             right_refs=sorted(visible), lead_refs=sorted(leads),
                             rates=[m for m in row["rates"] if m["right"][0] in visible],
                             inherited=row["inherited"], check=row["check"],

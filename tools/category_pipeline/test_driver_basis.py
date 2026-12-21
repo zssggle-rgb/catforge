@@ -146,6 +146,20 @@ class TestDriverBasis(TestCase):
             self.assertFalse(view["right"]["leads"]["original"])
             self.assertEqual(view["right"]["review_only"]["original"]["u"]["evidence_id"], "b")
             self.assertFalse(build.compare_pair(graph, "a", "b")["right_sources"])
+            self.assertFalse(build.compare_pair(graph, "a", "b")["reasons"]["h"]["recheck_only"])
+
+    def test_unaligned_narrowed_reading_is_visible_only_for_recheck(self):
+        self.node["fields"]["q"]["paths"].clear()
+        self.node["benefits"]["q"]["paths"].clear()
+        self.node["standards"]["b/r"]["codes"] = []
+        self.data["ground"]["products"]["b"]["factors"] = {"j": dict(standards=[], claims=["i"])}
+        self.data["facts"]["products"]["a"]["comparisons"]["b"]["reasons"]["h"]["refs"] = ["i"]
+        self.data["diff"]["products"]["a"]["peers"]["b"]["reasons"]["h"].update(
+            inherited="收窄", evidence_pair={k: [dict(ref="i", source=s, text="低负载续航" + s)]
+                                             for k, s in (("left", "a"), ("right", "b"))})
+        view = build.compare_pair(self.build(), "a", "b")["reasons"]["h"]
+        self.assertFalse(view["right_refs"] or view["leads_only"])
+        self.assertEqual(view["recheck_only"]["u"]["description"], "低负载续航b")
 
     def test_review_keeps_separate_supported_excerpt_in_same_slot(self):
         self.node["passages"]["other"] = dict(slot="u", text="不同工况", evidence_id="b")

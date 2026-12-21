@@ -20,6 +20,7 @@ class Reading(TypedDict):
     parameters: list[str]
     related: dict[str, list[str]]
     review: list[str]
+    recheck: list[str]
     multiple: bool
 
 
@@ -174,7 +175,11 @@ def _reading(left, right, h, row, registration) -> Reading:
                  "local" if row["local_standards"] else "reported" if row["rates"] else "prior")
     else:
         basis = "claim" if claims else "configuration" if parameters else "topic" if related else "unknown"
+    # Retain an earlier narrowed comparison for inspection when no supported route remains.
+    # Pending and withdrawn material is never offered as a recommendation.
+    recheck = sorted(review.intersection((row["prior"] or {}).get("right", []))) if not visible else []
     return Reading(basis=basis, refs=visible, claims=claims, parameters=parameters, related=related,
+                   recheck=recheck,
                    review=sorted(review | (refs - set(visible))), multiple=multiple)
 
 
@@ -331,11 +336,17 @@ def compare_pair(graph: Basis, sku: str, peer: str):
     for h, row in pair["reasons"].items():
         guide = _read(graph, pair, sku, peer, h)
         other = _lead_refs(right, guide)
+        focus = {ref for ids in guide["claims"].values() for ref in ids} or other
+        # Show the full condition for an earlier comparison, apart from fresh leads.
+        verification = {right["passages"][r]["slot"]: right["sources"][right["passages"][r]["slot"]]
+                        for r in guide["recheck"]}
         held.update(right["passages"][r]["slot"] for r in guide["review"])
         rows[h] = dict(question=left["reasons"][h]["text"], basis=guide["basis"],
                        multiple=guide["multiple"], parameters=guide["parameters"],
                        left_refs=left["reasons"][h]["refs"], right_refs=guide["refs"],
-                       lead_refs=sorted(other), rates=[m for m in row["rates"] if m["right"][0] in guide["refs"]],
+                       lead_refs=sorted(other), leads_only={r: right["passages"][r] for r in sorted(focus)},
+                       recheck_only=verification,
+                       rates=[m for m in row["rates"] if m["right"][0] in guide["refs"]],
                        inherited=row["inherited"],
                        check=row["check"], review_required=bool(guide["review"] or row["needs_context"]))
     def originals(node, keys, excluded=()):
