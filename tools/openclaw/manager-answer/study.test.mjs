@@ -515,6 +515,28 @@ test("a design audience or proposed lead role is not a second request for a bran
   }
 });
 
+test("a planning week alone cannot turn a new design into a competitor launch", async () => {
+  const rival = (await import("./studies/CR-02.mjs")).default;
+  const prefix = "专业电商，基础市场「多门冰箱」，";
+  const question = "新品冰箱怎么规划？";
+  const args = { category_code: "REFRIGERATOR", market: "多门冰箱", channel: "专业电商",
+    view: "new_product", weeks: 1, week: "26W03" };
+  const design = one("PI-01", { args: () => ({ ...args }) });
+  const prompt = prefix + "26W03，" + question;
+  const both = [...design, ["CR-02", rival]];
+  for (const order of [both, both.toReversed()]) {
+    const task = await route(prompt, new Map(order));
+    assert.equal(task.question, "PI-01");
+    assert.equal(task.prompt, prompt);
+    assert.deepEqual(task.args, args);
+    await assert.rejects(route(prompt, new Map([...order, ...one("CI-01")])), Clarify);
+    for (const extra of ["美菱冰箱最近有没有新品？", "有上新吗？", "价格策略变了吗？", "另问新品", " AB-301X "]) {
+      for (const mixed of [extra + prompt, prompt + extra])
+        await assert.rejects(route(mixed, new Map(order)), Clarify, mixed);
+    }
+  }
+});
+
 test("the local product action cannot silence an independent brand or competitor clause", async () => {
   for (const [id, profile, prompt] of [
     ["PI-01", "CI-01", "新冰箱怎么定义？容声冰箱服务谁？"],

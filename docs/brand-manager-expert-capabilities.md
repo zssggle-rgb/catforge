@@ -73,7 +73,7 @@ MR-05 为首问，附 CI-05，可带独立的 PS-01 保额试算。用户回复�
 | [BA-05](https://github.com/zssggle-rgb/catforge/issues/182) | 经营分析 · SKU | 单品经营表现与渠道价格表 | 第1批 | [冰箱单品复验](#ba-05) · [经营简报1.3](expert-qa/operating-brief.md) · [飞书卡片](../tools/openclaw/feishu-expert/README.md) · [简报与交付](expert-qa/wave1-business.md#经理简报的交付与复验) | [analyze_key_product_performance](../apps/gtm-mcp/business-performance.md) · business_performance | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/SKILL.md) · [任务分流](expert-qa/task-routing.md) |
 | [BA-06](https://github.com/zssggle-rgb/catforge/issues/183) | 经营分析 · SKU | 单品经营诊断 | 第2批补接 | [量额分解 1.0 · 待独立验图](#ba-06) | [analyze_key_product_performance](../apps/gtm-mcp/product-diagnosis.md) · diagnosis | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/BA-06.md) |
 | [BA-07](https://github.com/zssggle-rgb/catforge/issues/184) | 经营分析 · SKU | 单品经营动作复盘表 | 待数据 | 待数据 | — | — |
-| [PI-01](https://github.com/zssggle-rgb/catforge/issues/185) | 产品创新 | 新品定义书 | 第5批 | [第六批交付与反例](expert-qa/delivery/PI-01.md) | [get_product_value_map](../apps/gtm-mcp/new-product.md) · new_product | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/studies/PI-01.md) |
+| [PI-01](https://github.com/zssggle-rgb/catforge/issues/185) | 产品创新 | 新品定义书 | 第5批 | [第六批交付与反例](expert-qa/delivery/PI-01.md) · 指定观察周须含年份 | [get_product_value_map](../apps/gtm-mcp/new-product.md) · new_product | [catforge-product-definition](../tools/openclaw/skills/catforge-product-definition/studies/PI-01.md) |
 | [PI-02](https://github.com/zssggle-rgb/catforge/issues/186) | 产品创新 | 产品迭代方案 | 第5批 | [迭代与成交渠道范围](expert-qa/delivery/PI-02.md) | [compare_products](../apps/gtm-mcp/iteration-plan.md) · iteration_plan 1.1 | [双品迭代增补](../tools/openclaw/skills/catforge-competitive-comparison/studies/PI-02.md) |
 | [PI-03](https://github.com/zssggle-rgb/catforge/issues/187) | 产品创新 | 产品布局方案 | 第6批 | [分题交付](expert-qa/delivery/PI-03.md) | [get_market_size](../apps/gtm-mcp/portfolio-plan.md) · portfolio_plan、coverage_review | [catforge-market-map 分题](../tools/openclaw/skills/catforge-market-map/studies/PI-03.md) |
 | [PS-01](https://github.com/zssggle-rgb/catforge/issues/188) | 价格策略 | 单品调价建议书 | 本轮第2批 | [保额门槛与撤回条件，待独立复核](#ps-01) | [analyze_key_product_performance](../apps/gtm-mcp/price-adjustment.md) · price_adjustment | [catforge-business-performance](../tools/openclaw/skills/catforge-business-performance/studies/PS-01.md) |
@@ -487,7 +487,7 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 - **来源与方法**　复用 PR-04 对照格、CI-03 需求和同题原文、MR-04 成交分母、CR-04 同档战场强弱。限定同授权、同版、同业务周及同观测渠道，按有证据的组合形成试制候选。
 - **调用与复用**　`get_product_value_map` 传 `view=new_product`、品类、市场和渠道，按单周重建，可进一步收窄发布价带与需求键。保存 `structuredContent.new_product_plan`（NewProductPlan 1.1，兼读 1.0）。[判断程序](../apps/gtm-mcp/src/catforge_gtm/new_product_paths.py)复查同档去重成交、直接原文与撤主参照后的证据。[分题入口](../tools/openclaw/manager-answer/studies/PI-01.mjs)核验回执，[产品定义 Skill](../tools/openclaw/skills/catforge-product-definition/studies/PI-01.md)只选择原条目。
-- **边界**　[第六批交付](expert-qa/delivery/PI-01.md)区分先用现款、改款验证、新品假设和补证。缺本版价带不判断补档。资料不齐或仅当周无货不能视为产品缺陷。成本、价格、量产和真实需求待业务验证。
+- **边界**　[第六批交付](expert-qa/delivery/PI-01.md)区分先用现款、改款验证、新品假设和补证。可查最新一周或指定一个完整业务周码（如 26W03）。若只给“第3周”，先补问年份，不推定为最新周。另问竞争品牌上新时先明确研究目标。缺本版价带不判断补档。资料不齐或仅当周无货不能视为产品缺陷。成本、价格、量产和真实需求待业务验证。
 
 ## PI-02
 
