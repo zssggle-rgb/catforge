@@ -4,8 +4,6 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 
-import pytest
-
 from catforge_gtm.category_pack import CategoryPack
 from catforge_gtm.expert_dispatch import CategoryImpact, dispatch
 from catforge_gtm.sample import sample
@@ -29,6 +27,11 @@ def test_category_manager_receipt():
     assert all(s.startswith("建议") and len(s.splitlines()) == 1 for s in result.next_checks)
     if shutil.which("node"):
         check_receipt(result.model_dump_json())
+
+    prompt = "样例-冰箱-A在样例-冰箱-X的竞品榜排第几？平台电商呢？"
+    pair = dispatch({"REFRIGERATOR": snap}, query.model_copy(update={"prompt": prompt}))
+    assert pair.focus == "rankings" and pair.subjects == ("样例-冰箱-A", "样例-冰箱-X")
+    assert "平台电商未单独发布" in pair.manager_report and "未见名次" in pair.manager_report
 
 
 def check_receipt(payload):
