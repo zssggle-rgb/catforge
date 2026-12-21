@@ -28,12 +28,12 @@ def source(s="a"):
     return pair, {s: ctx}, previous
 
 
-VOTE = {"0": ["补强", 1, "更省力"], "1": ["少证", 0, "少证"], "补新7": ["新增", 0, "夜间应急"]}
+VOTE = {"0": ("补强", 1), "1": ("少证", 0), "补新7": ("新增", 0)}
 
 
 def mock_model(stage, prompt, data):
-    return ({"Q1": VOTE["0"], "Q2": VOTE["补新7"]} if data[0]["待查时期"] == "新"
-            else {"Q1": VOTE["1"]})
+    return ({"Q1": ["补强", "Q1-1"], "Q2": ["新增", ""]} if "Q2" in data
+            else {"Q1": ["少证", ""]})
 
 
 class Benefits(unittest.TestCase):
@@ -57,8 +57,7 @@ class Benefits(unittest.TestCase):
         self.assertIn("新增", [x["decision"] for x in result["findings"]])
 
     def test_local_abstention(self):
-        for item in (None, ["新增"], ["少证", 0, "跨侧"],
-                     ["补强", 7, "虚假"], ["新增", 2, "错位"]):
+        for item in (None, ["新增"], ("少证", 0), ("补强", 7), ("新增", 2)):
             v = deepcopy(VOTE)
             v["0"] = item
             rows = delta.resolve(self.p, self.base, v)["findings"]
@@ -127,8 +126,11 @@ class Benefits(unittest.TestCase):
     def test_no_mixing(self):
         b = Pair("a", "history", self.p.new, self.ctx["a"].raw.documents[-1])
         pairs = {p.key(): p for p in (self.p, b)}
-        batches = list(delta.requests(pairs, dict.fromkeys(pairs, self.base)))
-        self.assertTrue(batches and all(len(job) == 1 for _, job in batches))
+        batches = list(delta.requests(pairs, {self.k: self.base, b.key(): dict(self.base, observations=[])}))
+        self.assertTrue(batches and all(len({a[0] for a in job}) == 1 for _, job in batches))
+        ask = Mock(return_value={"Q1": ["补强", "Q2-1"], "Q2": ["新增", ""]})
+        rejected = runner._plan(self.ctx, self.prev, RULES, {}, ask, 1)
+        self.assertEqual(rejected["historical"][self.k]["findings"][0]["decision"], "待核")
         bad = Pair("b", "history", self.p.old, self.p.new, ("future",))
         with self.assertRaises(ValueError):
             list(delta.requests({bad.key(): bad}, {bad.key(): self.base}))
