@@ -1,6 +1,6 @@
 import { isDeepStrictEqual as same } from "node:util";
 import { requireInput, requireKnownScope, scopeText } from "../study-kit.mjs";
-import { marketName } from "./market-scope.mjs";
+import { isChannelList, marketName } from "./market-scope.mjs";
 import strategy from "./CS-01.mjs";
 import campaign from "./CS-02.mjs";
 import script from "./CS-03.mjs";
@@ -64,8 +64,8 @@ function filters(ctx) {
   }
   const named = take(marketName), brand = take(label), tier = take(band);
   const simple = take(door, 0), need = take(task);
-  requireInput([named,brand,tier].every(name=>name===undefined || name && !/^(?:专业|平台)电商$/u.test(name)),
-    "请核对完整登记名。不能把一个成交渠道当作市场、品牌或价档。");
+  requireInput([named,brand,tier].every(name=>name===undefined || name && !isChannelList(name)),
+    "请核对完整登记名。成交渠道请单独指定，不能用作市场、品牌或价档。");
   requireInput(!(named && simple) && ctx.channels.length <= 1 && !/除外|排除|只做|不做新品|不考虑|不用改|撤款|撤掉机型|试算|移除|淘汰|下架产品|华[南北东西中]|旗舰店|专营店|全渠道|其他渠道|预算|高端|元以内/u.test(text),
     "请保留一项需求和一个交易范围。联合判断不能代为撤款或排除其他现款。");
   const market = named ?? simple;

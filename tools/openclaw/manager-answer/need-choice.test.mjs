@@ -62,6 +62,22 @@ test("wave 6 binds only channels outside the market, brand and tier, also in a n
   }
 });
 
+test("wave 6 asks about channel lists before reading either market scope", async () => {
+  for (const subject of ["品牌「样牌」全线，需求键task:b","XY-505A，Q1"]) {
+    const request = name => "冰箱，专业电商，基础市场「"+name+"」，"+subject+"，"+question;
+    for (const name of ["专业电商、平台电商","专业 电商","专业电商和平台电商","平台电商 / 专业电商",
+      "专业电商或者平台电商","平台电商以及专业电商"]) {
+      for (const prompt of [request(name),request("厨房")+"，价带「"+name+"」",
+        request("厨房").replace("品牌「样牌」","")+"，品牌「"+name+"」"])
+        await assert.rejects(stop(prompt),e=>e instanceof Clarify && /完整登记名/.test(e.message),prompt);
+    }
+    const market = "专业 电商、平台电商专属冰箱";
+    const t = await ask(request(market));
+    assert.equal((t.args.need_choice ?? t.args).market,market);
+    assert.deepEqual(t.conditions.channels,["专业电商"]);
+  }
+});
+
 test("wave 6 keeps explicit weeks distinct from spans and from model or market codes", async () => {
   for (const subject of ["品牌「样牌」全线，需求键task:b","XY-526W03A，Q1"]) {
     const q = "冰箱，专业电商，基础市场「厨房26W05」，"+subject+"，"+question;
