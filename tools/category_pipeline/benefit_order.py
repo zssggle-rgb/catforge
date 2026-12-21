@@ -125,11 +125,11 @@ def _cache(cfg, workspace):
     before = read(path, ref["sha256"])
     _registered(workspace, before["order"], ref["sha256"])
     source = read(path.parents[2] / "plan.json", before["order"]["plan_sha256"])
-    require(before["order"]["action"] == ACTION and before["order"]["stage"] == "pilot"
-            and not cfg.get("pilot") and before["calls"] == upstream._calls(path.parent)
+    require(before["order"]["action"] == ACTION and bool(source.get("pilot")) == bool(cfg.get("pilot"))
+            and before["calls"] == upstream._calls(path.parent)
             and all(source[k] == cfg[k] for k in ("upstream", "model", "skus")), "历史答复版本或范围错误")
     return {Path(name).stem: dict(path=str(path.parent / "calls" / name), sha256=d)
-            for name, d in before["calls"].items() if not name.startswith("attempt-")}, before["spent"]
+            for name, d in before["calls"].items() if not name.startswith("attempt-")}, len(before["calls"])
 
 
 def _spent(out, files, cache, spent):

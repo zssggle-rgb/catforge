@@ -112,6 +112,17 @@ def _vote(card, vote):
     return None
 
 
+def _specific(pair, quote, benefit, evidence):
+    """A minimum citation test. Paraphrase without an anchor remains undecided."""
+    shared = _terms(quote) & _terms(benefit) & _terms(evidence)
+    for word in shared:
+        if all(sum(any(word in t.casefold() for t in r[1:]) for r in d.slots.values()) == 1
+               for d in (pair.old, pair.new)):
+            return True
+    return any(part in benefit and part in evidence
+               for part in re.findall(r"(?=([^\W\d_]{4}))", quote))
+
+
 def _finding(pair: Pair, origin, hint, vote):
     side, slot, note = hint
     doc, other = (pair.old, pair.new) if side == "旧" else (pair.new, pair.old)
@@ -128,7 +139,13 @@ def _finding(pair: Pair, origin, hint, vote):
         return row
     if ref:
         match = _question(pair, "Q", hint)["对照"][f"Q-{ref}"]
-        row["opposite"] = [ref, match[-1] or match[0]]
+        if label in ("延续", "补强"):
+            benefit = note.partition(" → ")[2] or quote
+            support = next((t for t in reversed(match) if _specific(pair, quote, benefit, t)), None)
+            if not support:
+                row["detail"] = "对侧引用未能锚定同一利益，保留原文"
+                return row
+            row["opposite"] = [ref, support]
     if label in ("新增", "少证") and (ref or any(quote in t for r in other.slots.values() for t in r[1:])):
         return row
     if label in ("新增", "补强", "少证") and QUALIFIED.search(" ".join(doc.slots[slot][1:])):

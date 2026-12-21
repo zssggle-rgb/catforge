@@ -22,7 +22,7 @@ def source(s="a"):
     record = Record(s, dict(brand_name=s), [a, b, c], None, {"weight": "12"}, {}, [], [], [], {})
     ctx = change_inputs.Context(record, {}, {}, [pair], [], [], [])
     base = decide(pair, {k: "feature" for k in (1, 2, 4, 7)},
-                  [["新益", 0, 4, "自动收拢 → 方便"], ["少证", 2, 0, "附赠保护套 → 防护"]])
+                  [["新益", 0, 4, "防雨遮阳 → 遮阳后自动收拢"], ["少证", 2, 0, "附赠保护套 → 防护"]])
     old = dict(status="reuse", limits=["partial"], holds=[], source=s, history=[pair.key()])
     previous = dict(scope=dict(category_code="outdoor"), products={s: old}, comparisons={pair.key(): base})
     return pair, {s: ctx}, previous
@@ -57,6 +57,9 @@ class Benefits(unittest.TestCase):
         self.assertIn("新增", [x["decision"] for x in result["findings"]])
 
     def test_local_abstention(self):
+        wrong = delta.resolve(self.p, self.base, dict(VOTE, **{"0": ("延续", 2)}))
+        self.assertEqual(wrong["findings"][0]["decision"], "待核")
+        self.assertFalse(wrong["findings"][0]["opposite"])
         for item in (None, ["新增"], ("少证", 0), ("补强", 7), ("新增", 2)):
             v = deepcopy(VOTE)
             v["0"] = item
@@ -69,7 +72,7 @@ class Benefits(unittest.TestCase):
 
     def test_exact_and_qualified(self):
         for text in ("部分型号适用", "选配"):
-            self.p.new.slots[4] = ("", text, "自动收拢")
+            self.p.new.slots[4] = ("", text, "防雨遮阳自动收拢")
             self.assertEqual(delta.resolve(self.p, self.base, VOTE)["findings"][0]["decision"], "待核")
         self.p.old.slots[3] = ("", "断电照明", "应急照明")
         self.assertNotIn("补新7", delta.probes(self.p, self.base))

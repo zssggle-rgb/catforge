@@ -68,6 +68,13 @@ def _review(pair, baseline, row, later, docs, counts):
                     "Unsupported change or exact counterexample")
         elif decision in ("补强", "延续"):
             require(back and (decision != "补强" or side == "新"), "Missing comparison")
+            terms = re.findall(r"(?=([^\W\d_]{2}))", entry["detail"].casefold())
+            bound = any(w in ref[1].casefold() and w in back[1].casefold()
+                        and all(sum(w in (title + "\n" + body).casefold()
+                                    for _, title, body in doc.slots.values()) == 1 for doc in (left, right))
+                        for w in terms)
+            require(bound or any(w in ref[1] and w in back[1] for w in
+                                 re.findall(r"(?=([^\W\d_]{4}))", entry["detail"])), "Unrelated comparison")
         else:
             require(decision in ("待核", "依据"), "Invalid capability decision")
         if decision in ("新增", "补强", "少证"):
