@@ -93,9 +93,13 @@ class _Topic:
     requested: bool
 
 
-def _claim(brand, need, axes):
-    responses = [r for c in need.criteria for r in c.responses if r.point and r.quotes
-                 and (not axes or set(axes).intersection(r.common_codes))]
+def aligned_responses(need, axes):
+    return [r for c in need.criteria for r in c.responses if r.point and r.quotes
+            and (not axes or set(axes).intersection(r.common_codes))]
+
+
+def aligned_claim(brand, need, axes):
+    responses = aligned_responses(need, axes)
     if not responses:
         return brand + "未见直接回应"
     text = brand + "主打" + "、".join(dict.fromkeys(r.point.name for r in responses))
@@ -119,7 +123,7 @@ def _topics(full, labels, requested):
         if not needs:
             continue
         factors = "、".join(dict.fromkeys(n.factor for n in needs))
-        claims = [_claim(brand, need, row.axes if aligned else ())
+        claims = [aligned_claim(brand, need, row.axes if aligned else ())
                   for brand, need in zip(labels, (left, right), strict=True) if need]
         standards = []
         for brand, need in zip(labels, (left, right), strict=True):

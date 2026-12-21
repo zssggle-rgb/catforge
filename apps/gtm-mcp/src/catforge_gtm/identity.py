@@ -52,10 +52,10 @@ def candidates(snapshots, field, value, lookup, category=None):
             continue
         cat = snap.catalog
         grant = cat.grant
-        if not grant.own or (field == "sku" and not grant.evidence):
+        if (not grant.own and field != "product") or (field in ("sku", "product") and not grant.evidence):
             continue
         allowed = grant.own if field in ("own", "sibling") else grant.competitors
-        if field == "sku":
+        if field in ("sku", "product"):
             allowed = grant.own | grant.competitors
         for sku in sorted(allowed & cat.products.keys()):
             item = cat.products[sku]

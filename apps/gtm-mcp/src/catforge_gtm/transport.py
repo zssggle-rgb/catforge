@@ -71,7 +71,7 @@ class ReadOnlyEndpoint:
 
 
 def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[dict], BaseModel] | None = None, *, workflows=None,
-               check_current=None, developer_grant: Path | None = None) -> Starlette:
+               check_current=None, developer_grant: Path | None = None, finish=None) -> Starlette:
     server = Server("catforge-gtm")
     registry = workflows or {}
 
@@ -95,6 +95,10 @@ def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[di
                         raise RoutingError("品牌贡献请用 view=brand_performance 并删除 dimension。单品请用经营诊断。") from None
                     raise
                 result = await run_in_threadpool(analyze, query)
+                if finish is not None:
+                    response = await finish(server.request_context, result, query)
+                    await run_in_threadpool(check_current)
+                    return response
                 if isinstance(result, Delivery):
                     full = await personalize(server.request_context.session, result.original, query)
                     result = result.brief(full)

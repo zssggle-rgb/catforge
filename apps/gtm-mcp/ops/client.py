@@ -47,6 +47,8 @@ async def request(url, token, arguments, verify=False, *, name=TOOL, verify_week
                     checks["session"] = "established"
                 listing = await session.list_tools()
                 tools = [t.name for t in listing.tools]
+                if verify and url == "http://127.0.0.1:8765/mcp/gtm":
+                    require(tools == [TOOL, PERFORMANCE, COMPARE, MONITOR], "公网工具清单异常")
                 if verify and MONITOR in tools:
                     overview = await session.call_tool(MONITOR, {})
                     require(not overview.isError and overview.structuredContent, "品类目录不可用")
