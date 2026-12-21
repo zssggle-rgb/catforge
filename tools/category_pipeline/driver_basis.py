@@ -13,6 +13,16 @@ class Card(TypedDict):
     held: list
 
 
+class Reading(TypedDict):
+    basis: str
+    refs: list[str]
+    claims: dict[str, list[str]]
+    parameters: list[str]
+    related: dict[str, list[str]]
+    review: list[str]
+    multiple: bool
+
+
 class Basis(TypedDict):
     schema: str
     scope: dict
@@ -125,15 +135,60 @@ def _match(left, right, h, old, trial):
                 needs_context=bool(prior and (outside or not (direct or shared))))
 
 
+def _reading(left, right, h, row, registration) -> Reading:
+    """Separate the origin of a match from what may be shown for this one question."""
+    review = set(row["unaligned_refs"])
+    if row["inherited"] not in ("保留", "收窄"):
+        review.update(row["previous_refs"])
+    refs = {r for item in row["local_standards"] for sid in item["right"]
+            for r in right["standards"][sid]["refs"]}
+    refs.update(b["right"] for b in row["benefits"])
+    refs.update(m["right"][0] for m in row["rates"])
+    refs.update((row["prior"] or {}).get("right", []))
+    refs -= review
+    # A withdrawn citation must not return via another fragment of the same original.
+    blocked = {right["passages"][r]["slot"] for r in review} if row["inherited"] == "撤回" else set()
+
+    def usable(items):
+        return sorted(r for r in items if r not in review and right["passages"][r]["slot"] not in blocked)
+
+    visible = usable(refs)
+    active = {q for q, f in left["fields"].items() if h in f["active"]}
+    parameters = sorted(k for k, item in registration.items() if active.intersection(item["topics"]))
+    claims, related = {}, {}
+    if not visible:
+        codes = {c for sid in left["reasons"][h]["standards"] for c in left["standards"][sid]["codes"]}
+        for code in sorted(codes & right["cards"].keys()):
+            leads = usable(right["cards"][code]["claim_leads"])
+            if leads:
+                claims[code] = leads
+        for q in row["topics"]:
+            ids = [k for k in right["fields"][q]["active"]
+                   if (raw := right["reasons"][k]["refs"]) and len(usable(raw)) == len(raw)]
+            if ids:
+                related[q] = sorted(ids)
+    # A grouping key is not a pairwise equivalence. Do not take a Cartesian product.
+    multiple = any(len(x["left"]) > 1 or len(x["right"]) > 1 for x in row["local_standards"])
+    if visible:
+        basis = ("standard" if row["routes"] else "benefit" if row["benefits"] else
+                 "local" if row["local_standards"] else "reported" if row["rates"] else "prior")
+    else:
+        basis = "claim" if claims else "configuration" if parameters else "topic" if related else "unknown"
+    return Reading(basis=basis, refs=visible, claims=claims, parameters=parameters, related=related,
+                   review=sorted(review | (refs - set(visible))), multiple=multiple)
+
+
 def _peer(left, right, old, facts):
     def watch(a, b):
         return sorted(q for q, f in a["fields"].items() if f["level"] == "lead" and f["active"]
                       and not b["fields"].get(q, {}).get("active"))
+    reasons = {h: _match(left, right, h, trial, facts["reasons"][h])
+               for h, trial in sorted(old["reasons"].items())}
     return dict(relation=old["relation"], registration=old["registration"], counter=facts["counter"],
                 left_only_topics=watch(left, right), right_only_topics=watch(right, left),
                 union=sorted(left["cards"].keys() | right["cards"].keys()),
-                reasons={h: _match(left, right, h, trial, facts["reasons"][h])
-                         for h, trial in sorted(old["reasons"].items())})
+                reasons=reasons, readings={h: _reading(left, right, h, row, old["registration"])
+                                           for h, row in reasons.items()})
 
 
 def generate(data, skus) -> Basis:
@@ -147,17 +202,18 @@ def generate(data, skus) -> Basis:
                 for s in sorted(needed)}
     comparisons = {s: {t: _peer(profiles[s], profiles[t], v, data["facts"]["products"][s]["comparisons"][t])
                        for t, v in sorted(rows.items())} for s, rows in peers.items()}
-    return Basis(schema="driver-basis-v1", scope=data["scope"], source=data["pins"],
+    return Basis(schema="driver-basis-v2", scope=data["scope"], source=data["pins"],
                  review_status="candidate", confidence="material_only", topics=data["facts"]["topics"],
                  catalogue=data["facts"]["drivers"], benefits=source["benefits"]["catalogue"],
                  profiles=profiles, comparisons=comparisons)
 
 
-def _quotes(n, refs):
+def _quotes(n, refs, *, quarantine=()):
     # The uncut source preserves object, conditions and qualifiers. It is not another citation.
     rows = {r: n["passages"][r] for r in sorted(set(refs)) if r in n["passages"]}
     slots = sorted({v["slot"] for v in rows.values()})
-    return dict(excerpts=rows, original={k: n["sources"][k] for k in slots},
+    held = {n["passages"][r]["slot"] for r in quarantine}
+    return dict(excerpts=rows, original={k: n["sources"][k] for k in slots if k not in held},
                 unresolved=sorted(set(refs) - rows.keys()),
                 conflicts=[v for v in n["conflicts"] if v["slot"] in slots])
 
@@ -217,28 +273,88 @@ def card(graph: Basis, sku: str, code: str):
                 held_topics=item["held"], claim_leads=leads, evidence=_quotes(n, refs))
 
 
+def _read(graph, pair, sku, peer, reason):
+    if graph["schema"] == "driver-basis-v1":
+        return _reading(graph["profiles"][sku], graph["profiles"][peer], reason,
+                        pair["reasons"][reason], pair["registration"])
+    require(graph["schema"] == "driver-basis-v2", "不支持的比较依据版本")
+    return pair["readings"][reason]
+
+
+def _lead_refs(node, guide):
+    refs = {r for items in guide["claims"].values() for r in items}
+    refs.update(r for ids in guide["related"].values() for key in ids for r in node["reasons"][key]["refs"])
+    return refs
+
+
 def compare_reason(graph: Basis, sku: str, peer: str, reason: str):
     """Read both ends of a lead. No ranking of methods or automatic semantic approval."""
     left, right = (graph["profiles"][s] for s in (sku, peer))
     pair = graph["comparisons"][sku][peer]
     row = pair["reasons"][reason]
-    sides = {}
-    for side, n in (("left", left), ("right", right)):
-        refs = set((row["prior"] or {}).get(side, []))
-        if side == "left":
-            refs.update(left["reasons"][reason]["refs"])
-        else:
-            refs.update(row["previous_refs"])
-            refs.update(row["context_leads"])
-        for m in row["rates"]:
-            refs.add(m[side][0])
-        for route in row["local_standards"]:
-            for rid in route[side]:
-                refs.update(n["standards"][rid]["refs"])
-        refs.update(v[side] for v in row["benefits"])
-        sides[side] = dict(identity=n["identity"], evidence=_quotes(n, refs))
+    guide = _read(graph, pair, sku, peer, reason)
+    own = set(left["reasons"][reason]["refs"])
+    own.update(m["left"][0] for m in row["rates"])
+    own.update(r for route in row["local_standards"] for rid in route["left"]
+               for r in left["standards"][rid]["refs"])
+    own.update(v["left"] for v in row["benefits"])
+    leads = _lead_refs(right, guide)
+    grouped = [dict(factor=graph["catalogue"][item["code"]],
+                    left={r: left["standards"][r]["compare"] for r in item["left"]},
+                    right={r: right["standards"][r]["compare"] for r in item["right"]})
+               for item in row["local_standards"]]
     return dict(scope=graph["scope"], confidence=graph["confidence"], relation=pair["relation"],
-                question=left["reasons"][reason], material=row, **sides)
+                question=left["reasons"][reason], material=row, reading=guide, criteria=grouped,
+                registration={k: pair["registration"][k] for k in guide["parameters"]},
+                left=dict(identity=left["identity"], evidence=_quotes(left, own)),
+                right=dict(identity=right["identity"],
+                           evidence=_quotes(right, guide["refs"], quarantine=guide["review"]),
+                           leads=_quotes(right, leads, quarantine=guide["review"]),
+                           review_only=_quotes(right, guide["review"])))
+
+
+def compare_pair(graph: Basis, sku: str, peer: str):
+    """Compact two-sided reading list. Only a ranked direction may be requested."""
+    pair = graph["comparisons"][sku][peer]
+    left, right = (graph["profiles"][s] for s in (sku, peer))
+
+    def head(node):
+        identity = node["identity"]
+        return {k: identity.get(k) for k in ("sku", "model", "brand")}
+
+    def extra(node, topics):
+        return {q: dict(name=graph["topics"][q].get("name", q),
+                        reasons={h: dict(text=node["reasons"][h]["text"], refs=node["reasons"][h]["refs"])
+                                 for h in node["fields"][q]["active"]}) for q in topics}
+
+    rows, held = {}, set()
+    for h, row in pair["reasons"].items():
+        guide = _read(graph, pair, sku, peer, h)
+        other = _lead_refs(right, guide)
+        held.update(right["passages"][r]["slot"] for r in guide["review"])
+        rows[h] = dict(question=left["reasons"][h]["text"], basis=guide["basis"],
+                       multiple=guide["multiple"], parameters=guide["parameters"],
+                       left_refs=left["reasons"][h]["refs"], right_refs=guide["refs"],
+                       lead_refs=sorted(other), rates=[m for m in row["rates"] if m["right"][0] in guide["refs"]],
+                       inherited=row["inherited"],
+                       check=row["check"], review_required=bool(guide["review"] or row["needs_context"]))
+    def originals(node, keys, excluded=()):
+        groups = defaultdict(list)
+        for key in sorted(set(keys)):
+            groups[node["passages"][key]["slot"]].append(key)
+        return {k: dict(evidence_id=node["sources"][k]["evidence_id"], refs=refs,
+                        text=node["sources"][k].get("description") if k not in excluded else None,
+                        excerpts={r: node["passages"][r]["text"] for r in refs}
+                        if k in excluded or not node["sources"][k].get("description") else {})
+                for k, refs in groups.items()}
+
+    return dict(scope=graph["scope"], confidence=graph["confidence"], review_status=graph["review_status"],
+                left=head(left), right=head(right), relation=pair["relation"], reasons=rows,
+                left_only=extra(left, pair["left_only_topics"]), right_only=extra(right, pair["right_only_topics"]),
+                left_sources=originals(left, (r for item in rows.values() for r in item["left_refs"])),
+                right_sources=originals(right, (r for item in rows.values() for r in item["right_refs"]), held),
+                conflicts=dict(left=left["conflicts"], right=right["conflicts"]),
+                registration=pair["registration"], counter=pair["counter"])
 
 
 def compare_driver(graph: Basis, sku: str, peer: str, code: str):

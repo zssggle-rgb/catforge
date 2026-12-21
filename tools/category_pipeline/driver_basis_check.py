@@ -1,6 +1,7 @@
 """Check the evidence directory from the signed input, without reading generator decisions."""
 from collections import Counter, defaultdict
 
+import driver_basis as reader
 from intake import require
 
 
@@ -163,9 +164,121 @@ def _pair(pair, s, t, data, indices, counts):
     counts["pairs_with_material"] += int(found)
 
 
+def _quotes(node, section, refs, hidden=()):
+    passages = {r: node["passages"][r] for r in refs}
+    slots = {p["slot"] for p in passages.values()}
+    require(section["excerpts"] == passages and not section["unresolved"]
+            and section["original"] == {k: node["sources"][k] for k in slots if k not in hidden}
+            and section["conflicts"] == [c for c in node["conflicts"] if c["slot"] in slots],
+            "读取遗漏原栏、冲突或引用错位")
+
+
+def _read_reason(graph, s, t, h, summary, counts):
+    # _pair has already checked all legacy paths against the signed upstream graphs.
+    pair = graph["comparisons"][s][t]
+    a, b = graph["profiles"][s], graph["profiles"][t]
+    row = pair["reasons"][h]
+    view = reader.compare_reason(graph, s, t, h)
+    guide = view["reading"]
+    require(view["left"]["identity"] == a["identity"] and view["right"]["identity"] == b["identity"]
+            and view["material"] == row and view["question"] == a["reasons"][h]
+            and view["scope"] == graph["scope"] and view["confidence"] == "material_only"
+            and guide == pair["readings"][h], "读取串款、换题或证据等级漂移")
+    citations = {side: {r[side][0] for r in row["rates"]} | {r[side] for r in row["benefits"]}
+                 for side in ("left", "right")}
+    criteria = []
+    multiple = False
+    for match in row["local_standards"]:
+        group = dict(factor=graph["catalogue"][match["code"]])
+        for side, node in (("left", a), ("right", b)):
+            group[side] = {r: node["standards"][r]["compare"] for r in match[side]}
+            multiple |= len(group[side]) > 1
+            for sid in group[side]:
+                citations[side].update(node["standards"][sid]["refs"])
+        criteria.append(group)
+    citations["left"].update(a["reasons"][h]["refs"])
+    _quotes(a, view["left"]["evidence"], citations["left"])
+    check = set(row["unaligned_refs"]) if row["prior"] else set(row["previous_refs"])
+    citations["right"].update((row["prior"] or {}).get("right", []))
+    held = {b["passages"][r]["slot"] for r in check}
+    allowed = {r for r, p in b["passages"].items() if r not in check and
+               (row["inherited"] != "撤回" or p["slot"] not in held)}
+    visible = citations["right"] & allowed
+    check.update(citations["right"] - allowed)
+    _quotes(b, view["right"]["evidence"], visible, held)
+    _quotes(b, view["right"]["review_only"], check)
+    params = {k: reg for k, reg in pair["registration"].items()
+              if any(h in a["fields"].get(q, {}).get("active", ()) for q in reg["topics"])}
+    claims, topics, leads = defaultdict(list), {}, set()
+    if not visible:
+        # Reverse lookup from the source passages rather than the generated factor list.
+        codes = {code for code, card in a["cards"].items() if h in card["reasons"]}
+        for ref in sorted(allowed.intersection(b["claim_context"])):
+            for code in codes.intersection(b["claim_context"][ref]["factors"]):
+                claims[code].append(ref)
+                leads.add(ref)
+        for q in row["topics"]:
+            for k in sorted(b["fields"][q]["active"]):
+                refs = set(b["reasons"][k]["refs"])
+                if refs and refs <= allowed:
+                    topics.setdefault(q, []).append(k)
+                    leads.update(refs)
+    _quotes(b, view["right"]["leads"], leads, held)
+    options = (("standard", row["routes"]), ("benefit", row["benefits"]), ("local", criteria),
+               ("reported", row["rates"]), ("prior", row["prior"])) if visible else (
+               ("claim", claims), ("configuration", params), ("topic", topics), ("unknown", True))
+    basis = next(name for name, enabled in options if enabled)
+    require(guide == dict(basis=basis, refs=sorted(visible), claims=claims, parameters=sorted(params),
+                          related=topics, review=sorted(check), multiple=multiple)
+            and view["criteria"] == criteria and view["registration"] == params,
+            "比较依据缺漏、线索升级或多项标准被合并")
+    require(summary == dict(question=a["reasons"][h]["text"], basis=basis, multiple=multiple,
+                            parameters=sorted(params), left_refs=a["reasons"][h]["refs"],
+                            right_refs=sorted(visible), lead_refs=sorted(leads),
+                            rates=[m for m in row["rates"] if m["right"][0] in visible],
+                            inherited=row["inherited"], check=row["check"],
+                            review_required=bool(check or row["needs_context"])), "摘要与读取不符")
+    counts["read_" + basis] += 1
+    counts["read_multiple"] += int(multiple)
+    counts["read_history"] += int(bool(check))
+
+
+def _read_pair(graph, s, t, counts):
+    pair = graph["comparisons"][s][t]
+    brief = reader.compare_pair(graph, s, t)
+    require(brief["scope"] == graph["scope"] and brief["confidence"] == "material_only"
+            and brief["review_status"] == "candidate"
+            and brief["reasons"].keys() == pair["readings"].keys() == pair["reasons"].keys()
+            and all(brief[k] == pair[k] for k in ("relation", "registration", "counter")), "双品摘要错位")
+    for side, sku in (("left", s), ("right", t)):
+        node = graph["profiles"][sku]
+        topics = brief[side + "_only"]
+        require(brief[side] == {k: node["identity"].get(k) for k in ("sku", "model", "brand")}
+                and brief["conflicts"][side] == node["conflicts"]
+                and sorted(topics) == pair[side + "_only_topics"], "一侧主推、冲突或型号变化")
+        for q, topic in topics.items():
+            expected = {h: {k: node["reasons"][h][k] for k in ("text", "refs")}
+                        for h in node["fields"][q]["active"]}
+            require(topic["name"] == graph["topics"][q].get("name", q) and topic["reasons"] == expected,
+                    "主推原文缺漏")
+        raw = brief[side + "_sources"]
+        refs = {r for x in brief["reasons"].values() for r in x[side + "_refs"]}
+        hidden = {node["passages"][r]["slot"] for x in pair["readings"].values()
+                  for r in x["review"]} if side == "right" else set()
+        require(set(raw) == {node["passages"][r]["slot"] for r in refs}, "摘要原栏遗漏")
+        for slot, item in raw.items():
+            keys = sorted(r for r in refs if node["passages"][r]["slot"] == slot)
+            text = None if slot in hidden else node["sources"][slot].get("description")
+            require(item == dict(evidence_id=node["sources"][slot]["evidence_id"], refs=keys, text=text,
+                                 excerpts={} if text else {k: node["passages"][k]["text"] for k in keys}),
+                    "摘要材料串款或遗漏")
+    for h, item in brief["reasons"].items():
+        _read_reason(graph, s, t, h, item, counts)
+
+
 def verify(graph, data, skus):
     facts = data["facts"]
-    require(graph["schema"] == "driver-basis-v1" and graph["scope"] == data["scope"]
+    require(graph["schema"] == "driver-basis-v2" and graph["scope"] == data["scope"]
             and graph["source"] == data["pins"] and graph["review_status"] == "candidate"
             and graph["confidence"] == "material_only" and graph["catalogue"] == facts["drivers"]
             and graph["topics"] == facts["topics"] and graph["benefits"] == data["ground"]["benefits"]["catalogue"],
@@ -182,4 +295,5 @@ def verify(graph, data, skus):
         require(rows.keys() == peers[s].keys(), "漏主榜对手")
         for t, row in rows.items():
             _pair(row, s, t, data, indices, counts)
+            _read_pair(graph, s, t, counts)
     return dict(counts)

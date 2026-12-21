@@ -116,6 +116,87 @@ class TestDriverBasis(TestCase):
         self.assertEqual(build.card(graph, "b", "k")["held_topics"], ["q"])
         self.assertTrue(build.card(graph, "b", "k")["evidence"]["conflicts"])
 
+    def test_weak_paths_are_not_support(self):
+        self.node["fields"]["q"]["paths"].clear()
+        self.node["benefits"]["q"]["paths"].clear()
+        self.node["standards"]["b/r"]["codes"] = ["j"]
+        factors = {"j": dict(standards=["b/r"], claims=["i"])}
+        self.data["ground"]["products"]["b"]["factors"] = factors
+        row = build.compare_reason(self.build(), "a", "b", "h")
+        self.assertEqual(row["reading"]["basis"], "topic")
+        self.assertFalse(row["right"]["evidence"]["excerpts"])
+        self.assertEqual(row["right"]["leads"]["excerpts"]["i"]["evidence_id"], "b")
+        self.data["diff"]["products"]["a"]["peers"]["b"]["registration"]["p"] = dict(topics=["q"])
+        self.assertEqual(self.build()["comparisons"]["a"]["b"]["readings"]["h"]["basis"], "configuration")
+        factors["k"] = dict(standards=[], claims=["i"])
+        graph = self.build()
+        row = build.compare_reason(graph, "a", "b", "h")
+        self.assertEqual(row["reading"]["basis"], "claim")
+        self.assertEqual(row["reading"]["claims"], {"k": ["i"]})
+        self.assertFalse(row["right"]["evidence"]["original"])
+        self.assertEqual(build.compare_pair(graph, "a", "b")["reasons"]["h"]["lead_refs"], ["i"])
+
+    def test_withdrawn_and_pending_stay_in_history(self):
+        for state in ("撤回", "待核"):
+            self.data["facts"]["products"]["a"]["comparisons"]["b"]["reasons"]["h"]["refs"] = ["i"]
+            self.data["diff"]["products"]["a"]["peers"]["b"]["reasons"]["h"]["inherited"] = state
+            graph = self.build()
+            view = build.compare_reason(graph, "a", "b", "h")
+            self.assertFalse(view["right"]["evidence"]["original"])
+            self.assertFalse(view["right"]["leads"]["original"])
+            self.assertEqual(view["right"]["review_only"]["original"]["u"]["evidence_id"], "b")
+            self.assertFalse(build.compare_pair(graph, "a", "b")["right_sources"])
+
+    def test_review_keeps_separate_supported_excerpt_in_same_slot(self):
+        self.node["passages"]["other"] = dict(slot="u", text="不同工况", evidence_id="b")
+        self.data["docs"]["b"]["passages"]["other"] = ["u", "不同工况"]
+        self.data["facts"]["products"]["a"]["comparisons"]["b"]["reasons"]["h"]["refs"] = ["other"]
+        self.data["diff"]["products"]["a"]["peers"]["b"]["reasons"]["h"]["inherited"] = "待核"
+        graph = self.build()
+        right = build.compare_reason(graph, "a", "b", "h")["right"]
+        self.assertEqual(set(right["evidence"]["excerpts"]), {"i"})
+        self.assertFalse(right["evidence"]["original"])
+        self.assertIn("u", right["review_only"]["original"])
+        section = build.compare_pair(graph, "a", "b")["right_sources"]["u"]
+        self.assertIsNone(section["text"])
+        self.assertEqual(section["excerpts"], {"i": "低负载续航b"})
+
+    def test_opponent_lead_without_reverse_edge(self):
+        self.node["fields"]["x"] = self.node["fields"].pop("q")
+        graph = self.build()
+        view = build.compare_pair(graph, "a", "b")
+        self.assertEqual(view["right_only"]["x"]["reasons"]["h"]["refs"], ["i"])
+        self.assertIn("q", view["left_only"])
+        with self.assertRaises(KeyError):
+            build.compare_pair(graph, "b", "a")
+        graph["schema"] = "driver-basis-v1"
+        graph["comparisons"]["a"]["b"].pop("readings")
+        self.assertEqual(build.compare_pair(graph, "a", "b"), view)
+
+    def test_multiple_standards_stay_grouped(self):
+        self.node["standards"]["b/other"] = dict(self.node["standards"]["b/r"], compare="高负载工作时间")
+        self.data["docs"]["b"]["groups"]["demand"]["value"]["directions"]["other"] = dict(
+            self.node["standards"]["b/other"])
+        self.data["ground"]["products"]["b"]["factors"]["k"]["standards"].append("b/other")
+        view = build.compare_reason(self.build(), "a", "b", "h")
+        self.assertTrue(view["reading"]["multiple"])
+        self.assertEqual(len(view["criteria"]), 1)
+        self.assertEqual(len(view["criteria"][0]["right"]), 2)
+
+    def test_independent_check_reads_actual_response(self):
+        graph = self.build()
+        brief = deepcopy(build.compare_pair(graph, "a", "b"))
+        brief["right_sources"]["u"]["text"] = "错用另一款原文"
+        with patch.object(build, "compare_pair", return_value=brief), self.assertRaises(ValueError):
+            audit.verify(graph, self.data, ["a"])
+        view = deepcopy(build.compare_reason(graph, "a", "b", "h"))
+        view["right"]["evidence"]["excerpts"].clear()
+        with patch.object(build, "compare_reason", return_value=view), self.assertRaises(ValueError):
+            audit.verify(graph, self.data, ["a"])
+        graph["comparisons"]["a"]["b"]["readings"]["h"]["basis"] = "unknown"
+        with self.assertRaises(ValueError):
+            audit.verify(graph, self.data, ["a"])
+
     def test_tamper(self):
         original = self.build()
         for mutate in (lambda g: g["profiles"]["a"]["cards"].pop("j"),
