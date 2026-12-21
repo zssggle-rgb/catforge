@@ -77,10 +77,12 @@ def _trace(record, items):
     return paths
 
 
-def present(full: Presentation, q, question, build):
+def present(full: Presentation, q, question, build, *, category_evidence=None):
     """A follow-up must bind both the original study and the selected focus."""
     draft = build(full, q.prompt)
     record = full.model_dump(mode="json")
+    if category_evidence is not None:
+        record["category"] = category_evidence
     paths = _trace(record, (*draft.sections, *draft.options, *draft.answers))
     analysis = canonical_hash([question, full.version, full.analysis_id, q.prompt, draft.model_dump(mode="json")])
     reply = None

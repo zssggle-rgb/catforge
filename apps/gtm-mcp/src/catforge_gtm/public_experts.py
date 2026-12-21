@@ -109,6 +109,9 @@ def _analysis(snap, q):
         raise RoutingError("该品类没有此成交渠道。")
     args = q.model_dump(exclude={"category_code", "detail", "analysis_id", "ai", "follow_up"})
     if isinstance(q, Competition):
+        if snap.category_pack and q.view != "dynamics":
+            from .category_reports import relations as category_relations
+            return category_relations(snap, q)
         if ((q.view == "rankings" and not snap.rankings) or (q.view == "choices" and not snap.choices)
                 or not (snap.choices or snap.rankings)):
             return _notice(q, "unsupported_view", "缺少对应的竞品榜或选购图。")
@@ -126,12 +129,16 @@ def _analysis(snap, q):
             p = raw.own if q.view == "diagnosis" else raw.business_performance
             if not p.channel_trends:
                 return _notice(q, "unavailable", "缺少渠道周成交记录。")
-            return business(raw, q.view == "diagnosis")
+            doc = business(raw, q.view == "diagnosis")
+        else:
+            doc = _standard(raw, q)
     else:
         raw = compare(snap, PairRequest(**args))
-        if q.view == "competitive_comparison":
-            return pair(snap, raw)
-    return _standard(raw, q)
+        doc = pair(snap, raw) if q.view == "competitive_comparison" else _standard(raw, q)
+    if snap.category_pack:
+        from .category_reports import enrich
+        return enrich(snap, q, doc)
+    return doc
 
 
 def _prepare(snapshots, tool, query, token):
