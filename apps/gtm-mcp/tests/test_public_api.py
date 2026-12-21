@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import sys
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -16,11 +17,30 @@ from catforge_gtm.public_api import public_application
 from catforge_gtm.pair_study import aligned_claim
 from catforge_gtm.public_contract import Competition, Monitor, Pair, Single
 from catforge_gtm.public_legacy import IMPACT, MONITOR, PAIR, SINGLE, legacy
+from ops import client as probe
 from test_categories import samples
 from test_product_diagnosis import with_history
 from test_transport import URL
 
 CODE = "REFRIGERATOR"
+
+
+def test_public_release_probe_enforces_exact_tool_list(monkeypatch):
+    tools = [IMPACT, SINGLE, PAIR, MONITOR]
+
+    async def request(url, token, args, verify, *, name, verify_weekly):
+        assert verify and name == IMPACT
+        return {"tools": tools}
+
+    monkeypatch.setattr(probe, "request", request)
+    monkeypatch.setenv("CATFORGE_GTM_TOKEN", "fixture")
+    monkeypatch.setattr(sys, "argv", ["client", "X", "--verify"])
+    probe.main()
+    tools.append("private")
+    with pytest.raises(RuntimeError, match="公网工具清单异常"):
+        probe.main()
+    monkeypatch.setattr(sys, "argv", ["client", "X", "--verify", "--port", "46482"])
+    probe.main()
 
 
 def collection():

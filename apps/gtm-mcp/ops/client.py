@@ -27,7 +27,7 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-async def request(url, token, arguments, verify=False, *, name=TOOL, verify_weekly=False, public=False):
+async def request(url, token, arguments, verify=False, *, name=TOOL, verify_weekly=False):
     verify = verify or verify_weekly
     require(not verify or name == TOOL, "验证模式需要反查工具")
     checks = {}
@@ -47,8 +47,6 @@ async def request(url, token, arguments, verify=False, *, name=TOOL, verify_week
                     checks["session"] = "established"
                 listing = await session.list_tools()
                 tools = [t.name for t in listing.tools]
-                if verify and public:
-                    require(tools == [TOOL, PERFORMANCE, COMPARE, MONITOR], "公网工具清单异常")
                 if verify and MONITOR in tools:
                     overview = await session.call_tool(MONITOR, {})
                     require(not overview.isError and overview.structuredContent, "品类目录不可用")
@@ -249,8 +247,9 @@ def main():
     if not token:
         parser.error("缺少客户端凭据")
     url = f"http://127.0.0.1:{options.port}/mcp/gtm"
-    receipt = asyncio.run(request(url, token, args, options.verify, name=name, verify_weekly=options.verify_weekly,
-                                  public=options.port == 8765))
+    receipt = asyncio.run(request(url, token, args, options.verify, name=name, verify_weekly=options.verify_weekly))
+    if options.verify and options.port == 8765:
+        require(receipt["tools"] == [TOOL, PERFORMANCE, COMPARE, MONITOR], "公网工具清单异常")
     if options.report:
         if options.monitor:
             print(receipt["text"])
