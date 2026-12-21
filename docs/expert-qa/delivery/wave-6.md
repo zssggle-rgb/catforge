@@ -31,4 +31,6 @@
 
 ## 验证边界
 
+竞品冲击和单款取舍各有名为 `ChoiceReport` 的结构。旧 `analyze_new_competitor_impact` 仍返回竞品覆盖和匹配明细。`get_sku_profile` 的联合报告保留现款策略与决策。`get_market_size` 的联合报告保留布局、覆盖复核与决策。测试逐个检查工具声明的联合类型、字段与必填项，并通过内存 SDK 验证响应。
+
 [入口与两次选款](../../../tools/openclaw/manager-answer/need-choice.test.mjs)覆盖委托条件、许可、邻题等。[构造图与内存 SDK](../../../apps/gtm-mcp/tests/test_need_choice.py)覆盖量法、历史稿、同题换窗口、撤证、联合回执进卡、三条追问和原件篡改。测试图中的名称、价格与销量不代表真实冰箱数据。实图由独立复核会话串行验证，开发侧不加载，不向飞书发信。CI 和复核证据按提交记录在 #152 与关联草稿 PR。

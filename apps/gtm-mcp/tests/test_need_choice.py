@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from jsonschema import validate
 
-from catforge_gtm import cli
+from catforge_gtm import cli, impact_report, need_choice
 from catforge_gtm.catalog import ProductScope
 from catforge_gtm.demand import Target
 from catforge_gtm.market_size import SizingFilter
@@ -34,6 +34,24 @@ PROFILE = dict(category_code=CAT, profile_type="message_strategy", message_focus
 LINE = dict(category_code=CAT, channel="专业电商", brand="样牌", market="厨房", weeks=4,
             view="portfolio_plan", line_need="task:b")
 GOAL = "针对同一项消费需求，已有产品能否解决？应调整卖点、迭代现款还是补一款新品？"
+
+
+@pytest.mark.parametrize(("tool", "model", "included", "excluded"), [
+    (cli.TOOL, impact_report.ChoiceReport, "coverage", "decision"),
+    (cli.PROFILE, need_choice.ChoiceReport, "strategy", "coverage"),
+    (cli.MARKET_SIZE, need_choice.LineReport, "decision", "strategy"),
+])
+def test_tool_output_uses_its_own_choice_model(tool, model, included, excluded):
+    # Two different models are named ChoiceReport. Check each tool's actual
+    # union branch, not just whether a definition with that name exists.
+    schema = tool.outputSchema
+    name = model.__name__
+    assert {"$ref": f"#/$defs/{name}"} in schema["anyOf"]
+    branch = schema["$defs"][name]
+    expected = model.model_json_schema(mode="serialization")
+    assert branch["properties"].keys() == expected["properties"].keys()
+    assert set(branch["required"]) == set(expected["required"])
+    assert included in branch["properties"] and excluded not in branch["properties"]
 
 
 def profile(s, **changes):

@@ -32,8 +32,9 @@ from .market_competition_report import CompetitionReport
 from .market_environment_report import EnvironmentReport
 from .market_report import MarketReport, MarketRequest, PositionReport, SpaceReport, get_market_map
 from .market_size import sizing_available
-from .need_choice import ChoiceReport, LineReport
 from .market_size_report import BrandReport, OpportunityReport, SizingReport, SizingRequest, get_market_size
+from .need_choice import ChoiceReport as NeedChoiceReport
+from .need_choice import LineReport
 from .new_product_report import NewProductReport
 from .portfolio_plan_report import PortfolioPlanReport
 from .portfolio_report import ContributionReport, PortfolioReport
@@ -98,7 +99,7 @@ PROFILE = types.Tool(
     inputSchema=CategoryProfile.model_json_schema(),
     outputSchema={"type": "object", **TypeAdapter(
         ProfileReport | DemandReport | BenchmarkReport | PurchaseDecisionReport | MessageReport | CampaignReport
-        | ContentScriptReport | ChoiceReport | ManagerBrief | ResearchBrief | Selection).json_schema(mode="serialization")},
+        | ContentScriptReport | NeedChoiceReport | ManagerBrief | ResearchBrief | Selection).json_schema(mode="serialization")},
     annotations=TOOL.annotations)
 
 
