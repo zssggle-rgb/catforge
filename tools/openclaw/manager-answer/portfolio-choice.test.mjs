@@ -9,6 +9,7 @@ import {portfolioBook,renderPortfolio} from "./portfolio-reader.mjs";
 import {weeklyBrief} from "./weekly-brief.mjs";
 import {weeklyFacts} from "./weekly-facts.mjs";
 import {plan} from "./task.mjs";
+import {hasStudyIntent,weeklySubject} from "./study.mjs";
 
 function sample(goal="销量及市场份额"){
   const weeks=["a","b","c","d","e","f","g","h"];
@@ -32,6 +33,10 @@ function sample(goal="销量及市场份额"){
 const proposal={focus:"M1",edge:null,decision:"保留分工",why:"方向不稳",defer:"暂缓价格研究",risk:"换周反转"};
 
 test("weekly request keeps a single resolved model and never consumes a price trial",async()=>{
+  for (const q of ["经营五问","最近经营得怎么样？","价格是否需要调整，为什么？"])
+    assert.equal(hasStudyIntent("ABC-505A "+q),true);
+  assert.equal(weeklySubject("ABC-505A 降价 5% 试算"),undefined);
+  assert.equal(weeklySubject("ABC-505A 和 ABC-506B 经营五问"),undefined);
   const task=await plan("ABC-505A 经营五问");
   assert.equal(task.weekly,true);
   assert.deepEqual(task.args,{own:"ABC-505A",lookup:"model",view:"diagnosis"});

@@ -149,8 +149,19 @@ function context(prompt, constraints) {
   return { ctx, scope };
 }
 
+// The Feishu admission filter and the worker must agree before either one
+// takes a single-model operating question away from a specialist route.
+export function weeklySubject(prompt) {
+  const codes=explicitModels(prompt);
+  if (codes.length!==1) return;
+  const topic=modelText(prompt).replace(codes[0],"").replace(/[\s,!?。]/gu,"");
+  if (/^(?:请|帮我)?(?:看一下|分析一下)?(?:我的产品|这款|的)?(?:经营五问|经营诊断|最近经营得怎么样|哪些竞(?:品|争对手)正在对我产生威胁|与竞品相比有什么优势和不足|卖点是否需要调整|价格是否需要调整(?:为什么)?)$/u.test(topic))
+    return codes[0];
+}
+
 export function hasStudyIntent(prompt, modules = available) {
   if (!modules.size || typeof prompt !== "string" || prompt.length > 1800) return false;
+  if (modules.has("BA-06") && weeklySubject(prompt)) return true;
   const { ctx } = context(prompt, { channels: unique(prompt.match(/平台电商|专业电商/g) ?? []), dates: [] });
   return modules.has("BA-01") && reviewIntent(ctx) || riskConflict(ctx, modules) ||
     candidates(ctx, modules).some(x => x.priority === 2 || ctx.models.length || ctx.category);
