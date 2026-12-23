@@ -20,6 +20,11 @@ class DeepSeekTests(unittest.TestCase):
         send.return_value = stream
         self.assertEqual(deepseek("返回 JSON", self.config), {"ok": True})
         self.assertEqual(json.loads(send.call_args.args[0].data)["response_format"], {"type": "json_object"})
+        self.assertEqual(json.loads(send.call_args.args[0].data)["thinking"]["type"], "disabled")
+        send.return_value = io.BytesIO(json.dumps({
+            "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}]}).encode())
+        deepseek("返回 JSON", dict(self.config, reasoning=True))
+        self.assertEqual(json.loads(send.call_args.args[0].data)["thinking"]["type"], "enabled")
 
     @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-only"})
     @patch("model_api.request.build_opener")
