@@ -74,6 +74,26 @@ cmp frozen.json after.json
 
 用 `project(base, candidate)` 在内存中读取通过检查的单款候选。原图及专家图包保持只读。新增标签仅在候选来源记录中，旧引用仍指向旧原文。登记事实可在候选中替换原值及定义副本，支持范围限于字段定义。缺值、冲突、直接关系依赖未解决或涉及独立专家包配置变化时保留旧值，单独列出 hold。比较仅生成复核范围，不改写原决定。检查结果 verified 表示候选差异符合约束，所有记录仍为 pending。没有发布或批准入口。
 
+## 按争议字段回查原图
+
+该命令仅生成待核的文字出处。先读通过核验的变更清单。只检查已有画像中局部配置变化与市场迁移两类记录，在指定字典中逐字段比较登记值与本款卖点。只有原文写出互斥值且同一卖点未同时出现当前值时才查图。改行号、补标签、仅改变市场或卖点缺失均不触发。未配置的字段没有核查结论。空调示例见 `image_questions.example.json`，不把示例的字段和词表套给其他品类。
+
+在已授权的私有目录运行。沿用定期更新作业的只读来源。图片查询账号需对厂家资料和图片表有 SELECT 权限。默认沿用已有读取账号，必要时可通过 `--image-reader` 指定已授权的读取账号，命令不授予权限。OCR 步骤才需要单独的识别环境。本次使用 Python 3.12、rapidocr-onnxruntime 1.4.4、onnxruntime 1.20.1、numpy 1.26.4、opencv-python-headless 4.11.0.86 和 Pillow 11.3.0。不要改动线上作业的解释器。
+
+```sh
+umask 077
+python -B -s -m tools.graph_refresh.profile_image freeze "$SITE" "$BATCH" impact.json "$RULES" > input.json
+python -B -s -m tools.graph_refresh.profile_image scan input.json --host "$IMAGE_HOST" > ocr.json
+python -B -s -m tools.graph_refresh.profile_image build input.json ocr.json > findings.json
+python -B -s -m tools.graph_refresh.profile_image check input.json ocr.json findings.json
+```
+
+已知图号时用 `freeze --only-image ID` 限定范围，可重复指定。只有独立对照才额外使用 `--audit CATEGORY SKU FIELD`。核对来源行、同款同期资料和品牌后，优先检索已封存的同批图文。无索引时按表内图片 ID 顺序有限抽查，找到所有问题即停，每款最多取 3 张。图片顺序不代表卖点顺序。单张 OCR 读取整张可见文字，动图只取预览帧。表格数字要求能定位同一行的表头。输出只列命中原文、区域、来源和问题，不生成能力或新旧值裁定。
+
+输入、OCR 和结果文件保存在授权目录，不入库。另存验收回执，下一次 `scan --reuse INPUT OCR DIGEST` 使用原输入、识别文件及回执的 ocr 摘要。同批同一附件和引擎版本可以直接查缓存。跨批要重新取图，内容与识别版本未变时复用文字。要核对同一地址是否换图，应省略缓存。图片通过显式指定的 HTTPS 域名读取，不跟随跳转。输入文件和识别文件是独立复验的受信来源，复验前按原批次重读核对并保留摘要。
+
+`found` 仅表示出现了指定文字，须结合原句判断否定、选配和适用型号。`not_seen` 仅限所查页可读部分，`unavailable` 表示无法充分读取。两者都不能推断产品缺少功能。检查结果仅校验文字命中、来源与范围，不涉及入图或发布。
+
 ## 故障恢复
 
 发现 transaction.json 时下一次刷新会停止。确认没有其他发布，使用同一程序和正式配置执行 `python -B -s -m tools.graph_refresh recover SITE`，核对计划、事件、授权和服务。人工退回最近一次成功发布使用 rollback。若现有入口已被其他版本接管，先核对新旧版本，禁止覆盖后续发布。受控版本和服务包需纳入现有空间管理，保留回退目标，低于磁盘预留量时停止刷新。
