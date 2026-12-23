@@ -81,7 +81,8 @@ def authorize(policy, before, audit, report):
             and s["weeks"][:len(old["weeks"])] == old["weeks"]
             and s["weeks"][-1] == report["through"] and not s["no_units"] and not s["missing"],
             "Unexpected scope or definition change")
-    for name in ("manufacturer", "profiles", "identity", "members", "product", "ranks", "voc", "voc_scope"):
+    for name in ("scope", "attributes", "manufacturer", "profiles", "identity", "members", "product",
+                 "ranks", "voc", "voc_scope"):
         require(s["sources"][name] == old["sources"][name], "Semantic review required: " + name)
     for name in ("market_order", "checker"):
         f = s["sources"][name]
@@ -100,6 +101,15 @@ def stage_graph(site, work, stage, plan, report, gid):
     root = Path(site["graph"]) / code
     before = current(root)
     audit = read(work / "audit.json")
+    if report.get("sources"):
+        checkpoint = read(Path(site["state"]) / "checkpoint.json")[code]
+        require(checkpoint["event"] == before["event"]
+                and digest(work / "semantic.json") == checkpoint["semantic"]
+                and digest(work / "source-changes.json") == report["sources"],
+                "Unapproved profile baseline or source drift")
+    if report.get("pending_profiles"):
+        require(report.get("sources") and digest(work / "review.json") == report["review"],
+                "Missing independent profile review packet")
     decision = authorize(site["approval"], before, audit, report)
     return install_reviewed(root, work, stage, plan, audit, decision, gid)
 
@@ -147,7 +157,21 @@ def project(site, code, spec, stage, index, manifest):
     dest.mkdir()
     record = read(spec["metric_release"])
     purchase = current(Path(site["graph"]) / code)["summary"]["sources"]["ranks"]["purchase_manifest"]
-    weekly = export_weekly(spec, dest, grant, purchase)
+    projection = dict(release)
+    projection.pop("market_bands_sha256", None)
+    weekly = export_weekly(spec, dest, grant, purchase, projection)
+    if "market_bands_sha256" in release:
+        require(projection.get("market_bands_sha256") == release["market_bands_sha256"],
+                "Market band basis changed")
+    elif "market_bands_sha256" in projection:
+        # Earlier public bundles did not project this approved part of the metric graph.
+        reference = read(Path(site["state"]) / "checkpoint.json")[code]
+        evidence = read(Path(reference["input"]) / "pool.ev")
+        prior = current(Path(site["graph"]) / code)
+        require(reference["event"] == prior["event"]
+                and hash_of(evidence) == prior["summary"]["supplement_digest"]
+                and read(dest / "market-bands.json") == evidence["domain"]["segmentation"],
+                "Unbound initial market band basis")
     old, new = (read(where / "metric-weekly.json") for where in (base, dest))
     require(old["roster"] == new["roster"] and sorted(old["pool_pairs"]) == sorted(new["pool_pairs"])
             and grant == release["grant"], "Grant or purchase direction changed")

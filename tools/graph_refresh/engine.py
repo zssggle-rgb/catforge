@@ -19,6 +19,7 @@ from tools.metric_graph.sources import configuration, identities, read_extract, 
 from tools.metric_graph.weekly import observations
 
 from .candidates import impact, profiles, review, verify_review
+from .reconcile import reconcile
 from .sources import fingerprints, lines, merge_daily, read, snapshot
 
 
@@ -64,6 +65,20 @@ def compare_weekly(previous, fresh):
     return sorted(delta), sorted(removed)
 
 
+def freeze_weekly(previous, fresh, target, allowed):
+    """Only the window and in-scope observations come from the incoming extract."""
+    with previous.open("rb") as approved, fresh.open("rb") as incoming, target.open("wb") as out:
+        out.write(next(incoming))
+        for line in approved:
+            if json.loads(line)["kind"] in ("scope", "attributes"):
+                out.write(line)
+        for line in incoming:
+            record = json.loads(line)
+            if record["kind"] == "end" or (record["kind"] in ("retail", "control")
+                                          and record["row"]["model_code"] in allowed):
+                out.write(line)
+
+
 def prepare(site, job, folder, prior, code, through, prices, days, replay=False):
     cfg = configuration(code)
     root = Path(site["graph"]) / code
@@ -87,30 +102,37 @@ def prepare(site, job, folder, prior, code, through, prices, days, replay=False)
     require(hash_of(manifest) == before["manifest_digest"] and old.digest == manifest["input_sha256"]
             and ev.digest == manifest["supplement_digest"]
             and ev.pool["profiles"].keys() == before["roster"].keys(), "Wrong baseline")
-    semantic = impact(baseline, latest)
+    source_changes = impact(baseline, latest)
     valid, gaps = profiles(cfg, raw, material, inv)
     allowed = set(ev.pool["profiles"])
-    for sku in allowed ^ valid.keys():
-        semantic.setdefault(sku, ["eligibility"])
+    if prior:
+        delta = reconcile(raw.roster, material, baseline, ev.inventory, valid, allowed)
+        semantic, pending_profiles = delta.blocked, delta.pending
+        write(folder / "source-changes.json", dict(previous=active["event"], baseline=prior["semantic"],
+              incoming=latest, control=source_changes, references=delta.references))
+    else:
+        # No independently sealed checkpoint yet. Keep first publication strict.
+        semantic, pending_profiles = source_changes, {}
+        for sku in allowed ^ valid.keys():
+            semantic.setdefault(sku, ["eligibility"])
     if replay:
         semantic.update({s: ["historical_entry"] for s in before["domain"]["missing"]})
     target = folder / "input.jsonl"
-    with (folder / "raw").open("rb") as infile, target.open("wb") as out:
-        for line in infile:
-            record = json.loads(line)
-            if record["kind"] in ("header", "end") or record["row"]["model_code"] in allowed:
-                out.write(line)
-    # A disappearing model needs review even if the remaining retail facts reconcile.
-    weekly, removed = ([], []) if semantic else compare_weekly(old, read_extract(target, cfg))
+    # A missing previously published observation blocks even a daily-only release.
+    weekly, removed = [], []
+    if not semantic:
+        observed, removed = compare_weekly(old, raw)
     if not semantic and job in ("weekly", "history"):
+        weekly = [key for key in observed if key[0] in allowed]
+        freeze_weekly(src / "input.jsonl", folder / "raw", target, allowed)
+        require(compare_weekly(old, read_extract(target, cfg)) == (weekly, removed),
+                "Changed weekly observation scope")
         require({(int(r["week"]), r["channel_type"]) for r in raw.controls}
                 == {(i, ch) for i in range(1, len(raw.weeks) + 1) for ch in site["channels"]},
                 "Missing week or unexpected channel")
-    if weekly and job in ("weekly", "history"):
-        changed = {s: ["retail"] for s, _, _, _ in weekly}
-    else:
-        changed = {}
-    changed.update(semantic)
+    changed = {s: list(reasons) for s, reasons in {**pending_profiles, **semantic}.items()}
+    for sku in {key[0] for key in weekly}:
+        changed.setdefault(sku, []).append("retail")
     if changed:
         market = Path(site["markets"][code])
         require(digest(market) == ev.domain["segmentation"]["config_sha256"], "Changed market criteria")
@@ -123,9 +145,11 @@ def prepare(site, job, folder, prior, code, through, prices, days, replay=False)
     selected = [r for r in prices if r["category"] in cfg.facts["category"]["price_labels"]
                 and r["model_code"] in allowed]
     daily, pending, added = merge_daily(ev.daily, selected, days, site["floor"])
-    update = bool(added or changed) and not (semantic or removed or pending)
+    update = bool(added or weekly) and not (semantic or removed or pending)
     report = dict(category=code, previous=active["event"], through=through, roster=len(latest),
-                  eligible=len(valid), excluded=gaps, semantic=semantic, weekly=len(weekly),
+                  eligible=len(valid), approved=len(allowed), excluded=gaps, semantic=semantic,
+                  pending_profiles=pending_profiles, weekly=len(weekly),
+                  sources=digest(folder / "source-changes.json") if prior else None,
                   lost=len(removed), daily=added, pending=pending, rows=len(daily), update=update,
                   review=digest(folder / "review.json") if changed else None)
     write(folder / "report.json", report)
@@ -133,10 +157,14 @@ def prepare(site, job, folder, prior, code, through, prices, days, replay=False)
         if not weekly:
             target.write_bytes((src / "input.jsonl").read_bytes())
         else:
-            ev.pool["summary"].update(origin_sha256=raw.digest, inventory_sha256=hash_of(inv))
-            ev = replace(ev, inventory=[r for r in inv if r["model_code"] in allowed])
+            current_rows = {r["model_code"]: r for r in inv}
+            inventory = [dict(r, **{k: current_rows[r["model_code"]][k]
+                                    for k in ("through", "observed", "positive")}) for r in ev.inventory]
+            ev.pool["summary"].update(origin_sha256=digest(target), inventory_sha256=hash_of(inventory))
+            ev = replace(ev, inventory=inventory)
         write(folder / "pool.ev", replace(ev, daily=daily).payload())
-        write(folder / "semantic.json", latest)
+        # Only an independent profile approval can advance the reference fingerprints.
+        write(folder / "semantic.json", baseline if prior else latest)
     elif not prior and not semantic:
         write(folder / "semantic.json", latest)
         for name in ("pool.ev", "input.jsonl"):
