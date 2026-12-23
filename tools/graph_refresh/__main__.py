@@ -43,7 +43,7 @@ def scan(site, job, path, today):
         report = prepare(site, job, path / code, prior.get(code), code, cutoff,
                          incoming, days, job == "replay")
         reports[code] = report
-        print(code, report["eligible"], len(report["semantic"]), report["weekly"],
+        print(code, report["eligible"], len(report["semantic"]), len(report["pending_profiles"]), report["weekly"],
               len(report["daily"]), report["rows"], len(report["pending"]), flush=True)
     write(path / "reports.json", reports)
     return reports

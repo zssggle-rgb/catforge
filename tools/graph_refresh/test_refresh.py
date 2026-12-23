@@ -22,7 +22,7 @@ def baseline():
     record = dict(project_id="p", category_code="TV", weeks=["26W01"], roster={"A": [True, True]},
                   definitions={"x": 1}, no_units=[], missing={}, weekly=dict(quarantined=0, groups=1),
                   sources={name: dict(days=["2026-01-01"]) for name in
-                           "checker market_order identity manufacturer profiles members product ranks voc voc_scope".split()})
+                           "checker market_order scope attributes identity manufacturer profiles members product ranks voc voc_scope".split()})
     before = dict(event="a", summary=record)
     report = dict(category="TV", previous="a", update=True, pending=[], lost=0, semantic={}, through="26W01")
     checked = dict(previous="a", audit_sha256=hash_of(record), summary=copy.deepcopy(record))
@@ -134,7 +134,7 @@ class Refresh(unittest.TestCase):
         self.assertEqual(release.authorize(policy, before, checked, report)["previous"], "a")
         for field in ("pending", "semantic", "lost"):
             self.assertRaises(ValueError, release.authorize, policy, before, checked, dict(report, **{field: 1}))
-        for key in ("checker", "manufacturer", "profiles", "identity", "ranks", "members"):
+        for key in ("checker", "scope", "attributes", "manufacturer", "profiles", "identity", "ranks", "members"):
             bad = copy.deepcopy(checked)
             bad["summary"]["sources"][key]["days"] = []
             bad["audit_sha256"] = hash_of(bad["summary"])
@@ -155,6 +155,25 @@ class Refresh(unittest.TestCase):
             with self.assertRaises(BlockingIOError), release.locked(dict(graph=str(r), markets={})):
                 pass
         self.assertRaises(ValueError, release.plans, dict(category="X", additional_categories=[dict(category="X")]))
+
+    def test_approval_checks_original_fingerprints_and_pending_material(self):
+        policy, before, audit, report = baseline()
+        site = dict(state=str(self.root), graph=str(self.root), approval=policy)
+        for name in ("review.json", "semantic.json", "source-changes.json"):
+            engine.write(self.root / name, {"sample": name})
+        engine.write(self.root / "audit.json", audit)
+        engine.write(self.root / "checkpoint.json", dict(TV=dict(event=before["event"],
+                     semantic=engine.digest(self.root / "semantic.json"))))
+        report.update(sources=engine.digest(self.root / "source-changes.json"),
+                      review=engine.digest(self.root / "review.json"), pending_profiles={"A": ["attributes"]})
+        args = (site, self.root, self.root, {}, report, None)
+        with patch.object(release, "current", return_value=before), \
+                patch.object(release, "install_reviewed", return_value="ok"):
+            self.assertEqual(release.stage_graph(*args), "ok")
+            for name in ("review.json", "semantic.json", "source-changes.json"):
+                engine.write(self.root / name, {"changed": True})
+                self.assertRaises(ValueError, release.stage_graph, *args)
+                engine.write(self.root / name, {"sample": name})
 
     def test_failed_publication_and_stale_restore(self):
         site = dict(state=str(self.root), plan=str(self.root/"plan"), revision="x", app=str(self.root))

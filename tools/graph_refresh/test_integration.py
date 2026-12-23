@@ -73,7 +73,7 @@ class Integration(unittest.TestCase):
         site = dict(app=str(app), state=str(root), graph=str(graph), plan=str(root / "plan"), primary="TV",
                     revision="v", approval=policy, markets={"TV": {}},
                     prices=dict(user=grp.getgrgid(os.getgid()).gr_name))
-        def export_weekly(spec, dest, grant, purchase):
+        def export_weekly(spec, dest, grant, purchase, projection):
             data["edition"]["version"] = "new"
             engine.write(dest / "metric-weekly.json", data)
             return engine.digest(dest / "metric-weekly.json")
@@ -113,6 +113,7 @@ class Integration(unittest.TestCase):
         code = fixture.cfg.category
         market = self.root / "criteria"
         engine.write(market, {})
+        ev.domain["segmentation"] = {"config_sha256": engine.digest(market)}
         for item in fixture.materials:
             if item["source"] == "manufacturer":
                 item["row"].update({f"slot{i}_{k}": None for k in ["title", "desc", "tag"] for i in (1, 2, 3)})
@@ -146,6 +147,25 @@ class Integration(unittest.TestCase):
             self.assertFalse(report["semantic"])
             self.assertRaises(ValueError, engine.prepare, site, "daily", self.root / "fail",
                               dict(prior, event="stale"), code, "26W02", [], [])
+
+            # A changed document still needs review even after metrics advance.
+            fixture.materials[0]["row"]["slot4_title"] = "new claim"
+            site.update(markets={code: str(market)}, overrides={}, app=str(self.root), primary=code)
+            (self.root / "active").mkdir()
+            engine.write(self.root / "active/own-choices.json", {"edges": []})
+            with patch.object(engine, "review", return_value=dict(review_status="pending", candidates=[])):
+                publication = self.root / "prices"
+                report = engine.prepare(site, "daily", publication, prior, code, "26W02",
+                                        [listing(id=99, day="2026-01-13"),
+                                         competitor(4, "例店", day="2026-01-13")], ["2026-01-13"])
+                self.assertTrue(report["update"])
+                self.assertEqual(report["pending_profiles"], {"A": ["manufacturer"]})
+                self.assertEqual(engine.digest(publication / "semantic.json"), prior["semantic"])
+                self.assertEqual(sources.read(publication / "pool.ev")["pool"], ev.pool)
+                self.assertEqual(engine.digest(publication / "review.json"), report["review"])
+                check = engine.prepare(site, "profiles", self.root / "check", prior, code, "26W02", [], [])
+                self.assertFalse(check["update"])
+                self.assertEqual(check["pending_profiles"], report["pending_profiles"])
 
     def test_live_roundtrip(self):
         root = self.root
