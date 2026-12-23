@@ -112,6 +112,21 @@ class TestReuse(unittest.TestCase):
         self.assertNotIn("provider detail", str(self.answers))
         self.assertEqual(self.receipt["directions"], {"review": 2})
         self.assertEqual(self.receipt["updates"], {"registration": 1})
+        calls = []
+        def recover(prompt, config):
+            calls.append(config["reasoning"])
+            return {"switch": dict(brief="供电", same=["换电"], near=[])}
+
+        good = collect(self.frozen, "mock", recover, self.answers)
+        self.assertEqual(collect(self.frozen, "mock", recover, good), good)
+        self.assertEqual(calls, [True])
+        with self.assertRaises(ValueError):
+            collect(self.frozen, "other", recover, good)
+        with self.assertRaises(ValueError):
+            collect(dict(self.frozen, batch="other"), "mock", recover, good)
+        next(iter(good["readings"].values()))["prompt"] = "foreign"
+        with self.assertRaises(ValueError):
+            collect(self.frozen, "mock", recover, good)
 
     def test_shared_terms_not_shared_claims(self):
         sibling = copy.deepcopy(self.base)

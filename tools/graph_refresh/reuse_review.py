@@ -60,21 +60,31 @@ def readings(snapshot, answers):
     return results
 
 
-def collect(snapshot, model, ask):
+def collect(snapshot, model, ask, prior=None):
+    fingerprint = hash_of(snapshot)
+    if prior is not None:
+        require(prior["model"] == model and prior["input"] == fingerprint, "Different review input")
     readings = {}
     for base in snapshot["products"]:
         for stage, prompt in prompts(base).items():
             key = hash_of([model, stage, prompt])
             if key not in readings and len(prompt) <= 48000:
+                previous = prior["readings"].get(key) if prior else None
+                if previous and previous.get("reply") is not None:
+                    require(previous["prompt"] == hash_of(prompt), "Mismatched cache")
+                    readings[key] = previous
+                    continue
                 usage = {}
                 try:
-                    reply = ask(prompt, {"model": model, "timeout_seconds": 180, "reasoning": stage == "phrases",
-                                         "max_output_tokens": 8192, "_usage": usage})
+                    reasoning = stage == "phrases"
+                    reply = ask(prompt, {"model": model, "timeout_seconds": 300 if reasoning else 120,
+                                         "reasoning": reasoning, "max_output_tokens": 16384 if reasoning else 4096,
+                                         "_usage": usage})
                 except (RuntimeError, OSError, ValueError, KeyError, TypeError) as exc:
                     readings[key] = dict(prompt=hash_of(prompt), reply=None, failure=type(exc).__name__, usage=usage)
                     continue
                 readings[key] = dict(prompt=hash_of(prompt), reply=reply, usage=usage)
-    return dict(input=hash_of(snapshot), model=model, readings=readings)
+    return dict(input=fingerprint, model=model, readings=readings)
 
 
 def votes(base, answers):

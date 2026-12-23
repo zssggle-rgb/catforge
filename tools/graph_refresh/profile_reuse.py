@@ -139,6 +139,7 @@ def main():
         sub.add_argument("snapshot", type=Path)
         if name == "review":
             sub.add_argument("--model", required=True)
+            sub.add_argument("--reuse", nargs=2, metavar=("ANSWERS", "DIGEST"))
         else:
             sub.add_argument("--answers", type=Path)
         if name == "check":
@@ -150,7 +151,11 @@ def main():
         snapshot = read(args.snapshot)
         if args.action == "review":
             import model_api
-            result = collect(snapshot, args.model, model_api.deepseek)
+            prior = None
+            if args.reuse:
+                prior = read(args.reuse[0])
+                require(hash_of(prior) == args.reuse[1], "Changed review receipt")
+            result = collect(snapshot, args.model, model_api.deepseek, prior)
         else:
             answers = read(args.answers) if args.answers else dict(input=hash_of(snapshot), model="", readings={})
             candidate = read(args.candidate) if args.action == "check" else build(snapshot, answers)
