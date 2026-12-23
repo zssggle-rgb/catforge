@@ -58,7 +58,7 @@ def deepseek(prompt, config):
         "model": config["model"],
         "messages": [{"role": "user", "content": prompt}],
         "response_format": {"type": "json_object"},
-        "thinking": {"type": "disabled"},
+        "thinking": {"type": "enabled" if config.get("reasoning") else "disabled"},
         "max_tokens": config.get("max_output_tokens", 8192),
         "temperature": 0,
     }

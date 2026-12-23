@@ -54,6 +54,24 @@ python -B -s -m tools.graph_refresh.profile_impact "$SITE" "$BATCH" --check impa
 4. 运行 `python -B -s -m tools.graph_refresh.units SITE PROGRAM OUTPUT`，校验并安装生成的单元。服务执行版与 SOURCE_COMMIT 一起切换。确认四个 timer 的实际下次执行时间。检查 systemd 日志、state/journal.jsonl、受限 alerts 目录和 *.failed 标记。只有处理完对应异常才能归档告警。
 5. 每次发布前检查上版事件、配置、证书、MCP 版本和已批准关系。切换后经原 MCP 入口核实七品类、分页明细、合计、各分析入口和过期版本拒绝。连续执行相同输入应得到 unchanged。源数据、服务发布和指针更新横跨不同系统，采用固定版本、切换前复查和失败补偿，服务重启可能短暂不可用。
 
+## 已有画像的局部证据候选
+
+只读使用已核对的 `profile-impact/v1`。在单独的私有目录按下列顺序运行，模型步骤还需把仓库的 `tools/sku_profiles` 加入 PYTHONPATH，并使用已有的模型运行环境。每个已挂接的专家图包提供一对清单和已授权摘要。没有绑定图包时，验收只覆盖基础发布层。
+
+```sh
+umask 077
+python -B -s -m tools.graph_refresh.profile_reuse freeze "$SITE" "$BATCH" impact.json --pack "$MANIFEST" "$SHA" > frozen.json
+python -B -s -m tools.graph_refresh.profile_reuse review frozen.json --model "$MODEL" > answers.json
+python -B -s -m tools.graph_refresh.profile_reuse build frozen.json --answers answers.json > candidate.json
+python -B -s -m tools.graph_refresh.profile_reuse check frozen.json candidate.json --answers answers.json
+python -B -s -m tools.graph_refresh.profile_reuse freeze "$SITE" "$BATCH" impact.json --pack "$MANIFEST" "$SHA" > after.json
+cmp frozen.json after.json
+```
+
+将输入、答复和程序版本单独封存，复验使用可信输入。文件含业务资料，不能上传仓库。可跳过 review 并在后两条命令省略 --answers，缺少判断的配置或比较保留待核。模型只接收变动字段定义、原有厂家卖点和比较短句。相同调用在同批内复用。检索词限同一来源版本及字段定义，并回到双方原句匹配。命中只表示需要检查，未命中也不证明产品缺少能力。品牌之间不共享原文支持票。发现宣传与配置矛盾时按同款同期核对宣传原图，保留出处，不从未宣传推断功能不存在。
+
+用 `project(base, candidate)` 在内存中读取通过检查的单款候选。原图及专家图包保持只读。新增标签仅在候选来源记录中，旧引用仍指向旧原文。登记事实可在候选中替换原值及定义副本，支持范围限于字段定义。缺值、冲突、直接关系依赖未解决或涉及独立专家包配置变化时保留旧值，单独列出 hold。比较仅生成复核范围，不改写原决定。检查结果 verified 表示候选差异符合约束，所有记录仍为 pending。没有发布或批准入口。
+
 ## 故障恢复
 
 发现 transaction.json 时下一次刷新会停止。确认没有其他发布，使用同一程序和正式配置执行 `python -B -s -m tools.graph_refresh recover SITE`，核对计划、事件、授权和服务。人工退回最近一次成功发布使用 rollback。若现有入口已被其他版本接管，先核对新旧版本，禁止覆盖后续发布。受控版本和服务包需纳入现有空间管理，保留回退目标，低于磁盘预留量时停止刷新。
