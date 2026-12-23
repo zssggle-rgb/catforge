@@ -222,7 +222,7 @@ export function checkNamedBrands(prompt, products) {
     const before = text.slice(0, match.index).trimEnd()
       .replace(/[,、]?\s*(?:型号|款号|机型|SKU)\s*[为是]?\s*[:(【\[]?\s*$/u, "")
       .trimEnd()
-      .replace(/(?:(?:[:(【\[]|冰箱|空调|洗衣机|彩电|电视|冰柜|油烟机|电热水器|这款|这台|上周|本周|近期|最近)\s*){1,6}$/u, "")
+      .replace(/(?:(?:[:(【\[]|冰箱|空调|洗衣机|彩电|电视|冰柜|油烟机|电热水器|这款|这台|上周|本周|下周|近期|最近)\s*){1,6}$/u, "")
       .trimEnd();
     const prefix = subjectPrefix(before, text.slice(match.index + code.length));
     const token = prefix.split(/(?:请问|知道|了解|帮我|分析|看看|比较|对比|换成|关于|查下|一下|顾客|选择|购买|买|给|与|跟|把|查|看|和|对|比|用|或|选|让|为|问|是|从|将|到|竞品|我品|本品|平台电商|专业电商|冰箱|空调|洗衣机|彩电|电视|冰柜|油烟机|电热水器|\bVS\.?\b|[\s，,。？?、])/u).at(-1);

@@ -35,6 +35,33 @@ def _finding(writer, label, detail, *paths):
     return writer.findings[-1]
 
 
+def _cut_advice(plan, option):
+    context = plan.operating_watch.channels[0]
+    peer = next((r for r in context.ordered if r.active_weeks >= 2), None)
+    if not peer or context.active_weeks < 2:
+        return "缺少在同渠道至少两周都有销量的主榜对照，先核查在售和权益，不跟零星低价。"
+    after = option.test_price_cny - peer.change.current.average_cny
+    detail = (f"主榜第{peer.rank}位{peer.model}近四周{peer.change.current.units:,}台，"
+              f"若对方均价不变，本款减对方的价差将由{peer.gap:+,.2f}元变为{after:+,.2f}元。")
+    trend = context.subject
+    if peer.gap <= 0:
+        detail += "本款均价已不高于对方，不建议再跟降。"
+    elif not peer.near or not peer.shared:
+        detail += "同价带或共同主打条件不齐，不宜拿这款的均价定降幅。"
+    elif trend.units_growth_pct is None:
+        detail += "前期基数不足，先核实供货和实际优惠。"
+    elif trend.units_growth_pct >= 0:
+        detail += "本款未缩量，先守价观察活动结束后的成交。"
+    elif after < 0:
+        detail += "试价将从高于对方转为低于对方，先测更小幅度能否保额。"
+    else:
+        detail += "先核对同权益到手价和转化流失，再做单渠道小流量对照。"
+    if trend.average_change_cny is not None and trend.average_change_cny < 0 and trend.units_growth_pct is not None:
+        detail += ("本款均价、销量同期均降，未见以价换量。" if trend.units_growth_pct < 0 else
+                   "历史量价同变不能证明继续降价会带来增量。")
+    return detail + "保销额不等于保毛利，须排除同门销量转移。"
+
+
 def _threshold_text(plan, option, threshold, default):
     direction = "下调" if option.action == "lower" else "上调"
     prefix = "默认试算" if default else "试算"
@@ -53,6 +80,8 @@ def _threshold_text(plan, option, threshold, default):
         transition = {"unchanged": "价序未变", "now_equal": "变为同价",
                       "was_equal": "由同价拉开", "reversed": "价序反转"}[threshold.sibling_order]
         body += f"试价{relation}同门 {plan.sibling.model} 的观察均价 {other:,.2f} 元，{transition}。"
+    if option.action == "lower" and plan.operating_watch:
+        body += _cut_advice(plan, option)
     return body
 
 
@@ -115,6 +144,8 @@ def _decision_findings(w, plan, decision):
                     "/price_adjustment/baseline", "/price_adjustment/step_pct", "/price_decision/default_step"]
             if threshold.sibling_order != "not_checked":
                 refs.extend(("/price_adjustment/sibling", "/price_adjustment/sibling_baseline"))
+            if action == "lower" and plan.operating_watch:
+                refs.append("/price_adjustment/operating_watch")
             trials.append(_finding(w, label, _threshold_text(plan, scenario, threshold, decision.default_step), *refs))
     body, paths = _comparison(plan, decision)
     reference = _finding(w, "同门与竞品", body, *paths)

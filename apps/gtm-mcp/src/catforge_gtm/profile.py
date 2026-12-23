@@ -318,7 +318,15 @@ def get_sku_profile(
                 brief = brief.model_copy(update={"channels": (CampaignChannel(channel=task.channel),)})
             query = query.model_copy(update={"campaign_brief": brief, "script_brief": task,
                                              "message_focus": query.message_focus or MessageFocus()})
-        strategy = build_message_strategy(d, demand, focus_need=query.focus_need, message_focus=query.message_focus)
+        proofs = ()
+        if query.profile_type == "message_strategy" and query.message_focus == MessageFocus() and snap.category_pack:
+            from .business_priority import core_proofs
+            card = snap.category_pack.cards.get(d.product.sku, {})
+            pool = snap.catalog.grant.competitors if d.product.sku in snap.catalog.grant.own else snap.catalog.grant.own
+            peer = next((sku for sku in card.get("tracking", {}) if sku in pool), None)
+            proofs = core_proofs(snap.category_pack, d.product.sku, peer)
+        strategy = build_message_strategy(d, demand, focus_need=query.focus_need, message_focus=query.message_focus,
+                                          proofs=proofs)
         if query.profile_type == "message_strategy":
             return _describe_strategy(strategy, query)
         campaign = build_campaign(strategy, query.campaign_brief or CampaignBrief())

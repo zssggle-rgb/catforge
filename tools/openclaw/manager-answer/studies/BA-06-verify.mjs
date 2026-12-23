@@ -118,6 +118,23 @@ function references(data) {
     take(c.channel + "成交", "/own/channel_trends/" + c.channel.replaceAll("~", "~0").replaceAll("/", "~1"));
     if (c.brand && data.assessment.channels[k].units.status !== "incomplete") take(c.channel + "品牌", "/channels/" + k + "/brand");
   }
+  const plan = data.business_review;
+  if (plan) {
+    check(plan.watch.sku === data.own.identity.sku && plan.watch.version === data.version &&
+      ["hold", "price_test", "copy_test"].includes(plan.action) &&
+      (plan.action !== "copy_test" || (plan.proof_use === "draft" && plan.proof?.quote && plan.basis.includes(plan.proof.quote))) &&
+      (!["analysis", "internal"].includes(plan.proof_use) || plan.action === "hold") &&
+      (plan.channel === null || data.own.channels.includes(plan.channel)) &&
+      equal(plan.watch.channels.map(r => r.channel), data.own.channels));
+    for (const [label, key] of [["下周只做一件事", "choice"], ["取舍依据", "basis"], ["怎么验证", "verify"]]) {
+      check(rows[i].detail === plan[key]);
+      take(label, "/business_review/" + key);
+    }
+    for (const [k, item] of plan.watch.channels.entries()) {
+      check(equal(item.subject, data.channels[k].own) && rows[i].detail === item.detail);
+      take(item.channel + "重点跟踪", "/business_review/watch/channels/" + k);
+    }
+  }
   check(i === rows.length && i === evidence.length && data.follow_ups.length === 3);
 }
 

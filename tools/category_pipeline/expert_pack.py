@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TypedDict
 
 import snapshot_order
-from intake import read, require
+from intake import identifier, read, require
 from run import digest, fingerprint, write_state
 from snapshot_sources import recheck
 
@@ -53,6 +53,41 @@ def verify(directory: Path, checksum: str) -> Release:
     return report
 
 
+def decision_support(doc: dict) -> dict[str, list[str]]:
+    """Retain only reviewed reason → point membership, never review prose or proposals."""
+    review = doc["provenance"]
+    reasons = doc["groups"]["reasons"]
+    pending = set(review["pending"])
+    if (review["source_conflicts"] or review["unresolved"] or
+            any(k != "position" and not re.fullmatch("[RSH][0-9]+", k) for k in pending)):
+        return {}
+    accepted = {}
+    for h, item in reasons["value"]["whole"].items():
+        if h in pending or h in reasons["view"]["disagreements"]:
+            continue
+        points = set(item["points"]) - pending - set(review["removed_support"].get(h, ()))
+        if points:
+            accepted[h] = sorted(points)
+    return accepted
+
+
+def scope_products(graph: dict, path: Path) -> dict:
+    """Materialise inside the signed snapshot. Readers never open a factory directory."""
+    asset = graph["assets"]["intake"]
+    source = read(path, asset["sha256"])
+    require(source["order"]["run_id"] == asset["run"] and source["scope"] == graph["scope"],
+            "接入批次或范围不符")
+    products = {}
+    for sku, row in graph["products"].items():
+        identifier(sku)
+        doc = read(path.with_name("sku-" + sku + ".json"), source["accepted"][sku]["sha256"])
+        require(doc["identity"]["sku"] == sku and doc["source_sha256"] == row["source"] and
+                all(doc["identity"].get(k) == v for k, v in graph["scope"].items()), "接入资料串款或混版")
+        products[sku] = dict(row, decision_support=decision_support(doc),
+                             decision_holds=sorted(doc["provenance"]["pending"]))
+    return products
+
+
 def build(proof_path: Path, checksum: str, workspace: Path, destination: Path) -> str:
     proof = read(proof_path, checksum)
     require(proof["decision"] == "pass" and proof["reviewer"]
@@ -67,6 +102,8 @@ def build(proof_path: Path, checksum: str, workspace: Path, destination: Path) -
     # The edition explicitly excludes filesystem pointers. Keep all 16 provenance pins.
     portable = {**graph, "assets": {k: {p: v for p, v in row.items() if p != "manifest"}
                                     for k, row in assets.items()}}
+    if "intake" in assets:
+        portable["products"] = scope_products(graph, Path(assets["intake"]["manifest"]))
     scope = graph["scope"]
     require(not destination.exists() and not destination.is_symlink(), "Destination occupied")
     with tempfile.TemporaryDirectory(dir=destination.parent) as staging:

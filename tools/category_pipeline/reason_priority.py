@@ -88,7 +88,36 @@ def schedule(data, products, cases, attempted, index):
         for key, kind in zip(items, ("joint", "partial", "important", "outside")):
             if key:
                 result.append((key, kind))
-    return result
+    return cover_directions(data, products, cases, attempted, result)
+
+
+def cover_directions(data, products, cases, attempted, order):
+    """Give unexamined primary directions a turn, including those with prior links.
+
+    A pre-existing relation is a lead, not a completed review. Preserve the
+    original blind retry policy for unsupported reasons and the tail queue.
+    """
+    seen = {(s, t) for s, _, t in attempted}
+    first = {}
+    for key, kind in order:
+        s, h, t = key
+        if (s, t) not in seen and products[s]["pool"][t]["rank"] is not None:
+            first.setdefault((s, t), (key, kind))
+    for s, h, t in sorted(cases):
+        row = products[s]["reasons"][h]
+        trial = row["trials"][t]
+        if ((s, t) in seen or products[s]["pool"][t]["rank"] is None
+                or row["role"] != "核心" or not trial["prior"]):
+            continue
+        existing = first.get((s, t))
+        if not existing or existing[1] == "important":
+            first[s, t] = ((s, h, t), "coverage")
+    def priority(pair):
+        s, t = pair
+        return s, products[s]["pool"][t]["rank"], t
+    chosen = dict(first[pair] for pair in sorted(first, key=priority))
+    return ([(key, chosen[key]) for key in rotate(data, chosen)]
+            + [(key, kind) for key, kind in order if key not in chosen])
 
 
 def guard_queue(products, votes):

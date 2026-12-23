@@ -108,7 +108,8 @@ function pointers(p, decision) {
       trial.sibling_order === "not_checked" && option.sibling_price_order_changes === null);
     paths.set(label, ["/price_adjustment/price_options/" + i, "/price_decision/thresholds/" + j, base,
       "/price_adjustment/step_pct", "/price_decision/default_step",
-      ...(observed ? ["/price_adjustment/sibling", "/price_adjustment/sibling_baseline"] : [])]);
+      ...(observed ? ["/price_adjustment/sibling", "/price_adjustment/sibling_baseline"] : []),
+      ...(action === "lower" && p.operating_watch ? ["/price_adjustment/operating_watch"] : [])]);
   }
   const refs = ["/price_decision/competitor_status", "/price_decision/sibling_status"];
   if (p.competitor) {
@@ -132,6 +133,11 @@ export function verify(data, { args }) {
     decision.default_step === (args.price_step_pct == null) && p.status === data.status &&
     p.review_after_weeks === 4 && p.apply_checks?.length && p.rollback_checks?.length && equal(data.gaps, p.gaps));
   checkReferences(p, decision, args);
+  if (p.operating_watch) {
+    const w = p.operating_watch;
+    check(!p.competitor && w.version === p.version && w.sku === p.product.sku && w.channels.length === 1 &&
+      w.channels[0].channel === p.channel && equal(w.channels[0].subject, p.observed_trend));
+  }
   const expected = pointers(p, decision);
   const evidence = new Map(data.provenance.evidence.map(row => [row.evidence_id, row]));
   for (const finding of data.report.findings) {

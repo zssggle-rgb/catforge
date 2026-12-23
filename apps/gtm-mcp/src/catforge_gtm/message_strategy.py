@@ -8,7 +8,8 @@ from pydantic import Field, model_serializer, model_validator
 
 from .catalog import Digest, Material, Product, ProductScope, Record, Text, canonical_hash, known, require
 from .definition import Benefit, ProductDefinition, SellingPoint
-from .demand import Audience, ConsumerDemand, ContextItem
+from .demand import Anchor, Audience, ConsumerDemand, ContextItem
+from .demonstration import demonstration
 from .semantic import Edition
 
 Action = Literal["lead", "support", "deemphasize", "hold"]
@@ -61,6 +62,8 @@ class MessageFocus(Record):
 
 
 class MessageRoute(Record):
+    anchors: tuple[Anchor, ...] | None = None
+    use: Literal["analysis", "internal", "draft"] | None = None
     need_number: Text
     need_node: Text
     need_role: Text
@@ -182,12 +185,16 @@ def _claim_texts(route, point):
             point.statement or "", *(q.excerpt for q in point.quotes), *(b.benefit for b in route.benefits))
 
 
-def _basis(route: MessageRoute, point: SellingPoint) -> Literal["available", "pending", "contradicted"]:
+def _basis(route: MessageRoute, point: SellingPoint, *, direct_only=False) -> Literal["available", "pending", "contradicted"]:
     """Classify each clause before filtering, ranking or reusing a statement."""
     # A buying criterion may ask “是否方便”. A response that only poses
     # the question cannot establish the capability.
     pending = bool(re.search(r"是否|有无", route.upstream_support or ""))
-    for text in _claim_texts(route, point):
+    texts = _claim_texts(route, point)
+    if direct_only:
+        texts = (route.concern, route.standard, route.upstream_support or "",
+                 *(a.excerpt for a in route.anchors if a.reasons))
+    for text in texts:
         # Remove only the qualification. A separate denial in the same sentence still wins.
         text = _AFFIRMATIVE.sub("正向描述", re.sub(r"\s+", "", text))
         text, count = _QUALIFICATION.subn(" ", text)
@@ -258,6 +265,30 @@ def _target_route(route: MessageRoute, focus: MessageFocus, point: SellingPoint)
     return route.model_copy(update={"local_audiences": local, "audiences": audiences, "scenes": scenes})
 
 
+def _scope(route, point):
+    # A field definition decodes a configuration. Only a passage on the
+    # same question, point and benefit can support a proposed message.
+    if route.anchors is None:
+        return route  # Earlier profile format, without category evidence.
+    quoted = {(q.evidence_id, q.excerpt) for q in point.quotes}
+    require(all((a.evidence_id, a.excerpt) in quoted for a in route.anchors), "同题引文与卖点不符")
+    supported = {h for a in route.anchors for h in a.reasons}
+    benefits = tuple(g for g in route.benefits if g.code in supported)
+    route = route.model_copy(update={"benefits": benefits})
+    use = "analysis"
+    if (benefits and route.scenes and point.evidence_scope != "check_parameters"
+            and not any(s.caution for s in point.specifications)):
+        state = _basis(route, point)
+        if state == "available":
+            use = "draft" if route.has_context else "internal"
+        elif (state == "pending" and not any(_QUALIFICATION.search(t) for t in _claim_texts(route, point))
+              and _basis(route, point, direct_only=True) == "available"):
+            # A different feature or a composite benefit can contain an ambiguous
+            # negative. Check only the direct quote, never unlock a public draft.
+            use = "internal"
+    return route.model_copy(update={"use": use})
+
+
 def _routes(definition, needs, points, focus):
     groups = {group.node: group for group in definition.groups}
     routes = defaultdict(list)
@@ -280,14 +311,16 @@ def _routes(definition, needs, points, focus):
                                      standard=criterion.standard, audiences=audiences,
                                      local_audiences=criterion.local_audiences, scenes=need.scenes, tasks=need.tasks,
                                      benefits=benefits, prerequisites=response.prerequisites,
-                                     upstream_support=response.support)
+                                     upstream_support=response.support, anchors=response.anchors)
                 if _basis(route, point) == "contradicted":
                     contradicted.add(point.node)
                     continue
                 if focus is not None:
                     route = _target_route(route, focus, point)
-                if route is not None and route not in routes[point.node]:
-                    routes[point.node].append(route)
+                if route is not None:
+                    route = _scope(route, point)
+                    if route not in routes[point.node]:
+                        routes[point.node].append(route)
     return routes, contradicted
 
 
@@ -314,9 +347,16 @@ def _rank(definition, routes, focus, contradicted):
                     for code in group.point_codes} - product_points
     for point in definition.points.values():
         paths = tuple(sorted(routes.get(point.node, ()), key=lambda r: _route_order(r, focus)))
+        if any(r.use is not None for r in paths):
+            # Never issue copy for a whole point assembled from mixed evidence.
+            # Keep independent, supported questions available for internal checks.
+            limited = point.node in contradicted or any(_basis(p, point) == "pending" for p in paths)
+            paths = tuple(sorted((r.model_copy(update={"use": "internal"}) if limited and r.use == "draft" else r
+                                  for r in paths), key=lambda r: r.use == "analysis"))
         # Preserve the 1.0 ranking for pending evidence. Only the opt-in review
         # requires a resolved claim to produce new copy or a reusable binding.
         if (not point.quotes or point.evidence_scope == "check_parameters" or (not paths and point.node in contradicted)
+                or (paths and (paths[0].use == "analysis" or (paths[0].use == "internal" and paths[0].has_context)))
                 or (focus is not None and (any(s.caution for s in point.specifications)
                                            or any(_basis(r, point) == "pending" for r in paths)))):
             tier = 3
@@ -354,6 +394,8 @@ def _message(point, paths, tier, order, *, choose=False, contradicted=False):
                   "保留为辅助信息，先补齐同题客群、场景或可对照的产品利益。")
         if point.evidence_scope == "manufacturer_only":
             reason += "依据为厂家资料，发布前须核对条件和效果。"
+    if paths and paths[0].use == "internal":
+        reason = "仅供内部样机核验，不作为首屏文案。"
     return Message(point=point, order=order, action=action, proposed_angle=angle, confidence=confidence,
                    reason=reason, routes=paths)
 
@@ -400,8 +442,51 @@ def _check_sources(points, sources):
             ), "卖点引文与厂家原文不一致")
 
 
+def _priorities(definition, proofs):
+    """Both group membership and quoted source must match this exact point."""
+    members = {g.code: g.point_codes for g in definition.groups if g.section == "core"}
+    result = {}
+    for rank, proof in enumerate(proofs):
+        for point in definition.points.values():
+            if point.code in members.get(proof.code, ()) and any(
+                    q.evidence_id == proof.evidence_id and q.excerpt == proof.quote for q in point.quotes):
+                result.setdefault(point.node, rank)
+    return result
+
+
+def _screen(messages, order, contradicted):
+    """Add a verifiable demonstration without upgrading a held claim."""
+    shown = False
+    for message in messages:
+        point = message.point
+        if (point.node not in order or point.node in contradicted or
+                any(_basis(path, point) == "contradicted" for path in message.routes)):
+            yield message
+            continue
+        if not message.routes or message.routes[0].use in ("analysis", "internal"):
+            yield message
+            continue
+        if not shown:
+            shown = True
+            mode = ("首屏演示" if message.action == "lead" else
+                    "仅供内部样机核验，先查本款配置与适用条件，未核实不得对外使用")
+            route = message.routes[0] if message.routes else None
+            parameter = next((s.definition.label for s in point.specifications if not s.caution and s.definition.label), None)
+            method = demonstration(
+                point.name, route.standard if route else point.statement or point.name,
+                scene=route.scenes[0].name if route and route.scenes else None,
+                task=route.tasks[0].name if route and route.tasks else None,
+                requirement=route.prerequisites[0] if route and route.prerequisites else None,
+                parameter=parameter)
+            reason = f"{message.reason}{mode}。{method}"
+        else:
+            reason = f"{message.reason}「{point.name}」移到后屏，避免与第一项争抢主标题。"
+        yield message.model_copy(update={"reason": reason})
+
+
 def build_message_strategy(definition: ProductDefinition, demand: ConsumerDemand, *,
-                           focus_need: str | None = None, message_focus: MessageFocus | None = None) -> MessageStrategy:
+                           focus_need: str | None = None, message_focus: MessageFocus | None = None,
+                           proofs=()) -> MessageStrategy:
     """Use current authorized receipts. Focus uses a CI-04 need number for this SKU."""
     require(definition.scope == demand.scope and definition.version == demand.version
             and definition.product == demand.product and
@@ -413,6 +498,11 @@ def build_message_strategy(definition: ProductDefinition, demand: ConsumerDemand
     require(len(points) == len(definition.points), "本款卖点节点重复")
     routes, contradicted = _routes(definition, needs, points, message_focus)
     ranked = _rank(definition, routes, message_focus, contradicted)
+    order = _priorities(definition, proofs) if message_focus == MessageFocus() and not focus_need else {}
+    if order:
+        # Keep evidence eligibility and the consumer's buying priority ahead
+        # of the manufacturer's emphasis. Stable ties preserve the old order.
+        ranked.sort(key=lambda row: (*row[0][:4], order.get(row[1].node, len(proofs))))
     viable = {r.need_number: r for priority, _, paths in ranked if priority[0] == 0 for r in paths if r.has_context}
     choose = bool(message_focus and (message_focus.topics or message_focus.audience) and len(viable) > 1)
     messages = tuple(_message(point, paths, priority[0], order, choose=choose,
@@ -428,6 +518,8 @@ def build_message_strategy(definition: ProductDefinition, demand: ConsumerDemand
         _check_sources(points.values(), sources)
         require(all(sources[key].kind == "audience_text" for key in audience_refs), "客群原文类型不符")
         messages = tuple(_prioritize(messages, message_focus))
+        if order:
+            messages = tuple(_screen(messages, order, contradicted))
     unmapped = tuple(m.evidence_id for m in definition.originals if m.evidence_id not in quoted)
     gaps = [*definition.gaps, *demand.gaps,
             "现有依据为快照中的厂家资料，历史投放原稿、曝光结果和顾客反馈需另行核对。"]
@@ -476,14 +568,16 @@ def message_copy(message: Message) -> str:
 
 def _limits(message):
     point = message.point
+    registered = [f"{s.definition.label}「{s.material.value}」" for s in point.specifications if not s.caution]
+    scope = ["登记配置为" + "、".join(registered) + "，不能据此推断使用效果。"] if registered else []
     if message.action in ("hold", "deemphasize"):
-        limits = [s.caution for s in point.specifications if s.caution]
+        limits = scope + [s.caution for s in point.specifications if s.caution]
         if any(_basis(r, point) == "pending" for r in message.routes):
             limits.append("同题资料尚待核实。请补齐配置、单位或效果验证依据，暂不判断能否兑现。")
         return tuple(limits)
     route = message.routes[0]
-    limits = list(route.prerequisites)
-    if route.upstream_support:
+    limits = scope + list(route.prerequisites)
+    if route.upstream_support and route.upstream_support != "有厂家依据":
         conditions = re.sub(r"S\d+@T\d+的?", "", route.upstream_support)
         limits.append(f"本款适用条件与待核项为「{conditions}」。只建议核对，不承诺实测表现。")
     if INSTALL.search(route.concern + route.standard):
@@ -500,7 +594,15 @@ def _limits(message):
 def review_message(message: Message) -> str:
     point = message.point
     lines = [f"原卖点为「{point.statement or point.name}」。", message.reason]
-    if message.action in ("lead", "support"):
+    for path in message.routes:
+        if path.use == "internal":
+            limit = "同题客群待核" if not path.has_context else "同一卖点另有待核条件"
+            mode = "" if "仅供内部样机核验" in message.reason else "仅供内部样机核验。"
+            lines.append(f"{mode}{limit}，不对外投放。"
+                         f"在「{path.scenes[0].name}」中核对「{path.concern}」。")
+        elif path.use == "analysis":
+            lines.append(f"「{path.concern}」仅供分析，不能据此承诺。")
+    if message.action in ("lead", "support") and message.routes[0].use != "internal":
         route = message.routes[0]
         audience = tuple(route.local_audiences.values()) or tuple(a.name for a in route.audiences)
         scene = "、".join(s.name for s in route.scenes)
@@ -508,7 +610,12 @@ def review_message(message: Message) -> str:
         if route.has_context:
             lines.append(f"建议改为「{message_copy(message)}」")
             lines.append(f"希望说明的利益是「{message.proposed_angle}」，需核对{route.standard.rstrip('。')}。")
-    lines.extend(f"厂家原文「{q.excerpt}」。" for q in point.quotes)
+    cited = {(a.evidence_id, a.excerpt) for path in message.routes if path.use in ("draft", "internal")
+             for a in path.anchors if a.reasons}
+    for q in point.quotes:
+        label = ("同一卖点的其他原文，不能补作本题依据" if cited and (q.evidence_id, q.excerpt) not in cited
+                 else "厂家原文")
+        lines.append(f"{label}「{q.excerpt}」。")
     lines.extend(_limits(message))
     return "\n".join(lines)
 

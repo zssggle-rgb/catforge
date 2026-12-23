@@ -130,6 +130,9 @@ function candidates(ctx, modules) {
   }
   const best = matches.some(x => x.priority === 2) ? 2 : 1;
   const leaders = matches.filter(x => x.priority === best);
+  // The choice between copy, price and no change has its own signed diagnosis.
+  const decision = leaders.find(row => row.id === "BA-06" && row.adapter.tradeoff?.(ctx));
+  if (decision && leaders.every(row => ["BA-06", "CS-01", "PS-01"].includes(row.id))) return [decision];
   const joint = leaders.find(row => row.id === "CI-01" && row.adapter.brandJoint?.(ctx));
   if (joint) return [joint];
   const scoped = best === 2 && (layoutScope(ctx, leaders) ?? ladderScope(ctx, leaders) ?? innovationScope(ctx, leaders));

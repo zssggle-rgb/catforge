@@ -7,6 +7,8 @@ from typing import Literal
 from .brief import Options, Presentation, Writer, answer
 from .brand_performance import read_brand_performance
 from .business_performance import BusinessPerformance, WindowChange, read_business_performance
+from .business_priority import Priority, priority as action_priority
+from .decision_inputs import DecisionInputs, decision_inputs
 from .catalog import Product, ProductScope, Record, Selector, Text, known, require
 from .diagnosis_context import BrandChange, MarketChange, brand_change, market_change
 from .diagnosis_findings import DiagnosticFindings, diagnostic_findings, headline, split_text, urgency
@@ -60,6 +62,8 @@ class Diagnosis(Record):
     channels: tuple[ChannelDiagnosis, ...]
     investigate_channels: tuple[Text, ...]
     largest_unit_gaps: tuple[Text, ...]
+    business_review: Priority | None = None
+    decision_inputs: DecisionInputs | None = None
     summary: Text
 
 
@@ -232,8 +236,11 @@ def _diagnose(snapshot, subject, reference, channel, position, study, brand_chan
             and c.market.units.gap < 0}
     volume = tuple(k for k, gap in gaps.items() if gap == min(gaps.values()))
     snapshot.check_current()
+    inputs = decision_inputs(snapshot, subject, position, study, channels)
     return Diagnosis(scope=subject.scope, version=subject.version, weekly_edition=subject.weekly_edition, own=subject,
                      investigate_channels=priority, largest_unit_gaps=volume,
+                     business_review=action_priority(snapshot, subject, channels, inputs),
+                     decision_inputs=inputs,
                      position=position, sibling=reference.identity if reference else None, peers=peers,
                      channels=channels, competitor_candidates=candidates,
                      summary=f"{subject.identity.brand or ''} {subject.identity.model} 分渠道核对前后四周，"
@@ -453,6 +460,12 @@ def diagnosis_report(data: Diagnosis, query: Options) -> DiagnosisReport:
         if c.brand and _deltas(c.own) is not None:
             writer.add(c.channel + "品牌", _brand_text(c.brand), f"/channels/{i}/brand",
                        "品类及战场可比销额", "conditional")
+    if plan := data.business_review:
+        for label, key in (("下周只做一件事", "choice"), ("取舍依据", "basis"), ("怎么验证", "verify")):
+            writer.add(label, getattr(plan, key), "/business_review/" + key, "同渠道成交、市场及厂家资料", "conditional")
+        for i, item in enumerate(plan.watch.channels):
+            writer.add(item.channel + "重点跟踪", item.detail, f"/business_review/watch/channels/{i}",
+                       "主要跟踪款同期成交，不推断转单", "conditional")
     complete = [c.channel for c in data.channels if _deltas(c.own) is not None]
     if complete:
         target = next((c.channel for c in result.channels if c.signal == "investigate"), None)

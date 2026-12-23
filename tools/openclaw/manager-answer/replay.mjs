@@ -13,7 +13,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { managerCard } from "../feishu-expert/card.mjs";
 import { createHandler } from "../feishu-expert/index.mjs";
-import { loadRuntime } from "./runtime.mjs";
+import { loadRuntime, turnTimeoutMs } from "./runtime.mjs";
 
 // Keep candidate identity checks outside the runtime. Only the original
 // question and numbered replies enter the same handler used by chat.
@@ -112,7 +112,7 @@ async function replay() {
     if (!(free > 2400000) || !readFileSync("/proc/pressure/memory", "utf8").startsWith("some avg10=0.00"))
       throw Error("memory pressure, stopped");
     let result;
-    try { result = await measure(run, row, AbortSignal.timeout(65000)); }
+    try { result = await measure(run, row, AbortSignal.timeout(turnTimeoutMs + 5000)); }
     catch { result = { id: row.id, status: "failed" }; }
     console.log(JSON.stringify(result));
     if (!replayPassed(result)) process.exitCode = 1;

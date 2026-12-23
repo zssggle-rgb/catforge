@@ -5,6 +5,7 @@ from pydantic import JsonValue
 
 from .catalog import ProductScope, Record, Text, canonical_hash, require
 from .categories import RoutingError
+from .category_grounding import coverage, focus_pair, topic_gaps
 from .manager_brief import name
 from .public_contract import Scope
 from .public_report import Document, subject
@@ -14,7 +15,7 @@ LIMITS = {
     "unpaired": "部分主张缺少成对依据", "held": "部分关联保留待核", "pending": "部分关系待核",
     "unaccounted": "部分资料尚未归入价值主题", "removed_support": "部分支撑已撤下",
     "withheld_fields": "部分主题暂缓判断", "core_without_standard": "部分核心主张缺少选择标准",
-    "unranked": "暂无主要跟踪排序", "source_conflicts": "厂家资料存在冲突", "disagreement": "部分依据不一致",
+    "unranked": "部分主推卖点尚未纳入整机购买理由", "source_conflicts": "厂家资料存在冲突", "disagreement": "部分依据不一致",
 }
 KINDS = {"price": "价格接近", "functional": "功能相关", "direct": "直接关联", "internal": "同门"}
 DECISION = {"common": "双方均有依据", "partial": "部分重合", "shared_standard": "可对照同一选择标准",
@@ -85,11 +86,27 @@ def _directions(pack, a, b):
     return "本次为指定比较，当前资料未确认跟踪或广义关联，不能排除竞争。"
 
 
+def _parallel(first, second, left, right):
+    return f"{first}资料写明「{left['text']}」。{second}资料写明「{right['text']}」。"
+
+
 def _contrast(pack, a, b):
     for left, right, first, second in ((a, b, "我品", "对方"), (b, a, "对方", "我品")):
         for code, item in pack.differences.get((left, right), {}).items():
             pair = item["evidence"] or {}
             reason = pack.cards[left]["reasons"][code]["text"]
+            if ref := item.get("reference"):
+                if ref["status"] == "暂不作同题比较":
+                    yield reason, "复核未确认双方围绕同一利益，保留各自资料待核。"
+                    continue
+                status = ("同一选择标准下回查双方销售资料，购买理由尚未逐项复核。"
+                          if "review" not in ref else "两次独立核读厂家资料，" + ref["status"] + "，效果待核。")
+                yield reason, status + _parallel(first, second, ref["left"], ref["right"])
+                continue
+            if not pair and item.get("state") in ("未排入", "未召回"):
+                yield reason, ("此项尚未安排双方复核。" if item["state"] == "未排入"
+                               else "此项尚未找到可供核对的对应材料。")
+                continue
             text = DECISION[item["decision"]] + "。"
             for side, label in (("left", first), ("right", second)):
                 if pair.get(side):
@@ -107,6 +124,12 @@ def _pair_context(snap, a, b):
     body = _directions(pack, a, b)
     if not rows:
         body += "本版没有这对型号的逐项对照，按各自资料比较，不能认定某方独有。"
+    if not any("资料写明" in text for _, text in rows):
+        axes = coverage(pack.routes, a, b, pack.drivers)
+        if axes:
+            key = max(axes, key=lambda k: sum(bool(x["reasons"]) for x in axes[k]))
+            rows.insert(0, (pack.drivers[key], "另按共同选择标准回查，效果待核。"
+                            + _parallel("我品", "对方", *axes[key])))
     return body, rows
 
 
@@ -114,12 +137,16 @@ def _source(snap, a, b=None):
     pack = snap.category_pack
     record = dict(edition=pack.edition, manifest_sha256=pack.digest, weeks=list(pack.weeks),
                   review_status=snap.choices.edition.review_status, sku=a)
+    if pack.check_digest:
+        record["comparison_review_sha256"] = pack.check_digest
     for sku in (a, b):
         if sku and sku in pack.cards:
             card = pack.cards[sku]
             record[sku] = {k: v for k, v in card.items() if k != "tracking"}
             record[sku]["themes"] = {k: pack.topics[k] for k in card["fields"]}
     if b:
+        record["shared_material"] = {k: list(pair) for k, pair in
+                                     coverage(pack.routes, a, b, pack.drivers).items()}
         record.update(peer=b, forward=_rank(pack, a, b), reverse=_rank(pack, b, a),
                       broad=_basis(pack, a, b), contrasts=pack.differences.get((a, b), {}),
                       reverse_contrasts=pack.differences.get((b, a), {}))
@@ -274,6 +301,8 @@ def relations(snap, q, *, private=False):
                     models={k: name(catalog.products[k]) for k in order})
     if private:
         refs = ("/category",)
+        # The resolver can change the lookup direction after checking the grant.
+        evidence["subject_role"] = "own" if q.own else "competitor"
         subjects, focus = _request_context(q, catalog, pool, key, sections, evidence)
         draft = Draft(headline=headline, subjects=subjects, focus=focus,
                       sections=[part(label, body, *refs) for label, body in sections], options=(),
@@ -309,10 +338,40 @@ def study(snap, data, q, question, build):
     pack = snap.category_pack
     draft = build(data, q.prompt)
     sections = list(draft.sections)
+    evidence = _source(snap, a, b)
     if b:
+        from .pair_study import requested_topics
+
         body, rows = _pair_context(snap, a, b)
         sections.insert(0, part("指定比较的竞争关系", body, "/category"))
-        sections[1:1] = [part(label, line, "/category") for label, line in rows[:2]]
+        topics = requested_topics(q.prompt)
+        pair = focus_pair(pack.routes.get(a, ()), pack.routes.get(b, ()), q.prompt, topics)
+        if pair and draft.focus != "transactions":
+            left, right = pair
+            evidence["requested"] = list(pair)
+            common = set(left["axes"]) & set(right["axes"])
+            heading = "共同选择标准下的双方资料" if common else "分别回查双方卖点，适用口径待核"
+            # Replace the default *selection* rows only. Keep dimensions, budget, trade
+            # periods and subsequent warnings even if a passage mentions the same word.
+            sections = [s for s in sections if "/own/demand" not in s.evidence_refs]
+            gaps = topic_gaps(pair, q.prompt, topics)
+            field = "label" if gaps else "title"
+            summary = f"我品强调「{left[field]}」，对方强调「{right[field]}」。"
+            if not common:
+                summary += "两种说法涉及的对象或条件可能不同，先核实际用途，不能按宣传数字直接排名。"
+            else:
+                summary += "先按「" + pack.drivers[sorted(common)[0]] + "」核对双方方案。"
+            sections[1:1] = [part("选购取舍", summary, "/category/requested"),
+                             part(heading, _parallel("我品", "对方", left, right)
+                                  + "厂家表述只能用于比较主张，实际效果仍需同条件验证。", "/category/requested")]
+            if gaps:
+                sections.append(part("比较范围", gaps + "。需另查同口径资料，不能据此认定缺少该能力。",
+                                     "/category/requested"))
+            if draft.focus == "selection":
+                action = " ".join(f"建议用同一使用场景核对我品的「{left['label']}」和对方的「{right['label']}」，再决定首选。".split())
+                draft = draft.model_copy(update={"options": (), "checks": tuple(dict.fromkeys((*draft.checks, action)))[:3]})
+        elif not topics and draft.focus != "transactions":
+            sections[1:1] = [part(label, line, "/category") for label, line in rows[:2]]
     elif question == "PR-05":
         sections.insert(0, part("所在市场与主打主题", _position(pack, pack.cards.get(a)), "/category"))
     elif question == "CI-04":
@@ -324,4 +383,4 @@ def study(snap, data, q, question, build):
         if sku and (gap := _limits(pack.cards.get(sku))):
             sections.append(part(name(snap.catalog.products[sku]) + " · 待核", gap, "/category"))
     updated = draft.model_copy(update={"sections": tuple(sections)})
-    return present(data, q, question, lambda *_: updated, category_evidence=_source(snap, a, b))
+    return present(data, q, question, lambda *_: updated, category_evidence=evidence)

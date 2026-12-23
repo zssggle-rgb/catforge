@@ -182,7 +182,7 @@ export function dispatchConfirmedPortfolio(prompt, signal, ops, confirmation) {
   return confirmed(prompt, signal, ops, confirmation, portfolioTicket);
 }
 
-async function runOne(planned, signal, { read, pick }) {
+async function runOne(planned, signal, { read, pick, decision }) {
   const task = { ...planned, args: structuredClone(planned.args) };
   if (!task.study) task.args.with_evidence = true;
   const { prompt } = task;
@@ -202,7 +202,7 @@ async function runOne(planned, signal, { read, pick }) {
   signal.throwIfAborted();
   const bound = accept(task, data);
   let draft = "", presentationFailure;
-  if (!bound.models.length) {
+  if (!bound.models.length && !(decision && task.weekly)) {
     try {
       const payload = task.study ? {
         prompt, study: task.question, report: bound.report,
@@ -227,7 +227,8 @@ async function runOne(planned, signal, { read, pick }) {
     result.binding.studySequence = task.study.sequence;
     result.binding.studyScopes = selectionScopes(task, answer.version);
   }
-  return bindFollowUps(task, data, bound, result);
+  const reviewed = decision ? await decision(task, data, result, signal) : result;
+  return bindFollowUps(task, data, bound, reviewed);
 }
 
 export function classifier(complete) {

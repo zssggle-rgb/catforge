@@ -58,13 +58,30 @@ export function choices(brief) {
   return brief.models.length ? brief.models : brief.followUps.map(x => x.question);
 }
 
-export function makeCard(title, subtitle, elements) {
+function groupDetails(elements) {
+  const groups = [];
+  for (const item of elements) {
+    const last = groups.at(-1);
+    if (item.tag === "collapsible_panel" && last?.tag === "collapsible_panel") {
+      groups[groups.length - 1] = panel("展开查看详细依据", [...last.elements, ...item.elements]);
+    } else {
+      groups.push(item);
+    }
+  }
+  return groups;
+}
+
+export function makeCard(title, subtitle, elements, compactDetails = false) {
   const card = {
     schema: "2.0", config: { width_mode: "default", update_multi: true },
     header: { template: "blue", title: plain(title), subtitle: plain(subtitle) },
     body: { elements },
   };
-  if (Buffer.byteLength(JSON.stringify(card)) > 28000) throw Error("card too large");
+  if (Buffer.byteLength(JSON.stringify(card)) > 28000) {
+    // Only structured reports repeat every panel heading in its body.
+    if (compactDetails) return makeCard(title, subtitle, groupDetails(elements));
+    throw Error("card too large");
+  }
   return card;
 }
 
@@ -150,7 +167,7 @@ export function managerCard(brief) {
     const next = choices(brief);
     if (next.length) elements.push(label("你可能还想问 · 回复序号继续"),
       line(next.map((s, i) => (i + 1) + ". " + s).join("\n")));
-    return makeCard(titles[question], "小奥  ·  品牌经理研究", elements);
+    return makeCard(titles[question], "小奥  ·  品牌经理研究", elements, true);
   }
   const { lead, groups } = sections(report, models);
   const elements = [block(splitLong(lead).map(t => line(t, { text_size: "heading-3" })), "blue-50")];

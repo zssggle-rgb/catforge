@@ -7,12 +7,20 @@ const market = /大盘|市场|本款自身|自身问题|自己的问题|自己�
 const peer = /同门|兄弟款|同品牌款|主要竞品/u;
 const trial = /(?:降|涨|下调|上调)(?:价|低)?\s*\d+(?:\.\d+)?\s*[%％]|调价试算/u;
 
+function tradeoff({ prompt }) {
+  return !trial.test(prompt) && /卖点|首屏|宣传页|文案/u.test(prompt) &&
+    /调价|降价|涨价|价格|改价/u.test(prompt) &&
+    /只能|一件事|取舍|先不动|先做|优先|先改|选一个|二选一|三选一|还是先/u.test(prompt);
+}
+
 function match({ prompt, models }) {
   if (/产品组合|产品线|品牌整体|全品牌|品牌大盘|需求组合|客群|人群|顾客|消费者.{0,10}(?:购买|选择|放弃|买|偏好)|购买理由|用户为什么|品牌份额/u.test(prompt)) return 0;
   // The common capacity parser treats 只 as a quantity unit. Never fall back
   // to an unfiltered review if an alias is immediately followed by 只看.
   if (!models.length && !/本款|这款|这台|单款|单品|机型|型号|经营诊断|\d{2,4}只(?:看|算|统计)/u.test(prompt)) return 0;
-  if (asksIfCutHelps(prompt)) return 2;
+  if (tradeoff({ prompt }) || asksIfCutHelps(prompt)) return 2;
+  if (market.test(prompt) && /掉队|跑输|一起变|销量.{0,6}变|销(?:售)?额.{0,6}变/u.test(prompt) &&
+      /还是|为何|为啥|为什么|原因|跟着|一起/u.test(prompt) && !/冲击|威胁|抢走/u.test(prompt)) return 2;
   if (/经营诊断|经营变化与原因|市场问题还是|(?:大盘|市场)还是(?:先查)?(?:我品|自己|本款|自身)|(?:自己|本款|自身)还是(?:先查)?(?:大盘|市场)/u.test(prompt)) return 2;
   if (!trial.test(prompt) && /保(?:住)?(?:销(?:售)?额|额|销量|量).{0,9}(?:先查|先看|怎么排|优先核)/u.test(prompt)) return 2;
   if ((peer.test(prompt) || market.test(prompt)) && /同步|同向|反向|也这样|一起跌|一起掉/u.test(prompt)) return 2;
@@ -24,6 +32,7 @@ function match({ prompt, models }) {
 // A list of known locations misses new shops, warehouses and subregions.
 // Consume supported wording on both sides of the channel. Ask about any remainder.
 const phrases = [
+  "两个渠道 两个电商渠道 两渠道 分开 分别看 各自 掉队 变化 变",
   "卖得差 能解决问题吗 能解决吗 能改善吗",
   "请帮我 帮忙 麻烦 劳驾 请问 帮我 我想知道 想知道 想了解 能不能 能否 给我 一下 看看 看下 查下 看一看 查一查 分析 判断 解释 诊断 复盘 拆分 拆解 核对 核查 排查 确认 比较 对照 相比 对比 检查",
   "冰箱 空调 彩电 电视 电热水器 油烟机 冰柜 洗衣机 REFRIGERATOR RANGE_HOOD ELECTRIC_WATER_HEATER WASHER FREEZER TV AC",
@@ -41,6 +50,7 @@ function checkScope(text) {
   // Quantities in a reported change and percentages in an independent trial
   // can be retained without treating arbitrary numbers as business periods.
   const rest = text.replace(/(?:只看\s*)?(?:平台电商|专业电商)|按渠道|分渠道|各渠道|哪[个些]渠道|同渠道/gu, " ")
+    .replace(/(?:做|来)(?:一?个|一次|一下)(?=\s*(?:经营)?(?:诊断|分析|复盘|对比|比较))/gu, " ")
     .replace(/[四4]周|(?:降|涨|下调|上调)(?:价|低)?\s*\d+(?:\.\d+)?\s*%/gu, " ")
     .replace(/(?:少卖|多卖|减少|下降|下滑|下跌|增加|增长|掉了|跌了)了?\s*\d+(?:\.\d+)?\s*(?:台|%|万元|元)/gu, " ");
   // The shared receipt verifier checks a leading brand against a full model,
@@ -71,8 +81,13 @@ function args({ prompt, models, category, channel, channels = [], dates = [], di
     const value = modelText(model);
     rest = rest.replaceAll(value, value.includes("-") ? "⟐" : "本款");
   }
+  const choice = tradeoff({ prompt });
+  if (choice) {
+    requireInput(!sibling && !/下周.{0,6}(?:销量|成交|数据|价格预测)/u.test(rest), "请给出本款的行动选择，暂不预测下周成交。");
+    rest = rest.replace(/下周|只能|只做|只选|一件事|一项|一个|三选一|二选一|取舍|卖点|宣传页|文案|首屏|调整|改价|改|不动|动|维持现状|暂缓|依据|根据|决定|怎么选|验证|我(?!品|们|方)|该怎么做|选/gu, " ");
+  }
   const windows = rest.match(/(?:最近|近|过去|前)?(?:\d+|[一二两三四五六七八九十]+)周/gu) ?? [];
-  requireInput(dates.every(s => windows.includes(s)) && windows.length <= 2 && windows.every(s => /^(最近|近|过去|前)?[四4]周$/u.test(s)) &&
+  requireInput(dates.every(s => windows.includes(s) || choice && s === "下周") && windows.length <= 2 && windows.every(s => /^(最近|近|过去|前)?[四4]周$/u.test(s)) &&
     !windows[0]?.startsWith("前") && (windows.length < 2 || windows[1].startsWith("前")) &&
     !/同比|[上本下这每当]周|[天月季年]|截至|截止|\d{2}W\d+|前期对|上期|[0-9]日/u.test(rest),
     "经营诊断按最近四周对照前四周，请确认这一时间范围。");
@@ -100,8 +115,24 @@ function present(data, { prompt = "" } = {}) {
     "建议核对同渠道相同链接的在售、库存和到手权益，按末周份额复核顺序。",
     "建议对照同门和竞品报送及活动记录，核实反向变化是否持续。",
   ] : ["建议先核对报送与在售记录，量额齐全后重算。"];
-  return { subjects: [data.own.identity.model, ...(data.sibling ? [data.sibling.model] : [])],
-    headline: rows[Number(amount)].detail, primary, optional: rows.slice(3 + 3 * groups.length), actions };
+  const subjects = [data.own.identity.model, ...(data.sibling ? [data.sibling.model] : [])];
+  const tail = rows.slice(3 + 3 * groups.length);
+  const start = tail.findIndex(r => r.label === "下周只做一件事");
+  if (start >= 0 && data.business_review) {
+    const [decision, basis, validate, ...watch] = tail.slice(start);
+    if (tradeoff({ prompt })) {
+      const focus = watch.filter(r => r.label === data.business_review.channel + "重点跟踪");
+      const details = primary.slice(1 + 2 * groups.length);
+      return { subjects, headline: decision.detail, primary: [basis, validate, ...focus, ...primary.slice(0, 1 + 2 * groups.length)],
+        optional: [...details, ...tail.slice(0, start)].slice(0, 9),
+        actions: [["internal", "analysis"].includes(data.business_review.proof_use)
+          ? "建议保留原页面，内部核对完成前不投放。" : "建议按原渠道保留对照，核实执行条件后再决定是否扩大。"] };
+    }
+    const optional = [...primary.splice(1 + 2 * groups.length), ...tail.slice(0, start)].slice(0, 9);
+    primary.splice(1 + groups.length, 0, ...watch);
+    return { subjects, headline: rows[Number(amount)].detail, primary, optional, actions };
+  }
+  return { subjects, headline: rows[Number(amount)].detail, primary, optional: start < 0 ? tail : tail.slice(0, start), actions };
 }
 
-export default { match, args, verify, present };
+export default { match, args, verify, present, tradeoff };

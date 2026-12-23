@@ -115,6 +115,17 @@ export async function plan(prompt, classify, resume, modules, pricing) {
   requireThat(!pricing || !resume, "请单独确认试算或选款条件，不能沿用选款回复。");
   requireThat(typeof prompt === "string" && prompt.trim() && prompt.length <= 1800);
   requireThat(!hasUnresolvedVariant(prompt), "款型信息还未确认，请提供包含后缀的完整型号。");
+  // Only an unqualified single-model request can use this combined view.
+  // Keep explicit peers, channel filters, price scenarios and follow-ups intact.
+  if (!resume && !pricing) {
+    const codes = explicitModels(prompt);
+    const topic = modelText(prompt).replace(codes[0], "").replace(/[\s,!?。]/gu, "");
+    if (codes.length === 1 && /^(?:请|帮我)?(?:看一下|分析一下)?(?:我的产品|这款|的)?(?:经营五问|经营诊断|最近经营得怎么样|哪些竞(?:品|争对手)正在对我产生威胁|与竞品相比有什么优势和不足|卖点是否需要调整|价格是否需要调整(?:为什么)?)$/u.test(topic)) {
+      const request = codes[0] + " 经营诊断";
+      const task = planStudy(request, conditions(request), intent, undefined, modules);
+      if (task?.question === "BA-06") return { ...task, prompt, weekly: true };
+    }
+  }
   const restrictedChannel = /只看\s*(?:专业|平台)电商/u.test(prompt);
   const constraints = conditions(prompt);
   const store = /(?:京东|天猫|苏宁|拼多多|抖音|淘宝|快手|线下|自营店|旗舰店)/.test(prompt);

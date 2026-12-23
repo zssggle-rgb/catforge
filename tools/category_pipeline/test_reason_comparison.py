@@ -42,6 +42,20 @@ def model(stage, question, batch):
 
 
 class TestReason(unittest.TestCase):
+    def test_prior_relation_alone_does_not_count_as_a_review(self):
+        data = self.pool()
+        data["graph"]["products"]["a"]["fields"]["f"]["paths"] = {"v": {"reasons": ["h"]}}
+        for pair in data["graph"]["pairs"]["a"].values():
+            pair["axes"]["f"]["both"] = ["v"]
+        graph, votes, stats = job.build(data, ["a"], model, 1)
+        self.assertEqual(stats["main_checked"], 2)
+        self.assertEqual(stats["sent_coverage"], 2)
+        ledger = graph["products"]["a"]["dispatch"]
+        self.assertEqual(ledger["waves"][0][0], ["h", "b", "coverage"])
+        ledger["waves"][0][0][-1] = "partial"
+        with self.assertRaises(ValueError):
+            check.verify(graph, data, ["a"], votes)
+
     @staticmethod
     def pool():
         data = sample()
