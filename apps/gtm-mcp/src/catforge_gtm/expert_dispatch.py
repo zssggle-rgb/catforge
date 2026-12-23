@@ -116,8 +116,8 @@ def _study(snapshots, q, question):
                 args["own_skus"] = [value if value in snap.catalog.grant.own else unique(snap, "own", value)
                                     for value in q.own_skus]
             if snap.category_pack:
-                from .category_reports import relations
-                return relations(snap, q.model_copy(update={"own_skus": args.get("own_skus")}), private=True)
+                from .business_watch import relationship_brief
+                return relationship_brief(snap, q.model_copy(update={"own_skus": args.get("own_skus")}))
             data = explain_impact(snap, ImpactRequest.model_validate(args))
     if snap.category_pack:
         from .category_reports import study

@@ -67,7 +67,7 @@ def _order(d: Definition):
     return prefix, int(number or "0"), d.code
 
 
-def _specification(material, info, title):
+def _specification(material, info, title, excerpts=()):
     """Flag scope checks, never decide that a capability is present or absent."""
     value, label = known(material.value), info.label
     caution = None
@@ -80,8 +80,11 @@ def _specification(material, info, title):
             caution = f"{label}的单位和统计口径待核，暂不换算或比较。"
         else:
             caution = f"「{title}」关联的{label}分类口径待核。"
-    elif label == "颜色" and str(value) not in title and re.search("[白灰黑银金蓝红绿粉]面板", title):
-        caution = f"厂家写「{title}」，登记颜色为「{value}」。需核对面板与整机的颜色口径。"
+    elif label == "颜色":
+        conflict = next((text for text in (title, *excerpts) if str(value) not in text
+                         and re.search("[白灰黑银金蓝红绿粉][^，。；、]{0,4}面板", text)), None)
+        if conflict:
+            caution = f"厂家写「{conflict}」，登记颜色为「{value}」。需核对面板与整机的颜色口径。"
     elif value in ("无", "否") and len(label) > 2 and label.endswith(("方式", "功能")) and label[:-2] in title:
         caution = f"厂家写「{title}」，{label}登记为「{value}」。需核对功能与配件的登记范围。"
     return Specification(material=material, definition=info, caution=caution)
@@ -106,13 +109,14 @@ def _points(k: Knowledge, nodes, gaps):
         else:
             field = edge.evidence["field"]
             require(material.kind == "parameter" and material.label == field, "参数引用和登记字段不一致")
-            specs[point.code][field] = _specification(
-                material, k.parameters.get(field, ParameterInfo()), point.attributes["name"])
+            specs[point.code][field] = material
     result = {}
     for d in sorted(nodes.values(), key=_order):
         code, a = d.code, d.attributes
         require(code not in result and quotes[code], "卖点编号不唯一或缺少原文")
-        fields = tuple(specs[code][f] for f in sorted(specs[code]))
+        excerpts = tuple(q.excerpt for q in quotes[code].values())
+        fields = tuple(_specification(specs[code][f], k.parameters.get(f, ParameterInfo()), a["name"], excerpts)
+                       for f in sorted(specs[code]))
         scope = "linked_parameters" if fields else "manufacturer_only"
         for spec in fields:
             if spec.caution:

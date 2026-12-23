@@ -3,11 +3,39 @@ import test from "node:test";
 import { Clarify, plan } from "./task.mjs";
 import { dispatch } from "./dispatch.mjs";
 import { hasStudyIntent } from "./study.mjs";
+import { checkNamedBrands } from "./study-kit.mjs";
 const { default: study } = await import("./studies/BA-06.mjs");
 
 const route = prompt => plan(prompt, () => assert.fail("unexpected classifier"));
 const query = { own: "容声505", lookup: "model", view: "diagnosis" };
 const original = "容声505销量下降，应该先查市场还是先查自己？";
+
+test("one reversible action or market diagnosis uses BA-06, preserving unsupported filters", async () => {
+  const names = [["BCD-428RX", "甲牌 BCD-428RX"]];
+  checkNamedBrands("下周冰箱 BCD-428RX 怎么选", names);
+  assert.throws(() => checkNamedBrands("下周冰箱乙牌 BCD-428RX 怎么选", names), Clarify);
+  for (const prompt of ["下周冰箱 BCD-428RX 只能做一件事，我应该先改卖点、调价还是先不动？根据什么做决定，怎么验证？",
+    "冰箱 BCD-428RX 最近四周销量为什么变了，是大盘一起变还是我们掉队？两个渠道分开看。"]) {
+    const task = await route(prompt);
+    assert.equal(task.question, "BA-06");
+    assert.equal(task.args.own, "BCD-428RX");
+    assert.equal(task.args.channel, undefined);
+    await assert.rejects(route(prompt + "只看华北区。"), Clarify);
+    await assert.rejects(route(prompt + "按上周。"), Clarify);
+  }
+});
+
+test("diagnosis accepts conversational requests without dropping business filters", async () => {
+  for (const request of ["做个经营诊断", "做一次经营诊断", "来一个经营诊断", "做一下经营分析"]) {
+    const prompt = "洗衣机 XQ-832A " + request + "，最近四周和前四周相比，是大盘还是自身问题？";
+    const result = await route(prompt);
+    assert.equal(result.question, "BA-06");
+    assert.equal(result.args.own, "XQ-832A");
+    for (const qualifier of ["只看华北区", "只看专卖店", "排除低价位", "只看上周"]) {
+      await assert.rejects(route(prompt + qualifier), Clarify);
+    }
+  }
+});
 
 test("BA-06 routes the original and informal diagnostic questions without extra tool inputs", async () => {
   for (const prompt of [original, "容声505为什么掉量？", "容声505最近少卖这么多，是市场问题吗？",

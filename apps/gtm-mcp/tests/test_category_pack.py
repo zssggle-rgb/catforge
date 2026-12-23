@@ -9,7 +9,7 @@ from catforge_gtm.catalog import Grant
 from catforge_gtm.categories import RoutingError
 from catforge_gtm.category_pack import LAYERS, configured
 from catforge_gtm.category_reports import _directions, _pair_context, enrich
-from catforge_gtm.expert_dispatch import CategoryImpact, CategoryProfile, dispatch
+from catforge_gtm.expert_dispatch import CategoryImpact, CategoryPair, CategoryProfile, dispatch
 from catforge_gtm.public_contract import Pair, Scope, Single
 from catforge_gtm.public_report import Document
 from catforge_gtm.public_api import public_application
@@ -46,10 +46,13 @@ def _profile(sku, model):
                     q: dict(question="能否齐平", compare="能否和橱柜齐平", codes=["VD"])})
 
 
-def _pack(tmp_path, snap, monkeypatch, *, bad_scope=False, foreign=False):
+def _pack(tmp_path, snap, monkeypatch, *, bad_scope=False, foreign=False, anchored=False):
     scope = dict(category_code=CODE, project_id=snap.scope.project_id, version="demo")
     graphs = {k: {"scope": scope} for k in LAYERS}
     profiles = {k: _profile(k, snap.catalog.products[k].model) for k in ("A", "B", "X", "peer-0")}
+    if anchored:
+        for k, p in profiles.items():
+            p["demand"][k + "/R1"]["response"]["edges"]["S1"]["anchors"] = ["E1.1"]
     members = {k: dict(segment="seg") for k in (*profiles, "peer-1")}
     graphs["markets"].update(schema="category-segments-v1", members=members, segments={"seg": {"name": "示例"}})
     if bad_scope:
@@ -113,6 +116,16 @@ def test_immutable_isolated_projection_and_roles(tmp_path, monkeypatch):
     assert "peer-0" not in snap.catalog.products
     assert read_market_map(snap).members[0].market == "示例"
     assert "对方依据不足" in _pair_context(snap, "A", "X")[1][0][1]
+    for sku in ("A", "X"):
+        snap.category_pack.routes[sku] = [dict(sku=sku, axes=["VD"], point="S1", title="柜门齐平",
+                                                label="平嵌", concern="齐平安装", text="柜门齐平",
+                                                reasons=["H1"], ref="E1.1", standard=sku + "/R1",
+                                                evidence_id="source-" + sku)]
+    pair = dispatch(snapshots, CategoryPair(own="A", competitor="X", category_code=CODE,
+                    prompt="顾客在意齐平安装，两款怎么选？", plan=True, with_evidence=True, compact=True,
+                    view="competitive_comparison"))
+    assert "选购取舍" in pair.manager_report and all(x.startswith("建议") for x in pair.next_checks)
+    assert [r["sku"] for r in pair.record["category"]["requested"]] == ["A", "X"]
     assert "主要跟踪第1位" in _directions(snap.category_pack, "B", "X")
     assert "指定比较" in _directions(snap.category_pack, "A", "B")
     brief = dispatch(snapshots, CategoryImpact(own="A", view="both", compact=True, plan=True,

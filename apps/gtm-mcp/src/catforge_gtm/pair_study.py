@@ -17,14 +17,15 @@ _SIZE = re.compile(
     r"(?P<object>机身|整机|柜位|柜体|橱柜|预留|开口|空间)?(?:的)?(?P<axis>宽|厚|深)(?:度)?"
     r"(?P<limit>不超过|最多|不能超过|只有|上限为?|最大为?|限制在|不得超过|≤|仅|为)?"
     r"(?P<n>[0-9]{1,5}(?:\.[0-9]{1,3})?)(?P<unit>厘米|毫米|cm|mm)(?P<after>以内|以下)?")
-_INSTALL = r"宽|厚度|深度|机身厚|机身深|嵌|柜|装下|安装|贴墙|散热|占地|开门"
+_INSTALL = (r"宽度|机身宽|整机宽|哪款宽|宽(?=\s*(?:\d|不超过|最多|上限|多少|[?？]|$))"
+            r"|厚度|深度|机身厚|机身深|嵌|柜|装下|安装|贴墙|散热|占地|开门")
 _SALES = r"卖[得的了出]|销量|销售|销额|量价|成交|降幅|增长|经营|份额|走势|趋势|环比|业绩"
 _PRICE = r"均价|价差|价格|差价|更贵|便宜|贵多少|贵在哪|为什么贵|降价|涨价"
 _BUDGET = r"到手|预算|买到|可购|链接"
 _CHOICE = r"怎么选|如何选|选哪|取舍|更适合|区别|差异|优劣|优缺点|产品力|配置|卖点|功能|谁更好"
 # Keywords select the topic, never create a new correspondence between two graph questions.
 _TOPICS = (_INSTALL, r"净化|杀菌|除菌|净味|除味", r"串味|双系统|独立制冷", r"速冻|冷冻|冻力",
-           r"收纳|分区|抽屉|变温", r"保湿|保鲜|锁鲜", r"能效|耗电|节能|省电", r"容量|容积",
+           r"收纳|分区|抽屉|变温", r"保湿|保鲜|锁鲜", r"能效|耗电|节能|省电|能耗", r"容量|容积",
            r"外观|面板|颜值|颜色", r"静音|噪[声音]", r"制冰", r"售后|保修", r"智能|远程")
 
 
@@ -308,12 +309,16 @@ def _trade(full, prompt, labels):
     return sections, answers
 
 
+def requested_topics(prompt):
+    return [p for p in _TOPICS if re.search(p, normalized(prompt))]
+
+
 def build(full: CompetitiveReport, prompt: str) -> Draft:
     left, right = full.comparison.left.identity, full.comparison.right.identity
     labels = (left.brand, right.brand) if left.brand and right.brand and left.brand != right.brand else (
         name(left), name(right))
     prompt = normalized(prompt)
-    requested = [p for p in _TOPICS if re.search(p, prompt)]
+    requested = requested_topics(prompt)
     business = bool(re.search(_SALES + "|" + _PRICE, prompt))
     choice = bool(requested or re.search(_CHOICE + "|" + _BUDGET, re.sub("价格差异|销量差异|销售额差异", "", prompt)))
     if not choice and not business:
@@ -328,7 +333,7 @@ def build(full: CompetitiveReport, prompt: str) -> Draft:
     if choice:
         if re.search(_BUDGET, prompt):
             checks.append("建议先核实同日、同平台双方链接的可购价格和优惠条件。")
-        if _INSTALL in requested or any(re.search(_INSTALL, s.label) for s in products):
+        if _INSTALL in requested or (not requested and any(re.search(_INSTALL, s.label) for s in products)):
             checks.append("建议按安装图逐项核对预留尺寸、散热和开门空间。")
         elif not checks:
             checks.append("建议核对同一选购条件下双方的厂家依据和实测口径。")

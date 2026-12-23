@@ -5,6 +5,7 @@ from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal, localcontext
 from typing import Literal
 
 from .business_performance import BusinessPerformance, Period, WindowChange, read_business_performance
+from .business_watch import Watch, watch
 from .catalog import Product, ProductScope, Record, Selector, Text, require
 from .comparison import compare_products
 from .competitive_comparison import CompetitiveComparison, read_competitive_comparison
@@ -50,6 +51,7 @@ class PriceAdjustment(Record):
     apply_checks: tuple[Text, ...]
     rollback_checks: tuple[Text, ...]
     gaps: tuple[Text, ...]
+    operating_watch: Watch | None = None
 
 
 class PriceThreshold(Record):
@@ -273,4 +275,9 @@ def read_price_adjustment(snapshot: Snapshot, own: Selector, *, channel: str, st
         pair = read_competitive_comparison(snapshot, comparison, channel=channel)
     other = read_business_performance(snapshot, sibling, channel=channel, version=performance.version) if sibling else None
     snapshot.check_current()
-    return build_price_adjustment(performance, channel, step_pct=step_pct, position=position, comparison=pair, sibling=other)
+    plan = build_price_adjustment(performance, channel, step_pct=step_pct, position=position, comparison=pair, sibling=other)
+    if plan.price_options and not competitor and snapshot.category_pack:
+        observed = watch(snapshot, performance)
+        if observed and len(observed.channels) == 1:
+            return plan.model_copy(update={"operating_watch": observed})
+    return plan

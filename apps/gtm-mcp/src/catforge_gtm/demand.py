@@ -31,7 +31,13 @@ class ContextItem(Target):
     tags: tuple[Target, ...]
 
 
+class Anchor(Quote):
+    ref: Text
+    reasons: tuple[Text, ...]
+
+
 class Response(Record):
+    anchors: tuple[Anchor, ...] | None = None
     point: Target | None
     statement: str | None
     common: tuple[Target, ...]
@@ -152,12 +158,13 @@ class _Links:
         return tuple(sorted(result.values(), key=lambda x: (len(x.code), x.code)))
 
     def response(self, q, key, path, tags):
-        point, statement, quotes = None, None, []
+        point, statement, quotes, anchors = None, None, [], None
         if path.point:
             matches = list(self.targets(q.node, "直接回应购买问题", "sku_parsed_selling_point",
                                         **key, point=path.point))
             require(len(matches) == 1, "本题直接卖点缺失或重复")
-            d, _ = matches[0]
+            d, relation = matches[0]
+            anchors = relation.get("anchors")
             require(d.code == path.point and d.attributes["name"] == path.response, "直接卖点不匹配")
             point, statement = _target(d, path.response), d.attributes.get("statement")
             for edge in self.edges[d.node, "提炼自"]:
@@ -167,7 +174,7 @@ class _Links:
                 if m.kind in ("positioning", "selling_point"):
                     quotes.append(Quote(evidence_id=m.evidence_id, excerpt=edge.evidence["excerpt"]))
             require(quotes, "直接回应缺少产品原文")
-        return Response(point=point, statement=statement, quotes=quotes, support=path.support,
+        return Response(point=point, statement=statement, quotes=quotes, support=path.support, anchors=anchors,
                         prerequisites=path.prerequisites, common_codes=path.common,
                         common=[tags[c] for c in path.common if c in tags])
 

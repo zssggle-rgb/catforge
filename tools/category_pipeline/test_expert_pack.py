@@ -78,3 +78,25 @@ class ExportTest(TestCase):
         with self.assertRaises(ValueError):
             self.export()
         self.assertFalse(self.out.exists())
+
+    def test_scoped_support(self):
+        doc = dict(provenance=dict(source_conflicts=[], unresolved={}, pending={"S3": "review"},
+                                   removed_support={"H1": ["S2"]}),
+                   groups=dict(reasons=dict(view=dict(disagreements={"H2": ["role"]}),
+                                            value=dict(whole={"H1": dict(points=["S1", "S2", "S3"]),
+                                                              "H2": dict(points=["S2"])}))),
+                   identity=dict(self.graph["scope"], sku="unit"), source_sha256="x")
+        sku = self.src / "sku-unit.json"
+        write_state(sku, doc)
+        manifest = self.src / "intake.json"
+        write_state(manifest, dict(order=dict(run_id="r"), scope=self.graph["scope"],
+                                   accepted=dict(unit=dict(sha256=digest(sku)))))
+        self.graph["assets"]["intake"] = dict(run="r", sha256=digest(manifest))
+        self.graph["products"]["unit"]["source"] = "x"
+        rows = pack.scope_products(self.graph, manifest)
+        self.assertEqual(rows["unit"]["decision_support"], {"H1": ["S1"]})
+        self.graph["products"]["unit"]["source"] = "y"
+        with self.assertRaises(ValueError):
+            pack.scope_products(self.graph, manifest)
+        doc["provenance"]["unresolved"] = {"unknown": True}
+        self.assertEqual(pack.decision_support(doc), {})

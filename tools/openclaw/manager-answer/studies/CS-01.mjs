@@ -134,6 +134,20 @@ function verifyReview(s, i, detail) {
     detail.includes(message.reason) && claim.limits.every(x => detail.includes(x)));
   const active = action === "lead" || action === "support";
   const eligible = active && audiences.length && r.scenes.length && r.benefits.length;
+  for (const path of routes) {
+    if (path.anchors == null && path.use == null) continue;
+    check(["analysis", "internal", "draft"].includes(path.use) && Array.isArray(path.anchors));
+    const linked = new Set(path.anchors.flatMap(a => a.reasons));
+    check(path.anchors.every(a => a.ref && point.quotes.some(q =>
+      q.evidence_id === a.evidence_id && q.excerpt === a.excerpt)));
+    if (path.use !== "analysis") {
+      check(path.scenes.length && path.benefits.length && path.benefits.every(b => linked.has(b.code)) &&
+        point.evidence_scope !== "check_parameters" && !specs.some(([, caution]) => caution));
+      if (path.use === "draft") check(Object.keys(path.local_audiences).length || path.audiences.length);
+      else check(detail.includes("仅供内部样机核验") && detail.includes(path.concern));
+    }
+    if (path === r && path.use !== "draft") check(!claim.suggestion && action !== "lead");
+  }
   check(eligible ? claim.suggestion && detail.includes(claim.suggestion) : claim.suggestion === null);
   if (active) check(!specs.some(([, caution]) => caution) && !/不支持|单位待核|参数待核|配置待核|证据不足|不成立|冲突/.test(r.upstream_support));
   const payload = [s.version, s.scope, product, s.focus_need, s.message_focus, s.selection, claim, projected,
@@ -250,12 +264,15 @@ function present(data, ctx) {
   const s = data.strategy, rows = data.report.findings, messages = s.messages;
   const first = (action, direct = false) => rows[messages.findIndex(m => m.action === action && (!direct || m.routes.length))];
   const lead = first("lead"), support = first("support"), hold = first("hold", true), weak = first("deemphasize");
-  const primary = [lead, hold ?? first("hold"), support, weak].filter(Boolean);
+  // Keep supported alternatives visible even when the model chooses no extra section.
+  const core = messages.flatMap((m, i) => m.routes.some(r => ["internal", "draft"].includes(r.use) &&
+    r.benefits.some(b => b.section === "core")) && rows[i] !== lead ? [rows[i]] : []);
+  const primary = [...new Set([lead, ...core.slice(0, 3), hold ?? first("hold"), support, weak].filter(Boolean))];
   if (!primary.length && s.unmapped_originals.length) primary.push(rows[messages.length]);
   const optional = rows.filter((row, i) => !primary.includes(row) && messages[i]?.routes.length).slice(0, 2);
   return { subjects: [s.product.model], primary, optional, actions: [
     lead ? "建议拿当前物料核对首位候选、厂家原文和适用条件。" : "建议先补齐同题客群、场景和产品依据，再定主卖点。",
-    "建议在同一渠道向同类受众比较原稿和调整稿的理解情况。",
+    lead ? "建议先审核首位候选，内部核验项不参与对外投放。" : "建议保留现有页面，先核对厂家原文及适用条件。",
   ] };
 }
 

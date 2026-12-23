@@ -200,6 +200,9 @@ def check_dispatch(product, source, counts, docs):
             if t not in main:
                 require(kind == ("joint" if h in risks.get(t, []) else "outside") and trial.get("echoes")
                         and row["role"] == "核心", "榜外范围错误")
+            elif kind == "coverage":
+                require(row["role"] == "核心" and trial["prior"] and not any(u == t for _, u in sent),
+                        "主要方向补查须为有旧关联且从未送判的核心项")
             elif h in gaps:
                 if not seen:
                     require(kind in ("first", "weak"), "首查归类错误")
@@ -213,6 +216,8 @@ def check_dispatch(product, source, counts, docs):
                         and not trial["prior"], "补查范围错误")
             sent.add((h, t))
             counts["sent_" + kind] += 1
+    counts["main_directions"] += len(main)
+    counts["main_checked"] += len({t for _, t in sent} & main)
     def partial(h, t):
         vote = rows[h]["trials"][t].get("review", {})
         action = vote.get("action")

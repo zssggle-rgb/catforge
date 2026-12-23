@@ -87,6 +87,25 @@ test("card preserves data as plain text and separates all model variants", () =>
   assert.throws(() => managerCard({ ...data, report: "测".repeat(12000) }), /too large/);
   assert.throws(() => managerCard({ ...data, question: "unknown" }));
 });
+test("long structured reports keep every fact in order and leave checks visible", () => {
+  const sections = Array.from({ length: 78 }, (_, i) => ({
+    label: "证据" + i, body: "跨期对照".repeat(10), importance: i === 37 ? "核查" : "详情",
+  }));
+  const render = rows => managerCard({
+    ...fixture(), question: "BA-06", headline: "判断", sections: rows,
+    report: ["判断", ...rows.map(s => s.label + "　" + s.body)].join("\n\n"),
+  });
+  const card = render(sections);
+  assert.ok(Buffer.byteLength(JSON.stringify(card)) <= 28000);
+  const panels = card.body.elements.filter(x => x.tag === "collapsible_panel");
+  assert.equal(panels.length, 2);
+  assert.deepEqual(panels.flatMap(p => p.elements.map(x => x.text.content)),
+    sections.filter(s => s.importance === "详情").map(s => s.label + "　" + s.body));
+  assert.ok(card.body.elements[2].text.content.startsWith("证据37　"));
+  assert.equal(render(sections.slice(0, 3)).body.elements[1].header.title.content, "证据0");
+  assert.throws(() => render([...sections, ...sections, ...sections]), /too large/);
+});
+
 test("front of the card keeps the right period, model index, sales, share and unknowns", () => {
   const data = preview();
   const scope = "优先核查 甲渠道 我方 X 份额下降。共2款候选。去重关联2款我品。" +

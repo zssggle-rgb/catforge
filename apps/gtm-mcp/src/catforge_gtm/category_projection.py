@@ -1,6 +1,6 @@
 """Project authorised category evidence into T2. Never borrow a missing link from another edition."""
 from collections import defaultdict
-from copy import copy
+from copy import copy, deepcopy
 
 from .catalog import Material, require
 from .choices import Alternative, Choices
@@ -18,7 +18,34 @@ def _materials(b):
                        label=item["field"], value=item["raw"])
 
 
-def _profile(profile, product, b, roles, market, drivers, materials):
+def _direct_evidence(b, sku, points):
+    """Keep the exact source intersection per question, never per product."""
+    direct = defaultdict(dict)
+    for key, row in b["demand"].items():
+        for code, edge in row.get("response", {}).get("edges", {}).items():
+            local = key.removeprefix(sku + "/") + "/" + code
+            if code not in points or edge["role"] != "直接回应" or local in b.get("held_links", {}):
+                continue
+            anchors = []
+            for ref in b["points"][code]["basis"]:
+                passage = b["passages"].get(ref)
+                if not passage or ref not in edge.get("anchors", ()):
+                    continue
+                slot = passage["slot"]
+                source = b["sources"].get(slot)
+                phrase = passage.get("text") or ""
+                if (not source or not ref.startswith(slot + ".") or source["kind"] != "selling_point"
+                        or source["evidence_id"] != passage["evidence_id"] or not phrase.strip()
+                        or not any(phrase in (source.get(k) or "") for k in ("description", "title"))):
+                    continue
+                reasons = [h for h, item in b["reasons"].items()
+                           if key in item["standards"] and ref in item["refs"]]
+                anchors.append(dict(ref=ref, evidence_id=passage["evidence_id"], excerpt=phrase, reasons=reasons))
+            direct[key][code] = anchors
+    return direct
+
+
+def _profile(profile, product, b, roles, market, drivers, materials, *, blocked=False):
     sku = product.sku
     evidence = {m.evidence_id: m for m in materials}
 
@@ -51,11 +78,13 @@ def _profile(profile, product, b, roles, market, drivers, materials):
             if item:
                 link("parsed", node, item["evidence_id"], "关联本款参数", field=item["field"])
 
+    paths_by_key = _direct_evidence(b, sku, points)
     groups = defaultdict(list)
     for h, reason in b["reasons"].items():
-        members = [code for code in points if set(reason["refs"]) & set(b["points"][code]["basis"])
-                   and any(b["demand"].get(k, {}).get("response", {}).get("edges", {}).get(
-                       code, {}).get("role") == "直接回应" for k in reason["standards"])]
+        matches_by_key = {k: [c for c in paths_by_key[k]
+                              if set(reason["refs"]) & set(b["points"][c]["basis"])]
+                          for k in reason["standards"]}
+        members = [c for c in points if any(c in codes for codes in matches_by_key.values())]
         # A manufacturer's benefit can be well sourced before the corresponding
         # purchase question is known. Do not invent a consumer relation or break ties.
         if not reason["standards"] and reason["refs"]:
@@ -70,8 +99,9 @@ def _profile(profile, product, b, roles, market, drivers, materials):
         link("battlefield", product.node, node, role, group=h)
         for code in members:
             link("battlefield", node, points[code], "产品分组卖点", group=h, point=code)
-        for key in reason["standards"]:
-            groups[key].append(h)
+        for key, codes in matches_by_key.items():
+            if codes:
+                groups[key].append(h)
 
     for key, row in b["standards"].items():
         number = key.rsplit("/", 1)[-1]
@@ -99,11 +129,11 @@ def _profile(profile, product, b, roles, market, drivers, materials):
         for vp in fields:
             link("battlefield", vp, key, "购买问题支持入场", field=vp, question=number)
         paths = []
-        direct = [c for c, edge in response.get("edges", {}).items()
-                  if c in points and edge["role"] == "直接回应"]
+        direct = paths_by_key[key]
         for code in direct or [None]:
             if code:
-                link("parsed", key, points[code], "直接回应购买问题", **ev, point=code)
+                link("parsed", key, points[code], "直接回应购买问题", **ev, point=code,
+                     anchors=[] if blocked else direct[code])
             paths.append(Standard(position=1, criterion=number, standard=row["compare"] or concern,
                                   common=common, point=code, response=b["points"][code]["name"] if code else None,
                                   prerequisites=(), support=response.get("state"),
@@ -124,6 +154,9 @@ def build_projection(snapshot, root, markets, drivers, roles, basis, digest):
     edition = Edition(graph="category-expert-v1", version=root["edition"], entry="category-expert-v1",
                       manifest_sha256=digest, review_status=root["review_status"])
     index = Index(versions=dict.fromkeys(("parsed", "audience", "scene", "task", "criterion", "battlefield"), edition))
+    # load_index verified this release's project, category, version and digest.
+    # Carry only its field definitions, never profiles or relations from the old edition.
+    index.parameters = deepcopy(snapshot.knowledge.parameters)
     catalog = copy(snapshot.catalog)
     catalog.products, catalog.materials = {}, {}
     cards = {}
@@ -156,9 +189,11 @@ def build_projection(snapshot, root, markets, drivers, roles, basis, digest):
                                                   name=topics[vp], role={"lead": "主打", "option": "可选"}[field["level"]],
                                                   basis=root["edition"]))
         catalog.materials[sku] = tuple(_materials(b))
-        _profile(profile, product, b, r["fields"], name, drivers, catalog.materials[sku])
+        blocked = bool(set(meta["limits"]) & {"source_conflicts", "disagreement", "removed_support"})
+        _profile(profile, product, b, r["fields"], name, drivers, catalog.materials[sku], blocked=blocked)
         reasons = {h: {**b["reasons"][h], "factors": item["factors"],
-                       "quotes": [b["passages"][ref] for ref in item["refs"] if ref in b["passages"]]}
+                       "quotes": [dict(b["passages"][ref], ref=ref)
+                                  for ref in item["refs"] if ref in b["passages"]]}
                    for h, item in meta["reasons"].items()}
         cards[sku] = dict(state=meta["profile_state"], limits=meta["limits"], market=name, segment=segment,
                           fields=r["fields"], reasons=reasons, position=b.get("position"),
@@ -173,7 +208,7 @@ def attach_needs(index, catalog, cards, graph):
         node = catalog.products[sku].node
         local = graph["products"][sku]
         require(local["source_sha256"] == card["source"], "需求与产品资料版本不符")
-        sources = {m.evidence_id for m in catalog.materials[sku] if m.kind == "audience_text"}
+        sources = {m.evidence_id: m for m in catalog.materials[sku] if m.kind == "audience_text"}
         audiences = defaultdict(list)
 
         def define(kind, tag):
@@ -186,7 +221,9 @@ def attach_needs(index, catalog, cards, graph):
             if source not in sources:
                 continue
             for tag, quote in group["quotes"].items():
-                if not quote or tag not in group["codes"]:
+                material = sources[source]
+                if (not quote or tag not in group["codes"] or not any(
+                        isinstance(v, str) and quote in v for v in (material.label, material.value))):
                     continue
                 define("audience", tag)
                 key = slot + "/" + tag
@@ -243,8 +280,18 @@ def read_peers(catalog, cards, topics, graph, edition):
     return Choices(edition, frozenset(cards), edges), rankings, broad, tuple(graph["tracking"]["weeks"])
 
 
-def read_differences(cards, graph):
-    return {(sku, peer): {h: {"decision": item["decision"], "evidence": item["evidence_pair"]}
+def read_differences(cards, graph, routes):
+    from .category_grounding import linked
+
+    def project(sku, peer, h, item):
+        row = dict(decision=item["decision"], evidence=item["evidence_pair"],
+                   state=item.get("inherited", "待核"))
+        if not row["evidence"] and row["state"] in ("未排入", "未召回"):
+            pair = linked(routes[sku], routes[peer], h, cards[sku]["reasons"][h]["factors"])
+            if pair:
+                row["reference"] = dict(left=pair[0], right=pair[1], status="同标准资料待核")
+        return row
+    return {(sku, peer): {h: project(sku, peer, h, item)
                           for h, item in data["reasons"].items() if h in cards[sku]["reasons"]}
             for sku, row in graph["products"].items() if sku in cards
             for peer, data in row["peers"].items() if peer in cards}
