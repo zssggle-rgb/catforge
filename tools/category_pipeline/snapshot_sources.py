@@ -57,6 +57,19 @@ def _asset(path, sha, report, parts, plan):
     return Asset(manifest=str(path), sha256=sha, run=name, program=plan["program_sha256"], files=pins)
 
 
+def _raw_asset(plan: dict, kind: str) -> Asset:
+    pin = plan[kind + "_sha256"]
+    source = read(Path(plan[kind]), pin)
+    run = source.get("event") or source.get("batch_key")
+    # A verified, unpublished ledger has no release event. Identify the exact
+    # manifest, including reconciliation and file hashes, without minting one.
+    if (not run and kind == "metrics" and source.get("published") is False
+            and source.get("status") == "verified"):
+        run = "verified-" + pin
+    require(isinstance(run, str) and run.strip(), "原始资料缺少可追溯的批次")
+    return Asset(manifest=plan[kind], sha256=pin, files={}, run=run, program="")
+
+
 def _parents(plan):
     for link, stage in PARENTS:
         key = "report_sha256" if stage == "needs" else (
@@ -144,10 +157,7 @@ def load(ref, workspace) -> Sources:
     assets["intake"] = _asset(Path(needs["manifest"]), needs["manifest_sha256"], intake, [], intake["order"])
     for kind in ("facts", "metrics"):
         # A raw fact snapshot and the projected competition facts are distinct assets.
-        pin = baseline[kind + "_sha256"]
-        source = read(Path(baseline[kind]), pin)
-        assets["raw_" + kind] = Asset(manifest=baseline[kind], sha256=pin, files={},
-                                      run=source.get("event") or source["batch_key"], program="")
+        assets["raw_" + kind] = _raw_asset(baseline, kind)
     recheck(assets)
     return Sources(data["scope"], assets, basis, emerging, intake, inputs["roster"], graphs["chain"],
                    graphs["purposes"], graphs["peers"], graphs["facts"], graphs["roles"],
