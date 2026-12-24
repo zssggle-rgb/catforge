@@ -25,6 +25,40 @@ def answer(stage, prompt, data):
 
 
 class PurposeTests(TestCase):
+    def test_refresh_reprojects_sealed_evidence_and_both_directions(self):
+        from chain_check import verify_relations
+        from chain_stages import refresh_relations
+        d = deepcopy(self.data)
+        d["scope"].update(brain_id="demo", source_id="test")
+        d["skus"] = sorted(d["docs"])
+        d["values"]["sources"] = {s: doc["source_sha256"] for s, doc in d["docs"].items()}
+        d["facets"] = []
+        d["roster"] = {s: dict(model_code=s, model_name=s, brand_name=s, own=s == "a", in_pool=True)
+                       for s in d["skus"]}
+        d["config"] = dict(market=dict(spec_fields=["type"], price_cuts=[300]))
+        d["params"] = {s: dict(type="mini") for s in d["skus"]}
+        d["weekly"] = [dict(model_code=s, period_label="26W01", channel="web",
+                            quantity_units="1", amount_cny="100") for s in d["skus"]]
+        full, _ = refresh_relations(d)
+        partial = deepcopy(d)
+        partial["weekly"] = partial["weekly"][:-1]
+        prior, changed = refresh_relations(partial, full)
+        self.assertIn("e", changed)
+        self.assertIn("a", changed)
+        restored, affected = refresh_relations(d, prior)
+        self.assertEqual(changed, affected)
+        self.assertEqual(restored, full)
+        self.assertFalse(refresh_relations(d, full)[1])
+        restored["peers"]["reverse"]["a"].append("a")
+        with self.assertRaises(ValueError):
+            verify_relations(restored, d)
+        prior["markets"]["scope"]["brain_id"] = "other"
+        with self.assertRaises(ValueError):
+            refresh_relations(d, prior)
+        d["audit"]["votes"].clear()
+        with self.assertRaises(ValueError):
+            refresh_relations(d)
+
     def setUp(self):
         scope = dict(project_id="p", category_code="AUDIO", version="v")
         docs, products, members = {}, {}, {}

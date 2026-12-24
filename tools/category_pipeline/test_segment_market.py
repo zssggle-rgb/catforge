@@ -17,7 +17,7 @@ def trade(sku, week, q, amount, channel="web"):
 
 class SegmentTests(TestCase):
     def test_base_scales_actual_price_and_unknown(self):
-        rules = dict(spec_fields=["form"], base_markets=[
+        rules = dict(spec_fields=["form"], capacity_field="size", capacity_unit="cm", base_markets=[
             dict(name="light", specs=[["台式"]]), dict(name="heavy", specs=[["落地"]]),
             dict(name="standalone", specs=[])])
         basis = dict(cuts={"light": [90], "heavy": [200]}, channels=["web", "retail"])
@@ -31,6 +31,8 @@ class SegmentTests(TestCase):
         members = result["members"]
         self.assertEqual([members[k]["price_band"] for k in "ABCE"], [0, None, 1, 0])
         self.assertEqual(members["E"]["spec"], "standalone")
+        self.assertIn("按实价比较", result["segments"][members["E"]["segment"]]["name"])
+        self.assertEqual(policy["capacity_unit"], "cm")
         self.assertIsNone(target("D", {"form": "-"}, rules, overrides))
         self.assertIsNone(target("D", self.data["params"]["E"], rules,
                                  overrides + [dict(when={"form": "-"}, market="light")]))

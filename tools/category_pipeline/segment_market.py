@@ -97,7 +97,9 @@ def cell(scope, cfg, parts, capacity_band, price_band):
     spec = " · ".join(parts)
     labels = [spec]
     for bounds, unit in ((capacity, cfg.get("capacity_unit", "")), (price, "元")):
-        if bounds:
+        if bounds is price and isinstance(cuts, dict) and not cuts[spec]:
+            labels.append("按实价比较")
+        elif bounds:
             labels.append(f"[{bounds[0] or '0'}, {bounds[1] or '∞'}){unit}")
     return code, dict(name=" · ".join(labels), spec=spec, capacity_band=capacity_band,
                       price_band=price_band, capacity_bounds=capacity, price_bounds=price)

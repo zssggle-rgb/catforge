@@ -89,12 +89,15 @@ def _fields(p, move, cfg):
 def _replacement(data, sku, result):
     p, move, cfg = data["products"][sku], data["moves"][sku], data["rules"]
     attrs = move["profile"]["attributes"]
-    spec = [attrs.get(k) for k in cfg["spec_fields"]]
-    targets = [x["name"] for x in cfg["base_markets"] if spec in x["specs"]]
-    for o in data["overrides"]:
-        if o.get("sku", sku) == sku and all(attrs.get(k) == v for k, v in o["when"].items()):
-            targets = [o["market"]]
-    require(targets == [move["market"]] and targets != [p["market"]] and
+    def text(v):
+        return str(v).strip() if v is not None else ""
+    targets = {o["market"] for o in data["overrides"] if o.get("sku", sku) == sku and o["when"]
+               and all(k in attrs and text(attrs[k]) == text(v) for k, v in o["when"].items())}
+    if not targets:
+        spec = [text(attrs.get(key)) for key in cfg["spec_fields"]]
+        require(all(v.casefold() not in {"", "-", "未知", "null"} for v in spec), "Unknown specification")
+        targets = {x["name"] for x in cfg["base_markets"] for row in x["specs"] if spec == list(map(text, row))}
+    require(targets == {move["market"]} and p["market"] not in targets and
             move["profile"]["sku"] == sku and move["profile"]["claims"] == p["profile"]["claims"],
             "Misclassified market or changed evidence")
     fields, members = _fields(p, move, cfg)

@@ -8,11 +8,13 @@ from decimal import Decimal
 
 from tools.fact_graph.review import hash_of
 from tools.metric_graph.availability import Inventory
-from tools.category_pipeline.market_policy import target
+from tools.category_pipeline.market_policy import compile_market, target
 from tools.metric_graph.bands import band_label
 from tools.metric_graph.pool import _profile, fields
 from tools.metric_graph.sources import _key, eligible_peer, identities, require, week
 from tools.value_battlefields.markets import compatible, positive
+
+from . import screen_check
 
 
 def impact(before, after):
@@ -82,32 +84,44 @@ def classify(sku, product, rules, overrides, *, archive=False):
     return dict(market=market["name"], spec=spec, fields=hits, reason="claim_screening")
 
 
-def prices(frozen):
+def _last_prices(frozen):
+    """Keep an explicitly dated observation per channel, never carry it over."""
     result = {}
+    seen = set()
     for row in frozen.controls:
         period = week(row["year"], row["week"])
-        if period != frozen.weeks[-1] or row["units"] is None or row["revenue"] is None:
+        key = row["model_code"], row["channel_type"]
+        require(period in frozen.weeks and (key, period) not in seen, "Duplicate or foreign weekly control")
+        seen.add((key, period))
+        if row["units"] is None or row["revenue"] is None:
             continue
         q, a = Decimal(row["units"]), Decimal(row["revenue"])
-        if q > 0 and a > 0:
-            result[row["model_code"], row["channel_type"]] = (float(a / q), hash_of(row))
+        if q > 0 and a > 0 and (key not in result or result[key]["period"] < period):
+            result[key] = dict(period=period, price=float(a / q), evidence_id=hash_of(row))
     return result
+
+
+def prices(frozen, last=None):
+    rows = _last_prices(frozen) if last is None else last
+    return {k: (v["price"], v["evidence_id"]) for k, v in rows.items() if v["period"] == frozen.weeks[-1]}
 
 
 def review(cfg, frozen, products, gaps, changes, domain, rules, overrides, approved):
     """Recompute both directions of affected neighbourhoods using published cuts."""
     basis = deepcopy(domain["segmentation"])
+    policy = compile_market(rules, basis, frozen.weeks, overrides)
+    basis["cuts"] = policy["price_cuts"]
     actual = {r["market"] for r in overrides if r.get("compare_actual")}
     for name in actual:
-        require(not basis["cuts"].get(name), "Cannot override published price bands")
-        basis["cuts"][name] = []
         basis["labels"][name] = ["按实价比较"]
     existing = defaultdict(set)
     for row in domain["members"]:
         existing[row["sku"]].add(row["name"])
     prev = {(r["anchor"], r["peer"]) for r in approved}
-    assignments = {s: classify(s, p, rules, overrides) for s, p in products.items()}
-    observed = prices(frozen)
+    assignments = {s: classify(s, p, policy, policy["overrides"]) for s, p in products.items()}
+    last = _last_prices(frozen)
+    observed = prices(frozen, last)
+    activity = {s: {ch: last.get((s, ch)) for ch in policy["channels"]} for s in changes if s in products}
     groups = {g for s in changes for g in existing[s]}
     groups.update(assignments[s]["market"] for s in changes if s in assignments)
     groups.discard(None)
@@ -144,12 +158,15 @@ def review(cfg, frozen, products, gaps, changes, domain, rules, overrides, appro
                                   controls=evidence))
     impacted = sorted([a, b] for a, b in prev if {a, b} & neighbours)
     affected = sorted(neighbours & products.keys())
-    return dict(schema="market-screen/v2", project_id=cfg.project, category_code=cfg.category, version=frozen.digest,
+    packet = dict(schema="market-screen/v2", project_id=cfg.project, category_code=cfg.category, version=frozen.digest,
                 review_status="pending", period=frozen.weeks[-1], changes=changes, exclusions=gaps,
+                activity=activity, market_policy=policy,
                 evidence_id=hash_of([rules, basis, overrides]), markets=sorted(groups),
                 profiles={s: products[s] for s in affected if s in changeset},
                 memberships={s: assignments[s] for s in affected}, uncalibrated=held,
                 previous=impacted, candidates=edges, old_members={s: sorted(existing[s]) for s in neighbours})
+    screen_check.verify(packet, frozen, products, domain, rules, overrides, approved)
+    return packet
 
 
 def verify_review(packet, products, *, archive=False):

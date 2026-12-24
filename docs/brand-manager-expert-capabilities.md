@@ -286,6 +286,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 
 ## MR-03
 
+[跨品类隔离验证 #350](../tools/graph_refresh/README.md#跨品类刷新350) 按基础市场核定价位边界和实价例外。已核收的购买理由和引文用于战场归属，未见近期成交保留缺口。
+
 [市场范围与产品布局](expert-qa/delivery-contract.md#市场范围与产品布局)区分市场成员和我方产品缺位，分别使用对应的研究程序。
 
 **品类市场地图**　[单题验收与 PR](https://github.com/zssggle-rgb/catforge/issues/161) · [接口与样例](../apps/gtm-mcp/market-map.md) · [报告程序](../apps/gtm-mcp/src/catforge_gtm/market_report.py) · [测试](../apps/gtm-mcp/tests/test_market.py)
@@ -391,6 +393,8 @@ PS-03（#190）核对同周的价序。“价格关系怎么定”问的是各�
 - **小奥第二批补接**　[分题入口](../tools/openclaw/manager-answer/studies/BA-06.mjs) 取完整诊断，原问按销量，保额按元。[分解与核验](../apps/gtm-mcp/src/catforge_gtm/diagnosis_findings.py) 在 Diagnosis 1.1 的完整回执增加 assessment 1.0。逐渠道核对 BA-05 原周窗和 MR-05 固定名单，按原份额拆分市场项及相对项。分别保留量额并列、末周恢复与竞争反例。选款和追问沿用同一版本，Skill 只选补充、核查和首问。[交付记录](expert-qa/delivery/BA-06.md) 分开列旧图证据、合成验收与待复核范围。
 
 ## CR-05
+
+[多品类清单与回退](../apps/gtm-mcp/category-expert.md#多品类清单) 分品类绑定图包和复核记录。刷新时按全量程序复核主榜和反向关系，价格候选与正式关系分开。隔离验证不改变正式可用品类。
 
 问近期优先关注对象时，小奥复用[主要跟踪名单及周成交](../apps/gtm-mcp/src/catforge_gtm/business_watch.py)。按本款均价上下 10% 和至少两周有销量筛选同渠道参照，带内优先看销量，带外看价差。此范围只用于选观察对象。原主榜顺序、反向关系和指定比较保持独立。完整证据在 `record.category.operating_watch`。
 

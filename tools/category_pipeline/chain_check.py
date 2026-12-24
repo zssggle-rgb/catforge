@@ -16,6 +16,25 @@ _DEPENDENCIES = {
 }
 
 
+def verify_relations(result, data):
+    """Verify the same market, field, main-list and reverse-edge contracts as a full run."""
+    import field_verify
+    import peer_verify
+    import segment_verify
+    markets, fields = result["markets"], result["purposes"]
+    require(set(result) == {"markets", "purposes", "peers"}
+            and set(data["skus"]) == fields["products"].keys() == data["values"]["sources"].keys()
+            == data["comparison"]["products"].keys()
+            and all(v["source_sha256"] == data["values"]["sources"][k] for k, v in fields["products"].items()),
+            "画像版本或范围不符")
+    market_counts = segment_verify.verify(markets, data)
+    current = dict(data, markets=markets)
+    field_counts = field_verify.verify(fields, current)
+    current.update(purposes=fields, pin=fingerprint([markets, fields]))
+    peer_counts = peer_verify.verify(result["peers"], current)
+    return dict(markets=market_counts, purposes=field_counts, peers=peer_counts)
+
+
 def _rebuild(data, stages):
     # The dispatcher also imports this checker. Never enter the model path here.
     from chain_stages import rebuild

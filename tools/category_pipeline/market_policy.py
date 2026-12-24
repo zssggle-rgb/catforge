@@ -1,6 +1,6 @@
 """Compile the approved market definitions once for full and incremental analysis."""
 from decimal import Decimal, InvalidOperation
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 
 class MarketPolicy(TypedDict):
@@ -11,6 +11,11 @@ class MarketPolicy(TypedDict):
     channels: list[str]
     periods: list[str]
     recent_weeks: int
+    capacity_field: NotRequired[str]
+    capacity_unit: NotRequired[str]
+    capacity_cuts: NotRequired[list]
+    boundary_gap: NotRequired[float]
+    minimum_peer_price_ratio: NotRequired[float]
 
 
 def target(sku, params, rules, overrides):
@@ -54,7 +59,7 @@ def compile_market(rules, basis, periods, overrides=(), *, recent_weeks=4) -> Ma
     cuts = dict(basis["cuts"])
     for rule in overrides:
         name = rule["market"]
-        if rule.get("compare_actual") and name and name not in names and cuts.get(name) == []:
+        if rule.get("compare_actual") and name and name not in names and not cuts.get(name):
             # A registered actual-price exception can have no semantic battlefield catalogue.
             markets.append(dict(name=name, specs=[]))
             names.add(name)
@@ -70,6 +75,11 @@ def compile_market(rules, basis, periods, overrides=(), *, recent_weeks=4) -> Ma
         limits(cuts, m["name"])
         if any(len(s) != len(fields) for s in m["specs"]):
             raise ValueError("规格维度不一致")
-    return MarketPolicy(spec_fields=fields, base_markets=markets, overrides=list(overrides),
-                        price_cuts=cuts, periods=list(periods), channels=list(basis["channels"]),
-                        recent_weeks=recent_weeks)
+    policy = MarketPolicy(spec_fields=fields, base_markets=markets, overrides=list(overrides),
+                          price_cuts=cuts, periods=list(periods), channels=list(basis["channels"]),
+                          recent_weeks=recent_weeks)
+    # Retain only explicitly declared dimensions. Never infer a unit from the product category.
+    for key in ("capacity_field", "capacity_unit", "capacity_cuts", "minimum_peer_price_ratio", "boundary_gap"):
+        if rules.get(key) is not None:
+            policy[key] = rules[key]
+    return policy
