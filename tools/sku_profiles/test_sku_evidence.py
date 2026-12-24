@@ -139,6 +139,24 @@ class SourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "撤回"):
                 repair(src, draft)
 
+    def test_registered_sub_brand_is_row_scoped(self):
+        cfg = json.loads((self.run_dir / "base.json").read_text())
+        cfg["inputs"]["sku_attributes"]["brand_columns"]["sub_brand_name"] = "label"
+        self.put("base.json", cfg)
+        self.manifest["config_sha256"] = hashed([cfg, json.loads((self.run_dir / "model.json").read_text())])
+        self.rows[1]["row"].update(brand="GROUP", label="b")
+        self.nodes[0]["data"]["registered_brand"] = dict(brand_name="GROUP", sub_brand_name="b")
+        self.put("inventory.json", dict(snapshot="sample", products={"S": dict(self.product, brand="GROUP",
+                                                                              sub_brand="b")}))
+        self.seal()
+        self.assertEqual(load_material(self.args).identity["brand"], "B")
+        with patch.object(self.args, "brand", "GROUP"), self.assertRaises(ValueError):
+            load_material(self.args)
+        self.rows[1]["row"]["model"] = "M-PRO"
+        self.seal()
+        with self.assertRaisesRegex(ValueError, "完整型号"):
+            load_material(self.args)
+
     def test_identity_and_input_integrity(self):
         for name in ("sku", "model", "category", "brand", "dictionary", "brain", "source", "manifest"):
             with self.subTest(name=name), patch.object(self.args, name, "other"), self.assertRaises(ValueError):

@@ -8,6 +8,7 @@ from typing import TypedDict
 from unicodedata import normalize
 
 from intake import require
+from market_policy import limits
 
 
 class Comparison(TypedDict):
@@ -45,8 +46,9 @@ def calendar(rows, periods, products):
 
 def pool(data, s):
     members, cells, nodes = data["members"], data["cells"], data["nodes"]
-    cuts = [Decimal(str(v)) for v in data["market"]["price_cuts"]]
     left = members[s]
+    policy = data["market"]["price_cuts"]
+    cuts = limits(policy, left["spec"]) if not isinstance(policy, dict) or left["spec"] else []
     ranks = {v["sku"]: v["rank"] for v in data["main"][s]}
     result = {}
     for t in sorted(cells):
@@ -60,6 +62,8 @@ def pool(data, s):
         if t not in ranks and not (same or match):
             continue
         shared = sorted(cells[s].keys() & cells[t].keys())
+        if isinstance(policy, dict) and (not left["spec"] or left["spec"] != right["spec"]):
+            shared = []
         overlap = sorted({k[0] for k in shared if bisect_right(cuts, cells[s][k]) == bisect_right(cuts, cells[t][k])})
         if t not in ranks and not same and len(overlap) < 2:
             continue

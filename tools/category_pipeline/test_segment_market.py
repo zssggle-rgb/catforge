@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 from segment_market import generate
 from segment_verify import verify
+from market_policy import compile_market, limits, target
 
 
 def trade(sku, week, q, amount, channel="web"):
@@ -15,6 +16,32 @@ def trade(sku, week, q, amount, channel="web"):
 
 
 class SegmentTests(TestCase):
+    def test_base_scales_actual_price_and_unknown(self):
+        rules = dict(spec_fields=["form"], base_markets=[
+            dict(name="light", specs=[["台式"]]), dict(name="heavy", specs=[["落地"]]),
+            dict(name="standalone", specs=[])])
+        basis = dict(cuts={"light": [90], "heavy": [200]}, channels=["web", "retail"])
+        overrides = [dict(when={"form": "-", "kind": "separate"}, market="standalone", compare_actual=True)]
+        periods = sorted({r["period_label"] for r in self.data["weekly"]})
+        policy = compile_market(rules, basis, periods, overrides)
+        self.data["config"]["market"] = policy
+        self.data["params"].update(A={"form": "落地"}, B={"form": "未知"}, E={"form": "-", "kind": "separate"})
+        result = generate(self.data, None, 1)
+        verify(result, self.data)
+        members = result["members"]
+        self.assertEqual([members[k]["price_band"] for k in "ABCE"], [0, None, 1, 0])
+        self.assertEqual(members["E"]["spec"], "standalone")
+        self.assertIsNone(target("D", {"form": "-"}, rules, overrides))
+        self.assertIsNone(target("D", self.data["params"]["E"], rules,
+                                 overrides + [dict(when={"form": "-"}, market="light")]))
+        with self.assertRaises(ValueError):
+            compile_market(rules, basis, periods)
+        with self.assertRaises(ValueError):
+            limits([10, 10], None)
+        result["members"]["C"]["price_band"] = 0
+        with self.assertRaises(ValueError):
+            verify(result, self.data)
+
     def setUp(self):
         rules = dict(spec_fields=["form"], spec_aliases={"form": {"台式": "桌面"}},
                      capacity_field="size", capacity_unit="cm", capacity_cuts=[10, 20],

@@ -72,7 +72,9 @@ def _check_time(data, group, ids, rules, observations):
                 if rows:
                     amount = sum(v[1] for v in rows)
                     units = sum(v[0] for v in rows)
-                    level = sum(amount >= Decimal(str(edge)) * units for edge in rules["cuts"])
+                    scales = rules["cuts"]
+                    cuts = scales[group["spec"]] if isinstance(scales, dict) else scales
+                    level = sum(amount >= Decimal(str(edge)) * units for edge in cuts)
                     check[side][s] = [level, units, str(amount)]
                 if width == rules["base"] and side:
                     require(check[1].get(s, [None])[0] == data["basis"]["profiles"][s]["market"]["price_band"],
@@ -144,12 +146,12 @@ def _history(data, graph, tag, group, code, row, known):
         return dict(state="first_observation", streak=0)
     if prev["scope"]["fact_snapshot"] == graph["scope"]["fact_snapshot"]:
         unchanged = (all(prior[k] == row[k] for k in ("refs", "meaning"))
-                     and all(last[k] == r[k] for k in ("policy", "channels")))
+                     and all(last[k] == r[k] for k in ("policy", "channels", "cuts")))
         return dict(state="same_material", streak=prior["history"]["streak"] if unchanged else 0)
     changed = any(old["items"][s][k] != node[k] for s, node in group["items"].items()
                   if s in old["items"] for k in ("model", "brand"))
     if (changed or r["end"] <= last["end"] or row["meaning"] != prior["meaning"]
-            or any(r[k] != last[k] for k in ("spec", "unit", "capacity", "policy", "channels"))):
+            or any(r[k] != last[k] for k in ("spec", "unit", "capacity", "policy", "channels", "cuts"))):
         return dict(state="incomparable", streak=0)
     a, b = set(prior["refs"]), set(row["refs"])
     delta = dict(added=[], changed_material=[], unverified=[], removed=sorted(a - b))

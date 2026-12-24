@@ -8,6 +8,7 @@ from decimal import Decimal
 
 from tools.fact_graph.review import hash_of
 from tools.metric_graph.availability import Inventory
+from tools.category_pipeline.market_policy import target
 from tools.metric_graph.bands import band_label
 from tools.metric_graph.pool import _profile, fields
 from tools.metric_graph.sources import eligible_peer, identities, require, week
@@ -61,15 +62,10 @@ def profiles(cfg, frozen, material, inventory):
 def classify(sku, product, rules, overrides):
     p = product["profile"]
     spec = [p["attributes"].get(k) for k in rules["spec_fields"]]
-    markets = [m for m in rules["base_markets"] if spec in m["specs"]]
-    for override in overrides:
-        if override.get("sku", sku) == sku and all(p["attributes"].get(k) == v
-                                                  for k, v in override["when"].items()):
-            markets = [next((m for m in rules["base_markets"] if m["name"] == override["market"]),
-                            dict(name=override["market"], fields=[]))]
-    if len(markets) != 1:
+    name = target(sku, p["attributes"], rules, overrides)
+    if not name:
         return dict(market=None, spec=spec, fields={}, reason="market_review")
-    market = markets[0]
+    market = next((m for m in rules["base_markets"] if m["name"] == name), dict(name=name, fields=[]))
     hits = {}
     for field in market["fields"]:
         patterns = [rules["needs"][k]["point"] for k in field["needs"] if rules["needs"][k].get("point")]

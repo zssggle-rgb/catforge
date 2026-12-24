@@ -10,6 +10,7 @@ from datetime import date
 from pathlib import Path
 
 from tools.fact_graph.review import canonical, hash_of, ident, literal, load_config
+from tools.sku_profiles.sku_identity import registered, same
 
 CONFIG = Path(__file__).resolve().parents[2] / "configs"
 CATALOG = CONFIG / "metric-graph/catalog.json"
@@ -176,8 +177,7 @@ def identities(extract):
             status = "missing_attributes"
         elif not (name and brand) or None in (item["own"], item["in_pool"]):
             status = "unknown"
-        elif not all(_key(r["model_name"]) == name and brand in
-                     {_key(r["brand_name"]), _key(r["sub_brand_name"])} for r in candidates):
+        elif not all(same(r["model_name"], name) and registered(brand, r) for r in candidates):
             status = "conflict"
         else:
             status = "matched"

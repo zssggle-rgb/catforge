@@ -44,7 +44,7 @@ def _reference(src: Material):
             node = src.nodes.get(ref)
             expected = dict(**texts, source_table=sp["table"], row_id=rid, slot=number,
                             source_time=row[sp["source_time_fields"][-1]], period=row[sp["period_filter"]["field"]],
-                            source_brand=ident["brand"], source_category=row[sp["category_filter"]["field"]],
+                            source_brand=row[sp["brand_field"]], source_category=row[sp["category_filter"]["field"]],
                             role=group["role"])
             require(node and node["kind"] == group["output_kind"]
                     and node["evidence"] == dict(source_table=sp["table"], row_id=rid, slot=number)

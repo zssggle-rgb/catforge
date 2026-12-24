@@ -7,6 +7,7 @@ import need_checks
 import need_order
 from intake import read, require
 from run import digest
+from sku_identity import same
 
 
 class Inputs(TypedDict):
@@ -49,7 +50,7 @@ def metrics(cfg, scope, identities):
     require(identities.keys() <= roster.keys(), "成交名单缺机型")
     for sku, info in identities.items():
         row = roster[sku]
-        require(row["model_name"] == info["model"] and row["brand_name"] == info["brand"],
+        require(same(row["model_name"], info["model"]) and same(row["brand_name"], info["brand"]),
                 f"名单同码异款 {sku}")
     # Unprofiled models contribute to the observed pool, never to semantic joins.
     selected = set(cfg["skus"])
