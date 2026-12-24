@@ -11,7 +11,7 @@ from product_material import write_new
 from sku_acceptance import audit
 from sku_batch import ACTION, Batch
 from sku_checkpoint import CheckpointError, atomic, program_hash, read
-from sku_openclaw import execute
+from sku_openclaw import acknowledgement, execute
 from replay_evidence import compare_batch
 
 
@@ -150,6 +150,16 @@ class BatchTests(TestCase):
         self.config["scope"].append(self.config["scope"][0])
         with self.assertRaises(ValueError):
             self.create()
+
+    def test_receipt_uses_exact_scope_and_file_digest(self):
+        report = dict(order=self.batch.order, finished=True, results={"S": dict(state="review")})
+        ack = acknowledgement(self.batch, report, "digest")
+        self.assertEqual(ack["counts"], {"review": 1})
+        self.assertEqual(ack["report_sha256"], "digest")
+        self.assertNotIn("outcomes", ack)
+        report["results"] = {"other": dict(state="review")}
+        with self.assertRaises(ValueError):
+            acknowledgement(self.batch, report, "digest")
 
     def test_order_worker_and_ack(self):
         def agent(args, **kwargs):

@@ -103,6 +103,15 @@ class CompactTests(TestCase):
         self.assertEqual(data["state"], "review")
         self.assertNotIn("reasons", data["groups"])
 
+    def test_invalid_reverse_reports_only_trusted_key_and_targets(self):
+        from compact_calls import InvalidReferences
+        from compact_review import roles
+        with self.assertRaises(InvalidReferences) as err:
+            roles({"S7": ["H7"]}, {"S7": {}}, {"R2": {}, "R1": {}})
+        self.assertIn("S7", err.exception.hint)
+        self.assertIn("R1 R2", err.exception.hint)
+        self.assertNotIn("H7", err.exception.hint)
+
     def test_unreviewed_rewrite_cannot_override_a_veto(self):
         self.answers["D"]["checks"]["R1"] = "HOLD 范围过大"
         _, data = self.run_case(4)

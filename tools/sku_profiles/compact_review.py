@@ -2,6 +2,7 @@
 from typing import TypedDict
 
 from analysis import packed, require
+from compact_calls import InvalidReferences
 from compact_readings import ids, indexed, text
 
 
@@ -54,7 +55,12 @@ def roles(rows, keys, targets):
     for k, vals in rows.items():
         if isinstance(vals, list):
             vals = [v[-1] + v[:-1] if isinstance(v, str) and v.endswith(("?", "+")) else v for v in vals]
-        result[k] = ids(vals, {prefix + x for x in targets for prefix in ("", "?", "+")})
+        try:
+            result[k] = ids(vals, {prefix + x for x in targets for prefix in ("", "?", "+")})
+        except InvalidReferences as exc:
+            exc.hint = (f"关联表键 {k} 的目标无效。该键只能关联以下目标编号 " +
+                        " ".join(sorted(targets)) + "。无对应关系请填空数组 []，严禁混入其他表编号。")
+            raise
     return result
 
 
@@ -70,6 +76,8 @@ def synthesize(book, data, profiles):
             # arrived grouped together. No invented source, role or missing value.
             if len(row) == 2 and isinstance(row[1], list) and len(row[1]) == 2:
                 row = [row[0], *row[1]]
+            require(len(row) == 3, 'reasons 每行严格三列 ["购买理由", "核心或重要或辅助", ["S编号"]]，'
+                    '第二列必须是独立的角色字符串，第三列才是编号数组。')
             line, role, sources = row
             if isinstance(role, list) and len(role) == 1:
                 role = role[0]
