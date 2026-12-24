@@ -94,6 +94,22 @@ python -B -s -m tools.graph_refresh.profile_image check input.json ocr.json find
 
 `found` 仅表示出现了指定文字，须结合原句判断否定、选配和适用型号。`not_seen` 仅限所查页可读部分，`unavailable` 表示无法充分读取。两者都不能推断产品缺少功能。检查结果仅校验文字命中、来源与范围，不涉及入图或发布。
 
+## 规格纠正后的市场迁移预演
+
+在隔离目录中使用同一批次的 `profile_impact` 结果、当前品类竞品政策和字段核查规则。只读取已有资料。若有同批原图核查，传入已封存的三个文件，不再识图。没有图证时仍保留文字冲突。程序不会批准规格、调用模型或发布图谱。
+
+```sh
+python -B -s -m tools.graph_refresh.market_move freeze SITE BATCH IMPACT POLICY IMAGE_RULES --images INPUT OCR REPORT > base.json
+python -B -s -m tools.graph_refresh.market_move build base.json > move.json
+python -B -s -m tools.graph_refresh.market_move check base.json move.json
+```
+
+- `freeze` 复核资料变化清单、实例、周次和来源摘要，只纳入政策所属品类的 `market_move`。规格与宣传冲突、卖点同时变更、分界缺失须先复核。保留可信的输入摘要和检查回执。离线复验绑定这份输入，不能代替核对线上当前版本。
+- `replacements` 只替换迁移型号。按同一条原文关联任务、关注点和卖点，沿用目标市场的购买问题。原有购买问题只复用仍可定位的引文，补录画像用同槽位资料。仅 `supported` 计入定性覆盖，`conditional`、`review`、`unknown` 分别保留条件、线索和缺证。冲突字段、选配和原始工况不得用于断言标配、性能高低或市场角色。
+- `before` 与 `after` 固定同周、同渠道、同一套已发布的分界。市场名单包含缺成交记录的产品，`observed` 为有记录的子集，缺记录不补零。战场可重叠，不能相加算市场总量。
+- `withdraw` 仅列原来同市场、迁移后失去前提的同市场或同预算关系。`recheck` 保留其他待核关系，未涉及的关系沿用基线。按每个受影响的方向和渠道重算备选顺序，先看共同问题数，再看价差与稳定编号。仅有价格的条目标为 `price_only`。用 `shared` 中的引证编号回到两侧的路径、原文及适用条件。`current_quotes` 单列双方现用资料中仍有逐字片段的共同问题，不要求跨期槽位相同。排序用于复核，不自动认定主要竞品。
+- 两份私有 JSON 配套使用，移除预演结果即可退回原视图。检查成功仍为待审，禁止把输出直接写入正式入口。
+
 ## 故障恢复
 
 发现 transaction.json 时下一次刷新会停止。确认没有其他发布，使用同一程序和正式配置执行 `python -B -s -m tools.graph_refresh recover SITE`，核对计划、事件、授权和服务。人工退回最近一次成功发布使用 rollback。若现有入口已被其他版本接管，先核对新旧版本，禁止覆盖后续发布。受控版本和服务包需纳入现有空间管理，保留回退目标，低于磁盘预留量时停止刷新。
