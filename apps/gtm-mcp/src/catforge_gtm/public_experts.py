@@ -99,7 +99,9 @@ def _standard(report, q):
 def _analysis(snap, q):
     grant = snap.catalog.grant
     expert = q.view in VIEWS or (isinstance(q, Competition) and q.own)
-    if not grant.own or (expert and (q.category_code != "REFRIGERATOR" or not grant.evidence)):
+    supported = snap.category_pack is not None or snap.scope.category_code == "REFRIGERATOR"
+    if (q.category_code != snap.scope.category_code or not grant.own
+            or (expert and (not supported or not grant.evidence))):
         return _notice(q, "unsupported_view", "当前品类或授权不支持该分析，可查询监控清单。")
     if getattr(q, "own_skus", None) and not set(q.own_skus) <= grant.own:
         raise PermissionError

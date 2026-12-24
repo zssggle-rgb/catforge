@@ -8,13 +8,14 @@ from .ranking import Board, Evidence, Pair, Rankings
 from .semantic import Definition, Edition, Index, Membership, Profile, Question, Relation, Standard
 
 
-def _materials(b):
+def _materials(b, parameter_source):
     for row in (*b["sources"].values(), *b["audiences"].values()):
         yield Material(kind=row["kind"], evidence_id=row["evidence_id"], slot=row["slot"],
                        role=row.get("role"), source="model_point_comparison", raw_row_id=str(row["row_id"]),
                        label=row.get("title"), value=row.get("description"))
     for item in b["parameters"].values():
-        yield Material(kind="parameter", evidence_id=item["evidence_id"], source="bx_dim",
+        require(parameter_source, "参数字典未绑定来源")
+        yield Material(kind="parameter", evidence_id=item["evidence_id"], source=parameter_source,
                        label=item["field"], value=item["raw"])
 
 
@@ -157,6 +158,7 @@ def build_projection(snapshot, root, markets, drivers, roles, basis, digest):
     # load_index verified this release's project, category, version and digest.
     # Carry only its field definitions, never profiles or relations from the old edition.
     index.parameters = deepcopy(snapshot.knowledge.parameters)
+    index.parameter_source = snapshot.knowledge.parameter_source
     catalog = copy(snapshot.catalog)
     catalog.products, catalog.materials = {}, {}
     cards = {}
@@ -188,7 +190,7 @@ def build_projection(snapshot, root, markets, drivers, roles, basis, digest):
             profile.memberships.append(Membership(sku=sku, market=name, node=vp, field=vp,
                                                   name=topics[vp], role={"lead": "主打", "option": "可选"}[field["level"]],
                                                   basis=root["edition"]))
-        catalog.materials[sku] = tuple(_materials(b))
+        catalog.materials[sku] = tuple(_materials(b, index.parameter_source))
         blocked = bool(set(meta["limits"]) & {"source_conflicts", "disagreement", "removed_support"})
         _profile(profile, product, b, r["fields"], name, drivers, catalog.materials[sku], blocked=blocked)
         reasons = {h: {**b["reasons"][h], "factors": item["factors"],

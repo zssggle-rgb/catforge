@@ -99,6 +99,7 @@ class Index:
     versions: dict[Domain, Edition] = field(default_factory=dict)
     profiles: dict[str, Profile] = field(default_factory=dict)
     parameters: dict[str, dict] = field(default_factory=dict)
+    parameter_source: str | None = None
 
 
 def split(value):
@@ -223,6 +224,7 @@ def load_index(root, bindings, dictionary, scope: ProductScope, catalog: Catalog
         require(ref.get("sha256") == hashlib.sha256(raw).hexdigest() and ref["version"] == meta["version"]
                 and meta["project_id"] == scope.project_id and meta["category_code"] == scope.category_code,
                 "参数字典与解析卖点版本不符")
+        index.parameter_source = meta.get("source_table")
         index.parameters = {k: pick(v, ("label", "meaning", "boundary", "status", "unit"))
                             for k, v in meta["fields"].items()}
     reader = Reader(catalog, index, scope)

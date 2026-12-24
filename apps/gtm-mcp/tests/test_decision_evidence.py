@@ -15,7 +15,7 @@ def case():
     fields = {"width": {"status": "已确认", "label": "宽度", "boundary": "机身"}}
 
     def read():
-        return project_sources("X", p, meta, {"VD": "安装"}, _materials(p), fields)
+        return project_sources("X", p, meta, {"VD": "安装"}, _materials(p, "fixture.dim"), fields)
     return p, meta, read
 
 

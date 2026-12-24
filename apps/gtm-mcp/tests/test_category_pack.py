@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -47,7 +48,9 @@ def _profile(sku, model):
 
 
 def _pack(tmp_path, snap, monkeypatch, *, bad_scope=False, foreign=False, anchored=False):
-    scope = dict(category_code=CODE, project_id=snap.scope.project_id, version="demo")
+    scope = dict(category_code=snap.scope.category_code, project_id=snap.scope.project_id, version="demo")
+    if not snap.knowledge.parameter_source:
+        snap.knowledge.parameter_source = "fixture.dim"
     graphs = {k: {"scope": scope} for k in LAYERS}
     profiles = {k: _profile(k, snap.catalog.products[k].model) for k in ("A", "B", "X", "peer-0")}
     if anchored:
@@ -155,9 +158,65 @@ def test_manufacturer_only_reason_has_no_fabricated_purchase_link():
         if ambiguous:
             source["points"]["S2"] = dict(source["points"]["S1"])
         target = Profile()
-        project(target, SimpleNamespace(sku="A", node="sku-a"), source, {}, "market", {}, list(_materials(source)))
+        project(target, SimpleNamespace(sku="A", node="sku-a"), source, {}, "market", {},
+                list(_materials(source, "fixture.dim")))
         assert ("A/H1" in target.definitions) == (not ambiguous)
         assert not any(e.name == "本题回应产品分组" for e in target.relations)
+
+
+def test_registry_routes_authorized_scopes_and_rolls_back(tmp_path, monkeypatch):
+    first = samples()[CODE]
+    other = "WASHER"
+    second = replace(first, scope=first.scope.model_copy(update={"category_code": other, "instance": "other"}),
+                     knowledge=replace(first.knowledge, parameter_source="fixture.second"))
+    original = {CODE: first, other: second}
+    entries = []
+    for code, snap in original.items():
+        folder = tmp_path / code
+        folder.mkdir()
+        with monkeypatch.context() as local:
+            path, digest = _pack(folder, snap, local)
+        entries.append(dict(project_id=snap.scope.project_id, category_code=code, instance=snap.scope.instance,
+                            source_id=snap.scope.source_id, edition="c"*64,
+                            parameter_source=snap.knowledge.parameter_source,
+                            pack=dict(path=str(path), sha256=digest)))
+
+    def select(name, rows):
+        path = tmp_path / name
+        digest = _file(path, dict(schema="category-registry-v1", entries=rows))
+        monkeypatch.setenv("CATFORGE_CATEGORY_REGISTRY", str(path))
+        monkeypatch.setenv("CATFORGE_CATEGORY_REGISTRY_SHA256", digest)
+
+    select("both", entries)
+    active = configured(original)
+    assert configured(active) is active and active[CODE].version != active[other].version
+    params = [m for m in active[other].catalog.materials["A"] if m.kind == "parameter"]
+    assert params and {m.source for m in params} == {"fixture.second"}
+
+    async def run():
+        app = public_application(original, "fixture")
+        async with app.router.lifespan_context(app):
+            async with session(app, "1.3") as (client, _, _):
+                for code in original:
+                    report = await ask(client, IMPACT, own="A", view="both", category_code=code)
+                    assert report["version"] == active[code].version
+    asyncio.run(run())
+    for wrong in (dict(pack=entries[0]["pack"]), dict(edition="0"*64), dict(parameter_source="other"),
+                  dict(instance="untrusted"), dict(source_id="wrong"), dict(project_id="wrong"),
+                  dict(category_code=CODE), dict(review=entries[0]["pack"])):
+        select("wrong", [entries[0], dict(entries[1], **wrong)])
+        with pytest.raises(ValueError):
+            configured(original)
+        active[CODE].check_current()
+    select("first", entries[:1])
+    rollback = configured(original)
+    assert rollback[other] is second and rollback[CODE].version == active[CODE].version
+    with pytest.raises(ValueError):
+        configured(active)
+    monkeypatch.setenv("CATFORGE_CATEGORY_PACK", entries[0]["pack"]["path"])
+    monkeypatch.setenv("CATFORGE_CATEGORY_PACK_SHA256", entries[0]["pack"]["sha256"])
+    with pytest.raises(ValueError):
+        configured(original)
 
 
 def test_default_and_explicit_12_stay_separate(tmp_path, monkeypatch):
