@@ -50,14 +50,14 @@ def propose(data, ask):
         answer = ask("driver_scope_" + str(view), VIEWS[view] + PROMPT, payload)
         rows = answer.get("rows") if isinstance(answer, dict) else None
         require(isinstance(rows, dict) and rows and rows.keys() <= payload["factors"].keys(), "目录为空或越界")
-        missing = [k for i, k in enumerate(ids, 1) if str(i) not in rows]
-        require(not missing or retry, "复核后目录仍漏项")
         result = {}
         for i, votes in rows.items():
-            require(isinstance(votes, list) and all(type(t) is int and 1 <= t <= len(topics)
-                                                    for t in votes), "目的编号无效")
-            result[ids[int(i) - 1]] = sorted({topics[t - 1] for t in votes})
+            # A malformed vote is unanswered. Only an explicit [] is a negative vote.
+            if isinstance(votes, list) and all(type(t) is int and 1 <= t <= len(topics) for t in votes):
+                result[ids[int(i) - 1]] = sorted({topics[t - 1] for t in votes})
+        missing = [key for key in ids if key not in result]
         if missing:
+            require(result and retry, "目录缺少有效判读")
             result.update(page(view, missing, retry=False))
         return result
 

@@ -117,6 +117,12 @@ class Grounding(unittest.TestCase):
                 build.propose(self.data, lambda *args: answer)
 
     def test_invalid_votes(self):
+        def mixed(stage, prompt, payload):
+            answer = ask(stage, prompt, payload)
+            if len(payload["factors"]) > 1:
+                answer["rows"]["2"] = [1, len(payload["purposes"]) + 1]
+            return answer
+        self.assertEqual(build.propose(self.data, mixed), self.votes)
         for result in ({}, {"rows": {"1": [], "2": [True], "3": []}}):
             with self.assertRaises(ValueError):
                 build.propose(self.data, lambda *args: result)
