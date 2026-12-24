@@ -71,7 +71,7 @@ class CompactTests(TestCase):
         _, first = self.run_case(3)
         self.assertEqual(first["state"], "review")
         self.case.config.update(run_id="repair", reuse_from="low",
-                                pipeline=dict(version=VERSION, reference_repair=True))
+                                pipeline=dict(version=VERSION, schema_repair=True))
         self.case.create()
         self.answers["B"]["questions"][0][5] = ["E7.2"]
         self.seen.clear()
@@ -83,17 +83,25 @@ class CompactTests(TestCase):
         self.assertNotIn("E999.9", prompt)
         self.assertEqual(self.case.inspect()["S"]["metrics"]["reused"], 3)
 
-    def test_reference_repair_cannot_force_an_invalid_answer_or_exceed_the_budget(self):
+    def test_schema_repair_cannot_force_an_invalid_answer_or_exceed_the_budget(self):
         with self.assertRaises(ValueError):
-            validate_policy(dict(version=VERSION, reference_repair="yes"))
+            validate_policy(dict(version=VERSION, schema_repair="yes"))
         self.answers["C"]["reasons"][0][2] = ["S999"]
         for limit, n in ((4, 4), (10, 5)):
             self.case.config.update(run_id="blocked" + str(limit),
-                                    pipeline=dict(version=VERSION, reference_repair=True, limit=limit))
+                                    pipeline=dict(version=VERSION, schema_repair=True, limit=limit))
             self.case.create()
             _, data = self.run_case(n)
             self.assertEqual(data["state"], "review")
             self.assertNotIn("reasons", data["groups"])
+
+    def test_missing_role_is_never_inferred_from_the_reference_list(self):
+        self.case.config.update(run_id="shape", pipeline=dict(version=VERSION, schema_repair=True))
+        self.case.create()
+        self.answers["C"]["reasons"] = [["利益", ["S1"]]]
+        _, data = self.run_case(5)
+        self.assertEqual(data["state"], "review")
+        self.assertNotIn("reasons", data["groups"])
 
     def test_unreviewed_rewrite_cannot_override_a_veto(self):
         self.answers["D"]["checks"]["R1"] = "HOLD 范围过大"
