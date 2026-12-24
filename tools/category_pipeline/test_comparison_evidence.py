@@ -124,6 +124,11 @@ class EvidenceTest(TestCase):
         self.assertEqual(out["parts"]["b"], ["新价值"])
         self.assertEqual(out["pending"], ["b"])
 
+    def test_budget_scales_by_catalogue_pages_and_remains_capped(self):
+        self.assertEqual(job.budget_ceiling(1), 20)
+        self.assertEqual(job.budget_ceiling(ev.PAGE_SIZE * 5), 24)
+        self.assertEqual(job.budget_ceiling(ev.PAGE_SIZE * 5 + 1), 28)
+
     def test_no_network_resume_and_limit(self):
         with TemporaryDirectory() as root, patch("model_api.deepseek", side_effect=[TimeoutError(), {"rows": {}}]) as model:
             cache = Path(root)
@@ -164,6 +169,8 @@ class EvidenceTest(TestCase):
                  patch.object(job, "readback", return_value=[]), \
                  patch.object(ev, "dictionary", return_value=self.draft), \
                  patch.object(ev, "challenge", return_value=self.draft) as calls:
+                with self.assertRaisesRegex(ValueError, "预算"):
+                    execute("over", budget=job.budget_ceiling(len(graph["drivers"])) + 1)
                 execute("pilot")
                 execute("pilot")
                 graph["sources"].pop("c")
