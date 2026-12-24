@@ -1,5 +1,5 @@
 """Forward nominations and source-first reverse review, with no shared model history."""
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from analysis import packed, require
 from compact_calls import InvalidReferences
@@ -16,6 +16,7 @@ class Review(TypedDict):
     checks: dict[str, str]
     omitted_checks: list[str]
     reverse: dict[str, list[str]]
+    withheld_reverse: NotRequired[list[str]]
     support: dict[str, list[str]]
     main: list[str]
     missing: list[dict]
@@ -49,7 +50,7 @@ main 只填 H 编号。单独判断购买主次，和 checks 的事实核对分�
 不要把配套细节和已覆盖的同义利益报成重大遗漏。"""
 
 
-def roles(rows, keys, targets):
+def roles(rows, keys, targets, withheld=None):
     require(isinstance(rows, dict) and rows.keys() == keys.keys(), "请逐项保留全部原键")
     result = {}
     for k, vals in rows.items():
@@ -57,10 +58,13 @@ def roles(rows, keys, targets):
             vals = [v[-1] + v[:-1] if isinstance(v, str) and v.endswith(("?", "+")) else v for v in vals]
         try:
             result[k] = ids(vals, {prefix + x for x in targets for prefix in ("", "?", "+")})
-        except InvalidReferences as exc:
-            exc.hint = (f"关联表键 {k} 的目标无效。该键只能关联以下目标编号 " +
-                        " ".join(sorted(targets)) + "。无对应关系请填空数组 []，严禁混入其他表编号。")
-            raise
+        except InvalidReferences:
+            if withheld is None:
+                raise
+            # An optional nomination is not a vote on the claim itself. Isolate
+            # the whole row, including apparently valid siblings, for review.
+            withheld.append(k)
+            result[k] = []
     return result
 
 
@@ -109,15 +113,20 @@ def review(book, data, profiles, forward):
         checks = {**checks, **{r: "HOLD 缺少独立审核意见" for r in omitted}}
         for status in checks.values():
             require(text(status) == "OK" or status.startswith("HOLD"), "只接受 OK 或 HOLD 加原因")
-        reverse = roles(raw["reverse"], points, directions)
+        withheld = []
+        reverse = roles(raw["reverse"], points, directions, withheld)
+        require(not withheld or any(reverse.values()), "缺少可核实的反向提名")
         support = raw["support"]
         require(isinstance(support, dict) and support.keys() == motives.keys(), "未逐项审核 H")
         support = {k: ids(v, points) for k, v in support.items()}
         main = ids(raw["main"], set(motives) | set(points))
         chosen = [h for h in motives if h in main or (support[h] and set(support[h]) <= set(main)
                   and all(sum(s in group for group in support.values()) == 1 for s in support[h]))]
-        return Review(checks=checks, omitted_checks=omitted, reverse=reverse, support=support, main=chosen,
-                      missing=[dict(text=text(line), refs=ids(sources, refs, True)) for line, sources in raw["missing"]])
+        result = Review(checks=checks, omitted_checks=omitted, reverse=reverse, support=support, main=chosen,
+                        missing=[dict(text=text(line), refs=ids(sources, refs, True)) for line, sources in raw["missing"]])
+        if withheld:
+            result["withheld_reverse"] = sorted(withheld)
+        return result
 
     # No forward links, ranking, rationale or preselected supports in this request.
     payload = dict(**data, position=profiles["position"], S=points, R=directions,

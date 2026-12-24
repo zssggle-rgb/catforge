@@ -43,6 +43,8 @@ def reconcile(profiles, forward, review):
     left = nominations(forward["links"])
     right = nominations(review["reverse"], reverse=True)
     agreed, held, issues = {}, {}, {}
+    for key in review.get("withheld_reverse", []):
+        issues["reverse/" + key] = dict(point=key, reason="反向提名编号无效，整行隔离")
     for r, s in sorted(set(left) | set(right)):
         role, back = left.get((r, s)), right.get((r, s))
         proof = anchors(points, directions, r, s)

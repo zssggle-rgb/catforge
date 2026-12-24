@@ -59,6 +59,10 @@ def inspect(raw, bundle):
     final = g["reasons"]["value"]
     primary = g["reasons"]["view"]["primary"]
     review = audit["review"]
+    for sid in review.get("withheld_reverse", []):
+        require(not review["reverse"][sid] and "reverse/" + sid in bundle["unresolved"]
+                and not links["reverse"].get(sid) and bundle["state"] == "partial",
+                "无效反向提名未隔离")
     for r in review["omitted_checks"]:
         require(r in bundle["pending"] and r not in dirs and r not in final["drivers"]
                 and r not in links["rows"], "未表态的需求被当作已审核")
