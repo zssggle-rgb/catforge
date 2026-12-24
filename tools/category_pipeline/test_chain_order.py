@@ -90,6 +90,37 @@ class OrderTest(TestCase):
         with self.assertRaises(ValueError):
             chain_inputs.parameters(cfg, dict(fact_snapshot="v"), ["x"])
 
+    def test_market_exception_requires_recorded_marker_on_same_product(self):
+        from market_policy import target
+        path = self.root / "nodes.jsonl"
+        path.write_text(json.dumps(dict(kind="parameter", data=dict(model_code="x", field="mode", raw="A"))))
+        pin = self.pin("facts.json", dict(batch_key="v", output_sha256=dict(nodes=digest(path))))
+        rules = dict(spec_fields=["form"], base_markets=[])
+        override = dict(when={"form": "-", "mode": "A"}, market="special", compare_actual=True)
+        cfg = dict(facts=pin["path"], facts_sha256=pin["sha256"], config=dict(market=dict(overrides=[override])))
+        scope = dict(fact_snapshot="v")
+        identity = dict(scope, sku="x")
+        marker = dict(state="unknown", row="x", field="form", raw="-")
+        facts = dict(identity=identity, unknown={"P.form": marker, "P.extra": dict(marker, field="extra")})
+        doc = dict(identity=identity, groups=dict(facts=dict(value=facts)))
+
+        def inputs():
+            return chain_inputs.parameters(cfg, scope, ["x", "y"], [doc])
+
+        self.assertEqual(inputs(), {"x": {"mode": "A", "form": "-"}, "y": {}})
+        self.assertEqual(target("x", inputs()["x"], rules, [override]), "special")
+        self.assertIsNone(target("x", inputs()["x"], rules, []))
+        self.assertNotIn("form", chain_inputs.parameters(cfg, scope, ["x"])["x"])
+        marker["raw"] = None
+        self.assertIsNone(target("x", inputs()["x"], rules, [override]))
+        for change in (dict(row="y"), dict(field="mode"), dict(state="known")):
+            facts["unknown"]["P.form"] = dict(marker, **change)
+            with self.assertRaises(ValueError):
+                inputs()
+        facts["unknown"] = {"P.mode": dict(marker, field="mode")}
+        with self.assertRaises(ValueError):
+            inputs()
+
     def test_registration_cannot_overwrite_another_order(self):
         with chain_order.need_order.isolated(self.root):
             chain_order._register(self.root, {"id": 1})

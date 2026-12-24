@@ -65,7 +65,8 @@ def metrics(cfg, scope, identities):
     return {k: roster[k] for k in sorted(selected)}, observations
 
 
-def parameters(cfg, scope, roster):
+def parameters(cfg, scope, roster, docs=()):
+    """Market inputs only. A recorded placeholder can be part of an approved rule."""
     path = Path(cfg["facts"])
     facts = read(path, cfg["facts_sha256"])
     require(facts["batch_key"] == scope["fact_snapshot"], "规格和画像不在同一事实批次")
@@ -78,6 +79,24 @@ def parameters(cfg, scope, roster):
         if sku in result:
             require(key not in result[sku] or result[sku][key] == fact["raw"], "配置事实冲突")
             result[sku][key] = fact["raw"]
+    conditions = {key for rule in cfg.get("config", {}).get("market", {}).get("overrides", [])
+                  for key in rule["when"]}
+    if not conditions:
+        return result
+    for doc in docs:
+        sku = doc["identity"]["sku"]
+        if sku not in result:
+            continue
+        facts = doc["groups"]["facts"]["value"]
+        require(facts["identity"] == doc["identity"] and facts["identity"]["fact_snapshot"] == scope["fact_snapshot"],
+                "市场例外原值与单款凭据不符")
+        for key in conditions:
+            missing = facts["unknown"].get("P." + key)
+            if missing is None:
+                continue
+            require(missing["state"] == "unknown" and missing["row"] == sku and missing["field"] == key
+                    and key not in result[sku], "市场例外原值错款或与规格冲突")
+            result[sku][key] = missing["raw"]
     return result
 
 
@@ -102,4 +121,4 @@ def load(cfg) -> Inputs:
     return Inputs(scope=scope, skus=selected, docs={d["identity"]["sku"]: d for d in docs
                                                    if d["identity"]["sku"] in roster},
                   claims=claims, needs=graph, config=cfg["config"], roster=roster,
-                  params=parameters(cfg, scope, roster), weekly=weekly)
+                  params=parameters(cfg, scope, roster, docs), weekly=weekly)
