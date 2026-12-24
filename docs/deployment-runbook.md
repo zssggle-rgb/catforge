@@ -2,7 +2,7 @@
 
 ## BiSheng paired QA
 
-BiSheng runs `scripts/qa/deploy` on the paired development machine. A feature branch updates only the affected runtime components. Vite reloads changed web files. An API source change requires the assigned developer's native approval before restarting that API container. Database migrations, dependencies and infrastructure changes need a separate developer decision. Pure code, documentation and test changes can finish in development with review and targeted tests.
+BiSheng runs `scripts/qa/deploy` on the paired development machine. Compatible changes use Vite or restart the affected API without a decision card. The paired worker uses the same QA machine for incompatible changes. It validates the target, backs up PostgreSQL under the QA directory, runs the existing Compose and Alembic activation, and verifies both running revisions. Preserve the QA volumes and recovery files on failure. Install deploy, probe, initialize, hot_update.py and target.py from the same pinned revision. Keep that Git object available for the trusted activation scripts. Pure code, documentation and test changes can finish in development with review and targeted tests.
 
 `scripts/qa/probe` checks the served web page and API database readiness, then compares each affected running component with the Git candidate. To provision a new empty test VM, explicitly run `scripts/qa/initialize` from a trusted tools checkout. The online release target is Aowei Server A.
 

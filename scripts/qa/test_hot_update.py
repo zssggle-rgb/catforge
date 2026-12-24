@@ -55,48 +55,58 @@ class CandidateTest(unittest.TestCase):
         with patch.dict(os.environ, FM_QA_SHA=sha):
             deploy()
 
-    def test_cli_marks_decision_distinct_from_failure(self):
-        with patch.object(hot, "candidate_sha", side_effect=hot.DecisionRequired("owner")), self.assertRaises(SystemExit) as exit:
-            runpy.run_path(str(HERE / "deploy"), run_name="__main__")
-        self.assertEqual(exit.exception.code, 75)
-        with patch.object(hot, "candidate_sha", side_effect=ValueError("failure")), self.assertRaises(ValueError):
-            runpy.run_path(str(HERE / "deploy"), run_name="__main__")
-
-    def test_approval_binds_owner_host_sha_and_selected_option(self):
-        sha = "b" * 40
-        project = "project-" + "b" * 24
-        config = self.root / f"forgemind/project/{project}-environment.json"
-        context = self.root / ".agent-autoloop/worker/runs/2-1/context.json"
-        config.parent.mkdir(parents=True)
-        context.parent.mkdir(parents=True)
-        config.write_text(json.dumps({"qa_decision_owner": "developer", "test_host": "paired",
-                                      "test_url": "http://qa", "ssh_config": "/pair/config"}))
-        answer = {"title": f"热更新 paired 的 API 服务 {sha}", "by": "developer", "card": 9, "about": "task-id",
-                  "options": ["稍后", "同意仅重启该 API 服务"], "choice": 1}
-        event = {"id": "card:9", "source": project + "-member", "type": "card.answered",
-                 "summary": answer["title"], "subject": "task-id"}
-        def write(answers, events):
-            native = {"answers": answers, "events": events}
-            context.write_text(json.dumps(native))
-            context.with_name("entry.json").write_text(json.dumps({"run": 2, "attempt": 1, "dir": str(context.parent),
-                "job": {"agent": {"id": project + "-member-dev"}, "rule": {"name": project + "-qa-member"},
-                        "context": native}}))
-        with patch.dict(os.environ, HOME=str(self.root), AGENT_AUTOLOOP_RUN="2", FM_QA_CONFIG=str(config),
-                        AGENT_AUTOLOOP_CONTEXT=str(context), FM_QA_URL="http://qa", FM_QA_SSH_CONFIG="/pair/config"):
-            write([answer], [event])
-            hot.owner_consent("paired", sha)
-            for field, value in [("choice", 0), ("choice", True), ("by", "another"), ("title", "old issue"), ("about", "other-task")]:
-                write([{**answer, field: value}], [event])
+    def test_full_deployment_only_for_identified_incompatibility(self):
+        base = self.commit("README.md")
+        sha = self.commit("apps/api-server/alembic/versions/02.py")
+        main = runpy.run_path(str(HERE / "deploy"))["main"]
+        observed = dict(api=base, web=base)
+        with patch.dict(os.environ, FM_QA_SHA=sha), patch.dict(main.__globals__,
+                verify_pair=lambda: None, remote=lambda *a, **k: subprocess.CompletedProcess([], 0, json.dumps(observed))):
+            with patch.dict(main.__globals__, full_deploy=lambda value: value):
+                self.assertEqual(main(), sha)
+                observed["api"] = "0" * 40
+                self.assertEqual(main(), sha)
+                observed["api"] = "invalid"
                 with self.assertRaises(ValueError):
-                    hot.owner_consent("paired", sha)
-            write([answer, {**answer, "card": 12, "choice": 0}], [event, {**event, "id": "card:12"}])
-            with self.assertRaises(ValueError):
-                hot.owner_consent("paired", sha)
-            write([answer], [event])
-            with patch.dict(os.environ, AGENT_AUTOLOOP_CONTEXT=str(self.root / "any.json")), self.assertRaises(ValueError):
-                hot.owner_consent("paired", sha)
-            with patch.dict(os.environ, AGENT_AUTOLOOP_RUN="3"), self.assertRaises(ValueError):
-                hot.owner_consent("paired", sha)
+                    main()
+
+    def test_missing_base_does_not_reinstall_or_hide_the_full_revision(self):
+        sha = self.commit("README.md")
+        actual = dict(web=sha, api=sha)
+        main = runpy.run_path(str(HERE / "deploy"))["main"]
+        with patch.dict(os.environ, FM_QA_SHA=sha, FM_QA_BASE_SHA="0" * 40), patch.dict(
+                main.__globals__, verify_pair=lambda: None,
+                remote=lambda *a, **k: subprocess.CompletedProcess([], 0, json.dumps(actual)),
+                full_deploy=lambda sha: self.fail("Repeated full deployment")):
+            self.assertEqual(hot.candidate_revision(sha, actual, hot.classify), sha)
+            main()
+            actual["api"] = "pending:" + "b" * 40 + ":" + sha
+            with self.assertRaisesRegex(ValueError, "Incomplete"):
+                main()
+
+    def test_api_hot_update_no_consent_and_pair_check(self):
+        home = self.root.resolve()
+        directory = home / "forgemind/project"
+        directory.mkdir(parents=True)
+        config = directory / ("project-" + "a" * 24 + "-environment.json")
+        ssh = self.root / "ssh_config"
+        ssh.touch()
+        config.write_text(json.dumps(dict(test_host="paired", test_url="https://test", ssh_config=str(ssh))))
+        with patch.dict(os.environ, HOME=str(home), FM_QA_HOST="paired", FM_QA_URL="https://test",
+                        FM_QA_SSH_CONFIG=str(ssh), FM_QA_CONFIG=str(config)):
+            hot.verify_pair()
+            with patch.dict(os.environ, FM_QA_HOST="other"), self.assertRaises(ValueError):
+                hot.verify_pair()
+
+    def test_unknown_outcome_does_not_reinstall(self):
+        sha = self.commit(WEB_FILE)
+        main = runpy.run_path(str(HERE / "deploy"))["main"]
+        def unavailable(*a, **kwargs):
+            raise TimeoutError()
+        with patch.dict(os.environ, FM_QA_SHA=sha), patch.dict(main.__globals__, verify_pair=lambda: None,
+                remote=unavailable, full_deploy=lambda value: self.fail("unexpected install")):
+            with self.assertRaises(TimeoutError):
+                main()
 
 
 WEB_FILE = "apps/factory-web/src/app.ts"

@@ -20,6 +20,20 @@ trap '"${peer[@]}" "rm -rf -- $stage" </dev/null' EXIT
 git -C "$FM_QA_WORKSPACE" archive --format=tar.gz "$FM_QA_SHA" | "${peer[@]}" "tar xzf - -C '$stage/src'"
 # Keep deployment definitions on ForgeMind's trusted scripts revision while
 # building the application from the exact candidate checkout.
-tar -C "$tools" -czf - docker-compose.yml scripts/compose-apply.sh scripts/qa/compose.yaml scripts/qa/ensure-compose scripts/qa/activate | \
-  "${peer[@]}" "tar xzf - -C '$stage/tools'"
-"${peer[@]}" "cd '$stage' && flock -w 60 ../deploy.lock bash tools/scripts/qa/activate '$FM_QA_SHA' '$port'" </dev/null
+# Installed tools live under .qa-tools/<trusted revision>, outside the product checkout.
+mode=${FM_QA_UPGRADE:-0}
+if [[ $mode == 1 ]]; then
+  revision=$(basename "$(cd "$(dirname "$0")" && pwd -P)")
+  if [[ $revision =~ ^[a-f0-9]{40}$ ]]; then
+    git -C "$FM_QA_WORKSPACE" archive "$revision" scripts/compose-apply.sh scripts/qa/{ensure-compose,activate} |
+      "${peer[@]}" "tar xf - -C '$stage/tools'"
+  else
+    tar -C "$tools" -cf - scripts/compose-apply.sh scripts/qa/{ensure-compose,activate} |
+      "${peer[@]}" "tar xf - -C '$stage/tools'"
+  fi
+else
+  mode=0
+  tar -C "$tools" -cf - docker-compose.yml scripts/compose-apply.sh scripts/qa/{compose.yaml,ensure-compose,activate} |
+    "${peer[@]}" "tar xf - -C '$stage/tools'"
+fi
+"${peer[@]}" "cd '$stage' && flock -w 60 ../deploy.lock bash tools/scripts/qa/activate '$FM_QA_SHA' '$port' '$mode'" </dev/null

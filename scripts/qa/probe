@@ -32,6 +32,7 @@ def ready(url):
 
 
 if __name__ == "__main__":
+    observed = {}
     try:
         healthy = ready(os.environ["FM_QA_URL"])
     except (OSError, ValueError, urllib.error.URLError):
@@ -41,4 +42,4 @@ if __name__ == "__main__":
         sha = candidate_revision(os.environ.get("FM_QA_SHA"), observed, classify)
     except (OSError, KeyError, ValueError, subprocess.SubprocessError):
         sha = None
-    print(json.dumps({"healthy": healthy, "deploy_sha": sha}))
+    print(json.dumps({"healthy": healthy, "deploy_sha": sha, "components": observed}))

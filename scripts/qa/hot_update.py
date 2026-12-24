@@ -9,17 +9,24 @@ SHA = re.compile(r"[0-9a-f]{40}")
 HERE = Path(__file__).resolve().parent
 
 
-class DecisionRequired(ValueError):
-    """The paired developer must choose how to proceed."""
+class FullDeployment(ValueError):
+    """A known incompatibility discovered before changing the application."""
 
 
-def git(*args):
-    return subprocess.check_output(["git", "-C", os.environ["FM_QA_WORKSPACE"], *args])
+def git(*args, input_revision=None):
+    return subprocess.check_output(["git", "-C", os.environ["FM_QA_WORKSPACE"], *args],
+                                   input=(input_revision + "\n").encode() if input_revision else None)
 
 
 def changed(old, new):
     if not SHA.fullmatch(old or "") or not SHA.fullmatch(new or ""):
         raise ValueError("The running revision and candidate must be full Git commit IDs")
+    if old != new:
+        available = git("cat-file", "--batch-check", input_revision=old).decode().strip()
+        if available == old + " missing":
+            raise FullDeployment("Installed baseline is not present in the candidate Git history")
+        if not available.startswith(old + " commit "):
+            raise ValueError("Invalid installed revision")
     return set(os.fsdecode(p) for p in git("diff", "--name-only", "-z", "--no-renames", old, new).split(b"\0") if p)
 
 
@@ -38,7 +45,7 @@ def scope(candidate, classify):
 def candidate_revision(candidate, observed, classify):
     actual = set(observed.values())
     common = next(iter(actual)) if len(actual) == 1 else None
-    if not candidate:
+    if not candidate or common == candidate:
         return common
     required = scope(candidate, classify)
     if not all(observed.values()):
@@ -56,45 +63,29 @@ def candidate_sha():
     return sha
 
 
-def owner_consent(host, candidate):
-    title = f"热更新 {host} 的 API 服务 {candidate}"
-    option = "同意仅重启该 API 服务"
-    context = Path(os.environ.get("AGENT_AUTOLOOP_CONTEXT", ""))
-    config = Path(os.environ.get("FM_QA_CONFIG", "")).expanduser()
-    run = os.environ.get("AGENT_AUTOLOOP_RUN", "")
-    home = Path.home()
-    project = re.fullmatch(r"(project-[0-9a-f]{24})-environment\.json", config.name)
-    attempt = re.fullmatch(r"([1-9][0-9]*)-([1-9][0-9]*)", context.parent.name)
-    if (project and attempt and attempt[1] == run and config.parent == home / "forgemind/project"
-            and context == home / ".agent-autoloop/worker/runs" / attempt[0] / "context.json"
-            and context.resolve() == context and config.resolve() == config):
-        pair = json.loads(config.read_bytes())
-        native = json.loads(context.read_bytes())
-        entry = json.loads(context.with_name("entry.json").read_bytes())
-        job = entry.get("job", {})
-        rule = job.get("rule", {}).get("name", "")
-        route = re.fullmatch(re.escape(project[1]) + r"-qa-([a-z][a-z0-9-]{0,39})", rule)
-        if (route and entry.get("run") == int(run) and entry.get("attempt") == int(attempt[2])
-                and entry.get("dir") == str(context.parent) and job.get("context") == native
-                and job.get("agent", {}).get("id") == f"{project[1]}-{route[1]}-dev"
-                and pair.get("test_host") == host and pair.get("test_url") == os.environ.get("FM_QA_URL")
-                and Path(pair.get("ssh_config", "")).expanduser() == Path(os.environ["FM_QA_SSH_CONFIG"])
-                and pair.get("qa_decision_owner")):
-            source = f"{project[1]}-{route[1]}"
-            events = [e for e in native.get("events", []) if e.get("type") == "card.answered"
-                      and e.get("source") == source and e.get("summary") == title and e.get("subject")]
-            decisions = {f"card:{a.get('card')}": a for a in native.get("answers", []) if a.get("title") == title}
-            if events and len({e["subject"] for e in events}) == 1:
-                # The worker preserves the Hub's event order. A newer denial overrides earlier approval.
-                latest = events[-1]
-                answer = decisions.get(latest.get("id"), {})
-                i, options = answer.get("choice"), answer.get("options")
-                if (answer.get("by") == pair["qa_decision_owner"] and answer.get("about") == latest["subject"]
-                        and isinstance(options, list) and type(i) is int and 0 <= i < len(options)
-                        and options[i] == option):
-                    return
-    raise DecisionRequired(f"请由该机开发人员决定。原生卡片标题「{title}」，about 使用当前任务的 subject，"
-                     f"同意选项「{option}」。")
+def verify_pair():
+    config = Path(os.environ["FM_QA_CONFIG"]).expanduser()
+    if (config.parent != Path.home() / "forgemind/project" or config.resolve() != config
+            or not re.fullmatch(r"project-[0-9a-f]{24}-environment\.json", config.name)):
+        raise ValueError("Use the assigned development machine's registered QA profile")
+    pair = json.loads(config.read_bytes())
+    ssh = Path(os.environ["FM_QA_SSH_CONFIG"]).expanduser()
+    if (pair.get("test_host") != os.environ["FM_QA_HOST"]
+            or pair.get("test_url") != os.environ["FM_QA_URL"]
+            or Path(pair["ssh_config"]).expanduser() != ssh or not ssh.is_file()
+            or not re.fullmatch(r"[A-Za-z0-9][a-zA-Z0-9._-]*", pair["test_host"])):
+        raise ValueError("QA target differs from the assigned test machine")
+
+
+def full_deploy(sha):
+    verify_pair()
+    if candidate_sha() != sha:
+        raise ValueError("Candidate changed before deployment")
+    subprocess.run(["bash", str(HERE / "initialize")], check=True, env=dict(os.environ, FM_QA_UPGRADE="1"))
+    probe = subprocess.check_output([str(HERE / "probe")], text=True)
+    result = json.loads(probe)
+    if result["healthy"] is not True or result["deploy_sha"] != sha or result["components"] != {"api": sha, "web": sha}:
+        raise ValueError("Full deployment did not activate both components")
 
 
 def peer(*args, **kwargs):

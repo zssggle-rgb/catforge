@@ -3,11 +3,10 @@
 import io
 import json
 import os
-import sys
 import shlex
 import tarfile
 import tempfile
-from hot_update import (HERE, DecisionRequired, candidate_sha, changed, classify, git, owner_consent, peer, scope)
+from hot_update import (HERE, FullDeployment, candidate_sha, changed, classify, full_deploy, git, peer, scope, verify_pair)
 
 
 def remote(action, **kwargs):
@@ -21,7 +20,7 @@ def path_in_container(path):
         return path.removeprefix("apps/api-server/")
     if path.startswith("examples/"):
         return path
-    raise DecisionRequired(f"{path} requires a dependency, configuration or migration decision by the developer")
+    raise FullDeployment(f"{path} requires rebuilding the QA application")
 
 
 def put(tar, name, content):
@@ -32,32 +31,50 @@ def put(tar, name, content):
 
 def main():
     sha = candidate_sha()
-    parts = scope(sha, classify)
-    if not parts:
+    try:
+        parts = scope(sha, classify)
+    except FullDeployment:
+        parts = None
+    if parts == set():
         print("No paired runtime component changed")
         return
+    verify_pair()
     actual = json.loads(remote("inspect", capture_output=True).stdout)
     plans = {}
-    for part in sorted(parts):
-        old = actual[part]
-        if old.startswith("pending:") and old.endswith(":" + sha):
-            old = old.split(":")[1]
-        files = sorted(p for p in changed(old, sha) if part in classify(p))
-        if files:
-            plans[part] = old, [(p, path_in_container(p)) for p in files]
-    if "api" in plans:
-        owner_consent(os.environ["FM_QA_HOST"], sha)
+    for revision in actual.values():
+        if revision.startswith("pending:") and not revision.endswith(":" + sha):
+            raise ValueError("Another update is incomplete. Inspect it before deploying.")
+    if actual == {"api": sha, "web": sha}:
+        return
+    try:
+        if parts is None:
+            raise FullDeployment("Unknown issue base")
+        for part in sorted(parts):
+            old = actual[part]
+            if old.startswith("pending:"):
+                old = old.split(":")[1]
+            if not old:
+                raise FullDeployment("No incremental baseline")
+            files = sorted(p for p in changed(old, sha) if part in classify(p))
+            if files:
+                entries = []
+                for path in files:
+                    info = git("ls-tree", "-z", sha, "--", path)
+                    if info and info.split(b" ", 1)[0] != b"100644":
+                        raise FullDeployment(f"Unsupported hot-update file type: {path}")
+                    entries.append((path, path_in_container(path), bool(info)))
+                plans[part] = old, entries
+    except FullDeployment:
+        if any(value.startswith("pending:") for value in actual.values()):
+            raise ValueError("Incomplete update must be reconciled before replacement")
+        return full_deploy(sha)
     for part, (old, files) in plans.items():
         with tempfile.TemporaryFile() as stream:
             with tarfile.open(fileobj=stream, mode="w:gz") as tar:
                 entries = []
-                for i, (source, dest) in enumerate(files):
-                    info = git("ls-tree", "-z", sha, "--", source)
-                    entries.append((dest, bool(info)))
-                    if info:
-                        mode = info.split(b" ", 1)[0]
-                        if mode != b"100644":
-                            raise DecisionRequired(f"Special file requires developer review: {source}")
+                for i, (source, dest, present) in enumerate(files):
+                    entries.append((dest, present))
+                    if present:
                         put(tar, str(i), git("show", sha + ":" + source))
                 put(tar, "manifest", json.dumps(dict(part=part, old=old, new=sha, files=entries)).encode())
             stream.seek(0)
@@ -66,8 +83,4 @@ def main():
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except DecisionRequired as error:
-        print(error, file=sys.stderr)
-        sys.exit(75)
+    main()
