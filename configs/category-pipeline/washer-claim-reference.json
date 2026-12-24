@@ -1,0 +1,437 @@
+{
+  "project_id": "catforge",
+  "category_code": "WASHER",
+  "status": "candidate_reference",
+  "primary": [
+    {
+      "name": "洗净顽渍",
+      "question": "能否洗掉难洗的污渍？",
+      "definition": "改善衣物去污和洗净效果。",
+      "boundary": "看实际去污效果，洗净比作为单款参数。",
+      "children": [
+        {
+          "name": "高洗净比去顽渍",
+          "meaning_sha256": "9b6760aa8e0fe9b99994f3ca76a5fec22c5393af94f040829fa6b400cec4e6ce"
+        }
+      ]
+    },
+    {
+      "name": "衣物除菌或除螨",
+      "question": "能否在洗衣时除菌或除螨？",
+      "definition": "减少衣物上的细菌或螨虫。",
+      "boundary": "作用对象是衣物。高温、紫外或其他手段分别回查，除菌和除螨保留各自的原文。",
+      "children": [
+        {
+          "name": "高温除菌除螨",
+          "meaning_sha256": "7fb1dba92b71030f40d397adaeb5b19c9eba65896fcfd5a9794d932de862f6e5"
+        }
+      ]
+    },
+    {
+      "name": "衣物分区洗",
+      "question": "哪些衣物适合分开洗？",
+      "definition": "用独立分区分开处理不同衣物。",
+      "boundary": "不同衣物分开洗，母婴专筒保留为使用对象。",
+      "children": [
+        {
+          "name": "分区独立洗护",
+          "meaning_sha256": "14f34f475ade2388ac290df489474c8afa59abf030c4e669339468aa60cde4b1"
+        },
+        {
+          "name": "母婴专筒洗护",
+          "meaning_sha256": "f66b7e9acb7971d3697b6393be100decb74d36d76787a6de0e9bad076919dba6"
+        }
+      ]
+    },
+    {
+      "name": "一次多洗",
+      "question": "一轮能洗多少衣物？",
+      "definition": "减少同一批衣物需要拆洗的次数。",
+      "boundary": "同一轮可洗更多衣物，比较时再核对额定容量。",
+      "children": [
+        {
+          "name": "大容量一次洗完",
+          "meaning_sha256": "ee5289bb3caa9e5b87de59a7e9238856613d9fc60fbd298443c7e744f92944a9"
+        }
+      ]
+    },
+    {
+      "name": "减少衣物损伤",
+      "question": "怎样减少洗烘时的面料损伤？",
+      "definition": "在洗涤或烘干时减轻磨损、缠绕或变形。",
+      "boundary": "保留专料程序、防缠磨和娇贵面料烘干的适用面料与环节。",
+      "children": [
+        {
+          "name": "专属面料程序",
+          "meaning_sha256": "d3611bc3e23585998a4c829241d1fa8142fea538887dd6c11bd35059dcd3b794"
+        },
+        {
+          "name": "轻柔防缠绕护衣",
+          "meaning_sha256": "1dbe84df378b07a4dcec19256901a0aa564e2b3595516ed1f5263e5434630dbc"
+        },
+        {
+          "name": "娇贵面料专属烘干",
+          "meaning_sha256": "3e3469d64a3b095a6bc9918bd39775b67155eb8e7683d89de0746c3101ce600d"
+        }
+      ]
+    },
+    {
+      "name": "快速洗净",
+      "question": "少量衣物能多快洗好？",
+      "definition": "通过适当程序缩短轻污衣物的洗涤时间。",
+      "boundary": "少量或轻污衣物尽快洗好，保留程序时长。",
+      "children": [
+        {
+          "name": "快洗省时",
+          "meaning_sha256": "1b9e0d9a392c67972ca4004a8114a40eba566c7ed7ff1756cde12ff5a2150635"
+        }
+      ]
+    },
+    {
+      "name": "安静平稳运行",
+      "question": "运行时会不会吵、振动或移位？",
+      "definition": "减少运行噪声、振动或脱水移位。",
+      "boundary": "区分运行声和脱水时的振动移位。",
+      "children": [
+        {
+          "name": "平稳低噪运行",
+          "meaning_sha256": "8ef1bf21fcf158a0736e1f26e8cb4539606a2a0354daada5b1ba874f884edd01"
+        },
+        {
+          "name": "脱水稳定不移位",
+          "meaning_sha256": "0a4a3cc4ff53738c400a6530cb631263fccbd5919864def1794da3e4eda459b1"
+        }
+      ]
+    },
+    {
+      "name": "节水或省电",
+      "question": "用水或用电能否节省？",
+      "definition": "降低用水、用电或让洗衣用水再次利用。",
+      "boundary": "区分用电、用水和洗衣水回用。能效等级以本款属性为准。",
+      "children": [
+        {
+          "name": "一级能效省水电",
+          "meaning_sha256": "d42fab2d03f7c8ddccde7da1e03563a3ee45abe836dfc1b28608051a33e173be"
+        },
+        {
+          "name": "回收用水再利用",
+          "meaning_sha256": "8e708810cfa2594c66fd3e2a64ba5239c1d8b2c1850a9345d2f2c6433edcef0e"
+        }
+      ]
+    },
+    {
+      "name": "保持机内清洁",
+      "question": "机内能否保持清洁？",
+      "definition": "减少机内部件污物、霉变或清理负担。",
+      "boundary": "保留抗霉材料、筒体清洁、烘干部件清洁、排污的部件和作用。",
+      "children": [
+        {
+          "name": "抗菌抑菌防霉",
+          "meaning_sha256": "6102ecb094183eafe85ea4dcffe6fdb6bcb9450364aa2eab1364a3f8faf22e4c"
+        },
+        {
+          "name": "筒自洁免手洗",
+          "meaning_sha256": "7fc027da31e4b4490a6d7a5e9e617392d9d7c7191e586787168044bf350a748f"
+        },
+        {
+          "name": "冷凝器自清洁",
+          "meaning_sha256": "b85a18d96cf386a689f7e91782276222efbef299f2fcd1d1ec996c3b71919467"
+        },
+        {
+          "name": "排污自动排净",
+          "meaning_sha256": "e299bb8d940f2bc7c02c009afd33b7962f7c1ad127295cf11c36794e0a094dbd"
+        }
+      ]
+    },
+    {
+      "name": "去除毛发毛絮",
+      "question": "能否减少衣物上的毛发和毛絮？",
+      "definition": "过滤或去除附着在衣物上的毛发绒屑。",
+      "boundary": "洗净或过滤附着的毛发、绒屑。",
+      "children": [
+        {
+          "name": "毛絮线屑过滤",
+          "meaning_sha256": "7c5a4b89c4f7a4218bda16687fe93506548909adc3f75f5cad1afb5bc5ef940b"
+        }
+      ]
+    },
+    {
+      "name": "自动匹配洗程",
+      "question": "洗程和水位能否自动匹配？",
+      "definition": "根据衣量或衣物状态匹配洗涤参数。",
+      "boundary": "根据衣量或衣物状态选择程序、水位或时间。",
+      "children": [
+        {
+          "name": "智能感知匹配",
+          "meaning_sha256": "c126ab9b759d66f2573ac6a0c669cc976472780283890109b57023018db0623d"
+        }
+      ]
+    },
+    {
+      "name": "自动投放洗涤剂",
+      "question": "洗涤剂能否自动定量投放？",
+      "definition": "自动控制洗涤剂投放，减少手工量取。",
+      "boundary": "解决用量和投放问题。",
+      "children": [
+        {
+          "name": "智能投放洗涤剂",
+          "meaning_sha256": "08feeb4c88f1e01208b4c4ba220b15fce671225fcc14d1d0b3079394a9d0673d"
+        }
+      ]
+    },
+    {
+      "name": "灵活安装与嵌入",
+      "question": "能否适配家中的安装空间和条件？",
+      "definition": "通过薄机身、齐平或组合安装适配空间与水电条件。",
+      "boundary": "分别保留薄机身、齐平嵌入、水电改造和分体组合条件。",
+      "children": [
+        {
+          "name": "超薄纯平全嵌",
+          "meaning_sha256": "8b5cfa358989897669f1956c3bdb8bf646f7366f2ca6c52735dd0da522431d4b"
+        },
+        {
+          "name": "四面纯平嵌入",
+          "meaning_sha256": "b8e415f4dfb41c237c16691a8679f2544030d9d07a4474f341709cc3ca72faef"
+        },
+        {
+          "name": "免改造即装即用",
+          "meaning_sha256": "e911044c238d89b03ec1b734b3398ea4b2aeb65d542a0675c87f56feb8165cdc"
+        },
+        {
+          "name": "分体可组安装",
+          "meaning_sha256": "54476b2459a0684ce404c465179d834be4c2faefd0e2110df30a663cd7b69c89"
+        }
+      ]
+    },
+    {
+      "name": "洗烘免换筒",
+      "question": "洗完能否直接烘干？",
+      "definition": "减少洗烘之间搬动湿衣的步骤。",
+      "boundary": "洗完接着烘，减少搬动湿衣。",
+      "children": [
+        {
+          "name": "洗烘一体免换筒",
+          "meaning_sha256": "e1804b141754bfee988b201ca5ce8e2f1b78f60129f0720d1e99392e4b646605"
+        }
+      ]
+    },
+    {
+      "name": "控制烘干程度",
+      "question": "怎么避免衣物没干透或烘过头？",
+      "definition": "感知衣物干湿程度并控制烘干结束。",
+      "boundary": "判断衣物是否烘好，减少未烘透和过烘。",
+      "children": [
+        {
+          "name": "精准判干控湿",
+          "meaning_sha256": "05c0467d3eb69eae4227a43180661bf94b99b474e9de065cdc975415e173c906"
+        }
+      ]
+    },
+    {
+      "name": "减少衣物褶皱",
+      "question": "如何减少衣物褶皱？",
+      "definition": "通过舒展衣物减少褶皱或熨烫需求。",
+      "boundary": "区分蒸汽舒展和洗后抖散，保留适用环节。",
+      "children": [
+        {
+          "name": "蒸汽除皱免熨",
+          "meaning_sha256": "68dde7b1e3dcc12ecec38e847fdfeac231bae26d8c0956e770078031ebb7c512"
+        },
+        {
+          "name": "抖散防皱",
+          "meaning_sha256": "84907e6069fdf43938ae5139132ffecc016b301c3a7ec37d9d1b186a0de18217"
+        }
+      ]
+    },
+    {
+      "name": "洗后防闷味",
+      "question": "洗完暂时不取会不会有闷味？",
+      "definition": "在洗后等待取衣期间通风托管。",
+      "boundary": "洗完无法及时取衣时，托管通风。",
+      "children": [
+        {
+          "name": "洗后托管防异味",
+          "meaning_sha256": "8f4939d8da2fc9c48d1cf622b8325252cbbb7542920b3475cc6cdf7bcedb435a"
+        }
+      ]
+    },
+    {
+      "name": "免水衣物护理",
+      "question": "穿过的衣物能否不水洗就护理？",
+      "definition": "利用无水护理程序处理适用衣物。",
+      "boundary": "已经穿过的衣物可用无水程序护理，具体除味效果逐款查。",
+      "children": [
+        {
+          "name": "无水空气洗护理",
+          "meaning_sha256": "7da3c0570ba382503210a7e5a13da6775b9794baadf546a47ed74b51b995ba8f"
+        }
+      ]
+    },
+    {
+      "name": "预约洗衣",
+      "question": "能否提前安排洗衣时间？",
+      "definition": "预设洗衣开始或结束时间。",
+      "boundary": "协调洗衣与取衣时间，区分预约开始或结束。",
+      "children": [
+        {
+          "name": "预约错峰启动",
+          "meaning_sha256": "52fe199054cc84d67f2425570f7a4e4af03f904b80f6450518c1a3f601a12c5a"
+        }
+      ]
+    },
+    {
+      "name": "远程操控",
+      "question": "能否离开机器操作或查看状态？",
+      "definition": "从手机等终端远程控制或查看状态。",
+      "boundary": "通过手机等远程设备操作或查看洗衣状态。",
+      "children": [
+        {
+          "name": "APP远程智控",
+          "meaning_sha256": "7f8bb2897536473136a3b1404bf669b3bdbcce2742ab85382e8a3b02e7fecc5b"
+        }
+      ]
+    },
+    {
+      "name": "中途添衣",
+      "question": "启动后还能补放遗漏衣物吗？",
+      "definition": "洗涤过程中追加衣物。",
+      "boundary": "程序启动后补放遗漏衣物。",
+      "children": [
+        {
+          "name": "中途添衣",
+          "meaning_sha256": "94ff74f62ad327881263fe0ee3f1c0fdc265c5821d1b9d2b317efa992b821c21"
+        }
+      ]
+    },
+    {
+      "name": "操作与取放便利",
+      "question": "操作、取衣和放衣是否方便？",
+      "definition": "通过直观界面和方便的取放设计降低日常操作负担。",
+      "boundary": "区分看懂操作界面、免弯腰操作和暗处取衣。",
+      "children": [
+        {
+          "name": "直观易用操作",
+          "meaning_sha256": "0f29d99b877f7e845141d334f3690bc38eaa91a5ac5ba3db1aa314f3bfc3c421"
+        },
+        {
+          "name": "免弯腰操作",
+          "meaning_sha256": "b78a37aced87b9b5e698af3b96773accbc466ca48fd4b03f79e9e5457f5a4e55"
+        },
+        {
+          "name": "筒内照明",
+          "meaning_sha256": "4fbc6be24ffa8c483a1ca6c995373adf039772c809b0335dc073b62659f4dc0f"
+        }
+      ]
+    },
+    {
+      "name": "使用安全",
+      "question": "能否预防误触或用电伤害？",
+      "definition": "预防误操作和用电风险。",
+      "boundary": "区分儿童误触和用电保护。",
+      "children": [
+        {
+          "name": "童锁防误触",
+          "meaning_sha256": "63bf1d7e706b8b5a7d5792a083656d603b0d80ef54ec624a3fdd90778c3867a4"
+        },
+        {
+          "name": "电气安全防护",
+          "meaning_sha256": "4ced9423c909b37a221375bc1ca67c3053fcd5ae8588540dd48c84f1ed0cb032"
+        }
+      ]
+    },
+    {
+      "name": "机身耐用",
+      "question": "机身能否耐受使用环境和磨损？",
+      "definition": "提高机身和表面对潮湿、日晒或刮擦的耐受性。",
+      "boundary": "区分潮湿、日晒、刮擦等环境，核对具体结构。",
+      "children": [
+        {
+          "name": "防潮防锈耐用",
+          "meaning_sha256": "4d8241594367bddecc354fe7d9ce5324506bee05ff76ad302735a452079f2b91"
+        },
+        {
+          "name": "耐候防老化变黄",
+          "meaning_sha256": "998233c64abf3cd2f6e72df3e5a1ed129f0146b2dbfc0ed4d700c08b67fad10b"
+        },
+        {
+          "name": "面板耐磨抗刮",
+          "meaning_sha256": "6b956c8fe4f587a6a782089703897f698aeecabac52e754861573a98c020b4fd"
+        }
+      ]
+    },
+    {
+      "name": "售后保障",
+      "question": "发生故障时有哪些售后权益？",
+      "definition": "按厂家承诺提供部件包修或符合条件时的换新服务。",
+      "boundary": "分别保留保修期限、部件和换新条件。保修单独不足以证明换新。",
+      "children": [
+        {
+          "name": "电机长年包修",
+          "meaning_sha256": "0bf349cafb4334b04f448cc9940dd6fa877650e1006e78a8f110c012fa0280ec"
+        },
+        {
+          "name": "售后换新保障",
+          "meaning_sha256": "a70f996692cdf2fafa761a35c36a9929ba1fbb72e0439597801fa3620a4512e1"
+        }
+      ]
+    }
+  ],
+  "features": [
+    {
+      "child": {
+        "name": "宽水压宽电压适应",
+        "meaning_sha256": "61fe253e8f5042a4e41790f78d5d8ed139c78c541de7dc44b470829c4e1a25dc"
+      },
+      "kind": "sku",
+      "reason": "适用条件较窄，按具体机型保留原文。"
+    },
+    {
+      "child": {
+        "name": "阻垢软化水质",
+        "meaning_sha256": "ead5ddfea26694e0e6a20a7639e22727e51666a70f9d3403952ea4ee9d1e485a"
+      },
+      "kind": "sku",
+      "reason": "适用条件较窄，按具体机型保留原文。"
+    },
+    {
+      "child": {
+        "name": "方便搬运安放",
+        "meaning_sha256": "ed904c24e86fafe6b8565c20d6734e44e5d702ba5c28a9761dad5f1a7dde2ce6"
+      },
+      "kind": "sku",
+      "reason": "适用条件较窄，按具体机型保留原文。"
+    },
+    {
+      "child": {
+        "name": "洗烘联动预热",
+        "meaning_sha256": "c137e14caf203620c8fa98303ea2b89c56e2a5c9d94e9fa96a6ecfca378a0ff6"
+      },
+      "kind": "sku",
+      "reason": "适用条件较窄，按具体机型保留原文。"
+    },
+    {
+      "child": {
+        "name": "全封闭内循环烘干",
+        "meaning_sha256": "61678755ba05a55841b70ea3f9b2597edbd64912585bee5e053fa58e14f7ffd0"
+      },
+      "kind": "sku",
+      "reason": "适用条件较窄，按具体机型保留原文。"
+    },
+    {
+      "child": {
+        "name": "专业洗鞋不伤鞋",
+        "meaning_sha256": "ffc25f0f3ac465de750c6f836b5913e21568322766a280ee14ee429e6959cb47"
+      },
+      "kind": "sku",
+      "reason": "适用条件较窄，按具体机型保留原文。"
+    },
+    {
+      "child": {
+        "name": "防鼠钻入",
+        "meaning_sha256": "be3c99e4a20bbf53b891a8fb52680e5c00f4212fa2c3f38065c1f5ebcbc4d910"
+      },
+      "kind": "sku",
+      "reason": "适用条件较窄，按具体机型保留原文。"
+    }
+  ]
+}

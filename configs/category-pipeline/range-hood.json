@@ -1,0 +1,188 @@
+{
+  "attribute_table": "public.rh_dim",
+  "required_parameters": [
+    "product_style",
+    "wind_value"
+  ],
+  "catalogue_policy": {
+    "max_primary": 20
+  },
+  "model": {
+    "model": "deepseek-flash",
+    "timeout_seconds": 145,
+    "max_output_tokens": 11000
+  },
+  "market": {
+    "period": "26W47",
+    "channels": [
+      "专业电商",
+      "平台电商"
+    ],
+    "spec_fields": [
+      "product_style"
+    ],
+    "capacity_field": "wind_value",
+    "broad_values": [
+      "中式",
+      "T型",
+      "近吸式",
+      "超薄低吸",
+      "顶侧双吸",
+      "跨界"
+    ],
+    "capacity_gap": 0.38,
+    "price_gap": 0.32,
+    "boundary_gap": 0.22,
+    "minimum_peer_price_ratio": 0.65,
+    "median_min": 8,
+    "quartile_min": 20,
+    "round_steps": [
+      [
+        0,
+        100
+      ],
+      [
+        2500,
+        200
+      ],
+      [
+        5000,
+        500
+      ]
+    ],
+    "battlefield_limit": 20,
+    "review_coverage": true,
+    "balance_field_limits": true,
+    "base_markets": [
+      {
+        "name": "顶吸式油烟机",
+        "specs": [
+          [
+            "中式"
+          ],
+          [
+            "T型"
+          ]
+        ],
+        "limit": 5
+      },
+      {
+        "name": "近吸与低吸式油烟机",
+        "specs": [
+          [
+            "近吸式"
+          ],
+          [
+            "超薄低吸"
+          ]
+        ],
+        "limit": 5
+      },
+      {
+        "name": "顶侧双吸油烟机",
+        "specs": [
+          [
+            "顶侧双吸"
+          ]
+        ],
+        "limit": 6
+      },
+      {
+        "name": "跨界式油烟机",
+        "specs": [
+          [
+            "跨界"
+          ]
+        ],
+        "limit": 4
+      }
+    ]
+  },
+  "competition": {
+    "version": "1.0-rh-excel",
+    "policy": "generic",
+    "minimum_competitors": 3,
+    "require_business_review_before_publish": true,
+    "business_review_retries": 8,
+    "decision_portfolio": {
+      "weights": {
+        "core": 3,
+        "focus": 2,
+        "support": 1
+      },
+      "support_cap": 2,
+      "important_reason_role": "either",
+      "single_reason_min_spec_similarity": 0.9,
+      "purchase_fit": {
+        "price_step": 0.05,
+        "spec_step": 0.05,
+        "specs": {
+          "最大风压": {
+            "when": "风压|静压|排烟阻力|公共烟道|倒灌",
+            "unit": "Pa",
+            "field": "max_pressure"
+          }
+        }
+      },
+      "strong_reason_discount_floor": 0.5
+    },
+    "size_ladders": [
+      [
+        [
+          "中式"
+        ],
+        [
+          "T型"
+        ]
+      ],
+      [
+        [
+          "近吸式"
+        ],
+        [
+          "超薄低吸"
+        ]
+      ],
+      [
+        [
+          "顶侧双吸"
+        ]
+      ],
+      [
+        [
+          "跨界"
+        ]
+      ]
+    ]
+  },
+  "sources": [
+    {
+      "id": "RH-CHEARI",
+      "title": "2025 年厨电市场与油烟机参数趋势",
+      "publisher": "中国家用电器研究院",
+      "period": "2025 年市场",
+      "url": "https://cheari.ac.cn/index.php/Show/cid/14/aid/4136"
+    },
+    {
+      "id": "RH-HAIER",
+      "title": "油烟机产品形态和性能分类",
+      "publisher": "海尔",
+      "period": "访问时公开目录",
+      "url": "https://www.haier.com/kitchen_appliances/xyyj/"
+    },
+    {
+      "id": "RH-FOTILE",
+      "title": "油烟机系列与吸排方式",
+      "publisher": "方太",
+      "period": "访问时公开目录",
+      "url": "https://www.fotile.com/chanpin/297/491/"
+    },
+    {
+      "id": "RH-AVC",
+      "title": "2025 年上半年烟灶市场总结",
+      "publisher": "奥维云网／界面新闻",
+      "period": "2025 年上半年",
+      "url": "https://www.jiemian.com/article/13183973.html"
+    }
+  ]
+}

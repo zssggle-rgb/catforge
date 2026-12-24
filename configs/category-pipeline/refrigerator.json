@@ -1,0 +1,163 @@
+{
+  "attribute_table": "public.bx_dim",
+  "model": {
+    "model": "deepseek-flash",
+    "timeout_seconds": 120,
+    "max_output_tokens": 8192
+  },
+  "market": {
+    "period": "26W47",
+    "channels": ["专业电商", "平台电商"],
+    "spec_fields": ["prod_class"],
+    "capacity_field": "b15",
+    "broad_values": ["单门", "两门", "三门", "对开门", "多门"],
+    "capacity_gap": 0.22,
+    "price_gap": 0.32,
+    "boundary_gap": 0.22,
+    "minimum_peer_price_ratio": 0.65,
+    "median_min": 8,
+    "quartile_min": 20,
+    "round_steps": [[0, 100], [2000, 200], [5000, 500]],
+    "battlefield_limit": 20,
+    "base_markets": [
+      {"name": "单门与两门冰箱", "specs": [["单门"], ["两门"]], "limit": 4},
+      {"name": "三门冰箱", "specs": [["三门"]], "limit": 4},
+      {"name": "对开门冰箱", "specs": [["对开门"]], "limit": 4},
+      {"name": "多门冰箱", "specs": [["多门"]], "limit": 8}
+    ]
+  },
+  "competition": {
+    "version": "1.1.0-fridge-test",
+    "criterion_binding": {"project_id":"catforge","category_code":"REFRIGERATOR","semantics_sha256":"2fb5fd08c1115ffabc7f77ba64c81d7c1f9784ee30ca5b2c15cb3dadc7ef1f00"},
+    "policy": "generic",
+    "minimum_competitors": 3,
+    "allow_focused_recheck": false,
+    "review_focused_if_short": false,
+    "decision_portfolio": {
+      "weights": {"core": 3, "focus": 2, "support": 1},
+      "support_cap": 2,
+      "criterion_contexts": {
+        "CR06": {
+          "冷藏果蔬保鲜": "果蔬|蔬果|蔬菜|水果|绿叶菜|果菜",
+          "冷冻食材保鲜": "冷冻|冻藏|久冻|解冻|深冻|速冻|冻肉"
+        }
+      },
+      "purchase_fit": {
+        "price_step": 0.05,
+        "spec_step": 0.05,
+        "specs": {
+          "冷冻室容积": {
+            "when": "冷冻.{0,6}(?:空间|容积|容量|囤货|储量|可装量)",
+            "unit": "L",
+            "source_patterns": [
+              "(?:冷冻室|冷冻区|冷冻空间|冷冻容积|冷冻容量)(?:总?容积|容量|空间)?(?:为|达|达到|高达|约为)?\\s*(?P<value>\\d{2,3}(?:\\.\\d+)?)\\s*(?:L|升)",
+              "(?<![\\d.])(?P<value>\\d{2,3}(?:\\.\\d+)?)\\s*(?:L|升)\\s*(?:独立|冷库级)?(?:超大|大)?冷冻(?:室|区|仓|空间|容积|容量)"
+            ]
+          }
+        }
+      },
+      "original_claim_criteria": {
+        "quiet_operation": "CR01",
+        "energy_efficiency": "CR02",
+        "odor_isolation": "CR03",
+        "antimicrobial": "CR05",
+        "deodorization": "CR05",
+        "chilled_freshness": "CR06",
+        "rapid_deep_freeze": "CR08",
+        "built_in_fit": "CR10"
+      },
+      "criterion_quote_exclusions": {
+        "CR03": "制冰|冰盒|水盒|储冰|冰块|冰路",
+        "CR05": "制冰|冰盒|水盒|储冰|冰块|冰路"
+      },
+      "criterion_quote_patterns": {
+        "CR01": "(?:静音|轻音|低噪|降噪|噪声|噪音|分贝|[0-9]\\s*d[bB])",
+        "CR02": "(?:能效|耗电|节电|省电|节能|用电量|度电|错峰用电|电费)",
+        "CR03": "(?:不串味|防串味|无串味|零串味|避免串味|抑制串味|防止串味|防止.{0,6}串味|杜绝串味|解决串味|串味率|气味互不|气味隔离|防止.{0,4}串[味气])",
+        "CR05": "(?:除菌|杀菌|灭菌|抑菌|抗菌|净味|除味|净化异味|去除异味|(?:去除|清除|消除|杀灭).{0,6}(?:细菌|病菌|异味))",
+        "CR06": "保鲜|锁鲜|鲜度|水润|原鲜|保原味|鲜嫩|水分流失",
+        "CR08": "冷冻力|速冻|快冻|深冻|极冻|急冻",
+        "CR09": "(?:面板|饰面|纹理|配色|外观|色彩|美学|质感|饰板)",
+        "CR10": "(?:嵌入|全嵌|平嵌|零嵌|微缝嵌|净嵌|齐平|平齐|无缝嵌|隐嵌)",
+        "CR11": "(?:占地|薄|窄|省地|小体积|小身材|小尺寸|小空间|寸土).{0,28}(?:[0-9]{2,3}\\s*[Ll升]|容量|容积|大空间)|(?:[0-9]{2,3}\\s*[Ll升]|容量|容积|大空间).{0,28}(?:占地|薄|窄|省地|小体积|小身材|小尺寸|小空间)",
+        "CR14": "(?:[0-9一二三四五六七八九十百]+\\s*(?:分钟|小时|min|h).{0,12}(?:制冰|出冰|冰块|块冰|生成.{0,5}冰)|(?:制冰|出冰|冰块).{0,12}[0-9]+\\s*(?:分钟|小时|min|h)|快速制冰|极速制冰|急速制冰|速制冰|快出冰)",
+        "CR15": "(?:控湿|调湿|保湿|湿度|干湿|加湿|锁湿|润养|水分流失|水润)"
+      }
+    },
+    "benefit_scopes": [
+      {
+        "benefit_id": "CLEAN_ICE",
+        "name": "制冰过程/冰块/制冰水路的洁净",
+        "benefit_name": "洁净制冰",
+        "when": "(?:洁净|卫生|无异味|无味|不串味|不易滋生细菌|抑菌|除菌|杀菌|抗菌|净化).{0,6}(?:制冰(?:水路)?|冰块|冰路)|(?:制冰(?:水路)?|冰块|冰路).{0,6}(?:(?:洁净|卫生|无异味|无味|不串味|不易滋生细菌|抑菌|除菌|杀菌|抗菌|净化)|异味)",
+        "evidence": "(?:洁净|卫生|无异味|无味|不串味|不易滋生细菌|抑菌|除菌|杀菌|抗菌|净化)(?:的|更|可|保持|全程|系统|过程中?|全链路|封闭){0,3}(?:制冰(?:过程|水路)?|冰块|冰路)|(?:制冰(?:过程|水路)?|冰块|冰路)(?:的|更|可|保持|全程|系统|过程中?|全链路|封闭){0,3}(?:洁净|卫生|无异味|无味|不串味|不易滋生细菌|抑菌|除菌|杀菌|抗菌|净化)",
+        "exclude_evidence": "(?:不支持|无法|不具备|不提供|不配备|不能|未配备|难以).{0,4}(?:洁净|卫生|无异味|无味|不串味|不易滋生细菌|抑菌|除菌|杀菌|抗菌|净化)(?:的|更|可|保持|全程|系统|过程中?|全链路|封闭){0,3}(?:制冰(?:过程|水路)?|冰块|冰路)|(?:制冰(?:水路)?|冰块|冰路).{0,6}(?:不支持|无法|不具备|不提供|不配备|不能|未配备|难以).{0,4}(?:洁净|卫生|无异味|无味|不串味|不易滋生细菌|抑菌|除菌|杀菌|抗菌|净化)|(?:制冰(?:水路)?|冰块|冰路).{0,4}(?:有异味|串味严重)",
+        "attribute": "ice_maker",
+        "absent_values": [
+          "无",
+          "否",
+          "不支持"
+        ],
+        "quote_separator": "｜|;|；"
+      },
+      {
+        "benefit_id": "COLD_BREW",
+        "name": "冷萃饮品的制作",
+        "benefit_name": "冷萃饮品制作",
+        "when": "冷萃|冷泡|低温萃取|慢萃",
+        "evidence": "冷萃|冷泡|低温萃取",
+        "exclude_evidence": "(?:不支持|无法|不具备|不提供|不配备|不能|未配备|未支持|难以).{0,4}(?:冷萃|冷泡|低温萃取|慢萃)|植物萃取|植物精华|(?:(?:仅|只|只能|仅能)(?:用于)?|只是|仅作为|只作为).{0,6}(?:存放|存储|储藏|放置|保鲜).{0,4}(?:咖啡|茶叶|饮品|食物)",
+        "quote_separator": "｜|;|；",
+        "quote_evidence": "(?:冷萃|冷泡|低温萃取).{0,6}(?:咖啡|茶|饮品)|(?:咖啡|茶|饮品).{0,6}(?:冷萃|冷泡|低温萃取)"
+      }
+    ],
+    "size_ladders": [
+      [["单门"], ["两门"], ["三门"]],
+      [["对开门"], ["多门"]]
+    ]
+  },
+  "sources": [
+    {
+      "id": "GFK-2023",
+      "title": "2023年冰箱市场总结与2024年趋势展望",
+      "publisher": "GfK",
+      "period": "2023 年与 2024 年展望",
+      "url": "https://nielseniq.cn/global/zh/insights/report/2024/gfk%E6%8A%A5%E5%91%8A%EF%BD%9C2023%E5%B9%B4%E5%86%B0%E7%AE%B1%E5%B8%82%E5%9C%BA%E6%80%BB%E7%BB%93%262024%E5%B9%B4%E8%B6%8B%E5%8A%BF%E5%B1%95%E6%9C%9B/"
+    },
+    {
+      "id": "CHEARI-2025",
+      "title": "2025年中国冰箱行业市场分析",
+      "publisher": "中国家用电器研究院",
+      "period": "2025 年",
+      "url": "https://cheari.ac.cn/index.php/Show/cid/14/aid/4136"
+    },
+    {
+      "id": "HAIER-CATALOG",
+      "title": "海尔冰箱产品资料",
+      "publisher": "海尔",
+      "period": "采集日公开资料",
+      "url": "https://www.haier.com/cooling/20211111_173034.shtml"
+    },
+    {
+      "id": "HAIER-TECH",
+      "title": "海尔干湿分储技术与产品资料",
+      "publisher": "海尔",
+      "period": "采集日公开资料",
+      "url": "https://www.haier.com/haier-ecosystem/list/20220311_177136.shtml"
+    },
+    {
+      "id": "RONSHEN-CATALOG",
+      "title": "容声冰箱产品目录",
+      "publisher": "容声",
+      "period": "采集日公开资料",
+      "url": "https://www.ronshen.com.cn/product/list/42.html"
+    },
+    {
+      "id": "REFRIGERATION-2024",
+      "title": "2024年中国冰箱市场",
+      "publisher": "制冷品牌",
+      "period": "2024 年",
+      "url": "https://zlsq.hvacr.cn/Pages/ArticleDetail.aspx?aid=32617"
+    }
+  ]
+}

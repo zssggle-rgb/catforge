@@ -1,0 +1,91 @@
+# GTM MCP 独立服务发布
+
+该服务与样例工作台、图谱发布程序分别安装。单个进程绑定一个服务身份和一组独立核验的品类，每个品类各有只读授权清单。客户端只能进一步缩小范围。服务始终只监听 127.0.0.1。跨机接入可使用受控的本地端口转发，凭据通过已有的私密通道管理，不写入 Git、命令参数或回执。
+
+## 独立开发令牌
+
+正式凭据仍由 systemd 的 `LoadCredential` 提供。服务可另设一枚限时开发令牌，两个身份共享当前只读清单和工具，使用不同的 MCP 会话池。数据授权随正式服务同步变化。开发令牌不授予写入、管理或登录服务器的权限。
+
+服务单元的 `CATFORGE_GTM_DEVELOPER_GRANT` 指向可选的授权文件，路径放在发布目录之外。管理员用安全随机源生成 32 字节，按 URL 安全的 Base64 无填充编码，加前缀 `gtm_dev_`。仅通过私密渠道交付原值。客户端使用相同的 Bearer 头，不需要额外参数。
+
+授权文件为 JSON 对象，只含 `token_sha256`（含前缀、无换行的完整令牌的 SHA-256 小写十六进制摘要）和 `expires_at`（含时区的 ISO 8601 截止时间）。目录和文件由 root 所有，服务组只读。管理员在同目录写临时文件并原子替换，禁止将原值写入授权文件。续期只变更截止时间，轮换时同时更换摘要。移除授权文件即可撤销。
+
+每个新 HTTP 请求检查开发授权，包括已有会话的请求和兼容路径。没有配置、文件不可读、记录无效、令牌不符或达到截止时间时，开发请求返回 401，正式凭据继续有效。撤销不主动中断已接收的请求。首次部署该功能需更新服务单元并重新加载 systemd，之后变更授权文件无需重启。发布核验须验证两种凭据分别建连、跨身份会话不可用、开发失效后正式调用仍可用。
+
+## 同一入口发布多个品类
+
+在主品类计划中按需加入 `additional_categories` 数组，每项都是同一项目和来源下的独立发布计划。每个品类须自带获准的名单摘要、实例、选购图索引、正式周表回执与证据许可。导出核对每个实例的当前版本，根清单固定各子清单的摘要。任一品类验证失败即停止整包切换。主品类保留原先的目录结构，旧版单品类计划仍可用。
+
+当正式分析名单确实没有本品时，才可在该子计划指定 `monitor_only: true`，仅允许查授权机型和分渠道周量价。仍须有非空竞品授权。不指定时继续拒绝签发无本品的分析授权。部署探测在原有检查外逐品类校验目录、版本和查询。回退使用上一份完整服务包。
+
+新清单 `pool.scope_rule=own_or_in_pool` 保留本品与价格监控成员的并集，常规授权仍取上游名单交集。对未进入上游事实图、已有正式厂家证据的监控池外本品，发布计划可逐品类通过 `supplemental_own` 显式列出获准的 SKU 编码。只有同批已核实且标记为 `manufacturer_only` 的本品可补充。保留厂家的原始行号、资料期和证据，不授予选购关系。上游正式收录后应移除该项并重新核验。回退时同步恢复此前的发布计划。
+
+## 首次安装
+
+适用于使用 systemd、GNU 工具和 CatForge 图谱发布目录的 Linux 主机。安装包只取 CI 验证过的冻结提交。提交中的测试包括临时回环端口、独立 Python 进程、官方 SDK 的完整握手与真实请求。
+
+1. 创建专用系统用户和组 `catforge-gtm-mcp`，禁止交互登录，无图谱或 Docker 权限。在 `/srv/catforge-gtm-mcp` 下准备 `runtime/py`、`releases` 和 `bundles`。基础目录及后两者允许图谱发布用户穿越，禁止写入。运行环境按本项目 `pyproject.toml` 安装依赖，并用 pip check 核验。发布后代码和运行时由 root 持有，服务用户无写权限。
+2. 从 `git archive "$SHA":apps/gtm-mcp src ops pyproject.toml` 解包到 `releases/$SHA`，把完整提交写入同目录的 `SOURCE_COMMIT`。不将其他项目、代码仓库或密钥打包。
+3. 在 `/etc/catforge-gtm-mcp` 中准备以下三个文件。该目录由 root 持有，图谱发布用户组可穿越，服务账号不可读。使用 `systemd-analyze verify` 检查服务单元。将 `catforge-gtm-mcp.service` 安装在 `/etc/systemd/system/`，运行 `systemctl daemon-reload`。
+4. 按下一节发布。成功后执行 `systemctl enable catforge-gtm-mcp`。由管理员用 `systemctl show catforge-gtm-mcp -p ActiveState -p MainPID` 和 `ss -lnt 'sport = :8765'` 确认独立服务及回环地址。
+
+| 文件 | 内容及权限 |
+| --- | --- |
+| token | 高熵独立凭据，root 0600，systemd 通过 LoadCredential 传入，客户端和服务端不输出原值 |
+| probe-model | 已授权的一个完整竞品型号，用于发布探测，root 0600 |
+| source.json | 由管理员固定以下字段，root 持有，图谱发布者只读，0640 |
+
+```json
+{
+  "index": "<已发布选购图的 acceptance-report.json 绝对路径>",
+  "brain": "<该品类的图谱目标配置目录>",
+  "category": "REFRIGERATOR",
+  "project": "catforge",
+  "instance": "<明确登记的实例 ID>",
+  "source": "default",
+  "scope_sha256": "<获准 excel-scope.json 的原始字节 SHA-256>",
+  "board_receipts": [],
+  "evidence": true
+}
+```
+
+`board_receipts` 可列出同实例、同批次、同算法的各品牌正式核验回执绝对路径。空数组仍可提供选购关系。按已核准名单中的 anchors 与 candidates 固定我品和竞品。责任范围变化须核实新名单并更新摘要。配置、结果及实际型号留在授权环境。
+
+## 同步、验证与回退
+
+正式激活三工具时，管理员在 source.json 增加 `metric_release`（对应品类的 verified.json 路径）和 `metric_release_sha256`（该文件所指正式回执的字节摘要）。发布前核实本期窗口、身份、名单和审批范围。导出读取 publication.metrics 的 manifest、roster 与 weekly，核验回执、哈希及实际角色和完整型号，仅复制授权成交事实。周成交整窗替代选购图中的旧周表，不拼接、不重复判重、不用旧销量填空。新版本通过显式发布同步。每次发布用 `--verify-weekly` 交叉验证三个入口，探针应命中有同周同渠道成交的授权机型。旧服务回退仍使用原客户端。
+
+产品返回的 weekly_edition 记录周图版本、业务周、原始输入和发布文件摘要，provenance.weekly_version 用于定位周证据。scope.snapshot 仍标识产品资料与选购关系所用的事实版本。结构化 own/other.retail.totals 和 channels 的 growth_rate 是带两位小数的百分数，正增长 40% 返回字符串 `40.00`。按相邻 ISO 周的销量差除以前周销量乘 100，四舍五入。前周为零、断周、当前或前周缺量时返回 null。change_units 保留可算的增减台数。跨渠道按完整渠道合计计算，双品只在同周同渠道列出差值。
+
+T7 与 T8 直接复用事实图中已授权型号的周成交。发布计划可在 `knowledge` 中按域列出 `package` 目录与 `verify` 回执路径，`field_dictionary` 指定配套字典。清单中的每个语义包都须匹配选购图上游的同版本入口。未绑定时返回证据缺口。只传一份旧事实图不会自动补齐半年数据。
+
+可选的 `observations` 文件及 `observations_sha256` 由发布方在可信计划中一起绑定。补充包包含同一 ProductScope、各来源 `windows` 的 start 和 end，以及可选的 weekly、revisions、reviews、selections。周窗口按 ISO 周一判定，跨年时纳入真实周一。周记录以型号、渠道、周唯一，不能重复包含事实图已载周。其余窗口按厂家资料日期、原评或决策日期判定。字段定义可用 `Observations.model_json_schema()` 查看。只接收已获准、有引文依据的脱敏资料。每个取舍事件只收一条经核的双款比较，选择引文应只指向被选型号，同时同权益报价须有可核依据。服务不采集原评，不推断缺失的购买事件。
+
+```sh
+base=/srv/catforge-gtm-mcp
+"$base/releases/$SHA/ops/activate" "$SHA"
+```
+
+每次图谱版本、授权或代码变化后执行一次。以图谱发布账号运行导出，读发布索引、图版本入口及上游指针，复制必要的事实和关系文件，再次核对入口。这个同步是显式发布步骤，服务不轮询远端。新批次切换后应同步更新 source.json 指向的新索引和正式回执。未同步前服务只能返回上一次加载的版本。
+
+发布过程加锁、使用独立目录并先以只读账号加载与核验。出错时不切换入口。通过后原子替换 active 链接、重启独立进程并实际执行 SDK 探测。探测失败切回上一个活动版本，首次安装失败则停止服务。旧目录保留用于回退。回退前核对该版本授权仍然有效，再运行 `"$base/active/app/ops/activate" rollback`。如须立即撤销访问，停止服务、撤销客户端授权并轮换凭据，不能依赖数据回退。
+
+已审批的补充本品选购图使用 `own_choices` 和 `own_choices_sha256` 绑定当前增量清单及文件摘要。所有品类绑定同一批次，导出时只复制对应品类获批的关系。服务须验证原选购名单、周成交版本和两端权限。更新任一依赖时先核验增量，过期版本不得混用。旧版计划省略这两项时仅加载原有关系。回退同时恢复原计划、图谱入口和服务版本。
+
+## 客户端接入
+
+配置一个 Streamable HTTP 地址 `/mcp/gtm` 即可同时使用报告、预设问答与可选的客户端采样。通过 HTTPS 网关接入时，核对 DNS、证书、Host、Origin 和回源端口，再使用客户端凭据。网关应保留路径、Authorization、Mcp-Session-Id、MCP-Protocol-Version 及响应会话头，支持 POST、GET、DELETE 和 SSE，关闭响应缓冲及缓存。不要记录令牌或会话标识。兼容旧路径时直接转发原请求，避免重定向。
+
+升级原无状态调用方时，使用 SDK 完成初始化并复用会话。若调用方手写 HTTP 请求，需接收 `application/json` 和 `text/event-stream`，并携带服务返回的会话标识。发布探针验证会话建立、鉴权与分析结果。会话采样和规则回退的调用步骤见[接口说明](../README.md)。
+
+官方 Python MCP SDK 使用 Streamable HTTP，连接 `http://127.0.0.1:8765/mcp/gtm`。使用已获授权的客户端凭据，可通过 `CATFORGE_GTM_TOKEN` 或 systemd 的 `gtm-token` 凭据注入。命令只向标准输出写 JSON，写文件时先设 `umask 077`。
+
+```sh
+python3 ops/client.py "$FULL_MODEL" --verify
+python3 ops/client.py "$SKU" --lookup sku --view both
+python3 ops/client.py "$COMPETITOR_MODEL" --report
+python3 ops/client.py --own "$OWN_MODEL" --report
+python3 ops/client.py --own "$OWN_MODEL" "$COMPETITOR_MODEL" --channel "$CHANNEL" --report
+```
+
+默认调用检查工具发现和结构化结果。用 `--report` 直接查看中文简报和问题答案。`--verify` 还核对未认证与错误凭据拒绝、型号和编码一致、版本锁定、越权、未知型号和命中后的单款收窄。客户程序可直接读取 `structuredContent`。选购方向、覆盖和原榜含义见[接口说明](../README.md)。完整 SDK 结果包含授权数据，不上传公开 CI 或 GitHub。

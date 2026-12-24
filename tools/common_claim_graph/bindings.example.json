@@ -1,0 +1,10 @@
+{
+  "edition": "reviewed-v1",
+  "review": "review",
+  "approved_review_sha256": "<sha256-of-reviewed-receipt>",
+  "facts": "releases/facts/<snapshot>",
+  "industry_package": "releases/industry/<batch>",
+  "parsed_package": "releases/parsed/<batch>",
+  "packages": "releases/common-claims",
+  "target": "deploy/registered-team-brain.json"
+}

@@ -1,0 +1,27 @@
+{
+  "run_id": "washer-excel-20261209",
+  "workspace": "./private/washer-excel-20261209",
+  "workbook": "./private/model-pool.xlsx",
+  "home_sheet": "本品机型",
+  "pool_sheet": "机型池",
+  "fact_config": "../fact-graph/washer.json",
+  "category_options": "./washer-research.json",
+  "coarse": {
+    "python": "./private/onnx/bin/python",
+    "model_dir": "./private/bge-small-zh"
+  },
+  "research_scope": {
+    "project_id": "catforge",
+    "category_code": "WASHER",
+    "category_name": "洗衣机",
+    "cutoff": "2026-12-09",
+    "region": "中国大陆",
+    "channel": "线上",
+    "period": "厂家卖点保留实际资料期"
+  },
+  "profile": {
+    "scheduling": {
+      "max_workers": 8
+    }
+  }
+}

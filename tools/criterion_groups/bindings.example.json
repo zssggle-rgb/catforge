@@ -1,0 +1,12 @@
+{
+  "profiles": "input/sku-profiles",
+  "audiences": "input/approved-audiences",
+  "scenes": "input/approved-scenes",
+  "tasks": "input/approved-tasks",
+  "approved_audiences_sha256": "<sha256>",
+  "approved_scenes_sha256": "<sha256>",
+  "approved_tasks_sha256": "<sha256>",
+  "decisions": "review/decisions.json",
+  "edition": "criteria-v1",
+  "output": "delivery"
+}

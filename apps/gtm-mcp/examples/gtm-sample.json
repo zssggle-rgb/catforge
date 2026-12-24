@@ -1,0 +1,427 @@
+{
+  "method": "tools/call",
+  "params": {
+    "name": "analyze_new_competitor_impact",
+    "arguments": {
+      "competitor": "X"
+    }
+  },
+  "structuredContent": {
+    "schema_version": "1.2",
+    "analysis_id": "33f5036fb65d8eda46621e03c9e32231ad507ac4d21029b66af5e6c0a6556b2d",
+    "report": {
+      "title": "样例竞品 样例-冰箱-X 会和哪些我品争取顾客？",
+      "context": "选购关系观察期 sample-W1",
+      "findings": [
+        {
+          "label": "榜单范围",
+          "detail": "原榜前 10 名及并列覆盖的关联中，2 款我品命中 2 款。",
+          "evidence_refs": [
+            "E1"
+          ],
+          "confidence": "coverage"
+        },
+        {
+          "label": "样例-冰箱-A",
+          "detail": "我品榜第 1 名，竞品榜第 1 名。",
+          "evidence_refs": [
+            "E2"
+          ],
+          "confidence": "observed"
+        },
+        {
+          "label": "样例-冰箱-B",
+          "detail": "我品榜第 2 名。",
+          "evidence_refs": [
+            "E3"
+          ],
+          "confidence": "observed"
+        }
+      ],
+      "focus": "回到两款的购买条件，核实哪些要求会改变入选。"
+    },
+    "gaps": [
+      "仅说明产品竞争关系。未上榜不能推断无竞争，名次不能推断动态威胁或经营优先级。"
+    ],
+    "follow_ups": [
+      {
+        "question": "顾客比较「齐平嵌入」时，具体看什么？",
+        "answer": "围绕“齐平嵌入”，比较标准是“安装侧隙”，适用条件是“按双方说明核对柜体净宽与侧隙”。对照各款在「齐平嵌入」上的差异和适用条件，检查顾客能否区分。",
+        "evidence_refs": [
+          "E4"
+        ]
+      },
+      {
+        "question": "样例-冰箱-A 和竞品分别在哪边入榜？",
+        "answer": "我品榜第 1 名，竞品榜第 1 名。保留各自原榜名次，不能跨榜比较分数。",
+        "evidence_refs": [
+          "E2"
+        ]
+      },
+      {
+        "question": "名次靠前就意味着威胁更大吗？",
+        "answer": "名次只反映本期相关性。判断动态威胁还需要多期成交和实际取舍。",
+        "evidence_refs": [
+          "E1"
+        ]
+      }
+    ],
+    "provenance": {
+      "snapshot_id": "sample-v1",
+      "evidence": [
+        {
+          "evidence_id": "E1",
+          "field_path": "/coverage",
+          "excerpt": "原榜前 10 名及并列覆盖的关联中，2 款我品命中 2 款。",
+          "source": "原榜"
+        },
+        {
+          "evidence_id": "E2",
+          "field_path": "/comparisons/0",
+          "excerpt": "我品榜第 1 名，竞品榜第 1 名。",
+          "source": "已发布原榜"
+        },
+        {
+          "evidence_id": "E3",
+          "field_path": "/comparisons/1",
+          "excerpt": "我品榜第 2 名。",
+          "source": "已发布原榜"
+        },
+        {
+          "evidence_id": "E4",
+          "field_path": "/purchase_questions/0",
+          "excerpt": "围绕“齐平嵌入”，比较标准是“安装侧隙”，适用条件是“按双方说明核对柜体净宽与侧隙”。",
+          "source": "双方购买依据"
+        },
+        {
+          "evidence_id": "E5",
+          "field_path": "/coverage",
+          "excerpt": "本次有 0 款判断不完整。缺榜、截断或落在范围外都不能排除竞争。",
+          "source": "原榜完整性"
+        }
+      ]
+    },
+    "generation": "rules",
+    "source": "sample",
+    "version": "d9e7e6e4b8f16a9a34bfd662a3c23394b1733196ca7be26cb26d13089dde3450",
+    "scope": {
+      "instance": "sample",
+      "source_id": "sample",
+      "project_id": "sample",
+      "category_code": "REFRIGERATOR",
+      "snapshot": "sample-v1",
+      "fact_manifest_hash": "cec7f1188e3173a8320b1c7689838929fbe14873dcd33ccef14b44f027d5188f",
+      "period": "sample-W1",
+      "algorithm": "sample"
+    },
+    "top_n": 10,
+    "status": "ok",
+    "competitor": {
+      "sku": "X",
+      "model": "样例-冰箱-X",
+      "brand": "样例竞品",
+      "node": "sku-X",
+      "row_ids": [],
+      "facts": [
+        {
+          "evidence_id": "claim-X",
+          "kind": "selling_point",
+          "source": "sample",
+          "raw_row_id": "X",
+          "label": "嵌入",
+          "value": "预留两侧各 5 mm，可齐平嵌入"
+        }
+      ]
+    },
+    "coverage": {
+      "own_count": 2,
+      "competitor_list_hits": 1,
+      "own_list_hits": 2,
+      "mutual": 1,
+      "distinct_hits": 2,
+      "incomplete": 0,
+      "without_question_evidence": 0
+    },
+    "comparisons": [
+      {
+        "own": {
+          "sku": "A",
+          "model": "样例-冰箱-A",
+          "brand": "样例我品",
+          "node": "sku-A",
+          "row_ids": [],
+          "facts": [
+            {
+              "evidence_id": "claim-A",
+              "kind": "selling_point",
+              "source": "sample",
+              "raw_row_id": "A",
+              "label": "嵌入",
+              "value": "左右各留 5 mm，柜门齐平"
+            }
+          ]
+        },
+        "competitor_to_own": {
+          "status": "matched",
+          "board": {
+            "graph": "fixture-X",
+            "version": "1",
+            "batch": "sample-X",
+            "manifest_sha256": "22edd4a10680f9fac76d5f22bda425c1fe4e9c1f5547a49d5ae42832042f0069",
+            "top_n": 10,
+            "pairs_sha256": "22edd4a10680f9fac76d5f22bda425c1fe4e9c1f5547a49d5ae42832042f0069"
+          },
+          "pair": {
+            "outcome": "认定",
+            "rank": 1,
+            "tied": 1,
+            "evidence": {
+              "evidence_id": "sample-X/X/A",
+              "explanation": "两款均提供嵌入方案",
+              "anchor_basis": "预留两侧各 5 mm，可齐平嵌入",
+              "candidate_basis": "左右各留 5 mm，柜门齐平",
+              "conditions": "按双方说明核对柜体净宽与侧隙",
+              "price_check": "跳过，缺同周同渠道成交价",
+              "reasons": [
+                {
+                  "id": "install",
+                  "reason": "嵌入",
+                  "condition": "按双方说明核对柜体净宽与侧隙",
+                  "anchor": {
+                    "question": "Q1",
+                    "priority": 2,
+                    "name": "齐平嵌入",
+                    "standard": "安装侧隙",
+                    "point": "claim-X",
+                    "claim": "嵌入",
+                    "source": "sample",
+                    "quote": "预留两侧各 5 mm，可齐平嵌入"
+                  },
+                  "candidate": {
+                    "question": "Q1",
+                    "priority": 2,
+                    "name": "齐平嵌入",
+                    "standard": "安装侧隙",
+                    "point": "claim-A",
+                    "claim": "嵌入",
+                    "source": "sample",
+                    "quote": "左右各留 5 mm，柜门齐平"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "own_to_competitor": {
+          "status": "matched",
+          "board": {
+            "graph": "fixture-A",
+            "version": "1",
+            "batch": "sample-A",
+            "manifest_sha256": "d19404135d9cd3345248e709bbe01365c472d6ce72bdeacaf6f00d20c78a87c6",
+            "top_n": 10,
+            "pairs_sha256": "d19404135d9cd3345248e709bbe01365c472d6ce72bdeacaf6f00d20c78a87c6"
+          },
+          "pair": {
+            "outcome": "认定",
+            "rank": 1,
+            "tied": 1,
+            "evidence": {
+              "evidence_id": "sample-A/A/X",
+              "explanation": "两款均提供嵌入方案",
+              "anchor_basis": "左右各留 5 mm，柜门齐平",
+              "candidate_basis": "预留两侧各 5 mm，可齐平嵌入",
+              "conditions": "按双方说明核对柜体净宽与侧隙",
+              "price_check": "跳过，缺同周同渠道成交价",
+              "reasons": [
+                {
+                  "id": "install",
+                  "reason": "嵌入",
+                  "condition": "按双方说明核对柜体净宽与侧隙",
+                  "anchor": {
+                    "question": "Q1",
+                    "priority": 2,
+                    "name": "齐平嵌入",
+                    "standard": "安装侧隙",
+                    "point": "claim-A",
+                    "claim": "嵌入",
+                    "source": "sample",
+                    "quote": "左右各留 5 mm，柜门齐平"
+                  },
+                  "candidate": {
+                    "question": "Q1",
+                    "priority": 2,
+                    "name": "齐平嵌入",
+                    "standard": "安装侧隙",
+                    "point": "claim-X",
+                    "claim": "嵌入",
+                    "source": "sample",
+                    "quote": "预留两侧各 5 mm，可齐平嵌入"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "relation": "mutual",
+        "confidence": "paired_evidence",
+        "gaps": []
+      },
+      {
+        "own": {
+          "sku": "B",
+          "model": "样例-冰箱-B",
+          "brand": "样例我品",
+          "node": "sku-B",
+          "row_ids": [],
+          "facts": [
+            {
+              "evidence_id": "claim-B",
+              "kind": "selling_point",
+              "source": "sample",
+              "raw_row_id": "B",
+              "label": "嵌入",
+              "value": "建议两侧各预留 10 mm"
+            }
+          ]
+        },
+        "competitor_to_own": {
+          "status": "outside_top_n",
+          "board": {
+            "graph": "fixture-X",
+            "version": "1",
+            "batch": "sample-X",
+            "manifest_sha256": "22edd4a10680f9fac76d5f22bda425c1fe4e9c1f5547a49d5ae42832042f0069",
+            "top_n": 10,
+            "pairs_sha256": "22edd4a10680f9fac76d5f22bda425c1fe4e9c1f5547a49d5ae42832042f0069"
+          },
+          "pair": {
+            "outcome": "认定",
+            "rank": 13,
+            "tied": 1,
+            "evidence": {
+              "evidence_id": "sample-X/X/B",
+              "explanation": "两款均提供嵌入方案",
+              "anchor_basis": "预留两侧各 5 mm，可齐平嵌入",
+              "candidate_basis": "建议两侧各预留 10 mm",
+              "conditions": "按双方说明核对柜体净宽与侧隙",
+              "price_check": "跳过，缺同周同渠道成交价",
+              "reasons": [
+                {
+                  "id": "install",
+                  "reason": "嵌入",
+                  "condition": "按双方说明核对柜体净宽与侧隙",
+                  "anchor": {
+                    "question": "Q1",
+                    "priority": 2,
+                    "name": "齐平嵌入",
+                    "standard": "安装侧隙",
+                    "point": "claim-X",
+                    "claim": "嵌入",
+                    "source": "sample",
+                    "quote": "预留两侧各 5 mm，可齐平嵌入"
+                  },
+                  "candidate": {
+                    "question": "Q1",
+                    "priority": 1,
+                    "name": "齐平嵌入",
+                    "standard": "安装侧隙",
+                    "point": "claim-B",
+                    "claim": "嵌入",
+                    "source": "sample",
+                    "quote": "建议两侧各预留 10 mm"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "own_to_competitor": {
+          "status": "matched",
+          "board": {
+            "graph": "fixture-B",
+            "version": "1",
+            "batch": "sample-B",
+            "manifest_sha256": "4f2a76a2ac8ab3a39ab1e60eb048f1a4dc2a288afb0cd2a9531a0e3643e9a237",
+            "top_n": 10,
+            "pairs_sha256": "4f2a76a2ac8ab3a39ab1e60eb048f1a4dc2a288afb0cd2a9531a0e3643e9a237"
+          },
+          "pair": {
+            "outcome": "认定",
+            "rank": 2,
+            "tied": 1,
+            "evidence": {
+              "evidence_id": "sample-B/B/X",
+              "explanation": "两款均提供嵌入方案",
+              "anchor_basis": "建议两侧各预留 10 mm",
+              "candidate_basis": "预留两侧各 5 mm，可齐平嵌入",
+              "unanswered": "冷冻室可用容积",
+              "conditions": "按双方说明核对柜体净宽与侧隙",
+              "price_check": "跳过，缺同周同渠道成交价",
+              "reasons": [
+                {
+                  "id": "install",
+                  "reason": "嵌入",
+                  "condition": "按双方说明核对柜体净宽与侧隙",
+                  "anchor": {
+                    "question": "Q1",
+                    "priority": 1,
+                    "name": "齐平嵌入",
+                    "standard": "安装侧隙",
+                    "point": "claim-B",
+                    "claim": "嵌入",
+                    "source": "sample",
+                    "quote": "建议两侧各预留 10 mm"
+                  },
+                  "candidate": {
+                    "question": "Q1",
+                    "priority": 2,
+                    "name": "齐平嵌入",
+                    "standard": "安装侧隙",
+                    "point": "claim-X",
+                    "claim": "嵌入",
+                    "source": "sample",
+                    "quote": "预留两侧各 5 mm，可齐平嵌入"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "relation": "own_only",
+        "confidence": "paired_evidence",
+        "gaps": [
+          "竞品榜 · 名次在指定范围外"
+        ]
+      }
+    ],
+    "purchase_questions": [
+      {
+        "question": "Q1",
+        "name": "齐平嵌入",
+        "benefit": "嵌入",
+        "standard": "安装侧隙",
+        "condition": "按双方说明核对柜体净宽与侧隙",
+        "own_skus": [
+          "A",
+          "B"
+        ],
+        "shared_core_skus": [
+          "A"
+        ],
+        "evidence_ids": [
+          "sample-A/A/X",
+          "sample-B/B/X",
+          "sample-X/X/A"
+        ],
+        "next_check": "对照各款在「齐平嵌入」上的差异和适用条件，检查顾客能否区分。"
+      }
+    ],
+    "first_compare": [
+      "A"
+    ],
+    "needs_calculation": [],
+    "summary": "在所选 2 款我品中，按双方原榜前 10 名含并列，已确认至少一方上榜 2 款，互相上榜 1 款。先对标样例-冰箱-A（A），双方互相上榜且都把「齐平嵌入」列为核心。",
+    "limits": "仅说明产品竞争关系。未上榜不能推断无竞争，名次不能推断动态威胁或经营优先级。"
+  }
+}

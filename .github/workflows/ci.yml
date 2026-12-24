@@ -5,8 +5,128 @@ on:
   pull_request:
 
 jobs:
+  gtm-mcp:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/gtm-mcp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check expert delivery dependencies
+        working-directory: .
+        run: python -B -m unittest tools.expert_queue.test_delivery_status
+      - name: Check OpenClaw manager answer binding
+        run: node --test ../../tools/openclaw/manager-answer/*.test.mjs ../../tools/openclaw/feishu-expert/*.test.mjs
+      - run: python -m pip install -e '.[test]'
+      - run: python -m pytest -q --cov=catforge_gtm --cov-report=term-missing --cov-fail-under=80
+        env:
+          SAMPLE_RECEIPT: ${{ runner.temp }}/gtm-sample.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gtm-sample
+          path: ${{ runner.temp }}/gtm-sample.json
+          if-no-files-found: error
+      - name: Read pinned report contract for graph compatibility
+        uses: actions/checkout@v4
+        with:
+          ref: 816856f975b9f995e1241253a7efc2a0c37a8263
+          path: .report-contract
+          sparse-checkout: apps/gtm-mcp
+          persist-credentials: false
+      - name: Replay metric graph against SDK sample
+        working-directory: .
+        run: |
+          python -m coverage run --source=tools.metric_graph -m unittest discover -s tools/metric_graph -t .
+          PYTHONPATH="$GITHUB_WORKSPACE/.report-contract/apps/gtm-mcp/src" python -m coverage run --append --source=tools.metric_graph -m tools.metric_graph.sdk_replay > "$RUNNER_TEMP/metric-replay.json"
+          python -m coverage report --omit='*/test_*' --fail-under=80
+          cat "$RUNNER_TEMP/metric-replay.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metric-replay
+          path: ${{ runner.temp }}/metric-replay.json
+          if-no-files-found: error
+
+  graph-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install openpyxl==3.1.5 numpy==1.26.4 -e 'apps/gtm-mcp[test]'
+      - run: python3 -B -m unittest discover -s scripts/release -v
+      - run: python3 -B -m pytest -q tools/category_pipeline
+
+  claim-grouping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy==1.26.4
+      - run: python -m unittest discover -s tools/claim_groups -v
+      - run: python -m unittest discover -s skills/catforge-common-selling-points/scripts -v
+
+  category-research:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tools/category_research -v
+      - run: python3 -m unittest discover -s tools/industry_graph -v
+      - run: python3 -m unittest discover -s skills/catforge-sku-profile/scripts -v
+      - run: python3 -m unittest discover -s tools/sku_profiles -v
+      - run: python3 -m unittest discover -s tools/parsed_graph -v
+      - run: python3 -m unittest discover -s tools/common_claim_graph -v
+      - run: python3 -m unittest discover -s tools/audience_groups -v
+      - run: python3 -m unittest discover -s tools/audience_graph -v
+      - run: python3 -m unittest discover -s tools/scene_groups -v
+      - run: python3 -m unittest discover -s tools/task_groups -v
+      - run: python3 -m unittest discover -s tools/criterion_groups -v
+      - run: python3 -m unittest discover -s tools/scene_graph -v
+      - run: python3 -m unittest discover -s tools/task_graph -v
+      - run: python3 -m unittest discover -s tools/criterion_graph -v
+      - run: python3 -m unittest discover -s tools/value_battlefields -v
+      - run: python3 -m unittest discover -s tools/battlefield_graph -v
+      - run: python3 -m unittest discover -s tools/competitor_graph -v
+      - run: python3 -m unittest discover -s tools/sku_competition -v
+
+  fact-graph:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tools/fact_graph -v
+      - run: python3 -m unittest discover -s tools/metric_graph -t . -v
+      - run: python3 -m unittest discover -s tools/graph_refresh -t . -v
+
+  team-brain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tools/team_brain -v
+
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: catforge
+          POSTGRES_PASSWORD: catforge-ci
+          POSTGRES_DB: catforge
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U catforge -d catforge"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     defaults:
       run:
         working-directory: apps/api-server
@@ -15,6 +135,22 @@ jobs:
       - name: Check paired hot updates
         run: python3 ../../scripts/qa/test_hot_update.py
       - uses: astral-sh/setup-uv@v5
+      - name: Verify PostgreSQL migrations
+        env:
+          CATFORGE_DATABASE_URL: postgresql+psycopg://catforge:catforge-ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/catforge
+        run: |
+          uv run --extra dev alembic upgrade 0030_core3_market_pool_v2
+          uv run --extra dev alembic upgrade head
+          uv run --extra dev alembic current --check-heads
+      - name: Validate the XiaoAo Compose override
+        working-directory: .
+        env:
+          CATFORGE_CONTAINER_ENV_FILE: .env.example
+          CATFORGE_DATABASE_URL: postgresql+psycopg://catforge:catforge-ci@postgres/catforge
+          CATFORGE_FEISHU_NODE_DIR: /tmp/ci-feishu-node
+          CATFORGE_FEISHU_CONFIG_DIR: /tmp/ci-feishu-config
+          CATFORGE_FEISHU_DATA_DIR: /tmp/ci-feishu-data
+        run: docker compose -f docker-compose.cloud.yml -f docker-compose.xiaoao.yml config --quiet
       - run: uv run --extra dev python -m pytest
 
   frontend:

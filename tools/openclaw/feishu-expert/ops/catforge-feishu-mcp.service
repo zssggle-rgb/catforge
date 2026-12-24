@@ -1,0 +1,34 @@
+[Unit]
+Description=CatForge read-only expert MCP for Feishu
+After=network.target catforge-gtm-mcp.service
+PartOf=catforge-gtm-mcp.service
+StartLimitIntervalSec=90
+StartLimitBurst=4
+
+[Service]
+Type=exec
+User=catforge-gtm-mcp
+Group=catforge-gtm-mcp
+LoadCredential=gtm-token:/etc/catforge-feishu/gtm-token
+WorkingDirectory=/opt/catforge-feishu/current/apps/gtm-mcp/src
+ExecStart=/srv/catforge-gtm-mcp/runtime/py/bin/python -B -s -m catforge_gtm.cli --release /srv/catforge-gtm-mcp/active/release.json --port 46482
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+LimitCORE=0
+MemoryMax=3200M
+OOMScoreAdjust=500
+
+[Install]
+WantedBy=multi-user.target

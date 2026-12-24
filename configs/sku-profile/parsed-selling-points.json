@@ -1,0 +1,5 @@
+{
+  "graph_code": "{category_code}-parsed-selling-points{scope_suffix}",
+  "graph_name": "{category_name} SKU 解析卖点图谱",
+  "link_source": "catforge-parsed-selling-points"
+}

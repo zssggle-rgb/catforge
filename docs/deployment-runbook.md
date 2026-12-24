@@ -1,6 +1,12 @@
 # CatForge deployment runbook
 
-## BiSheng paired QA
+## Current release
+
+Use the [BiSheng graph release procedure](graph-release.md) for Aowei A. The registered QA and release hooks deploy graph code only. Graph data publication and future page integration have separate acceptance steps.
+
+The remaining sections describe the historical application. Do not use these Compose or sync commands for graph releases.
+
+## Historical application QA
 
 BiSheng runs `scripts/qa/deploy` on the paired development machine. Compatible changes use Vite or restart the affected API without a decision card. The paired worker uses the same QA machine for incompatible changes. It validates the target, backs up PostgreSQL under the QA directory, runs the existing Compose and Alembic activation, and verifies both running revisions. Preserve the QA volumes and recovery files on failure. Install deploy, probe, initialize, hot_update.py and target.py from the same pinned revision. Keep that Git object available for the trusted activation scripts. Pure code, documentation and test changes can finish in development with review and targeted tests.
 
@@ -100,6 +106,20 @@ scripts/check-env.sh dev
 The check verifies SSH, Docker, Git, rsync, PostgreSQL service readiness, `/opt/catforge/.env`, and the API health endpoints when the app is deployed.
 
 ## Deploy
+
+### XiaoAo OpenClaw workspace
+
+Run the installer from the application release checkout as the OpenClaw service user, passing the existing OpenClaw directory.
+
+```bash
+scripts/install-xiaoao-openclaw.sh "$HOME/.openclaw"
+```
+
+The installer refreshes the XiaoAo workspace instructions and the three skill copies used by OpenClaw. It can be run again for the same release.
+
+For an application deployment that serves XiaoAo, pass `-f docker-compose.cloud.yml -f docker-compose.xiaoao.yml` to Compose. Set `CATFORGE_FEISHU_NODE_DIR` to the host runtime directory containing `bin/lark-cli` and its runtime. Set `CATFORGE_FEISHU_CONFIG_DIR` and `CATFORGE_FEISHU_DATA_DIR` to the service account's existing Feishu CLI configuration and credential data directories. The override mounts them read-only. Use the approved Feishu identity and access settings for the target environment.
+
+Check that published profiles are readable and that cards reach the intended Feishu conversation when releasing the application.
 
 ```bash
 scripts/deploy.sh dev

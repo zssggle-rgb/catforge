@@ -17,6 +17,14 @@ CatForge is not the customer-facing runtime system. It generates category asset 
 7. Category isolation: every asset and output must include `category_code`, `project_id`, `version`, and audit metadata where applicable.
 8. Traceability: preserve `evidence_id`, `source_file_id`, `raw_row_id`, `confidence`, and `review_status` fields.
 
+## 品牌经理专家分析系统的问题范围
+
+涉及专家分析的需求、研究、实现或验收时，先按[专家问题目录](docs/brand-manager-expert-questions.md)定位编号，再看 [GitHub 主 Issue #152](https://github.com/zssggle-rgb/catforge/issues/152) 和相应的直接子 Issue。项目知识库入口为 `gbrain-catforge/default` 的 `notes/catforge-brand-manager-expert-questions`。
+
+当前范围为 9 个领域、45 项问题（32 项专业研究、9 项经营动作、4 项经营效果验证）。一题一个直接子 Issue。细分问题、方法、程序、Skill 和接口关联原题，共用能力可以跨题复用。超出目录的问题先标为候选，经确认再调整范围。CI-06 等待 VOC，EV-01 至 EV-04 等待经营动作反馈。
+
+每个专家问题的交付或变更必须在同一 PR 更新[专家能力登记表](docs/brand-manager-expert-capabilities.md)对应行与交付记录。登记适用数据、程序和执行时机、结构化成果与版本、共用方法、Skill、MCP 调用和验收边界。无独立入口时写明复用方式。同步在该题 Issue 回填 PR、版本、样例、验证结果和限制，区分开发、合并、部署与业务验收。
+
 ## Recommended stack
 
 - Backend: Python 3.11+, FastAPI, Pydantic, SQLAlchemy 2.x, Alembic

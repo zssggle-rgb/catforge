@@ -1,0 +1,16 @@
+{
+  "brand": "海信",
+  "facts": "input/fact-snapshot",
+  "profiles": "input/sku-profiles",
+  "reviews": {
+    "approved_battlefields_sha256": "<获批战场核对.json的SHA-256>",
+    "battlefields": "input/获批价值战场",
+    "criteria": "input/获批关注点",
+    "tasks": "input/获批任务",
+    "scenes": "input/获批场景",
+    "audiences": "input/获批客群"
+  },
+  "references": "input/型号比选.csv",
+  "price_checks": "input/两表价格核对.csv",
+  "output": "results/品牌竞品"
+}

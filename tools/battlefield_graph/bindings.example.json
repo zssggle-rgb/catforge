@@ -1,0 +1,16 @@
+{
+  "review": "reviews/approved-battlefields",
+  "approved_review_sha256": "<sha256-of-confirmed-review-receipt>",
+  "edition": "approved-battlefields-v1",
+  "profiles": "profiles/verified-batch",
+  "research": "research/market-report.json",
+  "industry_package": "releases/industry/batch",
+  "facts": "releases/facts/snapshot",
+  "parsed_package": "releases/parsed/batch",
+  "audience_package": "releases/audiences/batch",
+  "scene_package": "releases/scenes/batch",
+  "task_package": "releases/tasks/batch",
+  "criterion_package": "releases/criteria/batch",
+  "packages": "releases/battlefields",
+  "target": "deploy/registered-test-brain.json"
+}

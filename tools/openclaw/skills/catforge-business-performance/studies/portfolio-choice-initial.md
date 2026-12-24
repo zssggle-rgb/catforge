@@ -1,0 +1,1 @@
+独立初判。若会议只够决定一件事，今天维持或改变哪一项经营选择？先比较当前安排与最强替代，若等下一期也不改变选择就说明维持什么。区分市场压力与同门分工。只输出 JSON，字段为 focus、edge、decision、why、defer、tradeoff、refs、risk。decision 是本周主张，why 说明现在何以优先，defer 是最强备选和它能等的理由，risk 是足以改变决定的反证及影响。

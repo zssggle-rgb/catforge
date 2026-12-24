@@ -1,0 +1,78 @@
+{
+  "agents": {
+    "defaults": {
+      "workspace": "/opt/catforge-feishu/current/workspace",
+      "skipBootstrap": true
+    }
+  },
+  "mcp": {
+    "servers": {
+      "catforge": {
+        "url": "http://127.0.0.1:46482/mcp/gtm",
+        "headers": {
+          "Authorization": "Bearer ${CATFORGE_GTM_TOKEN}"
+        },
+        "transport": "streamable-http"
+      }
+    }
+  },
+  "tools": {
+    "deny": [
+      "exec",
+      "bash",
+      "process",
+      "write",
+      "edit",
+      "apply_patch",
+      "browser",
+      "web_search",
+      "web_fetch",
+      "message",
+      "sessions_send",
+      "sessions_spawn",
+      "subagents",
+      "nodes",
+      "cron",
+      "gateway",
+      "canvas",
+      "image",
+      "tts",
+      "memory_search",
+      "memory_get",
+      "read",
+      "ls",
+      "find",
+      "grep",
+      "group:fs",
+      "group:runtime",
+      "group:sessions",
+      "sessions_list",
+      "sessions_history",
+      "sessions_spawn",
+      "agents_list",
+      "read_file",
+      "list_dir"
+    ],
+    "fs": {
+      "workspaceOnly": true
+    }
+  },
+  "skills": {
+    "allowBundled": []
+  },
+  "plugins": {
+    "load": {
+      "paths": [
+        "/opt/catforge-feishu/current/tools/openclaw/manager-answer"
+      ]
+    },
+    "entries": {
+      "catforge-manager-answer": {
+        "enabled": true,
+        "hooks": {
+          "allowConversationAccess": true
+        }
+      }
+    }
+  }
+}

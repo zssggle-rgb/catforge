@@ -1,0 +1,9 @@
+{
+  "profiles": "input/reviewed-profiles",
+  "facts": "input/fact-snapshot",
+  "criteria": "input/reviewed-criteria",
+  "approved_criteria_sha256": "<核对.json 的 SHA-256>",
+  "research": "input/市场研究.json",
+  "edition": "market-v1",
+  "output": "delivery"
+}

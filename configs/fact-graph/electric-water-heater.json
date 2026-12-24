@@ -1,0 +1,42 @@
+{
+  "extends": "common.json",
+  "category": {
+    "code": "ELECTRIC_WATER_HEATER",
+    "name": "热水器",
+    "price_labels": [
+      "热水器"
+    ]
+  },
+  "inputs": {
+    "sku_attributes": {
+      "table": "public.dr_dim",
+      "parameter_fields": [
+        "wifi_control",
+        "product_type",
+        "heating_method",
+        "control_mode",
+        "linear_material",
+        "energy_level",
+        "volume",
+        "volume_section",
+        "online_week",
+        "online_month"
+      ]
+    },
+    "sku_selling_points": {
+      "category_filter": {
+        "values": [
+          "热水器"
+        ]
+      }
+    },
+    "weekly_retail": {
+      "table": "public.dr_online_weekly_fact",
+      "row_identity": "snapshot_content"
+    }
+  },
+  "publish": {
+    "graph_code": "electric-water-heater-sku-facts",
+    "graph_name": "电储水式热水器 SKU 事实图谱"
+  }
+}

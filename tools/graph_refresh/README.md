@@ -1,0 +1,99 @@
+# 七品类定期更新
+
+本作业只在图谱工厂内运行。MCP 继续使用已安装的导出、激活和只读查询程序。服务没有新增建图、批准或管理入口。
+
+| 北京时间 | 作业 | 处理 |
+| --- | --- | --- |
+| 每天 01:00 | daily | 回看前七个完整日，停机后从上次截止日补齐。分来源检查报价，保留原始证据。 |
+| 每天 06:00 | weekly | 核对年初到共同完整周，提前到数的品类只暂存，核对同周修订。 |
+| 每天 06:30 | profiles | 检查机型池、身份、配置、定位和卖点，产生受影响范围的待审材料。 |
+| 周日 04:00 | history | 核对已发布年度的周量价和自首个已接入报价日起的日价。 |
+
+四个作业均检查名单和语义内容。数据库在只读事务内抽取，周量价按完整行去重，按 SKU、周和渠道对照独立 SQL 汇总。写入时间变化不会单独触发重建。每天按日替换新增或修订的报价分区，先按业务内容判断变化。当前实现会回读当年周表校对，受影响品类会重编整个不可变图包。提前周缓存不直接发布，发布时重新读取。当前年度取自正式版本，跨年先定版新的年初数据，禁止自动丢弃历史周。
+
+## 变更分流
+
+- 范围取机型池本品或监控机型。非本品且在监控池内的机型才可作竞品。无卖点、身份待核、资料歧义分别列明，不能生成竞品边。前三槽保留定位资料，卖点取后十槽。
+- 池内补充机型经复核改为本品后，从 supplemental_competitors 移至 supplemental_pool_own，保留原 peer_increment 批次、方向、证据和反查索引。导出时逐款核对池内身份和授权，拒绝本品指向本品。验收时从本品表现入口读取改归本品的机型，从竞品影响入口读取其余竞品。之后再发生身份变化仍需复核。
+- 用当前图冻结的规格规则与渠道价格带，按配置核验例外。卖点命中只用于筛选待核战场，按共同市场、渠道实际成交价、规格和既有约束生成候选。涉及受影响机型的旧关系同时送审。候选不表示已通过语义审查，不会替换业务批准的战场和竞品。
+- 只允许事先授权的同范围事实更新自动发布。名单、身份或授权标记改变，已批准机型失去资格，旧资料期缺失、重复或无法唯一对应，已发布周组消失或报价不完整时仍拦截。replay 仅在当前样本上重放待补画像的机型，永不发布。
+- 有正式检查点时按 SKU、型号、品牌、品类和资料期对照各期厂家资料。只在比对副本中还原旧行号，以原算法复算定位和卖点摘要。source-changes.json 保留原始变化 control、当次指纹和新旧引用 references。行号相同不代表内容相同，位置相同也不能跨期认领证据。
+- report.json 的 semantic 为阻断项，pending_profiles 为单独待核项，eligible 表示当前源资料可用数，approved 表示正式范围。仅补标签、更改配置、在原名单内首次补齐资料等会生成 review.json，保持原画像、指纹和关系。未获批机型的量价也不进入正式图。即使事实刷新成功或没有量价变化，也应检查 pending_profiles。管理员按旧关系、原始材料、变化和审核包复核，经既有业务审批流程定版，再绑定对应的 seed 和 checkpoint。不得手改审核状态。
+- 日价单独更新两来源的完整分区。周成交从同一次快照取业务周、成交行和独立汇总，名单、配置、厂家引用均取旧批准版。更新后的输入需与源表在批准范围内的变化逐项一致。发布前再次核对资料基线、审核包、名单、配置、画像、竞品关系和已批准的价格带依据。每次量价更新后继续对照原资料基线，避免待核变更被自动吸收。
+- 价格来源和店铺规则取自当前受审证据。覆盖门槛 floor 是运行保护参数，对比同来源最近批次的记录数和新周两渠道的机型数，另检查本品监控时段。数据源未提供完整批次信号时，数量检查无法证明绝对完整。
+
+## 待核资料的只读影响分析（#342）
+
+在隔离工作目录使用已登记的刷新环境与只读数据库角色。SITE 为刷新配置文件，BATCH 为同一站点下已完成且状态为 unchanged 的 profiles 批次目录。以下命令只向标准输出写报告，文件须留在受控环境。
+
+```sh
+umask 077
+python -B -s -m tools.graph_refresh.profile_impact "$SITE" "$BATCH" > impact.json
+python -B -s -m tools.graph_refresh.profile_impact "$SITE" "$BATCH" --check impact.json
+```
+
+程序逐品类核对正式事件、检查点、待核包、原始资料指纹、已批准关系和市场规则。批次没有保留临时源行，按原业务截止周只读回查资料和成交记录是否存在。资料漂移、名单不符或基线变动会中止，不能借新资料还原旧期。周成交信号来自本次回读，按截止周区分正销量记录、仅有观测和未观测。它不代表销售总量，也不补入正式范围。复验须在相同来源状态下进行。
+
+| 建议 | 可复用内容和待查范围 |
+| --- | --- |
+| reuse | 复用原画像。限同一期、同槽空标签补充，去掉标签变化并还原引用后各期摘要须一致。新数字或找不到相邻文字依据转复核。文字重合只用于排除明显异常，标签不成为新增承诺或证据。 |
+| local_evidence | 保留市场，核对变动参数、画像证据及受影响款的双向旧比较。 |
+| market_move | 同一套规格规则确认原市场和目标市场，列出两个市场、关联画像、战场及旧、新比较范围。 |
+| first_profile | 原名单内首次符合条件，提示后续五组单款工作。无当周正销量记录或无可比邻居时不建议进行当期排序。 |
+| review | 原文、定位、范围或其他资料变化无法可靠解释。保持待核，禁止直接复用。 |
+
+只读入口复用原采集口径、候选校验和依赖分流。独立检查按原证据核对建议，不调用建议生成函数。existing_directions 保留旧比较方向，possible_directions 是按方向、渠道、证据列出的待查对象。screen_only 只能提供原文回查线索，不能把关键词命中计入正式战场。field_review 列出缺值或字典口径未明确的字段，其他字段仍须遵守 boundaries。程序不读图、不推断厂家承诺，也不从已登记功能推断具体效果。
+
+报告始终为 pending。此命令没有建图、批准或发布选项，定时刷新不会消费报告。包含真实机型、资料引用和经营信息的报告不得入库。
+
+## 部署与验收
+
+1. 用独立 PostgreSQL 只读角色查询机型池、厂家资料和受控品类的配置、周量价表。MySQL 复用价格读取服务账号及 TLS。主进程需能切换服务用户、写入正式目录并调用已有发布程序。受控文件不可进 Git。
+2. 在私有配置中登记 graph、app、plan、primary、state、seed、reader、database、channels、markets、overrides、prices、endpoint、token、floor、reserve_bytes 和 publish。prices 指向原有 user、libs、profile、env。token 只存文件路径。seed 下的 raw 与 input 必须对应当前审核记录，首次启动对前三槽建基线。审批配置 approval 使用 scope=routine_facts，必须有独立来源的 reviewer、reference、review_status。保留私有配置和凭据的原有访问限制。
+3. 在源码根运行，PYTHONPATH 包含本次代码、已安装的 MCP 代码和配套 ops 目录，使用服务的 Python 环境。先设置 publish=false，运行 `python -B -s -m tools.graph_refresh history SITE` 和 `python -B -s -m tools.graph_refresh replay SITE`。核对七品类图包和审核报告。通过后才设置正式配置 publish=true。
+4. 运行 `python -B -s -m tools.graph_refresh.units SITE PROGRAM OUTPUT`，校验并安装生成的单元。服务执行版与 SOURCE_COMMIT 一起切换。确认四个 timer 的实际下次执行时间。检查 systemd 日志、state/journal.jsonl、受限 alerts 目录和 *.failed 标记。只有处理完对应异常才能归档告警。
+5. 每次发布前检查上版事件、配置、证书、MCP 版本和已批准关系。切换后经原 MCP 入口核实七品类、分页明细、合计、各分析入口和过期版本拒绝。连续执行相同输入应得到 unchanged。源数据、服务发布和指针更新横跨不同系统，采用固定版本、切换前复查和失败补偿，服务重启可能短暂不可用。
+
+## 已有画像的局部证据候选
+
+只读使用已核对的 `profile-impact/v1`。在单独的私有目录按下列顺序运行，模型步骤还需把仓库的 `tools/sku_profiles` 加入 PYTHONPATH，并使用已有的模型运行环境。每个已挂接的专家图包提供一对清单和已授权摘要。没有绑定图包时，验收只覆盖基础发布层。
+
+```sh
+umask 077
+python -B -s -m tools.graph_refresh.profile_reuse freeze "$SITE" "$BATCH" impact.json --pack "$MANIFEST" "$SHA" > frozen.json
+python -B -s -m tools.graph_refresh.profile_reuse review frozen.json --model "$MODEL" > answers.json
+python -B -s -m tools.graph_refresh.profile_reuse build frozen.json --answers answers.json > candidate.json
+python -B -s -m tools.graph_refresh.profile_reuse check frozen.json candidate.json --answers answers.json
+python -B -s -m tools.graph_refresh.profile_reuse freeze "$SITE" "$BATCH" impact.json --pack "$MANIFEST" "$SHA" > after.json
+cmp frozen.json after.json
+```
+
+将输入、答复和程序版本单独封存，复验使用可信输入。文件含业务资料，不能上传仓库。可跳过 review 并在后两条命令省略 --answers，缺少判断的配置或比较保留待核。模型只接收变动字段定义、原有厂家卖点和比较短句。相同调用在同批内复用。检索词限同一来源版本及字段定义，并回到双方原句匹配。命中只表示需要检查，未命中也不证明产品缺少能力。品牌之间不共享原文支持票。发现宣传与配置矛盾时按同款同期核对宣传原图，保留出处，不从未宣传推断功能不存在。
+
+重复调用 review 时可加 `--reuse answers.json "$DIGEST"`，摘要取此前封存的候选中 readings 字段（规范 JSON 的 SHA256）。仅复用相同输入、模型、步骤和提示词下的既有答复。超时和输出不完整的调用可单独补做。检索使用推理模式，按步骤设置上限，不做自动循环重试。答复中的 usage 记录原始调用量，重放时不重复计费。
+
+用 `project(base, candidate)` 在内存中读取通过检查的单款候选。原图及专家图包保持只读。新增标签仅在候选来源记录中，旧引用仍指向旧原文。登记事实可在候选中替换原值及定义副本，支持范围限于字段定义。缺值、冲突、直接关系依赖未解决或涉及独立专家包配置变化时保留旧值，单独列出 hold。比较仅生成复核范围，不改写原决定。检查结果 verified 表示候选差异符合约束，所有记录仍为 pending。没有发布或批准入口。
+
+## 按争议字段回查原图
+
+该命令仅生成待核的文字出处。先读通过核验的变更清单。只检查已有画像中局部配置变化与市场迁移两类记录，在指定字典中逐字段比较登记值与本款卖点。只有原文写出互斥值且同一卖点未同时出现当前值时才查图。改行号、补标签、仅改变市场或卖点缺失均不触发。未配置的字段没有核查结论。空调示例见 `image_questions.example.json`，不把示例的字段和词表套给其他品类。
+
+在已授权的私有目录运行。沿用定期更新作业的只读来源。图片查询账号需对厂家资料和图片表有 SELECT 权限。默认沿用已有读取账号，必要时可通过 `--image-reader` 指定已授权的读取账号，命令不授予权限。OCR 步骤才需要单独的识别环境。本次使用 Python 3.12、rapidocr-onnxruntime 1.4.4、onnxruntime 1.20.1、numpy 1.26.4、opencv-python-headless 4.11.0.86 和 Pillow 11.3.0。不要改动线上作业的解释器。
+
+```sh
+umask 077
+python -B -s -m tools.graph_refresh.profile_image freeze "$SITE" "$BATCH" impact.json "$RULES" > input.json
+python -B -s -m tools.graph_refresh.profile_image scan input.json --host "$IMAGE_HOST" > ocr.json
+python -B -s -m tools.graph_refresh.profile_image build input.json ocr.json > findings.json
+python -B -s -m tools.graph_refresh.profile_image check input.json ocr.json findings.json
+```
+
+已知图号时用 `freeze --only-image ID` 限定范围，可重复指定。只有独立对照才额外使用 `--audit CATEGORY SKU FIELD`。核对来源行、同款同期资料和品牌后，优先检索已封存的同批图文。无索引时按表内图片 ID 顺序有限抽查，找到所有问题即停，每款最多取 3 张。图片顺序不代表卖点顺序。单张 OCR 读取整张可见文字，动图只取预览帧。表格数字要求能定位同一行的表头。输出只列命中原文、区域、来源和问题，不生成能力或新旧值裁定。
+
+输入、OCR 和结果文件保存在授权目录，不入库。另存验收回执，下一次 `scan --reuse INPUT OCR DIGEST` 使用原输入、识别文件及回执的 ocr 摘要。同批同一附件和引擎版本可以直接查缓存。跨批要重新取图，内容与识别版本未变时复用文字。要核对同一地址是否换图，应省略缓存。图片通过显式指定的 HTTPS 域名读取，不跟随跳转。输入文件和识别文件是独立复验的受信来源，复验前按原批次重读核对并保留摘要。
+
+`found` 仅表示出现了指定文字，须结合原句判断否定、选配和适用型号。`not_seen` 仅限所查页可读部分，`unavailable` 表示无法充分读取。两者都不能推断产品缺少功能。检查结果仅校验文字命中、来源与范围，不涉及入图或发布。
+
+## 故障恢复
+
+发现 transaction.json 时下一次刷新会停止。确认没有其他发布，使用同一程序和正式配置执行 `python -B -s -m tools.graph_refresh recover SITE`，核对计划、事件、授权和服务。人工退回最近一次成功发布使用 rollback。若现有入口已被其他版本接管，先核对新旧版本，禁止覆盖后续发布。受控版本和服务包需纳入现有空间管理，保留回退目标，低于磁盘预留量时停止刷新。

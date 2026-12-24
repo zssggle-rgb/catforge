@@ -1,0 +1,175 @@
+{
+  "attribute_table": "public.cd_dim",
+  "required_parameters": ["prod_size"],
+  "catalogue_policy": {"max_primary": 25},
+  "market": {
+    "period": "26W47",
+    "channels": ["专业电商", "平台电商"],
+    "spec_fields": ["prod_size"],
+    "capacity_field": "prod_size",
+    "broad_values": ["27", "32", "40", "43", "50", "55", "60", "65", "70", "75", "77", "85", "98", "100"],
+    "capacity_gap": 0.22,
+    "price_gap": 0.32,
+    "boundary_gap": 0.22,
+    "minimum_peer_price_ratio": 0.65,
+    "median_min": 8,
+    "quartile_min": 20,
+    "round_steps": [[0, 100], [2000, 200], [5000, 500]],
+    "battlefield_limit": 20,
+    "review_coverage": true,
+    "balance_field_limits": true,
+    "base_markets": [
+      {"name": "43 英寸及以下彩电", "specs": [["27"], ["32"], ["40"], ["43"]], "limit": 2},
+      {"name": "50–55 英寸彩电", "specs": [["50"], ["55"]], "limit": 3},
+      {"name": "60–65 英寸彩电", "specs": [["60"], ["65"]], "limit": 4},
+      {"name": "70–77 英寸彩电", "specs": [["70"], ["75"], ["77"]], "limit": 4},
+      {"name": "85 英寸彩电", "specs": [["85"]], "limit": 4},
+      {"name": "98–100 英寸彩电", "specs": [["98"], ["100"]], "limit": 3}
+    ]
+  },
+  "competition": {
+    "version": "1.0.0-tv-test",
+    "policy": "generic",
+    "minimum_competitors": 3,
+    "require_business_review_before_publish": true,
+    "business_review_retries": 6,
+    "decision_portfolio": {
+      "weights": {"core": 3, "focus": 2, "support": 1},
+      "support_cap": 2,
+      "important_reason_role": "either",
+      "single_reason_min_spec_similarity": 0.9,
+      "strong_reason_discount_floor": 0.5,
+      "purchase_fit": {"price_step": 0.05, "spec_step": 0.05}
+    },
+    "benefit_scopes": [
+      {
+        "benefit_id": "TV_ANTI_GLARE",
+        "name": "强光抗反射",
+        "when": "低反射|抗反光|防反光|低反屏|减反屏|防眩光|抗眩光",
+        "evidence": "低反射|抗反光|防反光|低反屏|减反屏|防眩光|抗眩光|抑制反光",
+        "quote_evidence": "低反射|抗反光|防反光|低反屏|减反屏|防眩光|抗眩光|抑制反光|反射率|减少.{0,5}反光",
+        "quote_separator": "[｜|；;。]",
+        "exclude_evidence": "(?:不支持|不具备|未配备|无法).{0,6}(?:低反射|抗反光|防反光|低反屏|减反屏|防眩光|抗眩光)",
+        "supplement_only": true
+      },
+      {
+        "benefit_id": "TV_BACKLIGHT",
+        "name": "分区控光",
+        "when": "分区控光|背光分区|分区背光|独立控光",
+        "evidence": "分区控光|背光分区|分区背光|独立控光|抑制光晕",
+        "quote_evidence": "控光|背光分区|分区背光|抑制光晕|背光.{0,12}分区",
+        "quote_separator": "[｜|；;。]",
+        "exclude_evidence": "(?:不支持|不具备|未配备|无法).{0,6}(?:分区控光|背光分区|分区背光|独立控光)",
+        "supplement_only": true
+      },
+      {
+        "benefit_id": "TV_CONTRAST",
+        "name": "明暗对比与黑位",
+        "when": "对比度|深邃.{0,4}黑|纯净黑位",
+        "evidence": "对比度|高对比|深邃.{0,4}黑|纯净黑位",
+        "quote_evidence": "对比度|高对比|深邃.{0,4}黑|纯净黑位|5000[:：]1",
+        "quote_separator": "[｜|；;。]",
+        "exclude_evidence": "(?:不支持|不具备|未配备|无法).{0,6}(?:对比度|深邃.{0,4}黑|纯净黑位)",
+        "supplement_only": true
+      },
+      {
+        "benefit_id": "TV_COLOR_RANGE",
+        "name": "广色域",
+        "when": "高色域|广色域|BT\\.?2020|DCI[- ]?P3",
+        "evidence": "高色域|广色域|色域覆盖|BT\\.?2020|DCI[- ]?P3",
+        "quote_evidence": "高色域|广色域|色域覆盖|BT\\.?2020|DCI[- ]?P3",
+        "quote_separator": "[｜|；;。]",
+        "exclude_evidence": "(?:不支持|不具备|未配备|无法).{0,6}(?:高色域|广色域|BT\\.?2020|DCI[- ]?P3)",
+        "supplement_only": true
+      },
+      {
+        "benefit_id": "TV_MOTION",
+        "name": "高刷与动态流畅",
+        "when": "高刷|刷新率|运动补偿|MEMC|防拖影",
+        "evidence": "高刷|刷新率|运动补偿|MEMC|防拖影|[1-9][0-9]{2}\\s*[Hh][Zz]",
+        "quote_evidence": "高刷|刷新率|运动补偿|MEMC|防拖影|[1-9][0-9]{2}\\s*[Hh][Zz]",
+        "quote_separator": "[｜|；;。]",
+        "exclude_evidence": "(?:不支持|不具备|未配备|无法).{0,6}(?:高刷|刷新率|运动补偿|MEMC|防拖影)",
+        "supplement_only": true
+      },
+      {
+        "benefit_id": "TV_CONSOLE",
+        "name": "主机游戏适配",
+        "when": "主机适配|主机游戏|游戏低延迟|ALLM|VRR",
+        "evidence": "主机适配|主机游戏|游戏低延迟|ALLM|VRR|低延迟",
+        "quote_evidence": "ALLM|VRR|游戏低延迟|游戏.{0,8}低延迟|低延迟.{0,8}游戏|主机.{0,8}适配|PS5",
+        "quote_separator": "[｜|；;。]",
+        "exclude_evidence": "(?:不支持|不具备|未配备|无法).{0,6}(?:主机适配|主机游戏|游戏低延迟|ALLM|VRR)",
+        "supplement_only": true
+      },
+      {
+        "benefit_id": "TV_SURROUND",
+        "name": "环绕音效",
+        "when": "环绕声|环绕音效|全景声",
+        "evidence": "环绕声|环绕音效|全景声|声场|多声道",
+        "quote_evidence": "环绕|全景声|声场|多声道|Dolby Atmos",
+        "quote_separator": "[｜|；;。]",
+        "exclude_evidence": "(?:不支持|不具备|未配备|无法).{0,6}(?:环绕声|环绕音效|全景声)",
+        "supplement_only": true
+      },
+      {
+        "benefit_id": "TV_AD_FREE",
+        "name": "开机免广告",
+        "when": "无广告|免广告|零广告",
+        "evidence": "无广告|免广告|零广告",
+        "quote_evidence": "开机.{0,8}(?:无广告|免广告|零广告|没有广告)|(?:无广告|免广告|零广告).{0,8}(?:开机|启动|秒开)",
+        "quote_separator": "[｜|；;。]",
+        "exclude_evidence": "(?:不支持|不具备|未配备|无法).{0,6}(?:无广告|免广告|零广告)",
+        "supplement_only": true
+      }
+    ],
+    "size_ladders": [
+      [["27", "32", "40", "43"], ["50", "55"], ["60", "65"], ["70", "75", "77"], ["85"], ["98", "100"]]
+    ]
+  },
+  "model": {"model": "deepseek-flash", "timeout_seconds": 150, "max_output_tokens": 12000},
+  "sources": [
+    {
+      "id": "CHEARI-TV",
+      "title": "2025 年中国彩电市场概况",
+      "publisher": "中国家用电器研究院",
+      "period": "2025 年",
+      "url": "https://jydq.cheari.ac.cn/index.php/Show/cid/92/aid/4136"
+    },
+    {
+      "id": "CHEAA-TV",
+      "title": "彩电双十一市场总结",
+      "publisher": "中国家电网",
+      "period": "2025 年双十一",
+      "url": "https://info.cheaa.com/2025/1201/651328.shtml"
+    },
+    {
+      "id": "HISENSE-TV",
+      "title": "海信电视产品目录",
+      "publisher": "海信",
+      "period": "公开产品目录",
+      "url": "https://www.hisense.com/productcat/45.html"
+    },
+    {
+      "id": "SONY-TV",
+      "title": "索尼 BRAVIA 新一代影院电视发布",
+      "publisher": "索尼中国",
+      "period": "2024 年 4 月",
+      "url": "https://www.sony.com.cn/content/sonyportal/zh-cn/cms/newscenter/product/2024/20240419-1.html.html"
+    },
+    {
+      "id": "TCL-TV",
+      "title": "TCL 彩电产品与尺寸分类",
+      "publisher": "TCL",
+      "period": "公开产品目录",
+      "url": "https://www.tcl.com/cn/zh/tvs"
+    },
+    {
+      "id": "HDMI-VRR",
+      "title": "HDMI 可变刷新率",
+      "publisher": "HDMI Licensing Administrator",
+      "period": "HDMI 2.1 功能说明",
+      "url": "https://www.hdmi.org/spec21sub/variablerefreshrate/"
+    }
+  ]
+}

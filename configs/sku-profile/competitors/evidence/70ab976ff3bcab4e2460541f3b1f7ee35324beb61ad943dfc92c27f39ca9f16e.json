@@ -1,0 +1,29 @@
+{
+  "project_id": "catforge",
+  "category_code": "AC",
+  "snapshot": "70ab976ff3bcab4e2460541f3b1f7ee35324beb61ad943dfc92c27f39ca9f16e",
+  "review_date": "2026-12-08",
+  "models": [
+    {"sku":"AC00035618","brand":"海信","model":"KFR-46GW/X500U-X1","area":{"min_m2":21,"max_m2":32,"source":"model_point_comparison:3420:5 | https://mall.hisense.com/items/5867"},"scope_note":"本款卖点 21–33㎡与海信商城小客厅 20–32㎡取交集。"},
+    {"sku":"AC00031907","brand":"海信","model":"KFR-72GW/K220D-A1","area":{"min_m2":30,"max_m2":50,"source":"model_point_comparison:3414:7 | https://detail.zol.com.cn/1393/1392282/param.shtml"},"scope_note":"采用厂家大空间场景 30–50㎡，与完整型号规格页 20–50㎡取交集。"},
+    {"sku":"AC00034668","brand":"美的","model":"KFR-50GW/MJ101-1","area":{"min_m2":22,"max_m2":33,"source":"model_point_comparison:3602:6"}},
+    {"sku":"AC00033721","brand":"格力","model":"KFR-50GW/NHKE1BAJ","area":{"min_m2":20,"max_m2":30,"source":"model_point_comparison:3543:6"}},
+    {"sku":"AC00039125","brand":"美的","model":"KFR-50GW/N8HA1Ⅲ","area":{"min_m2":22,"max_m2":33,"source":"https://dir.jd.com/guide/jd-geo-guide-hua-ling-kong-diao-kfr-50gw-n8ha1-2-pi-gua-ji-yi-ji-neng-xiao-pei-jian-da-pei-v1"},"scope_note":"华凌型号沿用本批登记的美的品牌。"},
+    {"sku":"AC00030411","brand":"美的","model":"KFR-35GW/CA1","area":{"min_m2":15,"max_m2":23,"source":"https://m.midea.cn/detail/index?itemid=1000000000401094681097"},"scope_note":"厂家公布制冷面积，销售品牌为 COLMO，沿用本批登记的美的品牌。"},
+    {"sku":"AC00034948","brand":"美的","model":"KFR-35GW/CA3K","area":{"min_m2":15,"max_m2":23,"source":"https://wiki.smzdm.com/p/pxv7nq0/canshu/"},"scope_note":"COLMO 型号按原批次登记为美的。"},
+    {"sku":"AC00035811","brand":"小米","model":"KFR-35GW/F5A1(W)","area":{"min_m2":16,"max_m2":20,"source":"https://g.pconline.com.cn/product/air_condition/xiaomi/2484859_detail.html"}},
+    {"sku":"AC00034350","brand":"TCL","model":"KFR-35GW/YP7CA+B1","area":{"min_m2":14,"max_m2":22,"source":"https://detail.zol.com.cn/2149/2148791/param.shtml"}},
+    {"sku":"AC00035655","brand":"海信","model":"KFR-26GW/X300U-X1","area":{"min_m2":11,"max_m2":16,"source":"https://wiki.smzdm.com/p/oe5xn0x/canshu/"}},
+    {"sku":"AC00038058","brand":"海信","model":"KFR-26GW/X300U-X1PLUS","area":{"min_m2":10,"max_m2":15,"source":"https://jd.zol.com.cn/1174/11742320.html"},
+     "replacement":{
+       "previous_core":["外机位受限时的双空间冷暖安装"],
+       "source":"https://www.hisense.com/product/1599.html | https://mall.hisense.com/items/6449 | https://jd.zol.com.cn/1174/11742320.html",
+       "review_note":"完整型号在海信官方型号索引与商城资料中对应深睡宝 X3Plus 新风挂机，本款属性 fresh_ac 为是。一拖二与该型号的对应关系缺少厂家证据，本次不据此计算。官方商城数据为检索快照，官网旧产品路径现会重定向。原始厂家底表、旧画像和本次复核分别留存。",
+       "proposal":"面向小房间的新风换气与空气洁净",
+       "reasons":[
+         {"question":"R1","name":"房间换气与空气洁净","text":"关窗使用空调时，怎样给房间换气并减少空气中的颗粒物？","point":"R1-S1","criterion":"VENT","claim":"厂家标称新风量 60 m³/h","quote":"大新风量60m3/h","source":"https://mall.hisense.com/items/6449","standard":"同运行条件下进入房间的室外新风量","tasks":["VENT"]},
+         {"question":"R1","name":"房间换气与空气洁净","text":"关窗使用空调时，怎样给房间换气并减少空气中的颗粒物？","point":"R1-S2","criterion":"AIR","claim":"厂家宣传去除空气中的颗粒物","quote":"过滤PM2.5","source":"https://mall.hisense.com/items/6449","standard":"相同测试条件下空气颗粒物的去除表现","tasks":["AIR"]}
+       ]
+     }}
+  ]
+}
