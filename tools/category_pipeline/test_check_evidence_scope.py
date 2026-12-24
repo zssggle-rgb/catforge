@@ -18,6 +18,21 @@ def example():
 
 
 class Oracle(unittest.TestCase):
+    def test_background_does_not_invalidate_independent_quote(self):
+        doc = example()
+        doc["passages"]["E2.1"] = ["E2", "背景"]
+        facts = doc["groups"]["facts"]["value"]
+        facts["source_slots"]["E2"] = dict(kind="positioning", title="背景", evidence_id="extra")
+        facts["parameters"]["P.a"] = {}
+        doc["provenance"]["source_conflicts"] = [["E2.1", "P.a"]]
+        doc["groups"]["product"]["value"]["points"]["S1"]["lead"] = ["E2.1"]
+        q = doc["groups"]["demand"]["value"]["directions"]["R1"]
+        q["refs"].append("E2.1")
+        self.assertEqual(expected(doc).reasons, {"H1"})
+        self.assertFalse(expected(doc).priority)
+        q["refs"].remove("E1.1")
+        self.assertFalse(expected(doc).paths)
+
     def test_counterexamples(self):
         doc = example()
         want = expected(doc)

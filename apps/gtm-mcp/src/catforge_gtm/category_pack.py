@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from .catalog import Digest, Record, Text, canonical_hash, require
 from .category_grounding import Route, build_routes
 from .decision_evidence import ValueSource, project_sources
+from .evidence_scope import bind as bind_scope
 from .purchase_context import PurchaseContext, purchase_context
 from .release import Snapshot
 
@@ -124,6 +125,7 @@ def bind(snapshot: Snapshot, path: Path, digest: str, *, review: FilePin | None 
     # come from the installed service, never from the unfiltered graph.
     markets = graph("markets", "category-segments-v1")
     products = root["products"]
+    require(len({"evidence_scope" in row for row in products.values()}) == 1, "证据范围版本不一致")
     require(set(markets["members"]) == set(products) | set(root["coverage"]["market_only"])
             and len(markets["members"]) == root["coverage"]["roster"]
             and len(products) == root["coverage"]["profiles"], "图包成员不一致")
@@ -134,6 +136,7 @@ def bind(snapshot: Snapshot, path: Path, digest: str, *, review: FilePin | None 
     drivers = {k: v["name"] for k, v in graph("values", "category-values-v1")["drivers"].items()}
     roles = graph("roles", "market-core-base-v1")
     basis = graph("basis", "driver-basis-v2")
+    basis["profiles"] = {s: bind_scope(profile, products[s]) for s, profile in basis["profiles"].items()}
     catalog, index, cards, topics, edition = build_projection(
         snapshot, root, markets, drivers, roles["products"], basis, digest)
     attach_claims(index, catalog, basis, graph("claims", "checked-claims-v2"))

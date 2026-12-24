@@ -47,7 +47,7 @@ def _profile(sku, model):
                     q: dict(question="能否齐平", compare="能否和橱柜齐平", codes=["VD"])})
 
 
-def _pack(tmp_path, snap, monkeypatch, *, bad_scope=False, foreign=False, anchored=False):
+def _pack(tmp_path, snap, monkeypatch, *, bad_scope=False, foreign=False, anchored=False, scoped=False):
     scope = dict(category_code=snap.scope.category_code, project_id=snap.scope.project_id, version="demo")
     if not snap.knowledge.parameter_source:
         snap.knowledge.parameter_source = "fixture.dim"
@@ -91,6 +91,14 @@ def _pack(tmp_path, snap, monkeypatch, *, bad_scope=False, foreign=False, anchor
     products = {k: dict(profile_state="partial", market="seg", source=p["source_sha256"], topics=["T"],
                         limits=["unpaired"], reasons={"H1": dict(factors=["VD"], refs=["E1.1"])},
                         outgoing=[item["sku"] for item in main[k]]) for k, p in profiles.items()}
+    if scoped:
+        for sku, row in products.items():
+            disputed = ["H1"] if sku == "X" else []
+            row.update(decision_support={"H1": ["S1"]}, decision_holds=[],
+                       evidence_scope=dict(version=1, source=row["source"], sku=sku, closed=False,
+                           fields=[], slots=[], holds=[], disputed=disputed, background=[],
+                           compare_only=disputed, priority=[] if disputed else ["H1"],
+                           paths={"R1": {"S1": {"E1.1": ["H1"]}}}))
     root = graphs["snapshot"]
     root.update(schema="category-snapshot-v1", edition="c"*64, products=products, review_status="candidate",
                 coverage=dict(market_only=["peer-1"], roster=len(members), profiles=len(products)),
@@ -103,6 +111,17 @@ def _pack(tmp_path, snap, monkeypatch, *, bad_scope=False, foreign=False, anchor
     monkeypatch.setenv("CATFORGE_CATEGORY_PACK", str(path))
     monkeypatch.setenv("CATFORGE_CATEGORY_PACK_SHA256", digest)
     return path, digest
+
+
+def test_pinned_evidence_comparison_and_priority(tmp_path, monkeypatch):
+    from catforge_gtm.business_priority import core_proofs
+    original = samples()
+    _pack(tmp_path, original[CODE], monkeypatch, anchored=True, scoped=True)
+    pack = configured(original)[CODE].category_pack
+    assert pack.purchase_contexts["X"].reasons["H1"].role == "待核"
+    assert not core_proofs(pack, "X")
+    proof, = core_proofs(pack, "A")
+    assert (proof.ref, proof.standard, proof.point) == ("E1.1", "A/R1", "S1")
 
 
 def test_immutable_isolated_projection_and_roles(tmp_path, monkeypatch):

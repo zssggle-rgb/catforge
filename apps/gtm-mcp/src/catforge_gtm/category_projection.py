@@ -3,6 +3,7 @@ from collections import defaultdict
 from copy import copy, deepcopy
 
 from .catalog import Material, require
+from .evidence_scope import intact, permitted, restricted
 from .choices import Alternative, Choices
 from .ranking import Board, Evidence, Pair, Rankings
 from .semantic import Definition, Edition, Index, Membership, Profile, Question, Relation, Standard
@@ -41,6 +42,9 @@ def _direct_evidence(b, sku, points):
                     continue
                 reasons = [h for h, item in b["reasons"].items()
                            if key in item["standards"] and ref in item["refs"]]
+                reasons = permitted(b, key, code, ref, reasons)
+                if "evidence_scope" in b and not reasons:
+                    continue
                 anchors.append(dict(ref=ref, evidence_id=passage["evidence_id"], excerpt=phrase, reasons=reasons))
             direct[key][code] = anchors
     return direct
@@ -80,15 +84,24 @@ def _profile(profile, product, b, roles, market, drivers, materials, *, blocked=
                 link("parsed", node, item["evidence_id"], "关联本款参数", field=item["field"])
 
     paths_by_key = _direct_evidence(b, sku, points)
+    scope = b.get("evidence_scope")
+    if scope:
+        # Public message candidates have a narrower remit than internal comparisons.
+        for key, edges in paths_by_key.items():
+            for code, anchors in edges.items():
+                edges[code] = [dict(a, reasons=hs) for a in anchors
+                               if intact(scope, key, code)
+                               and (hs := [h for h in a["reasons"] if h not in scope["compare_only"]])]
     groups = defaultdict(list)
     for h, reason in b["reasons"].items():
-        matches_by_key = {k: [c for c in paths_by_key[k]
-                              if set(reason["refs"]) & set(b["points"][c]["basis"])]
+        matches_by_key = {k: [c for c, anchors in paths_by_key[k].items()
+                              if (any(h in a["reasons"] for a in anchors) if scope else
+                                  set(reason["refs"]) & set(b["points"][c]["basis"]))]
                           for k in reason["standards"]}
         members = [c for c in points if any(c in codes for codes in matches_by_key.values())]
         # A manufacturer's benefit can be well sourced before the corresponding
         # purchase question is known. Do not invent a consumer relation or break ties.
-        if not reason["standards"] and reason["refs"]:
+        if not scope and not reason["standards"] and reason["refs"]:
             matches = [c for c in points if set(reason["refs"]) <= set(b["points"][c]["basis"])]
             if len(matches) == 1:
                 members = matches
@@ -151,6 +164,28 @@ def _profile(profile, product, b, roles, market, drivers, materials, *, blocked=
                                           role_evidence=links, paths=paths))
 
 
+def card_reasons(b, meta):
+    scope = b.get("evidence_scope")
+    paths = defaultdict(set)
+    if scope and not scope["closed"]:
+        for edges in scope["paths"].values():
+            for refs in edges.values():
+                for ref, codes in refs.items():
+                    for h in codes:
+                        paths[h].add(ref)
+    result = {}
+    for h, item in meta["reasons"].items():
+        refs = [r for r in item["refs"] if r in b["passages"] and (not scope or r in paths[h])]
+        value = dict(b["reasons"][h], factors=item["factors"],
+                     quotes=[dict(b["passages"][r], ref=r) for r in refs])
+        if scope:
+            value["refs"] = refs
+            if h in scope["compare_only"] or not refs:
+                value["role"] = "待核"
+        result[h] = value
+    return result
+
+
 def build_projection(snapshot, root, markets, drivers, roles, basis, digest):
     edition = Edition(graph="category-expert-v1", version=root["edition"], entry="category-expert-v1",
                       manifest_sha256=digest, review_status=root["review_status"])
@@ -191,15 +226,14 @@ def build_projection(snapshot, root, markets, drivers, roles, basis, digest):
                                                   name=topics[vp], role={"lead": "主打", "option": "可选"}[field["level"]],
                                                   basis=root["edition"]))
         catalog.materials[sku] = tuple(_materials(b, index.parameter_source))
-        blocked = bool(set(meta["limits"]) & {"source_conflicts", "disagreement", "removed_support"})
+        blocked = restricted(meta)
         _profile(profile, product, b, r["fields"], name, drivers, catalog.materials[sku], blocked=blocked)
-        reasons = {h: {**b["reasons"][h], "factors": item["factors"],
-                       "quotes": [dict(b["passages"][ref], ref=ref)
-                                  for ref in item["refs"] if ref in b["passages"]]}
-                   for h, item in meta["reasons"].items()}
+        reasons = card_reasons(b, meta)
         cards[sku] = dict(state=meta["profile_state"], limits=meta["limits"], market=name, segment=segment,
                           fields=r["fields"], reasons=reasons, position=b.get("position"),
                           outgoing=meta["outgoing"], source=meta["source"])
+        if "evidence_scope" in meta:
+            cards[sku]["evidence_scope"] = meta["evidence_scope"]
     return catalog, index, cards, topics, edition
 
 
@@ -288,6 +322,17 @@ def read_differences(cards, graph, routes):
     def project(sku, peer, h, item):
         row = dict(decision=item["decision"], evidence=item["evidence_pair"],
                    state=item.get("inherited", "待核"))
+        pair = row["evidence"]
+        if pair and "evidence_scope" in cards[sku]:
+            # A reviewed rival citation need not be one of the rival's own main reasons.
+            # Keep the signed context together. Never reassign a verdict to a new quote.
+            left = cards[sku]["reasons"][h]["quotes"]
+            other = cards[peer]["evidence_scope"]
+            if (other["closed"] or any(x["ref"].split(".")[0] in other["slots"] for x in pair["right"])
+                    or any(x["ref"].split(".")[0] in cards[sku]["evidence_scope"]["slots"] for x in pair["left"])
+                    or not any((x["ref"], x["source"], x["text"]) == (q["ref"], q["evidence_id"], q["text"])
+                               for x in pair["left"] for q in left)):
+                return dict(decision="unknown", evidence=None, state="依据待核")
         if not row["evidence"] and row["state"] in ("未排入", "未召回"):
             pair = linked(routes[sku], routes[peer], h, cards[sku]["reasons"][h]["factors"])
             if pair:

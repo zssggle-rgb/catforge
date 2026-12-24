@@ -53,3 +53,22 @@ def test_located_conflict(case):
     p["conflicts"] = []
     meta["limits"] = ["source_conflicts"]
     assert not read()
+
+
+def test_local_rule_identity_and_source(case):
+    p, meta, read = case
+    rule = dict(source=meta["source"], version=1, sku="X", closed=False, slots=[], fields=[],
+                holds=[], priority=["H1"], compare_only=[], disputed=[], background=[],
+                paths={"R1": {"S1": {"E1.1": ["H1"]}}})
+    meta.update(evidence_scope=rule, limits=["unresolved"], decision_support={"H1": ["S1"]})
+    assert {c.kind for c in read()} == {"claim", "parameter"}
+    rule["paths"]["R1"]["S1"] = {"E1.2": ["H1"]}
+    assert {c.kind for c in read()} == {"parameter"}
+    rule["fields"] = ["P.width"]
+    assert not read()
+    rule["sku"] = "other"
+    with pytest.raises(ValueError, match="范围"):
+        read()
+    rule["source"] = "wrong"
+    with pytest.raises(ValueError, match="混版"):
+        read()

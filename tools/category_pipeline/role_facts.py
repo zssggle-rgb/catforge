@@ -161,6 +161,7 @@ def _context(node, passages):
 
 
 def generate(data, skus) -> FactGraph:
+    from evidence_scope import local_conflicts
     selected = sorted(skus)
     products = data["graph"]["products"]
     require(selected and len(set(selected)) == len(selected) and set(selected) <= products.keys(),
@@ -180,7 +181,8 @@ def generate(data, skus) -> FactGraph:
     for s in sorted(needed):
         node = products[s]
         index[s] = dict(identity=node["identity"], source_sha256=node["source_sha256"],
-                        market=data["members"][s], parameters=node["parameters"], conflicts=node["conflicts"],
+                        market=data["members"][s], parameters=node["parameters"],
+                        conflicts=node["conflicts"] + local_conflicts(data.get("docs", {}).get(s, {})),
                         fields=node["fields"], benefits=data["graph"]["benefits"]["products"][s]["fields"],
                         reasons=node["reasons"], standards=node["questions"], passages=quotes[s],
                         context=_context(node, quotes[s]))

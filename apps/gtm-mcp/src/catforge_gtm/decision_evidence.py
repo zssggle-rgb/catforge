@@ -4,6 +4,7 @@ from typing import Literal
 
 from .catalog import Record, Text, known, require
 from .category_projection import _direct_evidence
+from .evidence_scope import available, bind, scope_for
 
 
 class Connection(Record):
@@ -29,8 +30,9 @@ class ValueSource(Record):
 def claim_sources(sku, profile, meta, drivers) -> tuple[ValueSource, ...]:
     """Only a retained point AND a verbatim path can support an internal comparison."""
     require(profile["identity"]["sku"] == sku and profile["source_sha256"] == meta["source"], "证据混款或混期")
-    if set(meta["limits"]) & {"source_conflicts", "unresolved"}:
+    if not available(meta):
         return ()
+    profile = bind(profile, meta)
     disputed = {v["evidence_id"] for v in profile.get("conflicts", ())}
     support = meta.get("decision_support")
     if support is None and {"disagreement", "removed_support"} & set(meta["limits"]):
@@ -76,9 +78,10 @@ def sources(materials, dictionary, claims):
 
 def project_sources(sku, profile, meta, drivers, materials, dictionary) -> tuple[ValueSource, ...]:
     """A located discrepancy holds its field and source. Unknown scope stays closed."""
-    if set(meta["limits"]) & {"source_conflicts", "unresolved"}:
+    if not available(meta):
         return ()
-    fields = set()
+    fields = {profile["parameters"][key]["field"] for key in (scope_for(meta) or {}).get("fields", ())
+              if key in profile["parameters"]}
     for conflict in profile.get("conflicts", ()):
         param = profile["parameters"].get(conflict.get("field"))
         origin = profile["sources"].get(conflict.get("slot"))

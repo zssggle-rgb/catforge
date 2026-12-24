@@ -68,13 +68,16 @@ def _parameters(point, profile, fields):
     return any(s["caution"] for s in specs)
 
 
-def check_strategy(strategy, profile, needs, fields, limits) -> Audit:
+def check_strategy(strategy, profile, needs, fields, limits, scope=None) -> Audit:
     """Check both omissions and unsupported additions. A conservative hold is reviewable."""
     sku = profile["identity"]["sku"]
     require(strategy["product"]["sku"] == sku and strategy["product"]["model"] == profile["identity"]["model"]
             and profile["source_sha256"] == needs["products"][sku]["source_sha256"], "混款或混期")
     held = set(profile.get("held_links", {}))
     restricted = bool({"source_conflicts", "disagreement", "removed_support"}.intersection(limits))
+    if scope is not None:
+        require(scope["source"] == profile["source_sha256"] and scope["sku"] == sku, "审核范围混款")
+        restricted = scope["closed"]
     expected = {(k, c) for k, d in profile["demand"].items()
                 for c, edge in d.get("response", {}).get("edges", {}).items()
                 if edge["role"] == "直接回应" and k.split("/")[-1] + "/" + c not in held}
@@ -112,6 +115,12 @@ def check_strategy(strategy, profile, needs, fields, limits) -> Audit:
             require([s["name"] for s in path["scenes"]] == ([raw["scene"]] if raw.get("scene") else []),
                     "场景错配")
             anchors = {} if restricted else _evidence(profile, key, code)
+            if scope:
+                policy = scope["paths"].get(path["need_number"], {}).get(code, {})
+                if code in scope["background"] or path["need_number"] in scope["background"]:
+                    policy = {}
+                anchors = {ref: (eid, excerpt, valid) for ref, (eid, excerpt, ids) in anchors.items()
+                           if (valid := (ids & set(policy.get(ref, ()))) - set(scope["compare_only"]))}
             actual = {a["ref"]: (a["evidence_id"], a["excerpt"], set(a["reasons"])) for a in path["anchors"]}
             require(anchors == actual and len(actual) == len(path["anchors"]), "原文或购买理由归属错误")
             reasons = set().union(*(a[2] for a in anchors.values()))
@@ -184,6 +193,6 @@ def audit(snapshot, fields, basis, needs, root, skus, strategies) -> list[Audit]
         strategy = strategies[sku]
         require(strategy["version"] == snapshot.version and profile["identity"]["sku"] == sku
                 and profile["source_sha256"] == meta["source"], "机型或版本不一致")
-        results.append(check_strategy(strategy, profile, needs, expected, meta["limits"]))
+        results.append(check_strategy(strategy, profile, needs, expected, meta["limits"], meta.get("evidence_scope")))
     snapshot.check_current()
     return results

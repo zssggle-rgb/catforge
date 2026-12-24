@@ -94,6 +94,21 @@ def _evidence(graph, data, counts):
         original = data["comparison"]["products"][sku]
         require(product["source_sha256"] == doc["source_sha256"] == original["source_sha256"], "画像版本变化")
         whole = doc["groups"]["reasons"]["value"]["whole"]
+        if "originals" in data:
+            from check_evidence_scope import expected as expected_scope
+            from role_evidence_check import _conflicts
+            source = data["originals"][sku]
+            params = data["registered"]["products"][sku]["parameters"]
+            wanted = expected_scope(source, _conflicts(source, params, data["market"]))
+            require(original["parameters"] == {k: v for k, v in params.items()
+                    if not wanted.quarantine and k not in wanted.fields}, "配置条件越权或遗漏")
+            for h, item in whole.items():
+                require(set(item["sources"]) == {r for key, _, _, r in wanted.paths if key == h}
+                        and set(item["standards"]) == {q for key, q, _, _ in wanted.paths if key == h},
+                        "主打依据与原始资料不一致")
+            require({h for h, x in whole.items() if x["role"] == "核心"} == wanted.priority
+                    and all(wanted.check_field(link) for link in product["links"].values()),
+                    "主打资格与单款原始依据不一致")
         actual = defaultdict(set)
         fixes = audit.get("recoveries", {}).get(sku, {})
         for key, link in product["links"].items():

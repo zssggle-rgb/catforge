@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TypedDict
 
 import snapshot_order
+import evidence_scope
 from intake import identifier, read, require
 from run import digest, fingerprint, write_state
 from snapshot_sources import recheck
@@ -71,7 +72,7 @@ def decision_support(doc: dict) -> dict[str, list[str]]:
     return accepted
 
 
-def scope_products(graph: dict, path: Path) -> dict:
+def scope_products(graph: dict, path: Path, profiles=None) -> dict:
     """Materialise inside the signed snapshot. Readers never open a factory directory."""
     asset = graph["assets"]["intake"]
     source = read(path, asset["sha256"])
@@ -83,8 +84,15 @@ def scope_products(graph: dict, path: Path) -> dict:
         doc = read(path.with_name("sku-" + sku + ".json"), source["accepted"][sku]["sha256"])
         require(doc["identity"]["sku"] == sku and doc["source_sha256"] == row["source"] and
                 all(doc["identity"].get(k) == v for k, v in graph["scope"].items()), "接入资料串款或混版")
-        products[sku] = dict(row, decision_support=decision_support(doc),
-                             decision_holds=sorted(doc["provenance"]["pending"]))
+        if profiles is None:
+            products[sku] = dict(row, decision_support=decision_support(doc),
+                                 decision_holds=sorted(doc["provenance"]["pending"]))
+            continue
+        b = profiles[sku]
+        require(b["source_sha256"] == row["source"] and b["identity"] == doc["identity"], "证据范围混款")
+        scope = evidence_scope.resolve(doc, b["conflicts"])
+        products[sku] = dict(row, evidence_scope=scope, decision_support=evidence_scope.support(scope),
+                             decision_holds=scope["holds"])
     return products
 
 
@@ -103,7 +111,9 @@ def build(proof_path: Path, checksum: str, workspace: Path, destination: Path) -
     portable = {**graph, "assets": {k: {p: v for p, v in row.items() if p != "manifest"}
                                     for k, row in assets.items()}}
     if "intake" in assets:
-        portable["products"] = scope_products(graph, Path(assets["intake"]["manifest"]))
+        basis = assets["basis"]
+        profiles = read(Path(basis["manifest"]).with_name("graph.json"), basis["files"]["graph"])["profiles"]
+        portable["products"] = scope_products(graph, Path(assets["intake"]["manifest"]), profiles)
     scope = graph["scope"]
     require(not destination.exists() and not destination.is_symlink(), "Destination occupied")
     with tempfile.TemporaryDirectory(dir=destination.parent) as staging:

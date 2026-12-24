@@ -1,5 +1,4 @@
 """Source-side acceptance oracle. Never import the production policy or its projections."""
-from collections import defaultdict
 from dataclasses import dataclass
 import re
 
@@ -15,6 +14,8 @@ class Expected:
     priority: frozenset[str]
     fields: frozenset[str]
     quarantine: bool
+    contextual: frozenset[PathKey] = frozenset()
+    intact_reasons: frozenset[str] = frozenset()
 
     @property
     def reasons(self):
@@ -28,7 +29,7 @@ class Expected:
                     no_proof=sorted(self.priority - proofs.keys()),
                     unsafe=sorted(proofs.keys() - self.priority),
                     wrong_proof=sorted(h for h, proof in proofs.items()
-                                       if not any(k[0] == h and (k[3], *v) == proof
+                                       if not any(k[0] == h and k not in self.contextual and (k[3], *v) == proof
                                                   for k, v in self.paths.items())))
 
     def check_field(self, link):
@@ -74,11 +75,12 @@ def expected(doc, conflicts=()):
     points = product["points"]
     for p, row in points.items():
         if fields.intersection(row["parameters"]) or not all(
-                clean(row[f]) for f in ("basis", "technology", "function", "performance", "lead")):
+                clean(row[f]) for f in ("basis", "technology", "function", "performance")):
             held.add(p)
     links = g["links"]["value"]
     result = {}
-    primary = set()
+    contextual = set()
+    primary, complete = set(), set()
     group = g["reasons"]
     view = group["view"]
     for h, why in group["value"]["whole"].items():
@@ -88,9 +90,9 @@ def expected(doc, conflicts=()):
         supported = set()
         for q in why["standards"]:
             question = g["demand"]["value"]["directions"].get(q)
-            if not question or not question["question"] or q in held or not clean(question["refs"]):
+            if not question or not question["question"] or q in held:
                 continue
-            for p, edge in links["rows"][q]["edges"].items():
+            for p, edge in links["rows"].get(q, {}).get("edges", {}).items():
                 if p not in members or q + "/" + p in links["held"] or edge["role"] != "直接回应":
                     continue
                 for ref in set(why["sources"]).intersection(points[p]["basis"], edge["anchors"]):
@@ -99,13 +101,22 @@ def expected(doc, conflicts=()):
                     if (row["kind"] == "selling_point" and ref.startswith(slot + ".") and text.strip()
                             and row.get("evidence_id") and any(text in (row.get(k) or "")
                                                               for k in ("title", "description"))):
-                        result[h, q, p, ref] = row["evidence_id"], text
-                        supported.add(p)
-        if (why["role"] == "核心" and supported and supported == members
+                        # Background is not a direct premise. A second, explicit question
+                        # citation can stand alone for comparison, never for priority.
+                        intact = clean(question["refs"]) and clean(points[p]["lead"])
+                        if intact or ref in question["refs"]:
+                            result[h, q, p, ref] = row["evidence_id"], text
+                        if intact:
+                            supported.add(p)
+                        elif ref in question["refs"]:
+                            contextual.add((h, q, p, ref))
+        if (supported and supported == members
                 and not view.get("priority_undetermined") and h not in view["disagreements"]):
-            primary.add(h)
+            complete.add(h)
+            if why["role"] == "核心":
+                primary.add(h)
     return Expected(doc["identity"]["sku"], doc["source_sha256"], result, frozenset(primary),
-                    frozenset(fields), unknown)
+                    frozenset(fields), unknown, frozenset(contextual), frozenset(complete))
 
 
 def observations(sku, sources, context, proofs):

@@ -58,7 +58,7 @@ def inputs(cfg, workspace):
             "机型重复、越界或未跨品牌")
     data = dict(skus=keys, scope=source["scope"], docs=source["docs"], nodes=peers["nodes"],
                 main=peers["tracking"]["main"], drivers=values["drivers"], model=base["model"],
-                topics=source["purposes"]["topics"], comparison=source["comparison"], purposes=source["purposes"],
+                topics=source["purposes"]["topics"], comparison=source["registered"], purposes=source["purposes"],
                 market=source["config"]["market"], source=dict(peers=pin, purposes=source["pin"],
                 values=manifest["files"]["values"], markets=manifest["files"]["markets"],
                 comparison=field["evidence_manifest_sha256"]))

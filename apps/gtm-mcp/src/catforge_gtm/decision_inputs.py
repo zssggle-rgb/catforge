@@ -5,6 +5,7 @@ from typing import Literal
 
 from .catalog import Digest, Record, Text, canonical_hash, known, require
 from .decision_evidence import ValueSource, sources
+from .evidence_scope import available
 from .purchase_context import PurchaseContext
 from .manager_brief import name
 from .market_size import MarketSlice, comparable_skus, market_members
@@ -53,7 +54,7 @@ class DecisionInputs(Record):
 
 def _available(pack, sku):
     card = pack.cards.get(sku)
-    return bool(card) and not set(card["limits"]) & {"source_conflicts", "unresolved"}
+    return bool(card) and available(card)
 
 
 def _sources(snapshot, sku):
@@ -62,7 +63,7 @@ def _sources(snapshot, sku):
         return
     if sku in pack.decision_sources:
         yield from pack.decision_sources[sku]
-    else:
+    elif "evidence_scope" not in pack.cards[sku]:
         yield from sources(snapshot.catalog.materials.get(sku, ()), snapshot.knowledge.parameters, ())
 
 

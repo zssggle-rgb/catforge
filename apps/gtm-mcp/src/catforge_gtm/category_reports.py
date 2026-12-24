@@ -95,6 +95,9 @@ def _contrast(pack, a, b):
         for code, item in pack.differences.get((left, right), {}).items():
             pair = item["evidence"] or {}
             reason = pack.cards[left]["reasons"][code]["text"]
+            if item.get("state") == "依据待核":
+                yield reason, "本项对照依据待核，暂不判断双方差异。"
+                continue
             if ref := item.get("reference"):
                 if ref["status"] == "暂不作同题比较":
                     yield reason, "复核未确认双方围绕同一利益，保留各自资料待核。"
@@ -142,7 +145,7 @@ def _source(snap, a, b=None):
     for sku in (a, b):
         if sku and sku in pack.cards:
             card = pack.cards[sku]
-            record[sku] = {k: v for k, v in card.items() if k != "tracking"}
+            record[sku] = {k: v for k, v in card.items() if k not in ("tracking", "evidence_scope")}
             record[sku]["themes"] = {k: pack.topics[k] for k in card["fields"]}
     if b:
         record["shared_material"] = {k: list(pair) for k, pair in
