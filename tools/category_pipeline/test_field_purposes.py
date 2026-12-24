@@ -172,6 +172,23 @@ class PurposeTests(TestCase):
         with self.assertRaises(ValueError):
             self.check()
 
+    def test_split_does_not_duplicate_another_purchase_purpose(self):
+        a = dict(name="收纳与便携", question="放得下且轻吗", compare="大小和重量")
+        b = dict(name="随身轻巧", question="长时间携带是否轻便", compare="重量")
+        split = {"items": {"1": {"contrast": "只需小体积", "jobs": [
+            ["小体积", "能否放下", "大小", ""], ["轻便", "拿着轻吗", "重量", ""]]}}}
+        reviewer = Mock(side_effect=[split, {"same": [{"ids": ["3", "2"], "why": "同一携带负担"}]}])
+        out = field_audit.review_boundaries(dict(purposes=[a, b]), dict(parameters={}), reviewer)
+        self.assertEqual([r["name"] for r in out["purposes"]], ["小体积", "随身轻巧"])
+
+    def test_preserve_overlaps_invalid_groups_and_distinct_configurations(self):
+        rows = [dict(name=name, question=name, compare=name) for name in ("轻便", "随身", "出差", "车载")]
+        rows[-1]["signals"] = ["P1"]
+        for groups in (None, [None, {"why": "x", "ids": [[], "1"]}],
+                       [{"ids": ["1", "3"]}], [{"ids": ["4", "1"], "why": "x"}],
+                       [{"ids": ["1", "2"], "why": "x"}, {"ids": ["3", "2"], "why": "y"}]):
+            self.assertEqual(field_audit._distinct(rows, Mock(return_value={"same": groups})), rows)
+
     def test_malformed_split_keeps_original(self):
         row = dict(name="长途续航", question="多长时间", compare="工作时间")
         actual = field_audit.review_boundaries(dict(purposes=[row]), dict(parameters={}),
