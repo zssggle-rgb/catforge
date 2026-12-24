@@ -17,7 +17,7 @@ from .move_source import _citations, _moves, _question_items, freeze
 
 def fixture():
     field = dict(code="mobile", name="外出续航", needs=["life"], outcome="外出时能否长时间使用？")
-    rule = dict(point="续航", criterion="续航|用时", question="外出", exclude_point="不支持")
+    rule = dict(point="续航", criterion="续航|用时", question="外出.*续航", exclude_point="不支持", codes=["duration"])
     rules = dict(spec_fields=["kind"], capacity_field="size", base_markets=[
         dict(name="small", specs=[["s"]], fields=[]), dict(name="large", specs=[["l"]], fields=[field])],
         broad_values=[], needs={"life": rule}, conditional_point="另购", capacity_gap=.1,
@@ -30,7 +30,7 @@ def fixture():
         profile = dict(row_id=i + 1, period="A", sku=sku, claims=[deepcopy(claim)],
                        attributes=dict(kind=category, size=10))
         topic = ("large" if category == "l" else "small") + " · 外出续航"
-        path = dict(question="外出续航", criterion="用时", point="续航", quote="外出续航全天",
+        path = dict(question="外出续航", criterion="用时", point="续航", quote="外出续航全天", codes=["duration"],
                     evidence_id=sku, citations=[dict(excerpt="外出续航全天", ref="E4")])
         profiles[sku] = dict(brand=brand, model=sku, profile=profile, own=sku == "own", in_pool=True, items={},
                              market=topic.split()[0], fields={topic: dict(paths=[path])})
@@ -38,7 +38,8 @@ def fixture():
             sales.append(dict(model_code=sku, channel="web", period_label="26W51", average_price_cny=str(price),
                               amount_cny=str(price*2), quantity_units="2"))
     for key, name in [("T1", "外出续航"), ("S1", "续航"), ("C1", "用时")]:
-        profiles["x"]["items"][key] = dict(sku="x", detail=dict(id=key, name=name, statement="",
+        profiles["x"]["items"][key] = dict(sku="x", binding="path", codes=["duration"] if key=="C1" else [],
+            detail=dict(id=key, name=name, statement="",
             evidence=[dict(excerpt="外出续航全天", ref="E4")]))
     new = deepcopy(profiles["x"]["profile"])
     new.update(row_id=42, attributes=dict(kind="l", size=10))
@@ -61,6 +62,35 @@ class MarketMoveTest(unittest.TestCase):
         self.assertEqual(original, data)
         self.assertEqual(build(data), result)
         return result
+
+    def test_nonempty_text_cannot_assign_unrelated_fields(self):
+        data = fixture()
+        rules = data["rules"]
+        fields = rules["base_markets"][1]["fields"]
+        fields.append(dict(code="other", name="易清洗", needs=["wash"], outcome="清洗是否方便"))
+        rules["needs"] = {n: dict(codes=[c], point=r"\S", criterion=r"\S")
+                          for n, c in (("life", "duration"), ("wash", "maintenance"))}
+        out = self.checked(data)
+        self.assertEqual(out["replacements"]["x"]["members"], ["large · 外出续航"])
+        forged = deepcopy(out)
+        forged["replacements"]["x"]["members"].append("large · 易清洗")
+        with self.assertRaises(ValueError):
+            verify(data, forged)
+        for key, value in (("binding", "foreign"), ("codes", []), ("codes", ["unmapped"])):
+            trial = deepcopy(data)
+            trial["products"]["x"]["items"]["C1"][key] = value
+            self.assertFalse(self.checked(trial)["replacements"]["x"]["members"])
+
+    def test_current_positioning_requires_bound_evidence(self):
+        data = fixture()
+        move = data["moves"]["x"]
+        item = dict(slot=1, title="外出续航全天")
+        move["positioning"] = [item]
+        for v in data["products"]["x"]["items"].values():
+            v["detail"]["evidence"][0]["ref"] = "E1"
+        self.assertTrue(self.checked(data)["replacements"]["x"]["members"])
+        item["title"] = "交互"
+        self.assertFalse(self.checked(data)["replacements"]["x"]["members"])
 
     def test_direction_and_totals(self):
         out = self.checked(fixture())

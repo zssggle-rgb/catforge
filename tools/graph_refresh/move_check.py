@@ -15,7 +15,7 @@ from .move_source import Snapshot
 def _paths(p, move, rules, field):
     """Reverse lookup by exact quotation. A shared slot by itself is insufficient."""
     result, hits = [], set()
-    for row in move["profile"]["claims"]:
+    for row in [*move.get("positioning", []), *move["profile"]["claims"]]:
         slot = row["slot"]
         texts = [row.get(k) or "" for k in ("title", "description")]
         line = " ".join(texts)
@@ -32,18 +32,35 @@ def _paths(p, move, rules, field):
             valid = defaultdict(list)
             for key, item in items.items():
                 desc = item["name"] + " " + item["statement"]
-                if key.startswith("T") and rule.get("question") and not re.search(rule["question"], desc, re.I):
+                if key.startswith("C"):
+                    origin = p["items"][key]
+                    if origin.get("origin_market") == move["market"] and field["code"] not in origin.get("approved", []):
+                        continue
+                    allowed = set(rule.get("codes", []))
+                    if not allowed.intersection(p["items"][key].get("codes", [])):
+                        continue
+                    if not re.search(rule["criterion"], desc, re.I):
+                        continue
+                elif key.startswith("T") and rule.get("question") and not re.search(rule["question"], desc, re.I):
                     continue
-                if re.search(rule["point" if key.startswith("S") else "criterion"], desc, re.I):
-                    valid[key[0]].append(key)
+                elif key.startswith("S") and (not re.search(rule["point"], item["name"], re.I)
+                        or (rule.get("exclude_point") and re.search(rule["exclude_point"], item["name"], re.I))):
+                    continue
+                valid[key[0]].append(key)
             for t in valid["T"]:
                 for c in valid["C"]:
+                    context = " ".join(items[k][col] for k in (t, c) for col in ("name", "statement"))
+                    if not re.search(field.get("context", ""), context, re.I):
+                        continue
                     for s in valid["S"]:
                         ids = [t, c, s]
-                        if len({p["items"][k].get("binding") for k in ids}) != 1:
+                        bindings = {p["items"][k].get("binding") for k in ids}
+                        if len(bindings) != 1 or not all(bindings):
                             continue
                         conflicts = [v["query"]["field"] for v in move["conflicts"] if slot in v["query"]["slots"]]
                         result.append(dict(slot=slot, items=ids, need=need, task=items[t]["name"],
+                                           adopted=sorted(set(rule["codes"]) & set(p["items"][c]["codes"])),
+                                           binding=p["items"][c]["binding"],
                                            criterion=items[c]["name"], point=items[s]["name"], quote=line,
                                            optional=bool(rules.get("conditional_point") and
                                                          re.search(rules["conditional_point"], line, re.I)),
@@ -55,7 +72,7 @@ def _paths(p, move, rules, field):
 
 def _fields(p, move, cfg):
     fields, members = {}, []
-    for f in next(r["fields"] for r in cfg["base_markets"] if r["name"] == move["market"]):
+    for f in next((r["fields"] for r in cfg["base_markets"] if r["name"] == move["market"]), []):
         key = move["market"] + " · " + f["name"]
         paths, hits = _paths(p, move, cfg, f)
         count = 1 if f.get("needs_match") == "any" else len(set(f["needs"]))

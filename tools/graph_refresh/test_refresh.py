@@ -120,7 +120,10 @@ class Refresh(unittest.TestCase):
             return packet
         packet = evaluate([])
         edge, = packet["candidates"]
-        self.assertEqual((edge["anchor"], edge["peer"], edge["shared"]), ("A", "X", ["M · E"]))
+        self.assertEqual((edge["anchor"], edge["peer"], edge["shared"]), ("A", "X", []))
+        edge["shared"] = ["M · E"]
+        self.assertRaises(ValueError, candidates.verify_review, packet, products)
+        edge["shared"] = []
         edge["peer"] = "A"
         self.assertRaises(ValueError, candidates.verify_review, packet, products)
         packet = evaluate([dict(when={"kind": "T"}, market="custom", compare_actual=True)])

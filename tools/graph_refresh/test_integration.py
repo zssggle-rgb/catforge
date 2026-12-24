@@ -153,7 +153,8 @@ class Integration(unittest.TestCase):
             site.update(markets={code: str(market)}, overrides={}, app=str(self.root), primary=code)
             (self.root / "active").mkdir()
             engine.write(self.root / "active/own-choices.json", {"edges": []})
-            with patch.object(engine, "review", return_value=dict(review_status="pending", candidates=[])):
+            with patch.object(engine, "review", return_value=dict(schema="market-screen/v2",
+                              review_status="pending", memberships={}, candidates=[])):
                 publication = self.root / "prices"
                 report = engine.prepare(site, "daily", publication, prior, code, "26W02",
                                         [listing(id=99, day="2026-01-13"),

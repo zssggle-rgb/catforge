@@ -154,7 +154,7 @@ def _category(site, folder, report, prior):
     require(not delta.blocked and delta.pending == packet["changes"] and
             delta.references == source["references"], "Unreconciled sources")
     verify_review(packet, {s: dict(brand=v["brand_name"], own=v["own"], in_pool=v["in_pool"])
-                           for s, v in eligible.items()})
+                           for s, v in eligible.items()}, archive="schema" not in packet)
     rules = read(rules)
     _, slots = fields(cfg)
     approved_pairs = {(r["anchor"], r["peer"]) for r in approved}
@@ -170,12 +170,13 @@ def _category(site, folder, report, prior):
         markets = {x["name"] for x in members if x["kind"] == "market"}
         require(len(markets) <= 1, "Ambiguous approved market")
         assigned = classify(sku, product, rules, overrides)
-        require(assigned == packet["memberships"][sku], "Changed classification inputs")
+        original = classify(sku, product, rules, overrides, archive="schema" not in packet)
+        require(original == packet["memberships"][sku], "Changed classification inputs")
         if before and classify(sku, dict(profile=before), rules, overrides)["market"] not in markets:
             complete = False  # Policy drift must not be interpreted as a product migration.
         pairs = sorted([a, b] for a, b in approved_pairs if sku in (a, b))
         require(pairs == sorted(p for p in packet["previous"] if sku in p), "Incomplete previous pairs")
-        candidates = [x for x in packet["candidates"] if sku in (x["anchor"], x["peer"])]
+        candidates = [dict(x, shared=[]) for x in packet["candidates"] if sku in (x["anchor"], x["peer"])]
         available = {k: inventory[sku][k] for k in ("through", "positive", "observed")}
         cases.append(Case(sku, changes, before, product, next(iter(markets), None), assigned["market"],
                           members, pairs, assigned["fields"], candidates, available, complete,
