@@ -6,8 +6,43 @@ src=$PWD/src
 bash "$tools/scripts/qa/ensure-compose"
 docker=(docker)
 if ! docker info >/dev/null 2>&1; then docker=(sudo -n docker); fi
+definitions=$tools
+if [[ ${3:-0} == 1 ]]; then
+  definitions=$src
+  umask 077
+  mkdir -p ../backups
+  backup=$(mktemp -d "../backups/$1.XXXXXXXX")
+  mapfile -t ids < <("${docker[@]}" ps -q --filter label=com.docker.compose.project=catforge-qa \
+    --filter label=com.docker.compose.service=postgres --filter label=com.docker.compose.oneoff=False)
+  [[ ${#ids[@]} == 1 ]]
+  "${docker[@]}" exec "${ids[0]}" sh -ec 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$backup/database.dump"
+  "${docker[@]}" exec -i "${ids[0]}" pg_restore --list < "$backup/database.dump" >/dev/null
+  "${docker[@]}" ps --filter label=com.docker.compose.project=catforge-qa --no-trunc > "$backup/previous.txt"
+  echo "QA recovery files: $backup" >&2
+fi
 compose=("${docker[@]}" compose --project-name catforge-qa --project-directory "$src"
-         --env-file "$PWD/compose.env" -f "$tools/docker-compose.yml" -f "$tools/scripts/qa/compose.yaml")
+         --env-file "$PWD/compose.env" -f "$definitions/docker-compose.yml" -f "$definitions/scripts/qa/compose.yaml")
+if [[ ${3:-0} == 1 ]]; then
+  "${compose[@]}" config --format json | python3 -c '
+import json, sys
+cfg = json.load(sys.stdin)
+services = cfg["services"]
+if set(services) != {"postgres", "redis", "api", "web"}:
+    raise SystemExit("Unexpected QA services")
+for key, spec in services.items():
+    if any(spec.get(k) for k in ("privileged", "devices", "network_mode", "pid", "container_name", "cap_add")):
+        raise SystemExit("Unexpected QA privileges")
+    if key != "web" and spec.get("ports"):
+        raise SystemExit("Only the QA web endpoint may publish a port")
+    mounts = spec.get("volumes", [])
+    expected = {"postgres": [("postgres_data", "/var/lib/postgresql/data")], "api": [("qa_data", "/data")]}
+    if any(m["type"] != "volume" for m in mounts) or [(m["source"], m["target"]) for m in mounts] != expected.get(key, []):
+        raise SystemExit("QA volume layout changed")
+for name, volume in cfg["volumes"].items():
+    if volume.get("external") or volume.get("driver_opts") or volume.get("name") != "catforge-qa_" + name:
+        raise SystemExit("Unexpected shared QA volume")
+'
+fi
 
 # On networks without Docker Hub, cache the same Docker Official Images
 # under their original names using their public ECR distribution.

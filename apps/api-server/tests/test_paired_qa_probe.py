@@ -10,15 +10,15 @@ probe = runpy.run_path(str(Path(__file__).resolve().parents[3] / "scripts/qa/pro
 SHA = "a" * 40
 
 
-@pytest.mark.parametrize("labels, expected", [
-    ([], None), ([SHA], None), ([SHA, "b" * 40], None), (["latest"] * 2, None), ([SHA] * 2, SHA),
+@pytest.mark.parametrize("web, expected", [
+    ("latest", None), ("pending:old:new", None), ("b" * 40, "b" * 40), (SHA, SHA),
 ])
-def test_probe_requires_matching_running_images(monkeypatch, labels, expected):
+def test_probe_reports_each_active_component(monkeypatch, web, expected):
     monkeypatch.setenv("FM_QA_HOST", "assigned-test")
     monkeypatch.setenv("FM_QA_SSH_CONFIG", "/test/ssh_config")
     with patch("subprocess.run") as ssh:
-        ssh.return_value.stdout = "\n".join(labels)
-        assert probe["running_revision"]() == expected
+        ssh.return_value.stdout = '{"api":"' + SHA + '","web":"' + web + '"}'
+        assert probe["components"]() == {"api": SHA, "web": expected}
 
 
 @pytest.mark.parametrize("database, expected", [("ok", True), ("unavailable", False)])
