@@ -99,6 +99,23 @@ class Grounding(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit.verify(bad, self.data, self.votes)
 
+    def test_paged_views_recover_only_missing_factors(self):
+        calls = []
+
+        def partial(stage, prompt, data):
+            calls.append(len(data["factors"]))
+            answer = ask(stage, prompt, data)
+            if len(data["factors"]) > 1:
+                del answer["rows"]["1"]
+            return answer
+
+        with patch.object(build, "PAGE_SIZE", 2):
+            self.assertEqual(build.propose(self.data, partial), self.votes)
+        self.assertEqual(sorted(calls), [1, 1, 1, 1, 1, 1, 2, 2, 2])
+        for answer in ({"rows": {"1": []}}, {"rows": {"0": []}}, {"rows": {}}):
+            with self.assertRaises(ValueError):
+                build.propose(self.data, lambda *args: answer)
+
     def test_invalid_votes(self):
         for result in ({}, {"rows": {"1": [], "2": [True], "3": []}}):
             with self.assertRaises(ValueError):
