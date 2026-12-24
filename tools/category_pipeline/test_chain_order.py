@@ -90,6 +90,28 @@ class OrderTest(TestCase):
         with self.assertRaises(ValueError):
             chain_inputs.parameters(cfg, dict(fact_snapshot="v"), ["x"])
 
+    def test_market_only_registration_is_scoped_and_never_fills_profile_gaps(self):
+        nodes = self.root / "nodes.jsonl"
+        nodes.write_text("")
+        pin = self.pin("facts.json", dict(batch_key="v", output_sha256=dict(nodes=digest(nodes))))
+        scope = dict(project_id="p", category_code="c", fact_snapshot="v")
+        roster = {s: dict(model_name=s, brand_name="sub") for s in "abcde"}
+        row = dict(brand_name="parent", sub_brand_name="sub", kind="k", size=3, noise=10)
+        path = self.root / "attributes.jsonl"
+        path.write_text("".join(json.dumps(dict(row, model_code=s, model_name=m,
+                                  size=n)) + "\n" for s, m, n in
+                                  [("a", "a", 1), ("b", "b", 3), ("c", "x", 3), ("d", "d", 1), ("d", "d", 2)]))
+        cert = self.pin("verified.json", dict(**scope, status="verified", weeks=["26W01"],
+                                              files={path.name: digest(path)}, publication=dict(metrics=".")))
+        policy = dict(spec_fields=["kind"], capacity_field="size", periods=["26W01"])
+        cfg = dict(facts=pin["path"], facts_sha256=pin["sha256"], metrics=cert["path"],
+                   metrics_sha256=cert["sha256"], skus=["a"], config=dict(market=policy))
+        self.assertEqual(chain_inputs.parameters(cfg, scope, roster),
+                         dict(a={}, b=dict(kind="k", size=3), c={}, d={}, e={}))
+        path.write_text("")
+        with self.assertRaises(ValueError):
+            chain_inputs.parameters(cfg, scope, roster)
+
     def test_market_exception_requires_recorded_marker_on_same_product(self):
         from market_policy import target
         path = self.root / "nodes.jsonl"

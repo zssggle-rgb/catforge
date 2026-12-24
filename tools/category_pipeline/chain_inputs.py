@@ -7,7 +7,7 @@ import need_checks
 import need_order
 from intake import read, require
 from run import digest
-from sku_identity import same
+from sku_identity import registered, same
 
 
 class Inputs(TypedDict):
@@ -29,7 +29,7 @@ def _lines(path, checksum):
             yield json.loads(line)
 
 
-def metrics(cfg, scope, identities):
+def _metric_files(cfg, scope):
     path = Path(cfg["metrics"])
     cert = read(path, cfg["metrics_sha256"])
     require(cert["status"] == "verified" and all(cert[k] == scope[k] for k in ("category_code", "project_id"))
@@ -37,10 +37,15 @@ def metrics(cfg, scope, identities):
     root = path.parent
     base = Path(cert["publication"]["metrics"])
     require(not base.is_absolute() and ".." not in base.parts, "指标目录无效")
+    return root, base, cert["files"]
+
+
+def metrics(cfg, scope, identities):
+    root, base, files = _metric_files(cfg, scope)
 
     def rows(name):
         rel = base / (name + ".jsonl")
-        return _lines(root / rel, cert["files"][str(rel)])
+        return _lines(root / rel, files[str(rel)])
 
     roster = {}
     for item in rows("roster"):
@@ -65,6 +70,33 @@ def metrics(cfg, scope, identities):
     return {k: roster[k] for k in sorted(selected)}, observations
 
 
+def _market_only(cfg, scope, roster):
+    """Read the optional same-snapshot registration extract, never semantic evidence."""
+    missing = set(roster) - set(cfg.get("skus", roster))
+    if not missing:
+        return {}
+    root, base, files = _metric_files(cfg, scope)
+    rel = base / "attributes.jsonl"
+    if str(rel) not in files:
+        return {}
+    policy = cfg["config"]["market"]
+    fields = set(policy["spec_fields"]) | {k for rule in policy.get("overrides", []) for k in rule["when"]}
+    if policy.get("capacity_field"):
+        fields.add(policy["capacity_field"])
+    items, ambiguous = {}, set()
+    for row in _lines(root / rel, files[str(rel)]):
+        sku = row["model_code"]
+        if sku not in missing:
+            continue
+        info = roster[sku]
+        attrs = {k: row[k] for k in fields if k in row}
+        if (not same(info["model_name"], row.get("model_name")) or not registered(info["brand_name"], row)
+                or (sku in items and items[sku] != attrs)):
+            ambiguous.add(sku)
+        items[sku] = attrs
+    return {k: v for k, v in items.items() if k not in ambiguous}
+
+
 def parameters(cfg, scope, roster, docs=()):
     """Market inputs only. A recorded placeholder can be part of an approved rule."""
     path = Path(cfg["facts"])
@@ -79,6 +111,9 @@ def parameters(cfg, scope, roster, docs=()):
         if sku in result:
             require(key not in result[sku] or result[sku][key] == fact["raw"], "配置事实冲突")
             result[sku][key] = fact["raw"]
+    for sku, attrs in _market_only(cfg, scope, roster).items():
+        if not result[sku]:
+            result[sku] = attrs
     conditions = {key for rule in cfg.get("config", {}).get("market", {}).get("overrides", [])
                   for key in rule["when"]}
     if not conditions:
