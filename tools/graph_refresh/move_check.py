@@ -53,17 +53,7 @@ def _paths(p, move, rules, field):
     return sorted(result, key=lambda r: (field["needs"].index(r["need"]), r["slot"], r["items"])), sorted(hits)
 
 
-def _replacement(data, sku, result):
-    p, move, cfg = data["products"][sku], data["moves"][sku], data["rules"]
-    attrs = move["profile"]["attributes"]
-    spec = [attrs.get(k) for k in cfg["spec_fields"]]
-    targets = [x["name"] for x in cfg["base_markets"] if spec in x["specs"]]
-    for o in data["overrides"]:
-        if o.get("sku", sku) == sku and all(attrs.get(k) == v for k, v in o["when"].items()):
-            targets = [o["market"]]
-    require(targets == [move["market"]] and targets != [p["market"]] and
-            move["profile"]["sku"] == sku and move["profile"]["claims"] == p["profile"]["claims"],
-            "Misclassified market or changed evidence")
+def _fields(p, move, cfg):
     fields, members = {}, []
     for f in next(r["fields"] for r in cfg["base_markets"] if r["name"] == move["market"]):
         key = move["market"] + " · " + f["name"]
@@ -76,7 +66,22 @@ def _replacement(data, sku, result):
                 status = "supported"
                 members.append(key)
         fields[key] = dict(status=status, code=f["code"], question=f["outcome"], paths=paths, screened=hits)
-    require(result == dict(previous=p["market"], market=move["market"], members=sorted(members), fields=fields,
+    return fields, sorted(members)
+
+
+def _replacement(data, sku, result):
+    p, move, cfg = data["products"][sku], data["moves"][sku], data["rules"]
+    attrs = move["profile"]["attributes"]
+    spec = [attrs.get(k) for k in cfg["spec_fields"]]
+    targets = [x["name"] for x in cfg["base_markets"] if spec in x["specs"]]
+    for o in data["overrides"]:
+        if o.get("sku", sku) == sku and all(attrs.get(k) == v for k, v in o["when"].items()):
+            targets = [o["market"]]
+    require(targets == [move["market"]] and targets != [p["market"]] and
+            move["profile"]["sku"] == sku and move["profile"]["claims"] == p["profile"]["claims"],
+            "Misclassified market or changed evidence")
+    fields, members = _fields(p, move, cfg)
+    require(result == dict(previous=p["market"], market=move["market"], members=members, fields=fields,
                            old_fields=sorted(p["fields"]), profile=move["profile"], conflicts=move["conflicts"],
                            evidence_id=move["impact"]["evidence_id"], field_review=move["impact"]["field_review"],
                            role="pending"), "Scope, battlefield evidence or role mismatch")
@@ -162,7 +167,8 @@ def _eligible(data, markets, channel, sales, old, result):
 
 def verify(data: Snapshot, result):
     require(set(result) == {"schema", "source", "input", "review_status", "confidence", "replacements", "before",
-                            "after", "withdraw", "recheck", "comparisons"} and result["schema"] == "market-move/v1"
+                            "after", "withdraw", "recheck", "comparisons", "profile_checks"}
+            and result["schema"] == "market-move/v1"
             and result["source"] == data["source"] and result["input"] == hash_of(data)
             and result["review_status"] == "pending" and result["confidence"] == "qualitative_only"
             and result["replacements"].keys() == data["moves"].keys(), "Unbound or expanded overlay")
@@ -193,6 +199,26 @@ def verify(data: Snapshot, result):
                   for v in _ledger(data, result, markets, c, sales[c], stage == "after")]
         require(sorted(map(hash_of, ledger)) == sorted(map(hash_of, result[stage])), "Wrong volume, value or roster")
     peers = [v for c in data["basis"]["channels"] for v in _eligible(data, target, c, sales[c], old, result)]
+    checks = {}
+    for group in peers:
+        for row in group["ranked"]:
+            pair = [group["anchor"], row["peer"]]
+            for s in pair:
+                p = data["products"][s]
+                if s not in checks and s not in data["moves"] and not p["fields"] and p["items"]:
+                    fields, names = _fields(p, dict(p, conflicts=[]), data["rules"])
+                    checks[s] = {k: fields[k] for k in names}
+            if set(pair) & checks.keys():
+                sets = []
+                for s in pair:
+                    if s in result["replacements"]:
+                        sets.append(set(result["replacements"][s]["members"]))
+                    else:
+                        sets.append({k for k, v in checks.get(s, data["products"][s]["fields"]).items()
+                                     if v["paths"]})
+                if sets[0] & sets[1]:
+                    row.update(basis="profile_review", leads=sorted(sets[0] & sets[1]))
+    require(checks == result["profile_checks"], "Unsupported peer inference")
     require(sorted(map(hash_of, peers)) == sorted(map(hash_of, result["comparisons"])),
             "Changed ranking, evidence or missing direction")
     return dict(input=hash_of(data), output=hash_of(result), moves=len(data["moves"]),

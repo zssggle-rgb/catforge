@@ -112,6 +112,24 @@ class MarketMoveTest(unittest.TestCase):
         self.assertTrue(row["shared"])
         self.assertFalse(row["current_quotes"])
 
+    def test_missing_membership_can_prompt_review_but_never_changes_peer(self):
+        data = fixture()
+        p = data["products"]["y"]
+        p["fields"] = {}
+        p["items"] = deepcopy(data["products"]["x"]["items"])
+        for item in p["items"].values():
+            item["sku"] = "y"
+        result = self.checked(data)
+        self.assertEqual(set(result["profile_checks"]), {"y"})
+        self.assertNotIn("y", result["replacements"])
+        row = next(l for l in result["comparisons"] if l["anchor"] == "x")["ranked"][0]
+        self.assertEqual(row["basis"], "profile_review")
+        self.assertFalse(row["shared"])
+        self.assertEqual(row["leads"], ["large · 外出续航"])
+        row["shared"] = dict.fromkeys(row["leads"])
+        with self.assertRaises(ValueError):
+            verify(data, result)
+
     def test_only_one_parameter_disputed(self):
         data = fixture()
         move = data["moves"]["x"]

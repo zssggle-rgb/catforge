@@ -29,6 +29,7 @@ class Overlay(TypedDict):
     withdraw: list[dict]
     recheck: list[dict]
     comparisons: list[dict]
+    profile_checks: dict[str, dict]
 
 
 def _totals(data, changes, affected):
@@ -113,6 +114,35 @@ def _pool(data, changes, retired):
             yield dict(anchor=a, channel=channel, market=market, price=left[0], ranked=ranked)
 
 
+def _missing_memberships(data, changes, lists):
+    """Read through missing memberships in the affected lists. Never change the peer's graph."""
+    products = data["products"]
+    participants = {s for l in lists for r in l["ranked"] for s in (l["anchor"], r["peer"])}
+    checks = {}
+    for s in sorted(participants - changes.keys()):
+        p = products[s]
+        if not p["fields"] and p["items"]:
+            fields = decisions(p, dict(p, conflicts=[]), data["rules"])
+            checks[s] = {k: v for k, v in fields.items() if v["status"] == "supported"}
+
+    def topics(s):
+        if s in checks:
+            return checks[s].keys()
+        if s in changes:
+            return set(changes[s]["members"])
+        return {k for k, v in products[s]["fields"].items() if v["paths"]}
+
+    for group in lists:
+        a = group["anchor"]
+        for row in group["ranked"]:
+            b = row["peer"]
+            if a in checks or b in checks:
+                leads = sorted(topics(a) & topics(b))
+                if leads:
+                    row.update(basis="profile_review", leads=leads)
+    return checks
+
+
 def build(data: Snapshot) -> Overlay:
     changes, affected = {}, set()
     for sku, move in sorted(data["moves"].items()):
@@ -131,11 +161,13 @@ def build(data: Snapshot) -> Overlay:
                 and data["products"][e["anchor"]]["market"] == data["products"][e["peer"]]["market"]
                 and changes.get(e["anchor"], data["products"][e["anchor"]])["market"] !=
                 changes.get(e["peer"], data["products"][e["peer"]])["market"]]
+    lists = list(_pool(data, changes, old))
+    checks = _missing_memberships(data, changes, lists)
     return Overlay(schema="market-move/v1", source=data["source"], input=hash_of(data),
                    review_status="pending", confidence="qualitative_only", replacements=changes,
                    before=_totals(data, {}, affected), after=_totals(data, changes, affected),
                    withdraw=withdraw, recheck=[r for r in old if r not in withdraw],
-                   comparisons=list(_pool(data, changes, old)))
+                   comparisons=lists, profile_checks=checks)
 
 
 def main():
