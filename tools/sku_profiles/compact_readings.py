@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import TypedDict
 
 from analysis import packed, require
-from compact_calls import Incomplete
+from compact_calls import Incomplete, InvalidReferences
 from product_material import fingerprint
 
 
@@ -62,8 +62,9 @@ def ids(values, allowed, required=False):
         values = values.split()
     if isinstance(values, list):
         values = [v for v in values if v != ""]
-    require(isinstance(values, list) and (values or not required)
-            and all(isinstance(v, str) and v in allowed for v in values), "缺少或超范围编号")
+    if not isinstance(values, list) or (required and not values) or any(
+            not isinstance(v, str) or v not in allowed for v in values):
+        raise InvalidReferences(allowed, required)
     return list(dict.fromkeys(values))
 
 
