@@ -5,6 +5,7 @@ from decimal import Decimal
 from intake import require
 from reason_check import sources
 from run import fingerprint
+from sku_identity import same
 
 
 def _equal(actual, expected, label):
@@ -191,6 +192,9 @@ def verify(graph, data, skus):
     require(keys and len(skus) == len(keys) and graph["products"].keys() == keys, "机型范围错误")
     nodes = data["graph"]["products"]
     labels = {s: v["identity"]["brand"] for s, v in nodes.items()}
+    for sku, label in labels.items():
+        registered = data["nodes"][sku]["brand"]
+        require(registered == label or same(registered, label), "成交与画像的品牌身份不符")
     groups = defaultdict(set)
     for s, row in data["members"].items():
         if row["segment"]:
