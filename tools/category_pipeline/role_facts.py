@@ -39,7 +39,9 @@ class FactGraph(TypedDict):
 
 
 def _brands(data, keys):
-    return sorted({data["nodes"][s]["brand"] for s in keys} - {None, ""})
+    # Keep the same display identity as the profile, role index and core-role analysis.
+    products = data["graph"]["products"]
+    return sorted({products[s]["identity"]["brand"] for s in keys} - {None, ""})
 
 
 def _pairs(data, keys):

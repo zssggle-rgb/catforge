@@ -91,6 +91,21 @@ class TestFacts(TestCase):
         self.assertFalse(self.build()["markets"]["m"]["fields"]["q"]["pairs"])
         self.assertEqual(0, self.counts["paired"])
 
+    def test_market_display_uses_profile_after_identity_check(self):
+        baseline = self.build()
+        self.data["nodes"]["b"]["brand"] = " ｂ "
+        self.assertEqual(self.build(), baseline)
+        self.data["nodes"]["b"]["brand"] = "A"
+        with self.assertRaisesRegex(ValueError, "品牌身份"):
+            audit.verify(baseline, self.data, self.keys)
+
+    def test_case_variant_cannot_create_a_competing_brand(self):
+        self.data["graph"]["products"]["b"]["identity"]["brand"] = "A"
+        self.data["nodes"]["b"]["brand"] = "a"
+        market = self.build()["markets"]["m"]
+        self.assertEqual(market["brands"], ["A"])
+        self.assertEqual(market["fields"]["q"]["pairs"], [])
+
     def test_target_only_neighbour_is_not_proof(self):
         graph = self.data["graph"]["products"]
         del graph["a"]["fields"]["q"]
