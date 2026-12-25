@@ -55,7 +55,8 @@ def inputs(cfg, workspace):
     require(isinstance(facets, list) and all(isinstance(q, str) and q.startswith("P.") for q in facets),
             "规格维度须为参数标识")
     result = dict(skus=keys, scope=data["scope"], markets=data["markets"], purposes=graph,
-                comparison=data["comparison"], docs=data["docs"], config=baseline["config"], pin=pin,
+                comparison=data["comparison"], registered=data["registered"], docs=data["docs"],
+                config=baseline["config"], pin=pin,
                 weekly=weekly, roster=roster, facets=facets)
     if "tracking" in cfg:
         from peer_tracking import validate

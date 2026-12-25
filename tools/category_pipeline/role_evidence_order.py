@@ -58,7 +58,7 @@ def inputs(cfg, workspace):
             "机型重复、越界或未跨品牌")
     data = dict(skus=keys, scope=source["scope"], docs=source["docs"], nodes=peers["nodes"],
                 main=peers["tracking"]["main"], drivers=values["drivers"], model=base["model"],
-                topics=source["purposes"]["topics"], comparison=source["comparison"], purposes=source["purposes"],
+                topics=source["purposes"]["topics"], comparison=source["registered"], purposes=source["purposes"],
                 market=source["config"]["market"], source=dict(peers=pin, purposes=source["pin"],
                 values=manifest["files"]["values"], markets=manifest["files"]["markets"],
                 comparison=field["evidence_manifest_sha256"]))
@@ -146,9 +146,11 @@ def execute(plan, checksum, agent, workspace):
         require(read(request) == order, "登记不符")
         chain_order._register(out, order)
         reference = data.get("reference")
-        limit = cfg.get("max_calls", 6)
-        require(type(limit) is int and 0 <= limit <= 6, "预算超限")
-        budget = limit - data.get("spent", 0) if reference else (2 if sample else 6)
+        pages = (len(data["drivers"]) + builder.PAGE_SIZE - 1) // builder.PAGE_SIZE
+        ceiling = 6 if reference or sample else len(builder.VIEWS) * (pages + 1)
+        limit = cfg.get("max_calls", ceiling)
+        require(type(limit) is int and 0 <= limit <= ceiling, "预算超限")
+        budget = limit - data.get("spent", 0) if reference else (min(2, limit) if sample else limit)
         require(budget >= 0, "无剩余复核预算")
         ask = comparison_order.bounded(data["model"], out / "calls", budget, cfg.get("prior"))
         if reference:

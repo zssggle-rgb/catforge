@@ -9,7 +9,8 @@ from reason_challenge import cues
 def opponents(data, s):
     ranks = {r["sku"]: r["rank"] for r in data["main"][s]}
     members, prices = data["members"], data["cells"]
-    cuts = [Decimal(str(v)) for v in data["market"]["price_cuts"]]
+    policy = data["market"]["price_cuts"]
+    cuts = [Decimal(str(v)) for v in (policy.get(members[s]["spec"], []) if isinstance(policy, dict) else policy)]
     result = {}
     for t in prices:
         if s == t:
@@ -21,6 +22,8 @@ def opponents(data, s):
             near = near and l["capacity_band"] is not None and l["capacity_band"] == r["capacity_band"]
         days, lower, higher, cells = set(), 0, 0, 0
         for key in prices[s].keys() & prices[t].keys():
+            if isinstance(policy, dict) and (not l["spec"] or l["spec"] != r["spec"]):
+                continue
             a, b = prices[s][key], prices[t][key]
             if not any(min(a, b) < cut <= max(a, b) for cut in cuts):
                 days.add(key[0])

@@ -88,13 +88,14 @@ class PurposeTests(TestCase):
             pin(ws / "input-order.json", order)
             pin(ws / "input-ack.json", job.comparison_order.receipt(order, cfg["field_manifest_sha256"]))
             seed = dict(d, docs={k: dict(identity=dict(sku=k)) for k in d["skus"]},
-                        values=dict(sources=d["docs"]))
+                        registered={"products": d["comparison"]["products"]}, values=dict(sources=d["docs"]))
             with patch.object(job.field_order, "inputs", return_value=seed), patch.object(
                     job.field_verify, "verify", return_value={}), patch.object(
                     job.chain_inputs, "metrics", return_value=(d["roster"], d["weekly"])):
                 actual = job.inputs(cfg, ws)
                 self.assertEqual(actual["pin"], cfg["field_manifest_sha256"])
                 self.assertEqual(actual["weekly"], d["weekly"])
+                self.assertIs(actual["registered"], seed["registered"])
                 with self.assertRaises(ValueError):
                     job.inputs(dict(cfg, skus=["a"]), ws)
                 pin(ws / "input-ack.json", {})

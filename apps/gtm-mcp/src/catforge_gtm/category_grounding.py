@@ -9,6 +9,8 @@ import re
 from typing import TypedDict
 from unicodedata import normalize
 
+from .evidence_scope import permitted
+
 
 class Route(TypedDict):
     sku: str
@@ -45,7 +47,7 @@ def build_routes(sku, profile, drivers) -> list[Route]:
                     continue
                 slot = passage["slot"]
                 source = profile["sources"].get(slot)
-                if (not source or slot in seen or source["kind"] != "selling_point"
+                if (not source or (slot in seen and "evidence_scope" not in profile) or source["kind"] != "selling_point"
                         or not ref.startswith(slot + ".") or not passage.get("evidence_id")
                         or passage["evidence_id"] != source["evidence_id"]):
                     continue
@@ -55,12 +57,17 @@ def build_routes(sku, profile, drivers) -> list[Route]:
                     continue
                 linked = [h for h, reason in sorted(profile["reasons"].items())
                           if key in reason["standards"] and ref in reason["refs"]]
+                linked = permitted(profile, key, code, ref, linked)
+                if "evidence_scope" in profile and not linked:
+                    continue
                 # The full, bounded source keeps measurement objects and qualifiers together.
                 excerpt = body if body and len(body) <= 240 and any(
                     profile["passages"][k]["text"] in body for k in point["basis"]
                     if k in anchors and k in profile["passages"]
                     and profile["passages"][k]["slot"] == slot
                     and profile["passages"][k]["evidence_id"] == source["evidence_id"]) else phrase
+                if "evidence_scope" in profile and phrase not in excerpt:
+                    excerpt = phrase
                 routes.append(Route(sku=sku, standard=key, point=code, label=point["name"],
                                     axes=sorted(set(standard["codes"]) & drivers.keys()),
                                     concern=info["need"].get("concern") or standard["question"],

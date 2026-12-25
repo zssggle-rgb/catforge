@@ -5,6 +5,7 @@ from typing import Literal
 from .business_watch import SiblingCheck, Watch, sibling_check, watch
 from .catalog import Record, Selector, Text
 from .demonstration import demonstration
+from .evidence_scope import intact, restricted, scope_for
 
 
 class Proof(Record):
@@ -34,19 +35,21 @@ class Priority(Record):
 def core_proofs(pack, sku, peer=None):
     """A missing contrast never means an exclusive feature."""
     card = pack.cards.get(sku)
-    if not card or set(card["limits"]) & {"source_conflicts", "disagreement", "removed_support"}:
+    if not card or restricted(card):
         return []
+    scope = scope_for(card)
     differences = pack.differences.get((sku, peer), {})
     leads = {h for field in card["fields"].values() if field["level"] == "lead" for h in field["reasons"]}
     proofs = []
     for code, item in card["reasons"].items():
-        if item["role"] != "核心" or not item["standards"]:
+        if item["role"] != "核心" or not item["standards"] or (scope and code not in scope["priority"]):
             continue
         # A held edge is local. Use only a separate direct path for the same
         # reason, standard and original source. Never promote the held edge.
         allowed = None
-        if "held" in card["limits"]:
+        if scope or "held" in card["limits"]:
             allowed = [r for r in pack.routes.get(sku, ()) if r["sku"] == sku
+                       and (not scope or intact(scope, r["standard"], r["point"]))
                        and isinstance(r["reasons"], list) and code in r["reasons"]
                        and r["standard"] in item["standards"] and r["ref"] in item["refs"]]
         quote = next((q for q in item["quotes"] if q.get("text") and q.get("evidence_id") and
@@ -59,7 +62,8 @@ def core_proofs(pack, sku, peer=None):
         pair = row.get("evidence") or {}
         decision = row.get("decision") if pair.get("left") and pair.get("right") else None
         ref = row.get("reference") or {}
-        selected = {}
+        selected = next((r for r in allowed or () if r["ref"] == quote.get("ref")
+                         and r["evidence_id"] == quote["evidence_id"] and quote["text"] in r["text"]), {}) if scope else {}
         if not decision and ref.get("review") and ref["left"] in pack.routes.get(sku, ()):
             decision = {"同一主要利益": "common", "部分利益相通": "partial"}.get(ref["status"])
             if decision:

@@ -7,7 +7,10 @@ from collections import Counter, defaultdict
 from itertools import combinations
 from typing import TypedDict
 
-from markets import compatible, cutpoints, positive, require
+if __package__:
+    from .markets import compatible, cutpoints, positive, require
+else:
+    from markets import compatible, cutpoints, positive, require
 
 
 ROLES = ("核心选购因素", "重点比较因素", "辅助考虑因素")

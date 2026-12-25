@@ -93,6 +93,24 @@ class SnapshotTests(TestCase):
         with self.assertRaises(ValueError):
             recheck(self.data.assets)
 
+    def test_unpublished_verified_ledger_identity_is_the_pinned_manifest(self):
+        target = self.root / "source.json"
+
+        def asset(source, kind="metrics"):
+            write_state(target, source)
+            return sources._raw_asset({kind: str(target), kind + "_sha256": digest(target)}, kind)
+
+        candidate = dict(status="verified", published=False)
+        record = asset(candidate)
+        self.assertEqual(record["run"], "verified-" + digest(target))
+        self.assertNotEqual(asset(dict(candidate, revision=2))["run"], record["run"])
+        self.assertEqual(asset(dict(event="event1", published=True))["run"], "event1")
+        for source in (dict(candidate, published=True), dict(candidate, status="pending"), {}):
+            with self.assertRaises(ValueError):
+                asset(source)
+        with self.assertRaises(ValueError):
+            asset(candidate, "facts")
+
     def test_resolve_pinned_lineage_without_selecting_old_outputs(self):
         # Use disjoint source roots. Only the individual stage validators are doubled.
         data = self.data

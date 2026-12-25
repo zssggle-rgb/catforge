@@ -4,6 +4,7 @@ from collections import defaultdict
 from typing import Literal
 
 from .catalog import Product, Query, Record, Scope, require
+from .choices import ChoiceScope
 from .ranking import Direction
 from .release import Snapshot
 
@@ -49,7 +50,9 @@ class MissingPair(Record):
 class Report(Record):
     source: Literal["sample", "published"]
     version: str
-    scope: Scope
+    # A category tracking board can be projected over a choice-only weekly release.
+    # Its edition is bound on the board; never invent a legacy ranking algorithm.
+    scope: Scope | ChoiceScope
     top_n: int
     status: Literal["ok", "ambiguous", "unavailable"]
     competitor: Product | None = None

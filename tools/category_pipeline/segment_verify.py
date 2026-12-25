@@ -54,10 +54,14 @@ def verify(result, data):
     require(members.keys() == roster.keys() and len(semantic) == len(data["skus"]) and semantic <= roster.keys(),
             "市场名单不符")
     recent = set(result["periods"]["recent"])
-    limits = [Decimal(str(c)) for c in cfg["price_cuts"]]
+    cuts = cfg["price_cuts"]
+    scales = cuts if isinstance(cuts, dict) else {None: cuts}
+    if isinstance(cuts, dict):
+        require(set(scales) == {row["name"] for row in cfg["base_markets"]}, "价格规则不完整")
+    prices = {key: [Decimal(str(c)) for c in values] for key, values in scales.items()}
     sizes = [Decimal(str(c)) for c in cfg.get("capacity_cuts", [])]
-    require(all(c > 0 for c in limits + sizes) and limits == sorted(set(limits))
-            and sizes == sorted(set(sizes)), "界值异常")
+    require(all(all(c.is_finite() and c > 0 for c in ls) and ls == sorted(set(ls))
+                for ls in [sizes, *prices.values()]), "界值异常")
     raw, by_sku = {}, defaultdict(list)
     for row in data["weekly"]:
         key = row["model_code"], row["period_label"], str(row["channel"])
@@ -72,6 +76,9 @@ def verify(result, data):
 
     def locate(sku, price):
         parts, size, gap = locations[sku]
+        if not parts and isinstance(cuts, dict):
+            return None, None
+        limits = prices[parts[0] if isinstance(cuts, dict) else None]
         band = sum(cut <= price for cut in limits) if price is not None else None
         if gap or band is None:
             return None, band
@@ -82,7 +89,7 @@ def verify(result, data):
     counts = Counter(skus=len(roster), semantic=len(semantic), rows=len(raw), segments=len(segments))
     for sku, info in sorted(roster.items()):
         item = members[sku]
-        parts, capacity = specification(data["params"].get(sku, {}), cfg)
+        parts, capacity = specification(data["params"].get(sku, {}), cfg, sku)
         size = sum(c <= capacity for c in sizes) if sizes and capacity is not None else None
         gap = "missing_spec" if not parts else "missing_capacity" if sizes and size is None else None
         locations[sku] = parts, size, gap

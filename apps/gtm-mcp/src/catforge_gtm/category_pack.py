@@ -8,10 +8,12 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .catalog import Digest, Text, canonical_hash, require
+from .catalog import Digest, Record, Text, canonical_hash, require
 from .category_grounding import Route, build_routes
 from .decision_evidence import ValueSource, project_sources
+from .evidence_scope import bind as bind_scope
 from .purchase_context import PurchaseContext, purchase_context
+from .purchase_outcomes import Outcome, bind_outcomes
 from .release import Snapshot
 
 LAYERS = frozenset("snapshot emerging basis differences roles facts comparisons grounding peers "
@@ -21,10 +23,31 @@ LAYERS = frozenset("snapshot emerging basis differences roles facts comparisons 
 class Manifest(BaseModel):
     schema_name: Literal["category-expert-v1"] = Field(alias="schema")
     edition: Digest
-    category_code: Literal["REFRIGERATOR"]
+    category_code: Text
     project_id: Text
     version: Text
     files: dict[Text, Digest]
+
+
+class FilePin(Record):
+    path: Path
+    sha256: Digest
+
+
+class Binding(Record):
+    project_id: Text
+    category_code: Text
+    source_id: Text
+    instance: Text
+    parameter_source: Text
+    edition: Digest
+    pack: FilePin
+    review: FilePin | None = None
+
+
+class Registry(Record):
+    schema_name: Literal["category-registry-v1"] = Field(alias="schema")
+    entries: list[Binding] = Field(min_length=1)
 
 
 def _stamp(path):
@@ -48,6 +71,7 @@ class CategoryPack:
     check_digest: str | None = None
     decision_sources: dict[str, tuple[ValueSource, ...]] = field(default_factory=dict)
     purchase_contexts: dict[str, PurchaseContext | None] = field(default_factory=dict)
+    outcomes: dict[tuple[str, str], tuple[Outcome, ...]] = field(default_factory=dict)
 
     def check_current(self):
         for path, before in self.stamps.items():
@@ -67,7 +91,7 @@ def _read(path, digest, stamps, *, parse=True):
     return json.loads(raw) if parse else None
 
 
-def bind(snapshot: Snapshot, path: Path, digest: str) -> Snapshot:
+def bind(snapshot: Snapshot, path: Path, digest: str, *, review: FilePin | None = None) -> Snapshot:
     """Never follow references to build directories. Keep projections, not graph layers."""
     from .category_projection import build_projection, read_peers, read_differences
     from .category_claims import attach_claims
@@ -103,6 +127,7 @@ def bind(snapshot: Snapshot, path: Path, digest: str) -> Snapshot:
     # come from the installed service, never from the unfiltered graph.
     markets = graph("markets", "category-segments-v1")
     products = root["products"]
+    require(len({"evidence_scope" in row for row in products.values()}) == 1, "证据范围版本不一致")
     require(set(markets["members"]) == set(products) | set(root["coverage"]["market_only"])
             and len(markets["members"]) == root["coverage"]["roster"]
             and len(products) == root["coverage"]["profiles"], "图包成员不一致")
@@ -113,6 +138,7 @@ def bind(snapshot: Snapshot, path: Path, digest: str) -> Snapshot:
     drivers = {k: v["name"] for k, v in graph("values", "category-values-v1")["drivers"].items()}
     roles = graph("roles", "market-core-base-v1")
     basis = graph("basis", "driver-basis-v2")
+    basis["profiles"] = {s: bind_scope(profile, products[s]) for s, profile in basis["profiles"].items()}
     catalog, index, cards, topics, edition = build_projection(
         snapshot, root, markets, drivers, roles["products"], basis, digest)
     attach_claims(index, catalog, basis, graph("claims", "checked-claims-v2"))
@@ -128,16 +154,16 @@ def bind(snapshot: Snapshot, path: Path, digest: str) -> Snapshot:
     differences = read_differences(cards, graph("differences", "peer-contrast-v2"), routes)
     from .category_projection import attach_needs
     attach_needs(index, catalog, cards, graph("needs", "category-needs-v1"))
-    check_path, check_digest = os.getenv("CATFORGE_PAIR_REVIEW"), os.getenv("CATFORGE_PAIR_REVIEW_SHA256")
-    version = [snapshot.version, manifest.edition, digest, "decision-evidence-v2", index.parameters]
-    if check_path is not None or check_digest is not None:
+    check_digest = review.sha256 if review else None
+    version = [snapshot.version, manifest.edition, digest, "decision-evidence-v3",
+               index.parameter_source, index.parameters]
+    if review:
         from .category_recheck import apply_review
 
-        require(check_path and check_digest, "比较复验路径和摘要应同时提供")
-        apply_review(manifest, digest, cards, differences, _read(Path(check_path), check_digest, stamps))
+        apply_review(manifest, digest, cards, differences, _read(review.path, review.sha256, stamps))
         version.append(check_digest)
     pack = CategoryPack(manifest.edition, digest, stamps, cards, broad, differences, topics, drivers, weeks,
-                        routes, check_digest, evidence, contexts)
+                        routes, check_digest, evidence, contexts, bind_outcomes(root, cards, evidence))
     result = replace(snapshot, version=canonical_hash(version),
                      category_pack=pack, catalog=catalog, knowledge=index, choices=choices,
                      rankings=rankings, market_bands=None)
@@ -145,26 +171,67 @@ def bind(snapshot: Snapshot, path: Path, digest: str) -> Snapshot:
     return result
 
 
-def configured(snapshots: dict[str, Snapshot]) -> dict[str, Snapshot]:
-    path = os.getenv("CATFORGE_CATEGORY_PACK")
-    digest = os.getenv("CATFORGE_CATEGORY_PACK_SHA256")
+def _pin(name):
+    path, digest = os.getenv(name), os.getenv(name + "_SHA256")
     if path is None and digest is None:
-        require(not any(k in os.environ for k in ("CATFORGE_PAIR_REVIEW", "CATFORGE_PAIR_REVIEW_SHA256")),
-                "比较复验需要同版图包")
-        return snapshots
-    code = "REFRIGERATOR"
-    require(path and digest and code in snapshots, "图包路径、摘要及冰箱授权必须同时存在")
+        return None
+    require(path and digest, "路径和摘要应成对提供")
+    return FilePin(path=path, sha256=digest)
+
+
+def _attach(current: Snapshot, pin: FilePin, review: FilePin | None) -> Snapshot:
+    pack = current.category_pack
+    if pack is None:
+        return bind(current, pin.path, pin.sha256, review=review)
+    require(pack.digest == pin.sha256 and pin.path in pack.stamps
+            and pack.check_digest == (review.sha256 if review else None)
+            and (not review or review.path in pack.stamps), "换版须从原始授权快照加载")
+    current.check_current()
+    return current
+
+
+def load_registry(snapshots: dict[str, Snapshot], registry: FilePin) -> dict[str, Snapshot]:
+    """Validate a candidate collection off to the side. No change to the active collection on failure."""
+    stamps = {}
+    rows = Registry.model_validate(_read(registry.path, registry.sha256, stamps)).entries
+    codes = {r.category_code for r in rows}
+    require(len(rows) == len(codes) and codes <= snapshots.keys(), "品类重复或越权")
+    require(all(k in codes or not s.category_pack for k, s in snapshots.items()), "回退须重新装载授权快照")
+    result = snapshots.copy()
+    for row in rows:
+        old = snapshots[row.category_code]
+        require(all(getattr(old.scope, k) == getattr(row, k)
+                    for k in ("project_id", "category_code", "instance", "source_id"))
+                and old.knowledge.parameter_source == row.parameter_source, "授权实例或参数来源错位")
+        require(row.pack.path.is_absolute() and (not row.review or row.review.path.is_absolute()),
+                "图包和复核包须用明确路径")
+        candidate = _attach(old, row.pack, row.review)
+        require(candidate.category_pack.edition == row.edition, "图谱版次错误")
+        if old is not candidate:
+            candidate = replace(candidate, watched=(*candidate.watched, (registry.path, registry.sha256)))
+        else:
+            require((registry.path, registry.sha256) in old.watched, "目录换版须重新加载")
+        result[row.category_code] = candidate
+    for code in codes:
+        result[code].check_current()
+    return snapshots if all(result[k] is snapshots[k] for k in codes) else result
+
+
+def configured(snapshots: dict[str, Snapshot]) -> dict[str, Snapshot]:
     try:
-        current = snapshots[code]
-        if current.category_pack:
-            require(os.getenv("CATFORGE_PAIR_REVIEW_SHA256") == current.category_pack.check_digest
-                    and (not current.category_pack.check_digest or
-                         Path(os.getenv("CATFORGE_PAIR_REVIEW", "")) in current.category_pack.stamps),
-                    "比较复验版本变更，需重新加载")
-            require(current.category_pack.digest == digest and Path(path) in current.category_pack.stamps,
-                    "图包已加载，禁止重复绑定")
-            current.check_current()
+        registry = _pin("CATFORGE_CATEGORY_REGISTRY")
+        pack = _pin("CATFORGE_CATEGORY_PACK")
+        review = _pin("CATFORGE_PAIR_REVIEW")
+        if registry:
+            require(not pack and not review, "多品类清单与旧单包配置互斥")
+            return load_registry(snapshots, registry)
+        if not pack:
+            require(not review, "比较复验需要同版图包")
             return snapshots
-        return {**snapshots, code: bind(current, Path(path), digest)}
+        code = Manifest.model_validate(_read(pack.path, pack.sha256, {})).category_code
+        require(code in snapshots, "缺少品类授权")
+        current = snapshots[code]
+        loaded = _attach(current, pack, review)
+        return snapshots if current is loaded else {**snapshots, code: loaded}
     except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
-        raise ValueError("冰箱品类包校验失败，禁止回退拼接") from exc
+        raise ValueError("品类包校验失败，禁止回退拼接") from exc

@@ -7,6 +7,7 @@ import re
 from typing import NamedTuple
 
 from intake_check import require
+from market_policy import limits, target
 from run import fingerprint
 
 
@@ -55,7 +56,7 @@ def _cuts(raw):
     return cuts
 
 
-def specification(params, cfg):
+def specification(params, cfg, sku=None):
     parts = []
     for field in cfg["spec_fields"]:
         raw = params.get(field)
@@ -65,6 +66,9 @@ def specification(params, cfg):
             parts = []
             break
         parts.append(str(alias).strip())
+    if "base_markets" in cfg:
+        name = target(sku, params, cfg, cfg.get("overrides", []))
+        parts = [name] if name else []
     capacity = None
     if cfg.get("capacity_field"):
         raw = str(params.get(cfg["capacity_field"]) or "").strip()
@@ -85,14 +89,17 @@ def _bounds(cuts, band):
 def cell(scope, cfg, parts, capacity_band, price_band):
     """Identity is independent of sales, run, brand, sample order and unrelated cells."""
     capacity = _bounds(cfg.get("capacity_cuts", []), capacity_band)
-    price = _bounds(cfg["price_cuts"], price_band)
+    cuts = cfg["price_cuts"]
+    price = _bounds(cuts[parts[0]] if isinstance(cuts, dict) else cuts, price_band)
     fields = [scope["project_id"], scope["category_code"], cfg["spec_fields"], parts,
               cfg.get("capacity_field"), capacity, price]
     code = "MS-" + fingerprint(fields)[:20]
     spec = " · ".join(parts)
     labels = [spec]
     for bounds, unit in ((capacity, cfg.get("capacity_unit", "")), (price, "元")):
-        if bounds:
+        if bounds is price and isinstance(cuts, dict) and not cuts[spec]:
+            labels.append("按实价比较")
+        elif bounds:
             labels.append(f"[{bounds[0] or '0'}, {bounds[1] or '∞'}){unit}")
     return code, dict(name=" · ".join(labels), spec=spec, capacity_band=capacity_band,
                       price_band=price_band, capacity_bounds=capacity, price_bounds=price)
@@ -131,7 +138,13 @@ def generate(data, ask, workers):
     cfg, roster, scope = data["config"]["market"], data["roster"], data["scope"]
     periods = calendar(cfg, data["weekly"])
     recent = set(periods["recent"])
-    prices = _cuts(cfg["price_cuts"])
+    cuts = cfg["price_cuts"]
+    if isinstance(cuts, dict):
+        require(set(cuts) == {row["name"] for row in cfg["base_markets"]}, "基础市场与价带不符")
+        for name in cuts:
+            limits(cuts, name)
+    else:
+        _cuts(cuts)
     sizes = _cuts(cfg.get("capacity_cuts", []))
     require(cfg["spec_fields"] and len(set(cfg["spec_fields"])) == len(cfg["spec_fields"])
             and (not sizes or cfg.get("capacity_field")), "规格维度无效")
@@ -152,12 +165,13 @@ def generate(data, ask, workers):
     transactions, ledger = defaultdict(list), defaultdict(list)
     for sku, info in sorted(roster.items()):
         require(info["model_code"] == sku, "名单标识不符")
-        parts, capacity = specification(data["params"].get(sku, {}), cfg)
+        parts, capacity = specification(data["params"].get(sku, {}), cfg, sku)
+        prices = None if not parts and isinstance(cuts, dict) else limits(cuts, next(iter(parts), None))
         scale = bisect_right(sizes, capacity) if sizes and capacity is not None else None
         gap = "missing_spec" if not parts else "missing_capacity" if sizes and scale is None else None
 
         def place(price):
-            band = bisect_right(prices, Decimal(price)) if price is not None else None
+            band = bisect_right(prices, Decimal(price)) if price is not None and prices is not None else None
             if gap or band is None:
                 return None, band
             code, definition = cell(scope, cfg, parts, scale, band)

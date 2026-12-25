@@ -18,7 +18,12 @@ function codes(row, names) {
 // spelling alone cannot establish identical test conditions or superiority.
 const markers = value=>[...parts(value).matchAll(/\d+(?:\.\d+)?\s*([a-z°%]+|[\u3400-\u9fff]{1,2})/gu)]
   .map(m=>m[1]);
-export function comparable(left, right, names={}) {
+export function comparable(left, right, names={}, reviewed) {
+  if (reviewed) {
+    return left?.kind==="claim" && right?.kind==="claim" && left.sku!==right.sku &&
+      reviewed.some(r=>r.match==="D" && r.left.length===1 && r.right.length===1 &&
+        r.left[0]===left.evidence_id && r.right[0]===right.evidence_id);
+  }
   const compatible = (x,y)=>!x.length || !y.length || common(x,y);
   return left?.kind==="claim" && right?.kind==="claim" && left.sku!==right.sku &&
     common(codes(left,names),codes(right,names)) && compatible(markers(left.value),markers(right.value));
@@ -62,14 +67,36 @@ export function compareValues(context, peer) {
   if (!axes || peer===scope.sku) return null;
   if (!Object.hasOwn(context.products,peer)) throw Error("对照超出授权范围");
   const a = index(sources,scope.sku), b = index(sources,peer);
+  const reviewed = context.outcomes?.[peer];
+  const outcomes = [];
+  if (reviewed) {
+    const ids = sku=>new Map(Object.entries(sources).filter(([,s])=>s.sku===sku && s.kind==="claim")
+      .map(([id,s])=>[s.evidence_id,id]));
+    const left = ids(scope.sku), right = ids(peer);
+    for (const row of reviewed) {
+      if (row.axis || row.match==="S") continue;
+      const x = row.left.map(id=>left.get(id)), y = row.right.map(id=>right.get(id));
+      // A reduced grant may omit evidence. Never replace it with a near match.
+      if (!x.length || !y.length || ![...x,...y].every(Boolean)) continue;
+      outcomes.push({left:x,right:y,match:row.match,questions:row.questions,reasons:row.reasons});
+    }
+  }
   const shared = ordered(a.axes.keys()).filter(k=>b.axes.has(k)).map(code=>{
     const left = ordered(a.axes.get(code)), right = ordered(b.axes.get(code));
+    if (reviewed) {
+      const row = reviewed.find(r=>r.axis===code);
+      const cite = (side,refs)=>side.find(id=>refs?.length===1 && sources[id].evidence_id===refs[0]);
+      const pair = [cite(left,row?.left),cite(right,row?.right)];
+      if (!row || row.match==="S" || row.match==="U" || !pair.every(Boolean)) return null;
+      return {code,name:(row.match==="P"?"仅部分重合 · ":"核对原文 · ")+axes[code],
+        left,right,example:pair,match:row.match};
+    }
     const direct = k=>codes(sources[k],axes).includes(code);
     const eligible = left.filter(direct).flatMap(x=>right.filter(direct)
       .filter(y=>comparable(sources[x],sources[y],axes)).map(y=>[x,y]));
     const example = representative(eligible,sources,axes[code]);
     return {code,name:axes[code],left,right,example};
-  });
+  }).filter(Boolean);
   const separate = (side,other) => side.points.filter(p=>!p.axes.some(k=>other.axes.has(k)))
     .map(p=>({point:p.id,label:p.label,refs:ordered(p.refs)}));
   const fields = ordered([...a.fields.keys(),...b.fields.keys()]).map(field=>({
@@ -82,6 +109,7 @@ export function compareValues(context, peer) {
     if (cue(x,y,sources)) recheck.push({left:x.id,right:y.id,labels:[x.label,y.label]});
   }
   return {schema:"value-comparison-v1",sku:scope.sku,peer,edition:scope.edition,shared,
+    ...(reviewed ? {outcomes} : {}),
     left:separate(a,b),right:separate(b,a),fields,recheck};
 }
 
@@ -94,6 +122,15 @@ function representative(pairs,sources,name) {
       rank:[common(markers(a),markers(b)),feature.some(t=>a.includes(t) && b.includes(t)),
         terms(a).some(t=>parts(b).includes(t)),a.length+b.length]};
   }).sort((x,y)=>x.rank.map((v,i)=>y.rank[i]-v).find(Boolean) || x.order.localeCompare(y.order))[0]?.ids ?? null;
+}
+
+export function outcomeTexts(pair,sources) {
+  return (pair.outcomes??[]).map(row=>{
+    const side = ids=>ids.map(i=>sources[i].value).join("、");
+    const level = {D:"同题核对",P:"限共同部分",U:"待核，不能认定共同"}[row.match];
+    return {level:row.match,refs:[...row.left,...row.right],
+      text:level+" · "+row.questions.join(" / ")+"　"+side(row.left)+" / "+side(row.right)};
+  });
 }
 
 export function explainValues(pair, sources) {
@@ -113,6 +150,7 @@ export function explainValues(pair, sources) {
   }).join("、") || "资料待核";
   const cues = ordered(pair.recheck.map(r=>r.labels.join(" / ")));
   return [
+    ...(pair.outcomes?.length ? [["逐项核对购买理由",outcomeTexts(pair,sources).map(x=>x.text).join("\n")]] : []),
     ["同题厂家资料", rows.join("\n") || "双方同题依据不足"],
     ...(both.length ? [["相关登记字段",both.join("\n")]] : []),
     ["各自选购线索","本款资料　"+side(pair.left)+"。\n对照资料　"+side(pair.right)+"。仅供研究分工。"],

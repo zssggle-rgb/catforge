@@ -1,7 +1,9 @@
 """One OpenClaw registration and final acknowledgement for a fixed candidate batch."""
 
 import argparse
+from collections import Counter
 import fcntl
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -10,6 +12,14 @@ import sys
 from analysis import digest, packed, require
 from sku_batch import Batch
 from sku_checkpoint import atomic, read
+
+
+def acknowledgement(batch, report, checksum):
+    """Bind all per-SKU outcomes without asking the agent to transcribe hundreds of rows."""
+    results = report["results"]
+    require(report["order"] == batch.order and results.keys() == batch.rows.keys(), "回读批次或范围不符")
+    return dict(run_id=batch.order["run_id"], finished=report["finished"], report_sha256=checksum,
+                count=len(results), counts=dict(Counter(row["state"] for row in results.values())))
 
 
 def submit(agent, workspace, folder, session, phase, payload, *, task="单款画像"):
@@ -28,7 +38,6 @@ def submit(agent, workspace, folder, session, phase, payload, *, task="单款画
                                    "--thinking", "off", "--timeout", "120", "--json", "-m", message + request],
                                   stdout=subprocess.PIPE, stderr=err, check=True, env=env, cwd=Path.home(),
                                   timeout=150)
-        import json
         response = json.loads(proc.stdout)
         atomic(target, response)
     answer = read(target)
@@ -55,13 +64,12 @@ def execute(deployment, checksum, agent, workspace):
                 rc = subprocess.call(command)
                 if rc in (0, 2) or not path.is_file() or read(path)["finished"]:
                     break
-        report = read(path)
-        require(report["order"] == batch.order, "回读批次不符")
-        payload = dict(run_id=session, finished=report["finished"], report_sha256=digest(path.read_bytes()),
-                       outcomes={k: v["state"] for k, v in report["results"].items()})
+        data = path.read_bytes()
+        payload = acknowledgement(batch, json.loads(data), digest(data))
         submit(agent, workspace, folder, session, "ack", payload)
+        require(digest(path.read_bytes()) == payload["report_sha256"], "签收期间报告变化")
         print(packed(payload), flush=True)
-        return report["finished"] and all(s in ("complete", "partial") for s in payload["outcomes"].values())
+        return payload["finished"] and set(payload["counts"]) <= {"complete", "partial"}
 
 
 if __name__ == "__main__":

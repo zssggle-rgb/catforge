@@ -5,6 +5,7 @@ from collections import Counter
 from decimal import Decimal, InvalidOperation
 
 from intake_check import require
+from market_policy import limits
 from run import fingerprint
 
 _TABLES = dict(values="drivers", markets="members", fields="fields", peers="peers", roles="roles")
@@ -13,6 +14,25 @@ _DEPENDENCIES = {
     "weekly": ("markets", "fields", "peers", "roles"),
     "withdraw": ("values", "fields", "peers", "roles"),
 }
+
+
+def verify_relations(result, data):
+    """Verify the same market, field, main-list and reverse-edge contracts as a full run."""
+    import field_verify
+    import peer_verify
+    import segment_verify
+    markets, fields = result["markets"], result["purposes"]
+    require(set(result) == {"markets", "purposes", "peers"}
+            and set(data["skus"]) == fields["products"].keys() == data["values"]["sources"].keys()
+            == data["comparison"]["products"].keys()
+            and all(v["source_sha256"] == data["values"]["sources"][k] for k, v in fields["products"].items()),
+            "画像版本或范围不符")
+    market_counts = segment_verify.verify(markets, data)
+    current = dict(data, markets=markets)
+    field_counts = field_verify.verify(fields, current)
+    current.update(purposes=fields, pin=fingerprint([markets, fields]))
+    peer_counts = peer_verify.verify(result["peers"], current)
+    return dict(markets=market_counts, purposes=field_counts, peers=peer_counts)
 
 
 def _rebuild(data, stages):
@@ -90,7 +110,6 @@ def _weekly_change(data):
     """Perturb one observed, positive record in a copy; keep its original identifiers."""
     members = data["markets"]["members"]
     active = {sku for field in data["fields"]["fields"].values() for sku in field["members"]}
-    cuts = [Decimal(str(v)) for v in data["config"]["market"]["price_cuts"]]
     recent = set(data["markets"]["periods"]["recent"])
     options = []
     for i, row in enumerate(data["weekly"]):
@@ -106,6 +125,9 @@ def _weekly_change(data):
             continue
         prior = members[sku]["recent"]
         updated = (Decimal(prior["priced_amount"]) + 2 * amount) / (prior["priced_units"] + units)
+        if not members[sku]["spec"]:
+            continue
+        cuts = limits(data["config"]["market"]["price_cuts"], members[sku]["spec"])
         crosses = bisect_right(cuts, updated) != members[sku]["price_band"]
         options.append((sku in active, crosses, row["period_label"], units, sku, str(row["channel"]), i, amount))
     if not options:

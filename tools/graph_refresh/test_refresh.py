@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 from tools.fact_graph.review import hash_of
 from tools.metric_graph.sources import configuration, read_extract
 from tools.metric_graph.test_sources import example
-from . import candidates, engine, release, sources, verify
+from . import candidates, engine, release, screen_check, sources, verify
 from .__main__ import run
 
 
@@ -120,7 +120,10 @@ class Refresh(unittest.TestCase):
             return packet
         packet = evaluate([])
         edge, = packet["candidates"]
-        self.assertEqual((edge["anchor"], edge["peer"], edge["shared"]), ("A", "X", ["M · E"]))
+        self.assertEqual((edge["anchor"], edge["peer"], edge["shared"]), ("A", "X", []))
+        edge["shared"] = ["M · E"]
+        self.assertRaises(ValueError, candidates.verify_review, packet, products)
+        edge["shared"] = []
         edge["peer"] = "A"
         self.assertRaises(ValueError, candidates.verify_review, packet, products)
         packet = evaluate([dict(when={"kind": "T"}, market="custom", compare_actual=True)])
@@ -128,6 +131,18 @@ class Refresh(unittest.TestCase):
         self.assertNotIn("custom", basis["cuts"])
         products["X"]["in_pool"] = False
         self.assertFalse(evaluate([])["candidates"])
+        products["X"]["in_pool"] = True
+        products["A"]["own"] = False
+        packet = evaluate([])
+        self.assertEqual({(e["anchor"], e["peer"]) for e in packet["candidates"]}, {("A", "X"), ("X", "A")})
+        packet["candidates"].pop()
+        self.assertRaises(ValueError, screen_check.verify, packet, frozen, products, domain, rules, [], [])
+        frozen.controls[:] = [r for r in frozen.controls if r["model_code"] != "X" or int(r["week"]) == 1]
+        stale = evaluate([])
+        self.assertEqual(stale["activity"]["X"]["平台电商"]["period"], "26W01")
+        self.assertFalse(stale["candidates"])
+        stale["activity"]["X"]["平台电商"]["period"] = "26W02"
+        self.assertRaises(ValueError, screen_check.verify, stale, frozen, products, domain, rules, [], [])
 
     def test_external_policy(self):
         policy, before, checked, report = baseline()

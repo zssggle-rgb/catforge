@@ -36,6 +36,18 @@ def offer(d, sku, topic):
 
 
 class TrackingTests(TestCase):
+    def test_segment_membership_does_not_impute_missing_form(self):
+        d = records()
+        d["tracking"]["form"] = "P.family"
+        graph = compare(d)
+        row = next(x for x in graph["tracking"]["main"]["a"] if x["sku"] == "b")
+        self.assertIn("P.family", row["unknown"])
+        self.assertFalse(row["same"])
+        row["unknown"].remove("P.family")
+        row["same"] = True
+        with self.assertRaises(ValueError):
+            verify(graph, d)
+
     def test_policy_and_periods(self):
         d = records()
         for change in (dict(form="name"), dict(price_gap=True), dict(scale_gap=-1), dict(extra=1)):

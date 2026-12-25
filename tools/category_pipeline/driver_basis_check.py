@@ -1,6 +1,7 @@
 """Check the evidence directory from the signed input, without reading generator decisions."""
 from collections import Counter, defaultdict
 
+import choice_links_check
 import driver_basis as reader
 from intake import require
 
@@ -253,6 +254,7 @@ def _read_reason(graph, s, t, h, summary, counts):
 def _read_pair(graph, s, t, counts):
     pair = graph["comparisons"][s][t]
     brief = reader.compare_pair(graph, s, t)
+    require(brief.get("choices") == pair.get("choices"), "补查结果读取不符")
     require(brief["scope"] == graph["scope"] and brief["confidence"] == "material_only"
             and brief["review_status"] == "candidate"
             and brief["reasons"].keys() == pair["readings"].keys() == pair["reasons"].keys()
@@ -303,4 +305,7 @@ def verify(graph, data, skus):
         for t, row in rows.items():
             _pair(row, s, t, data, indices, counts)
             _read_pair(graph, s, t, counts)
+            require("needs" in data or "choices" not in row, "未绑定需求图")
+    if "needs" in data:
+        counts.update(choice_links_check.verify(graph, data["docs"], data["needs"], data.get("choice_reviews", {})))
     return dict(counts)

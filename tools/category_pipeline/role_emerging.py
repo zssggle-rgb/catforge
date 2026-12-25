@@ -11,6 +11,7 @@ from intake import require
 from role_diff import registered
 from run import fingerprint
 import segment_market as market
+from market_policy import limits
 
 
 class Inputs(TypedDict):
@@ -135,10 +136,11 @@ def _period(items, dates, cuts):
     return result
 
 
-def windows(items, r):
+def windows(items, r, spec=None):
     weeks = r["periods"]
-    return {str(width): [_period(items, weeks[-2 * width:-width], r["cuts"]),
-                         _period(items, weeks[-width:], r["cuts"])] for width in r["windows"]}
+    cuts = limits(r["cuts"], spec)
+    return {str(width): [_period(items, weeks[-2 * width:-width], cuts),
+                         _period(items, weeks[-width:], cuts)] for width in r["windows"]}
 
 
 def compare(group, width, band, *keys):
@@ -267,10 +269,10 @@ def _lineage(old, group, code, row, r, previous):
     prior = old["tracks"][code]
     if previous["scope"]["fact_snapshot"] == previous["next_snapshot"]:
         stable = (prior["meaning"] == row["meaning"] and prior["refs"] == row["refs"]
-                  and last["policy"] == r["policy"] and last["channels"] == r["channels"])
+                  and all(last[k] == r[k] for k in ("policy", "channels", "cuts")))
         return dict(state="same_material", streak=prior["history"]["streak"] if stable else 0)
     if (prior["meaning"] != row["meaning"] or last["end"] >= r["end"]
-            or any(last[k] != r[k] for k in ("channels", "capacity", "spec", "unit", "policy"))
+            or any(last[k] != r[k] for k in ("channels", "capacity", "spec", "unit", "policy", "cuts"))
             or any(old["items"][s][k] != group["items"][s][k]
                    for s in old["items"].keys() & group["items"].keys() for k in ("model", "brand"))):
         return pause("incomparable")
@@ -319,8 +321,8 @@ def generate(data: Inputs, keys: list[str]) -> Snapshot:
                 entry = tracks.setdefault(fingerprint(key), dict(key=list(key), refs={}, meaning=fingerprint(meaning)))
                 entry["refs"][s] = sorted(refs)
         cohorts = _cohorts(items, r)
-        frame = windows(items, r)
         sample = next(iter(docs.values()))["market"]
+        frame = windows(items, r, sample["spec"])
         group = dict(spec=sample["spec"], size=sample["capacity_band"], items=items, cohorts=cohorts,
                      tracks=tracks, windows=frame, surges=_surges(items, tracks, frame))
         prior = previous["groups"].get(tag) if previous else None

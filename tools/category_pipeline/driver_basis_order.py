@@ -21,7 +21,8 @@ CHECKS = ("scope", "opponents", "evidence", "context", "counterexamples", "repla
 
 
 def program_hash():
-    files = ("driver_basis", "driver_basis_check", "driver_basis_order")
+    files = ("driver_basis", "driver_basis_check", "driver_basis_order", "choice_links",
+             "choice_links_check", "choice_review", "check_evidence_scope", "evidence_scope")
     return fingerprint([upstream.program_hash(), {k: digest(Path(__file__).with_name(k + ".py")) for k in files}])
 
 
@@ -59,14 +60,31 @@ def inputs(cfg, workspace):
     pointer = origin
     for link in ("peer_plan", "field_plan", "evidence_plan", "baseline"):
         pointer = read(Path(pointer[link]), pointer[link + "_sha256"])
-    batch, scope, _, _ = chain_inputs.sources(pointer)
+    batch, scope, needs_root, needs_report = chain_inputs.sources(pointer)
     docs = {d["identity"]["sku"]: d for d in verified_materials(Path(batch["manifest"]), batch["manifest_sha256"])}
     require(scope == raw["scope"] == ground["scope"] and set(report["skus"]) <= docs.keys(),
             "单款或价值归属批次不符")
     pins = dict(diff=report["files"]["graph"], manifest=cfg["manifest_sha256"], review=cfg["review_sha256"],
                 profiles=batch["manifest_sha256"], upstream=raw["pins"], grounding=pin["graph"],
                 periods=pin["periods"], channels=pin["channels"])
-    return dict(facts=raw["facts"], scope=scope, nodes=raw["nodes"], ground=ground, diff=diff, docs=docs, pins=pins)
+    data = dict(facts=raw["facts"], scope=scope, nodes=raw["nodes"], ground=ground, diff=diff, docs=docs, pins=pins)
+    if "choice_receipt" in cfg:
+        _bind_choices(data, cfg["choice_receipt"], needs_root, needs_report["graph_sha256"])
+    return data
+
+
+def _bind_choices(data, source, needs_root, needs_sha):
+    path = Path(source["path"])
+    receipt = read(path, source["sha256"])
+    require(receipt["scope"] == data["scope"] and receipt["base"] == data["pins"] and receipt["needs"] == needs_sha
+            and receipt["publishable"] is False and data["ground"]["source"]["needs"] == needs_sha
+            and all(receipt["program"][k] == digest(Path(__file__).with_name(k + ".py"))
+                    for k in ("choice_links", "choice_review", "choice_links_check", "driver_basis",
+                              "driver_basis_check", "evidence_scope", "check_evidence_scope")),
+            "补查来源、需求版或方法不匹配")
+    data.update(needs=read(needs_root / "graph.json", needs_sha),
+                choice_reviews=read(path.with_name("reviews.json"), receipt["files"]["reviews"]),
+                pins=dict(data["pins"], choice_receipt=source["sha256"]))
 
 
 def approved(cfg, order, workspace, data):

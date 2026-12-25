@@ -86,10 +86,14 @@ def _universe(data, nodes, cells, source, averages, blocks, s):
     books = [{} for _ in blocks]
     reserves = {}
     left, own = source[s]
-    params = {cfg["form"]} if cfg["form"] else set()
+    params = set()
     for t in own:
         params.update(data["purposes"]["products"][s]["links"][t]["config"])
+    # A market override may admit a product without the registered form.
+    # Deduplicate optional signals only. Membership cannot prove a shared form.
     params -= {"P." + x for x in data["config"]["market"]["spec_fields"]}
+    if cfg["form"]:
+        params.add(cfg["form"])
     for k, b in nodes.items():
         if not market[s]["segment"] or not market[k]["segment"]:
             continue

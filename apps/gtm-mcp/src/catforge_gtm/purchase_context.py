@@ -4,6 +4,7 @@ from typing import Literal
 
 from .catalog import Record, Text, known, require
 from .decision_evidence import ValueSource
+from .evidence_scope import available, bind, permitted, scope_for
 
 
 class IntendedUse(Record):
@@ -51,19 +52,29 @@ def _position(profile, excluded):
 def purchase_context(sku, profile, meta, sources: tuple[ValueSource, ...]) -> PurchaseContext | None:
     require(profile["identity"]["sku"] == sku and profile["source_sha256"] == meta["source"],
             "购买理由与产品或版本不符")
-    if set(meta["limits"]) & {"unresolved", "source_conflicts"}:
+    if not available(meta):
         return None
+    scope = scope_for(meta)
+    profile = bind(profile, meta)
     excluded = {r.get("evidence_id") for r in profile.get("conflicts", ())}
+    if scope:
+        excluded.update(profile["sources"][s]["evidence_id"] for s in scope["slots"] if s in profile["sources"])
     held = set(meta.get("decision_holds", ()))
     paths = defaultdict(set)
     for source in sources:
-        if source.kind != "claim" or source.evidence_id in excluded:
+        parent, _, ref = source.evidence_id.rpartition("/")
+        if source.kind != "claim" or parent in excluded or source.evidence_id in excluded:
             continue
         for link in source.links:
             code = link.standard
             require(code.startswith(sku + "/"), "购买问题跨款")
             if code.split("/")[-1] in held or link.point in held:
                 continue
+            if scope:
+                passage = profile["passages"].get(ref, {})
+                require(passage.get("evidence_id") == parent and source.value == passage.get("text")
+                        and set(permitted(profile, code, link.point, ref, link.reasons)) == set(link.reasons),
+                        "经营引用超出本题原文范围")
             for h in set(link.reasons) - held:
                 reason = profile["reasons"][h]
                 require(code in reason["standards"] and source.evidence_id.rsplit("/", 1)[-1] in reason["refs"],
@@ -83,6 +94,8 @@ def purchase_context(sku, profile, meta, sources: tuple[ValueSource, ...]) -> Pu
         row = profile["reasons"][h]
         if known(row.get("text")):
             role = row.get("role")
+            if scope and h in scope["compare_only"]:
+                role = "待核"
             reasons[h] = PurchaseReason(benefit=row["text"], uses=items,
                                         role=role if role in {"核心", "重要", "辅助"} else "待核")
     if not reasons:

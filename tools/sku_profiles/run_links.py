@@ -11,7 +11,7 @@ from sku_evidence import wait_for_order
 
 def program_hash():
     folder = Path(__file__).resolve().parent
-    sources = ["analysis", "profile_engine", "compact", "five_dimensions", "source_material", "sku_evidence",
+    sources = ["analysis", "profile_engine", "compact", "five_dimensions", "source_material", "sku_identity", "sku_evidence",
                "evidence_check", "model_api", "product_material", "product_review", "demand_review",
                "link_inputs", "profile_links", "run_links"]
     return digest(b"".join((folder / (name + ".py")).read_bytes() for name in sources)

@@ -4,6 +4,7 @@ import re
 from unicodedata import normalize
 
 from check_sku_evidence import _evidence, require
+from check_evidence_scope import expected as from_intake
 
 
 def check_sources(product, profile, doc, dictionary, drivers):
@@ -16,7 +17,12 @@ def check_sources(product, profile, doc, dictionary, drivers):
     withheld = {c["field"] for c in conflicts}
     disputed = {c["evidence_id"] for c in conflicts}
     sources = product["sources"]
-    if raw["unresolved"] or raw["source_conflicts"]:
+    scope = from_intake(doc, conflicts) if "facts" in doc["groups"] else None
+    quarantine = raw["unresolved"] or raw["source_conflicts"]
+    if scope:
+        withheld.update(scope.fields)
+        quarantine = scope.quarantine
+    if quarantine:
         require(not sources, "未定位冲突仍有资料")
         return
     invalid_scope = any(not re.fullmatch(r"[RSH][0-9]+|position", k) for k in denied)
@@ -43,6 +49,8 @@ def check_sources(product, profile, doc, dictionary, drivers):
                 allowed = {h for h in reasons if h not in denied and h not in group["view"]["disagreements"]
                            and point in group["value"]["whole"][h]["points"]
                            and point not in raw["removed_support"].get(h, ())}
+                if scope:
+                    allowed = {h for h in reasons if scope.paths.get((h, local, point, ref)) == (eid, text)}
                 if allowed and eid not in disputed and not invalid_scope:
                     expected[eid + "/" + ref][key, point] = (text, allowed)
     claims = {s["evidence_id"]: s for s in sources if s["kind"] == "claim"}

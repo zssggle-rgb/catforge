@@ -6,6 +6,7 @@ import snapshot_order
 from intake import identifier, read, require
 from role_facts_order import _registered
 from tools.graph_refresh.change_plan import Pair, targets
+from tools.sku_profiles.sku_identity import same
 from tools.graph_refresh.material_changes import Record, clean, document, extract
 
 
@@ -37,7 +38,8 @@ def _context(record, node, index, facts, excluded):
         holds.append("existing_review")
     if index:
         identity = node["identity"]
-        if (identity["brand"], identity["model"]) != (record.identity["brand_name"], record.identity["model_name"]):
+        if (not same(identity["brand"], record.identity["brand_name"])
+                or not same(identity["model"], record.identity["model_name"])):
             holds.append("graph_identity")
         attrs = {x["field"]: clean(x["raw"]) for x in facts["parameters"].values()}
         changes = sorted(k for k in attrs.keys() | record.attributes.keys()

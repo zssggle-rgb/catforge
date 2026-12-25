@@ -5,13 +5,15 @@ from pydantic import JsonValue
 
 from .catalog import ProductScope, Record, Text, canonical_hash, require
 from .categories import RoutingError
-from .category_grounding import coverage, focus_pair, topic_gaps
+from .category_grounding import focus_pair, topic_gaps
 from .manager_brief import name
 from .public_contract import Scope
 from .public_report import Document, subject
+from .purchase_outcomes import contrasts, requested, shared_material
 from .research import Draft, follow, part, present
 
 LIMITS = {
+    "unresolved": "部分证据归属仍待核", "withheld": "部分产品主张暂缓使用",
     "unpaired": "部分主张缺少成对依据", "held": "部分关联保留待核", "pending": "部分关系待核",
     "unaccounted": "部分资料尚未归入价值主题", "removed_support": "部分支撑已撤下",
     "withheld_fields": "部分主题暂缓判断", "core_without_standard": "部分核心主张缺少选择标准",
@@ -26,7 +28,7 @@ DECISION = {"common": "双方均有依据", "partial": "部分重合", "shared_s
 def _limits(card):
     if not card:
         return "仅有市场资料，缺少产品画像，不能据此排除竞争。"
-    notes = [LIMITS[k] for k in card["limits"]]
+    notes = list(dict.fromkeys(LIMITS.get(k, "部分材料适用范围待核") for k in card["limits"]))
     return "，".join(notes) + "。" if notes else ""
 
 
@@ -92,9 +94,19 @@ def _parallel(first, second, left, right):
 
 def _contrast(pack, a, b):
     for left, right, first, second in ((a, b, "我品", "对方"), (b, a, "对方", "我品")):
+        covered = set()
+        if left == a:
+            for code, row in contrasts(pack, left, right):
+                covered.add(code)
+                yield row
         for code, item in pack.differences.get((left, right), {}).items():
+            if code in covered and not item.get("evidence"):
+                continue
             pair = item["evidence"] or {}
             reason = pack.cards[left]["reasons"][code]["text"]
+            if item.get("state") == "依据待核":
+                yield reason, "本项对照依据待核，暂不判断双方差异。"
+                continue
             if ref := item.get("reference"):
                 if ref["status"] == "暂不作同题比较":
                     yield reason, "复核未确认双方围绕同一利益，保留各自资料待核。"
@@ -125,7 +137,7 @@ def _pair_context(snap, a, b):
     if not rows:
         body += "本版没有这对型号的逐项对照，按各自资料比较，不能认定某方独有。"
     if not any("资料写明" in text for _, text in rows):
-        axes = coverage(pack.routes, a, b, pack.drivers)
+        axes = shared_material(pack, a, b)
         if axes:
             key = max(axes, key=lambda k: sum(bool(x["reasons"]) for x in axes[k]))
             rows.insert(0, (pack.drivers[key], "另按共同选择标准回查，效果待核。"
@@ -142,11 +154,13 @@ def _source(snap, a, b=None):
     for sku in (a, b):
         if sku and sku in pack.cards:
             card = pack.cards[sku]
-            record[sku] = {k: v for k, v in card.items() if k != "tracking"}
+            record[sku] = {k: v for k, v in card.items() if k not in ("tracking", "evidence_scope")}
             record[sku]["themes"] = {k: pack.topics[k] for k in card["fields"]}
     if b:
+        if linked := getattr(pack, "outcomes", {}).get((a, b)):
+            record["outcomes"] = [v.model_dump(mode="json") for v in linked if not v.axis]
         record["shared_material"] = {k: list(pair) for k, pair in
-                                     coverage(pack.routes, a, b, pack.drivers).items()}
+                                     shared_material(pack, a, b).items()}
         record.update(peer=b, forward=_rank(pack, a, b), reverse=_rank(pack, b, a),
                       broad=_basis(pack, a, b), contrasts=pack.differences.get((a, b), {}),
                       reverse_contrasts=pack.differences.get((b, a), {}))
@@ -346,10 +360,17 @@ def study(snap, data, q, question, build):
         sections.insert(0, part("指定比较的竞争关系", body, "/category"))
         topics = requested_topics(q.prompt)
         pair = focus_pair(pack.routes.get(a, ()), pack.routes.get(b, ()), q.prompt, topics)
-        if pair and draft.focus != "transactions":
+        result = requested(pack, a, b, q.prompt)
+        if result and draft.focus != "transactions":
+            sections = [s for s in sections if "/own/demand" not in s.evidence_refs]
+            sections.insert(1, part(*result, "/category/outcomes"))
+            draft = draft.model_copy(update={"options": ()})
+        elif pair and draft.focus != "transactions":
             left, right = pair
             evidence["requested"] = list(pair)
             common = set(left["axes"]) & set(right["axes"])
+            if getattr(pack, "outcomes", {}).get((a, b)):
+                common &= {k for k, v in evidence["shared_material"].items() if v == list(pair)}
             heading = "共同选择标准下的双方资料" if common else "分别回查双方卖点，适用口径待核"
             # Replace the default *selection* rows only. Keep dimensions, budget, trade
             # periods and subsequent warnings even if a passage mentions the same word.

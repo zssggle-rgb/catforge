@@ -7,6 +7,7 @@ import need_checks
 import need_order
 from intake import read, require
 from run import digest
+from sku_identity import registered, same
 
 
 class Inputs(TypedDict):
@@ -28,7 +29,7 @@ def _lines(path, checksum):
             yield json.loads(line)
 
 
-def metrics(cfg, scope, identities):
+def _metric_files(cfg, scope):
     path = Path(cfg["metrics"])
     cert = read(path, cfg["metrics_sha256"])
     require(cert["status"] == "verified" and all(cert[k] == scope[k] for k in ("category_code", "project_id"))
@@ -36,10 +37,15 @@ def metrics(cfg, scope, identities):
     root = path.parent
     base = Path(cert["publication"]["metrics"])
     require(not base.is_absolute() and ".." not in base.parts, "指标目录无效")
+    return root, base, cert["files"]
+
+
+def metrics(cfg, scope, identities):
+    root, base, files = _metric_files(cfg, scope)
 
     def rows(name):
         rel = base / (name + ".jsonl")
-        return _lines(root / rel, cert["files"][str(rel)])
+        return _lines(root / rel, files[str(rel)])
 
     roster = {}
     for item in rows("roster"):
@@ -49,7 +55,7 @@ def metrics(cfg, scope, identities):
     require(identities.keys() <= roster.keys(), "成交名单缺机型")
     for sku, info in identities.items():
         row = roster[sku]
-        require(row["model_name"] == info["model"] and row["brand_name"] == info["brand"],
+        require(same(row["model_name"], info["model"]) and same(row["brand_name"], info["brand"]),
                 f"名单同码异款 {sku}")
     # Unprofiled models contribute to the observed pool, never to semantic joins.
     selected = set(cfg["skus"])
@@ -64,7 +70,35 @@ def metrics(cfg, scope, identities):
     return {k: roster[k] for k in sorted(selected)}, observations
 
 
-def parameters(cfg, scope, roster):
+def _market_only(cfg, scope, roster):
+    """Read the optional same-snapshot registration extract, never semantic evidence."""
+    missing = set(roster) - set(cfg.get("skus", roster))
+    if not missing:
+        return {}
+    root, base, files = _metric_files(cfg, scope)
+    rel = base / "attributes.jsonl"
+    if str(rel) not in files:
+        return {}
+    policy = cfg["config"]["market"]
+    fields = set(policy["spec_fields"]) | {k for rule in policy.get("overrides", []) for k in rule["when"]}
+    if policy.get("capacity_field"):
+        fields.add(policy["capacity_field"])
+    items, ambiguous = {}, set()
+    for row in _lines(root / rel, files[str(rel)]):
+        sku = row["model_code"]
+        if sku not in missing:
+            continue
+        info = roster[sku]
+        attrs = {k: row[k] for k in fields if k in row}
+        if (not same(info["model_name"], row.get("model_name")) or not registered(info["brand_name"], row)
+                or (sku in items and items[sku] != attrs)):
+            ambiguous.add(sku)
+        items[sku] = attrs
+    return {k: v for k, v in items.items() if k not in ambiguous}
+
+
+def parameters(cfg, scope, roster, docs=()):
+    """Market inputs only. A recorded placeholder can be part of an approved rule."""
     path = Path(cfg["facts"])
     facts = read(path, cfg["facts_sha256"])
     require(facts["batch_key"] == scope["fact_snapshot"], "规格和画像不在同一事实批次")
@@ -77,6 +111,27 @@ def parameters(cfg, scope, roster):
         if sku in result:
             require(key not in result[sku] or result[sku][key] == fact["raw"], "配置事实冲突")
             result[sku][key] = fact["raw"]
+    for sku, attrs in _market_only(cfg, scope, roster).items():
+        if not result[sku]:
+            result[sku] = attrs
+    conditions = {key for rule in cfg.get("config", {}).get("market", {}).get("overrides", [])
+                  for key in rule["when"]}
+    if not conditions:
+        return result
+    for doc in docs:
+        sku = doc["identity"]["sku"]
+        if sku not in result:
+            continue
+        facts = doc["groups"]["facts"]["value"]
+        require(facts["identity"] == doc["identity"] and facts["identity"]["fact_snapshot"] == scope["fact_snapshot"],
+                "市场例外原值与单款凭据不符")
+        for key in conditions:
+            missing = facts["unknown"].get("P." + key)
+            if missing is None:
+                continue
+            require(missing["state"] == "unknown" and missing["row"] == sku and missing["field"] == key
+                    and key not in result[sku], "市场例外原值错款或与规格冲突")
+            result[sku][key] = missing["raw"]
     return result
 
 
@@ -101,4 +156,4 @@ def load(cfg) -> Inputs:
     return Inputs(scope=scope, skus=selected, docs={d["identity"]["sku"]: d for d in docs
                                                    if d["identity"]["sku"] in roster},
                   claims=claims, needs=graph, config=cfg["config"], roster=roster,
-                  params=parameters(cfg, scope, roster), weekly=weekly)
+                  params=parameters(cfg, scope, roster, docs), weekly=weekly)

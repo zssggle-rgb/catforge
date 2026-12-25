@@ -79,6 +79,12 @@ def approved(cfg, pipeline, full, workspace):
     return read(path.parent / "audit.json", rp["audit_sha256"]), rp
 
 
+def budget_ceiling(driver_count: int) -> int:
+    """Two passes over the catalogue, two sample readbacks, at most two attempts each."""
+    pages = (driver_count + evidence.PAGE_SIZE - 1) // evidence.PAGE_SIZE
+    return max(20, (2 * pages + 2) * 2)
+
+
 def bounded(model, folder, limit, prior=None):
     """One budget per run, including failed attempts and resumed work."""
     from model_api import deepseek
@@ -134,8 +140,10 @@ def execute(plan, checksum, agent, workspace):
     cfg = read(plan, checksum)
     run = identifier(cfg["run_id"])
     require(cfg["program_sha256"] == program_hash() and cfg["action"] == ACTION, "程序或动作变更")
-    require(1 <= cfg["workers"] <= 8 and 1 <= cfg["budget"] <= 20, "并发或预算越界")
+    require(type(cfg["budget"]) is int and cfg["budget"] > 0
+            and type(cfg["workers"]) is int and 1 <= cfg["workers"] <= 8, "并发或预算越界")
     docs, claims, old, model = inputs(cfg, workspace)
+    require(cfg["budget"] <= budget_ceiling(len(old["drivers"])), "超出本版价值目录的回查预算")
     pipeline = fingerprint([cfg[k] for k in ("baseline_sha256", "manifest_sha256", "program_sha256", "budget")])
     full = docs.keys() == old["sources"].keys()
     seed = approved(cfg, pipeline, full, workspace)

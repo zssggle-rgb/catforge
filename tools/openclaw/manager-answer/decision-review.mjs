@@ -84,7 +84,8 @@ export function auditProposal(item, context) {
   if (context.axes && (item.quotes?.length || action==="message")) {
     const pair = item.quotes;
     check(Array.isArray(pair) && pair.length===2 && sources[pair[0]]?.sku===context.scope.sku &&
-      sources[pair[1]]?.sku===options[pick].sku && comparable(sources[pair[0]],sources[pair[1]],context.axes),
+      sources[pair[1]]?.sku===options[pick].sku && comparable(sources[pair[0]],sources[pair[1]],context.axes,
+        context.outcomes?.[options[pick].sku]),
       "同题引文必须来自所选双方的共同价值方向");
   }
   check(item.peer===undefined || item.peer===peer,"引用对手错误");

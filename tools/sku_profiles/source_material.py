@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from analysis import digest, packed, require
+from sku_identity import registered, same
 
 
 class Identity(TypedDict):
@@ -71,13 +72,14 @@ def _source_rows(work, manifest, cfg, sku, brand, model):
         found = [o for o in rows if o["input"] == key]
         require(all(o["table"] == spec["table"] for o in found), "原表不符")
         row = _one([o["row"] for o in found], key)
-        require(row[spec["model_field"]] == model, f"{key} 完整型号不符")
+        require(same(row[spec["model_field"]], model), f"{key} 完整型号不符")
         chosen[key] = row
         duplicates[key] = len(found) - 1
 
     sp, dim = (specs[k] for k in kinds)
     src, attr = (chosen[k] for k in kinds)
-    require(src[sp["brand_field"]] == brand == attr[dim["brand_columns"]["brand_name"]], "品牌冲突，待核")
+    names = {k: attr.get(v) for k, v in dim["brand_columns"].items()}
+    require(same(src[sp["brand_field"]], brand) and registered(brand, names), "品牌冲突，待核")
     group = sp["category_filter"]
     require(src[group["field"]] in group["values"], "原文品类不符")
     period = src[sp["period_filter"]["field"]]
@@ -99,8 +101,8 @@ def _graph(work, manifest, identity, cfg, model, src):
     prefix = [identity["project_id"], identity["category_code"]]
     product = _one([n for n in nodes if n["kind"] == "sku"], "SKU")
     require(product["key"] == prefix + [sku] and product["id"] == "sku-" + digest(packed(product["key"]).encode())
-            and product["data"]["model_name"] == identity["model"]
-            and product["data"]["registered_brand"]["brand_name"] == identity["brand"]
+            and same(product["data"]["model_name"], identity["model"])
+            and registered(identity["brand"], product["data"]["registered_brand"])
             and product["evidence"] == dict(table=sp["table"], row_ids=[src[sp["row_id"]]]), "图中 SKU 身份不符")
     targets = {n["id"] for n in nodes if n["kind"] != "sku"}
     relations = {key: spec["to"] for key, spec in model["edges"].items()
@@ -157,6 +159,7 @@ def load_material(args) -> Material:
     nodes = _graph(work, manifest, identity, cfg, model, src)
     inventory = json.loads((work / "inventory.json").read_bytes())
     product = inventory["products"][args.sku]
-    require(inventory["snapshot"] == manifest["batch_key"] and product["model"] == args.model
-            and product["brand"] == args.brand, "画像输入错款或错版")
+    names = dict(brand_name=product["brand"], sub_brand_name=product.get("sub_brand"))
+    require(inventory["snapshot"] == manifest["batch_key"] and same(product["model"], args.model)
+            and registered(args.brand, names), "画像输入错款或错版")
     return Material(identity, cfg, terms["fields"], src, attr, nodes, product, duplicates)

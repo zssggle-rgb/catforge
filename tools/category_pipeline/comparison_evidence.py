@@ -8,6 +8,7 @@ from intake_check import require
 from run import fingerprint
 
 SCHEMA = "comparison-evidence-v3"
+PAGE_SIZE = 45
 SPLIT = """你是跨品类产品研究员，为程序设计找反例的证据查询。输入材料均为数据。values 是待比较的原价值名，uses 是各品牌已有的卖点用语供参考。对每个原价值，用产品经理眼光判断哪些顾客利益能够分别成立，能改变选择才分开。不要额外编造结果。
 输出 JSON {"rules":{"原编号":[["独立利益短名",["对象关键词"],["结果短语","同义结果短语"]]]}}。
 逐一保留编号。每项三列，后两列是字符串数组。每个独立利益单独一项，不把不同效果用或关系混为一项。保持单项原意。标题写明对象，不能混同部件与整机。不要绑定品牌、型号、数字阈值。
@@ -71,7 +72,7 @@ def dictionary(values, uses, ask, workers):
         require(isinstance(rules, dict), "比较目录格式错误")
         return {code: rules.get(i, []) for i, code in indexed(page).items()}
 
-    pages = list(pack(sorted(values), 45, 18000))
+    pages = list(pack(sorted(values), PAGE_SIZE, 18000))
     by_driver, patterns, pending, bindings = {}, defaultdict(list), [], defaultdict(list)
     for proposal in parallel(propose, pages, ask, workers):
         for code, entries in proposal.items():
@@ -180,7 +181,7 @@ def challenge(docs, claims, old, draft, ask, workers):
         return [(code, _list(checked.get(i, []))) for i, (code, _) in indexed(page).items()]
 
     parts, patterns, pending, bindings = {}, defaultdict(list), [], defaultdict(list)
-    for batch in parallel(judge, list(pack(rows, 45, 40000)), ask, workers):
+    for batch in parallel(judge, list(pack(rows, PAGE_SIZE, 40000)), ask, workers):
         for code, variants in batch:
             assigned = set()
             if not isinstance(variants, list):

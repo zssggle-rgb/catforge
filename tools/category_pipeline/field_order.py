@@ -5,6 +5,7 @@ from pathlib import Path
 import chain_order
 import claim_order
 import comparison_order
+import evidence_scope
 import field_audit
 import field_links
 import field_markets
@@ -20,7 +21,8 @@ CHECKS = ("coverage", "counterexamples", "overlap", "evidence", "review")
 
 
 def program_hash():
-    modules = ("field_order", "field_markets", "field_purposes", "field_audit")
+    modules = ("field_order", "field_markets", "field_purposes", "field_audit",
+               "evidence_scope", "check_evidence_scope", "role_evidence", "role_evidence_check", "purpose_use")
     return fingerprint([comparison_order.program_hash(), {
         k: digest(Path(__file__).with_name(k + ".py")) for k in modules}])
 
@@ -46,8 +48,24 @@ def inputs(cfg, workspace):
     chain = path.parent / "chain" / identifier(source["run_id"])
     manifest = read(chain / "manifest.json", prior["manifest_sha256"])
     markets = read(chain / "markets.json", manifest["files"]["markets"])
-    return dict(scope=values["scope"], docs=docs, comparison=comp, values=values, markets=markets,
-                pin=pin, model=model)
+    dictionary = read(Path(source["facts"]).parents[1] / "field-dictionary.json",
+                      values["scope"]["dictionary_sha256"])
+    return dict(scope=values["scope"], values=values, markets=markets, pin=pin, model=model,
+                use_fields=dictionary["fields"],
+                **evidence_inputs(docs, comp, source["config"]["market"]))
+
+
+def evidence_inputs(docs, comp, market):
+    """Use the same signed inputs for a new run and for offline replay."""
+    from role_evidence import conflicts
+    scoped, comparisons = {}, {}
+    for s, doc in docs.items():
+        issues = conflicts(doc, comp["products"][s]["parameters"], market)
+        scope = evidence_scope.resolve(doc, issues)
+        scoped[s] = evidence_scope.project(doc, scope)
+        comparisons[s] = evidence_scope.comparison_view(comp["products"][s], scope)
+    return dict(docs=scoped, originals=docs, market=market,
+                comparison=dict(comp, products=comparisons), registered=comp)
 
 
 def approved(cfg, order, workspace):
@@ -78,7 +96,9 @@ def execute(plan, checksum, agent, workspace):
     cfg = read(plan, checksum)
     run = identifier(cfg["run_id"])
     require(cfg["program_sha256"] == program_hash() and cfg["action"] == ACTION, "动作或版本不符")
-    require(1 <= cfg["budget"] <= 20 and 1 <= cfg["workers"] <= 6, "预算或并发越界")
+    # A plan must still explicitly fund the additional source reviews.
+    require(1 <= cfg["budget"] <= 20 + (len(cfg["skus"]) + 19) // 20
+            and 1 <= cfg["workers"] <= 6, "预算或并发越界")
     data = inputs(cfg, workspace)
     full = data["docs"].keys() == data["values"]["sources"].keys()
     pipeline = fingerprint([cfg[k] for k in ("program_sha256", "evidence_plan_sha256",
@@ -100,7 +120,7 @@ def execute(plan, checksum, agent, workspace):
         omit = seed["graph"]["products"] if seed else {}
         require(all(graph["products"][s] == v for s, v in omit.items()), "已通过小样的归属改变")
         review = field_audit.challenge(graph, data, ask, omit)
-        graph = field_markets.recover(data, review)
+        graph = field_markets.recover(data, review, ask, cfg["workers"])
         counts = field_verify.verify(graph, data)
         require(all(graph["products"][s] == v for s, v in omit.items()), "回查改写已验收结果")
         files = {}

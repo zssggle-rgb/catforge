@@ -139,8 +139,18 @@ def _index(data, index, needed):
                         local[ref].add(key)
             context[q] = dict(reason_refs=sorted(direct),
                               standard_leads={k: sorted(v) for k, v in local.items()})
+        doc = data.get("docs", {}).get(s, {})
+        conflicts = list(row["conflicts"])
+        for pair in doc.get("provenance", {}).get("source_conflicts", ()):
+            if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                continue
+            ref, field = pair
+            if ref in row["passages"] and field in row["parameters"]:
+                passage = row["passages"][ref]
+                conflicts.append(dict(slot=passage["slot"], field=field, status="review",
+                                      evidence_id=passage["evidence_id"]))
         _equal(index[s], dict(identity=row["identity"], source_sha256=row["source_sha256"],
-                              market=data["members"][s], parameters=row["parameters"], conflicts=row["conflicts"],
+                              market=data["members"][s], parameters=row["parameters"], conflicts=conflicts,
                               fields=row["fields"], benefits=data["graph"]["benefits"]["products"][s]["fields"],
                               reasons=row["reasons"], standards=row["questions"], passages=raw,
                               context=context), "证据索引失真")

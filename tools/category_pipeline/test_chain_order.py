@@ -90,6 +90,59 @@ class OrderTest(TestCase):
         with self.assertRaises(ValueError):
             chain_inputs.parameters(cfg, dict(fact_snapshot="v"), ["x"])
 
+    def test_market_only_registration_is_scoped_and_never_fills_profile_gaps(self):
+        nodes = self.root / "nodes.jsonl"
+        nodes.write_text("")
+        pin = self.pin("facts.json", dict(batch_key="v", output_sha256=dict(nodes=digest(nodes))))
+        scope = dict(project_id="p", category_code="c", fact_snapshot="v")
+        roster = {s: dict(model_name=s, brand_name="sub") for s in "abcde"}
+        row = dict(brand_name="parent", sub_brand_name="sub", kind="k", size=3, noise=10)
+        path = self.root / "attributes.jsonl"
+        path.write_text("".join(json.dumps(dict(row, model_code=s, model_name=m,
+                                  size=n)) + "\n" for s, m, n in
+                                  [("a", "a", 1), ("b", "b", 3), ("c", "x", 3), ("d", "d", 1), ("d", "d", 2)]))
+        cert = self.pin("verified.json", dict(**scope, status="verified", weeks=["26W01"],
+                                              files={path.name: digest(path)}, publication=dict(metrics=".")))
+        policy = dict(spec_fields=["kind"], capacity_field="size", periods=["26W01"])
+        cfg = dict(facts=pin["path"], facts_sha256=pin["sha256"], metrics=cert["path"],
+                   metrics_sha256=cert["sha256"], skus=["a"], config=dict(market=policy))
+        self.assertEqual(chain_inputs.parameters(cfg, scope, roster),
+                         dict(a={}, b=dict(kind="k", size=3), c={}, d={}, e={}))
+        path.write_text("")
+        with self.assertRaises(ValueError):
+            chain_inputs.parameters(cfg, scope, roster)
+
+    def test_market_exception_requires_recorded_marker_on_same_product(self):
+        from market_policy import target
+        path = self.root / "nodes.jsonl"
+        path.write_text(json.dumps(dict(kind="parameter", data=dict(model_code="x", field="mode", raw="A"))))
+        pin = self.pin("facts.json", dict(batch_key="v", output_sha256=dict(nodes=digest(path))))
+        rules = dict(spec_fields=["form"], base_markets=[])
+        override = dict(when={"form": "-", "mode": "A"}, market="special", compare_actual=True)
+        cfg = dict(facts=pin["path"], facts_sha256=pin["sha256"], config=dict(market=dict(overrides=[override])))
+        scope = dict(fact_snapshot="v")
+        identity = dict(scope, sku="x")
+        marker = dict(state="unknown", row="x", field="form", raw="-")
+        facts = dict(identity=identity, unknown={"P.form": marker, "P.extra": dict(marker, field="extra")})
+        doc = dict(identity=identity, groups=dict(facts=dict(value=facts)))
+
+        def inputs():
+            return chain_inputs.parameters(cfg, scope, ["x", "y"], [doc])
+
+        self.assertEqual(inputs(), {"x": {"mode": "A", "form": "-"}, "y": {}})
+        self.assertEqual(target("x", inputs()["x"], rules, [override]), "special")
+        self.assertIsNone(target("x", inputs()["x"], rules, []))
+        self.assertNotIn("form", chain_inputs.parameters(cfg, scope, ["x"])["x"])
+        marker["raw"] = None
+        self.assertIsNone(target("x", inputs()["x"], rules, [override]))
+        for change in (dict(row="y"), dict(field="mode"), dict(state="known")):
+            facts["unknown"]["P.form"] = dict(marker, **change)
+            with self.assertRaises(ValueError):
+                inputs()
+        facts["unknown"] = {"P.mode": dict(marker, field="mode")}
+        with self.assertRaises(ValueError):
+            inputs()
+
     def test_registration_cannot_overwrite_another_order(self):
         with chain_order.need_order.isolated(self.root):
             chain_order._register(self.root, {"id": 1})

@@ -33,14 +33,15 @@ def project(args):
     selected = {p["sku"] for record in records for p in record["data"]["decision_inputs"]["products"]}
     intake = read(args.intake, graph["assets"]["intake"]["sha256"])
     selected_graph = dict(graph, products={k: graph["products"][k] for k in selected if k in graph["products"]})
-    meta = scope_products(selected_graph, args.intake)
+    meta = scope_products(selected_graph, args.intake, basis["profiles"])
     drivers = {k: row["name"] for k, row in values["drivers"].items()}
     dictionary = receipt["dictionary"]
     projected = {}
     contexts = {}
     for sku, item in meta.items():
         profile = basis["profiles"][sku]
-        claims = project_sources(sku, profile, item, drivers, _materials(profile), dictionary)
+        materials = _materials(profile, graph["scope"]["dictionary_sha256"])
+        claims = project_sources(sku, profile, item, drivers, materials, dictionary)
         doc = read(args.intake.with_name("sku-"+sku+".json"), intake["accepted"][sku]["sha256"])
         check_sources(dict(sku=sku, sources=[v.model_dump(mode="json") for v in claims]),
                       profile, doc, dictionary, drivers)

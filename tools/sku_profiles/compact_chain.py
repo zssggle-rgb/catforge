@@ -130,6 +130,9 @@ def generate(src, book, policy):
         audit["boundary"] = check_boundaries(book, data, profiles, forward)
         pending = resolved[2]
         pending.update({k: v for k, v in audit["boundary"].items() if v != "OK"})
+        for h, motive in forward["motives"].items():
+            if pending.keys() & set(motive["points"]):
+                pending.setdefault(h, "HOLD 必要利益未通过对象审核")
         options, gaps = evidence_options(src, profiles, original_questions, resolved)
         audit["options"] = options
         if options or gaps:

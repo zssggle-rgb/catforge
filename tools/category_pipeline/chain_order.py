@@ -18,7 +18,7 @@ PINS = ("needs_sha256", "report_sha256", "facts_sha256", "metrics_sha256", "conf
 
 def program_hash():
     root = Path(__file__).parent
-    modules = ("chain_inputs", "chain_order", "chain_stages", "chain_check", "segment_market",
+    modules = ("chain_inputs", "chain_order", "chain_stages", "chain_check", "segment_market", "market_policy",
                "segment_verify", "field_links", "field_verify", "peer_links", "peer_verify",
                "market_roles", "role_verify", "value_induction", "value_verify")
     return fingerprint([need_order.program_hash(), {k: digest(root / (k + ".py")) for k in modules}])

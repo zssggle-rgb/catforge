@@ -5,6 +5,7 @@ import re
 
 from tools.fact_graph.review import hash_of
 from tools.metric_graph.sources import configuration, require
+from tools.sku_profiles.sku_identity import registered, same
 from .candidates import impact
 from .sources import fingerprints
 
@@ -70,8 +71,7 @@ def _record(raw, row, entries, cfg, groups):
         holds.append("ambiguous_records")
     if len(attrs) != 1 or not items:
         holds.append("missing_or_ambiguous_source")
-    elif (attrs[0]["model_name"] != row["model_name"] or
-          row["brand_name"] not in (attrs[0]["brand_name"], attrs[0]["sub_brand_name"])):
+    elif not same(attrs[0]["model_name"], row["model_name"]) or not registered(row["brand_name"], attrs[0]):
         holds.append("identity")
     columns = cfg.facts["inputs"]["sku_selling_points"]["slot_columns"]
     for x in items:
@@ -79,14 +79,15 @@ def _record(raw, row, entries, cfg, groups):
         if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", period or ""):
             holds.append("period")
             continue
-        if (x["model_name"] != row["model_name"] or x["brand"] != row["brand_name"]
+        if (not same(x["model_name"], row["model_name"]) or not same(x["brand"], row["brand_name"])
                 or x["category"] not in cfg.facts["category"]["price_labels"]):
             holds.append("identity")
         cells = [dict(slot=i, **{k: x[v.format(slot=i)] for k, v in columns.items()}) for i in groups]
         documents.append(document(period, x["id"], cells))
         old = keys.get(period)
         if old is not None:
-            if (old["model"], old["brand"], old["category"]) != (x["model_name"], x["brand"], x["category"]):
+            if (not same(old["model"], x["model_name"]) or not same(old["brand"], x["brand"])
+                    or old["category"] != x["category"]):
                 holds.append("identity")
                 continue
             mapped.append(dict(source="manufacturer", row=dict(x, id=old["id"])))

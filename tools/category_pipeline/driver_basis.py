@@ -2,6 +2,7 @@
 from collections import defaultdict
 from typing import TypedDict
 
+import choice_links
 from intake import require
 
 
@@ -207,10 +208,13 @@ def generate(data, skus) -> Basis:
                 for s in sorted(needed)}
     comparisons = {s: {t: _peer(profiles[s], profiles[t], v, data["facts"]["products"][s]["comparisons"][t])
                        for t, v in sorted(rows.items())} for s, rows in peers.items()}
-    return Basis(schema="driver-basis-v2", scope=data["scope"], source=data["pins"],
-                 review_status="candidate", confidence="material_only", topics=data["facts"]["topics"],
-                 catalogue=data["facts"]["drivers"], benefits=source["benefits"]["catalogue"],
-                 profiles=profiles, comparisons=comparisons)
+    graph = Basis(schema="driver-basis-v2", scope=data["scope"], source=data["pins"],
+                  review_status="candidate", confidence="material_only", topics=data["facts"]["topics"],
+                  catalogue=data["facts"]["drivers"], benefits=source["benefits"]["catalogue"],
+                  profiles=profiles, comparisons=comparisons)
+    if "needs" in data:
+        choice_links.attach(graph, data["docs"], data["needs"], data.get("choice_reviews", {}))
+    return graph
 
 
 def _quotes(n, refs, *, quarantine=()):
@@ -365,7 +369,8 @@ def compare_pair(graph: Basis, sku: str, peer: str):
                 left_sources=originals(left, (r for item in rows.values() for r in item["left_refs"])),
                 right_sources=originals(right, (r for item in rows.values() for r in item["right_refs"]), held),
                 conflicts=dict(left=left["conflicts"], right=right["conflicts"]),
-                registration=pair["registration"], counter=pair["counter"])
+                registration=pair["registration"], counter=pair["counter"],
+                **({"choices": pair["choices"]} if "choices" in pair else {}))
 
 
 def compare_driver(graph: Basis, sku: str, peer: str, code: str):

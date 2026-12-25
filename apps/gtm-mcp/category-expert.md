@@ -1,4 +1,13 @@
-# 冰箱品类图与专家服务
+# 品类图与专家服务
+
+## 多品类清单
+
+[跨品类验证 #350](https://github.com/zssggle-rgb/catforge/issues/350) 使用隔离实例。不同品类可以分别切换。正式环境保持原绑定，完成该品类的业务验收后才纳入清单。
+
+1. 用原始授权快照启动只读候选实例。将 `CATFORGE_CATEGORY_REGISTRY` 指向不可变清单，`CATFORGE_CATEGORY_REGISTRY_SHA256` 取清单原始字节摘要。旧单包与单份复核环境变量须同时撤下，未使用清单时仍支持原配置。
+2. 清单为 JSON 对象，`schema` 取 `category-registry-v1`。`entries` 每个品类仅一项。用原授权的 `project_id`、`category_code`、`instance`、`source_id` 和参数字典中的 `parameter_source`（取 `source_table` 原值）确定来源。`edition` 为该品类图的版次。`pack` 指向 manifest，选填的 `review` 指向该版的比较复核文件。两者均含绝对路径 `path` 与文件摘要 `sha256`。
+3. 先从原始快照加载候选，逐品类检查主榜、授权产品、参数出处、成交周次和版本。1.2 读取旧合同。1.3 使用相应授权包，无包品类只提供已支持的查询。候选中任何一项错版或越权时拒绝该批装载，保持在用实例。
+4. 回退时复制上一份清单中的对应条目，或删除首次接入的条目。保存为新文件，重新计算摘要，从原始快照重新加载。验证其他品类的版本与查询内容不变。不要覆盖在用清单，不要在已经投影的对象上叠加新包。
 
 [变更跟踪 #336](https://github.com/zssggle-rgb/catforge/issues/336) · [对外接口 1.3](public-api.md) · [专家能力登记表](../../docs/brand-manager-expert-capabilities.md)
 

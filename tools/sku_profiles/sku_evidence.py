@@ -84,7 +84,7 @@ def _await_order(args, timeout=85):
     request = args.request
     require(args.action == "generate" and not args.output.exists(), "任务单只允许新建单款候选")
     folder = Path(__file__).resolve().parent
-    files = [folder / name for name in ("analysis.py", "sku_evidence.py", "source_material.py")]
+    files = [folder / name for name in ("analysis.py", "sku_evidence.py", "source_material.py", "sku_identity.py")]
     files.append(folder.parent / "fact_graph/review.py")
     checksum = digest(b"".join(f.read_bytes() for f in files))
     expected = dict(action="generate_sku_evidence", run_id=args.output.stem, sku=args.sku, model=args.model,
