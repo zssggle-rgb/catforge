@@ -102,6 +102,22 @@ class Candidate:
             use_pins=list(self.use_audit[1:]) if self.use_audit else None))
 
 
+def _use_fields(scope, dictionary):
+    require(scope.get("dictionary_sha256"), "缺用途字典摘要")
+    fields = read(dictionary, scope["dictionary_sha256"])
+    require(all(fields[k] == scope[k] for k in ("category_code", "project_id", "version")),
+            "用途字典错版")
+    return fields["fields"]
+
+
+def _original_inputs(data, market, dictionary):
+    """New snapshots already used scoped evidence and signed purpose decisions."""
+    if "uses" in data["audit"]:
+        fields = _use_fields(data["scope"], dictionary)
+        data.update(field_order.evidence_inputs(data["docs"], data["comparison"], market),
+                    use_fields=fields)
+
+
 def apply_use_audit(data, pins, dictionary):
     """Replay only the new use decisions. Do not replace votes, topics or recoveries."""
     path, sha, expected = pins
@@ -110,10 +126,7 @@ def apply_use_audit(data, pins, dictionary):
     added = {"uses", "requirements", "uses_sha256"}
     require(added <= sealed.keys() and {k: v for k, v in sealed.items() if k not in added} == data["audit"],
             "封存用途审核与原战场依据不一致")
-    fields = read(dictionary, data["scope"]["dictionary_sha256"])
-    require(all(fields[k] == data["scope"][k] for k in ("category_code", "project_id", "version")),
-            "用途字典错版")
-    data.update(audit=sealed, use_fields=fields["fields"])
+    data.update(audit=sealed, use_fields=_use_fields(data["scope"], dictionary))
 
 
 def membership(frozen, out):
@@ -131,10 +144,13 @@ def membership(frozen, out):
             set(keys) == set(policy["skus"]) and markets["members"].keys() == roster.keys(), "范围不一致")
     data = dict(scope=scope, docs=docs, comparison=comp, markets=markets, values=values,
                 audit=audit, pin=frozen.assets["comparison"]["sha256"])
+    dictionary = Path(base["facts"]).parents[1] / "field-dictionary.json"
+    _original_inputs(data, market, dictionary)
     old = field_markets.project(data, audit["topics"], audit["votes"])
     field_audit.verify(old, data)
     require(old == frozen.load("purposes"), "原战场无法复现")
-    ranking = dict(scope=scope, skus=keys, markets=markets, purposes=old, comparison=comp, docs=docs,
+    ranking = dict(scope=scope, skus=keys, markets=markets, purposes=old,
+                   comparison=data["comparison"], docs=data["docs"],
                    config=config, pin=frozen.assets["purposes"]["sha256"], weekly=weekly,
                    roster=roster, facets=policy["facets"], tracking=policy["tracking"])
     peers = peer_links.generate(ranking, None, 1)
@@ -142,13 +158,14 @@ def membership(frozen, out):
     require(peers == frozen.load("peers"), "原竞品无法复现")
     del old, peers
     print("original fields and ranks reproduced", len(keys), len(roster), len(weekly), flush=True)
-    data.update(field_order.evidence_inputs(docs, comp, market))
+    if "use_fields" not in data:
+        data.update(field_order.evidence_inputs(docs, comp, market))
     for s, rows in audit["recoveries"].items():
         whole = data["docs"][s]["groups"]["reasons"]["value"]["whole"]
         audit["recoveries"][s] = {h: r for h, r in rows.items() if whole[h]["role"] == "核心"
                                   and r["ref"] in whole[h]["sources"]}
     if out.use_audit:
-        apply_use_audit(data, out.use_audit, Path(base["facts"]).parents[1] / "field-dictionary.json")
+        apply_use_audit(data, out.use_audit, dictionary)
     fields = field_markets.project(data, audit["topics"], audit["votes"])
     pin = out.save("purposes", fields, field_audit.verify(fields, data))
     require(not out.use_audit or pin == out.use_audit[2], "用途图与预验收图不符")

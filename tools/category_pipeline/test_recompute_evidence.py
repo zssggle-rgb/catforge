@@ -1,4 +1,5 @@
 """Offline candidate only. No dependency on a category, model, roster or release."""
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -10,6 +11,29 @@ from run import digest, write_state
 
 
 class ReplayTests(TestCase):
+    def test_original_scope_follows_sealed_purpose_review(self):
+        with TemporaryDirectory() as root:
+            path = Path(root) / "fields.json"
+            scope = dict(category_code="demo", project_id="p", version="v")
+            write_state(path, dict(scope, fields={"x": {}}))
+            data = dict(scope=dict(scope, dictionary_sha256=digest(path)), docs={"a": {}},
+                        comparison={"old": {}}, audit={})
+            before = deepcopy(data)
+            scoped = dict(docs={"a": {"checked": True}}, comparison={"scoped": True})
+            with patch.object(job.field_order, "evidence_inputs", return_value=scoped) as project:
+                job._original_inputs(data, {}, path)
+                self.assertEqual(before, data)
+                project.assert_not_called()
+                data["audit"]["uses"] = {}
+                job._original_inputs(data, {}, path)
+                project.assert_called_once_with(before["docs"], before["comparison"], {})
+                self.assertEqual(data["use_fields"], {"x": {}})
+                self.assertEqual(data["comparison"], scoped["comparison"])
+                self.assertEqual(data["docs"], scoped["docs"])
+                write_state(path, dict(scope, fields={}))
+                with self.assertRaises(ValueError):
+                    job._original_inputs(data, {}, path)
+
     def test_check_order_does_not_change_manifest(self):
         with TemporaryDirectory() as root, patch.object(job, "LAYERS", {"layer"}):
             source = SimpleNamespace(scope={}, pin="snapshot")
