@@ -84,7 +84,14 @@ def project_sources(sku, profile, meta, drivers, materials, dictionary) -> tuple
               if key in profile["parameters"]}
     for conflict in profile.get("conflicts", ()):
         param = profile["parameters"].get(conflict.get("field"))
-        origin = profile["sources"].get(conflict.get("slot"))
+        slot = conflict.get("slot")
+        origin = profile["sources"].get(slot)
+        audience = profile.get("audiences", {}).get(slot)
+        if audience is not None:
+            # Resolve provenance only. Audience text cannot support a product claim.
+            if origin is not None or audience.get("kind") != "audience_text":
+                return ()
+            origin = audience
         if not param or not origin or not origin.get("evidence_id") or origin["evidence_id"] != conflict.get("evidence_id"):
             return ()
         fields.add(param["field"])
