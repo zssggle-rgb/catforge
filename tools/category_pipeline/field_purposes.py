@@ -3,6 +3,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from typing import TypedDict
 
+from evidence_scope import permitted_topics
 from field_audit import review_boundaries
 from intake import require
 from run import fingerprint
@@ -104,7 +105,7 @@ def classify(docs, topics, prior, ask, workers):
     return votes
 
 
-def trace(sku, doc, product, topics, votes, fixes):
+def trace(sku, doc, product, topics, votes, fixes, limits=None):
     links = defaultdict(list)
     pending = {}
     for hid, h in reasons(doc).items():
@@ -115,7 +116,7 @@ def trace(sku, doc, product, topics, votes, fixes):
             continue
         drivers = sorted({code for rid in h["standards"]
                           for code in product["questions"].get(sku + "/" + rid, {}).get("codes", [])})
-        for key in selected:
+        for key in permitted_topics(hid, selected, limits or {}):
             links[key].append(dict(reason=hid, role=h["role"], refs=refs, drivers=drivers,
                                    recovered=hid in fixes))
     result = {}

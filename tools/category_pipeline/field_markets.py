@@ -5,6 +5,7 @@ from itertools import combinations
 
 from field_purposes import catalogue, classify, trace
 from intake import require
+import purpose_use
 from run import fingerprint
 
 
@@ -39,7 +40,8 @@ def project(data, topics, votes):
     docs, markets = data["docs"], data["markets"]
     members = markets["members"]
     fixes = data["audit"].get("recoveries", {})
-    products = {s: trace(s, doc, data["comparison"]["products"][s], topics, votes, fixes.get(s, {}))
+    limits = purpose_use.restrictions(data)
+    products = {s: trace(s, doc, data["comparison"]["products"][s], topics, votes, fixes.get(s, {}), limits.get(s))
                 for s, doc in sorted(docs.items())}
     full = docs.keys() == data["values"]["sources"].keys()
     by_market = defaultdict(set)
@@ -80,14 +82,19 @@ def generate(data, ask, workers):
     votes = classify(docs, topics, seed.get("votes", {}), ask, workers)
     data["audit"] = dict(topics=topics, votes=votes, fingerprint=fingerprint(votes),
                          recoveries=dict(seed.get("recoveries", {})))
+    purpose_use.attach(data, ask, workers)
     return project(data, topics, votes)
 
 
-def recover(data, review):
+def recover(data, review, ask=None, workers=1):
     """Only fill a missing primary attribution with a scoped, verbatim reviewer reference."""
     audit = data["audit"]
     for row in review:
-        if not row["assigned"] and row["suggested"] and row["ref"]:
+        source = data["docs"][row["sku"]]["groups"]["reasons"]["value"]["whole"][row["reason"]]
+        if (not row["assigned"] and row["suggested"] and row["ref"]
+                and not audit["votes"][source["text"]]
+                and row["reason"] not in audit["recoveries"].get(row["sku"], {})):
             audit["recoveries"].setdefault(row["sku"], {})[row["reason"]] = dict(
                 topic=row["suggested"], ref=row["ref"], quote=row["quote"])
+    purpose_use.attach(data, ask, workers)
     return project(data, audit["topics"], audit["votes"])

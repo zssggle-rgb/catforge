@@ -76,7 +76,8 @@ def inspect(raw, bundle):
             "主线、补充提名与主次分歧混淆")
     for key, status in audit.get("boundary", {}).items():
         if status != "OK":
-            require(key in bundle["pending"] and key not in dirs and key not in final["whole"],
+            require(key in bundle["pending"] and key not in points and key not in dirs and key not in final["whole"]
+                    and all(key not in h["points"] for h in final["whole"].values()),
                     "越界结论未隔离")
     inspect_additions(audit, links["rows"], points, dirs, bodies)
     require(primary and final["drivers"] and not bundle["pending"].keys() & (points.keys() | dirs.keys() |
@@ -163,7 +164,7 @@ def audit_one(batch, sku, raw, rec, bundle):
     if policy.get("scope_check"):
         evidence = bundle["audit"]
         require(evidence["boundary"].keys() == (evidence["profiles"]["directions"].keys() |
-                evidence["forward"]["motives"].keys()), "原文范围复核缺项")
+                evidence["profiles"]["points"].keys() | evidence["forward"]["motives"].keys()), "原文范围复核缺项")
     require(rec["pipeline"] == bundle["pipeline"] == VERSION and stats == rec["metrics"]
             and rec["calls"] == stats["issued"] + stats["reused"] and book.steps == rec["steps"]
             and packed(candidate) == packed(bundle), "预算或离线回放不一致")

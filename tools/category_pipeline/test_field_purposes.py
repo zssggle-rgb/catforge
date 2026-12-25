@@ -87,6 +87,39 @@ class PurposeTests(TestCase):
     def check(self):
         return field_verify.verify(self.graph, self.data)
 
+    def test_subject_is_local_and_a_second_use_of_the_same_source_survives(self):
+        import purpose_use
+        data = self.data
+        data["use_fields"] = {"noise": dict(label="是否消噪", status="已确认")}
+        for sku, doc in data["docs"].items():
+            slots = {k: dict(kind="selling_point", title="可选配" if sku == "a" else "原文")
+                     for k in ("x", "y")}
+            params = {"P.noise": dict(raw="否", field="noise")} if sku == "a" else {}
+            doc["groups"]["facts"] = dict(value=dict(parameters=params, source_slots=slots, unknown=[]))
+        calls = []
+
+        def judge(stage, prompt, rows):
+            calls.append(stage)
+            if stage == "purpose_requirement":
+                return {"rows": [[1, "必需", "需要对应能力"]]}
+            return {"rows": [[i, "同", "单", "x", "直接"] for i, _ in rows]}
+
+        purpose_use.attach(data, judge, 1)
+        audit = data["audit"]
+        self.assertIn("purpose_requirement", calls)
+        self.graph = field_markets.project(data, audit["topics"], audit["votes"])
+        self.check()
+        self.assertNotIn(self.k, self.graph["products"]["a"]["links"])
+        self.assertEqual(len(self.graph["products"]["a"]["links"]), 1)
+        self.assertIn(self.k, self.graph["products"]["b"]["links"])
+        purpose_use.attach(data, Mock(side_effect=AssertionError), 1)
+        self.graph["products"]["a"]["links"][self.k] = self.graph["products"]["b"]["links"][self.k]
+        with self.assertRaises(ValueError):
+            self.check()
+        data["docs"]["a"]["source_sha256"] = "changed"
+        with self.assertRaises(ValueError):
+            purpose_use.restrictions(data)
+
     def test_sparse_evidence_and_totals(self):
         self.assertEqual(self.check()["purposes"], 2)
         f = self.segment["fields"][self.k]

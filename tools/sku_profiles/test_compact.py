@@ -162,7 +162,7 @@ class CompactTests(TestCase):
     def test_separate_scope_veto_beats_both_nominations(self):
         self.case.config.update(run_id="guarded", pipeline=dict(version=VERSION, scope_check=True))
         self.case.create()
-        self.answers["独"] = dict(checks=dict(R1="OK：依据成立", R2="HOLD 局部不能代表全部", H1="OK"))
+        self.answers["独"] = dict(checks=dict(S1="OK", S2="OK", R1="OK：依据成立", R2="HOLD 局部不能代表全部", H1="OK"))
         _, result = self.run_case(5)
         self.assertEqual(self.case.inspect()["S"]["direct"], 1)
         self.assertIn("R2", result["pending"])
@@ -279,8 +279,28 @@ class CompactTests(TestCase):
         # S1 and S2 share a broad summary. The detail was already extracted from the body.
         self.answers["A"]["points"][1][2] = ["E7.2"]
         self.answers["A"]["points"][1][5] = ["E7.3"]
-        self.answers["独"] = dict(checks=dict(R1="OK", R2="OK", H1="OK"))
+        self.answers["独"] = dict(checks=dict(S1="OK", S2="OK", R1="OK", R2="OK", H1="OK"))
         self.answers["依"] = dict(votes={"R2/S2": vote, "R2": "OK"})
+
+    def test_unreviewed_subject_cannot_be_restored_by_a_new_anchor(self):
+        self.evidence_case("no_subject")
+        del self.answers["独"]["checks"]["S2"]
+        _, result = self.run_case(6)
+        self.assertIn("S2", result["pending"])
+        self.assertNotIn("S2", result["groups"]["product"]["value"]["points"])
+        self.assertNotIn("R2/S2", result["audit"]["options"])
+        self.assertIn("S1", result["groups"]["product"]["value"]["points"])
+
+    def test_short_result_does_not_shift_citations_or_infer_a_concern(self):
+        self.answers["B"]["questions"] = [
+            ["甲？", "", "限制", "限制下的甲", "E7.2", ""],
+            ["乙？", "", "", "乙的程度", "E7.3", ""]]
+        _, result = self.run_case(4)
+        self.assertEqual(self.case.inspect()["S"]["drivers"], 2)
+        for row in result["groups"]["demand"]["value"]["directions"].values():
+            self.assertEqual(row["concern"], "")
+            self.assertFalse(row["audience"])
+            self.assertTrue(row["refs"])
 
     def test_restore_from_function_without_new_claim(self):
         self.evidence_case("direct")

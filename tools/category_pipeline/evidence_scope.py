@@ -122,6 +122,11 @@ def support(scope: Scope) -> dict[str, list[str]]:
     return {h: sorted(points) for h, points in members.items()}
 
 
+def permitted_topics(reason: str, proposed: list[str], limits: dict[str, dict[str, str]]) -> list[str]:
+    """A local veto is not a verdict on the reason, source paragraph or another use."""
+    return [topic for topic in proposed if topic not in limits.get(reason, {})]
+
+
 def comparison_view(product, scope: Scope):
     """Remove disputed parameters only from derived conditions, not the registered facts."""
     return dict(product, parameters={k: v for k, v in product["parameters"].items()

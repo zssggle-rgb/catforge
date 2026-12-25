@@ -83,8 +83,38 @@ def _check_total(row, skus, members):
             and (None if row["price"] is None else Decimal(row["price"])) == price, "覆盖量价或分母有误")
 
 
+def _excluded(data):
+    """Recheck every proposed restriction from pinned inputs, not the projector's output."""
+    from purpose_use import definitions, requests
+    audit = data["audit"]
+    if "use_fields" not in data:
+        require("uses" not in audit, "缺少用途核对字典")
+        return {}
+    cases = requests(data)
+    receipt = audit.get("uses", {})
+    rules = definitions(data, cases)
+    decisions = audit.get("requirements", {})
+    require(receipt.keys() == cases.keys() and fingerprint([decisions, receipt]) == audit.get("uses_sha256")
+            and decisions.keys() == {fingerprint(term) for term in rules.values()},
+            "用途审核缺失或来源改变")
+    excluded = defaultdict(set)
+    for k, case in cases.items():
+        v = receipt[k]
+        s, h, t = case["sku"], case["reason"], case["topic"]
+        source = data["docs"][s]
+        slots = {source["passages"][r][0] for r in source["groups"]["reasons"]["value"]["whole"][h]["sources"]}
+        eligible = v["delivery"] == "单" and (v["match"] == "同" or v["second"] == "未确认异用")
+        require(v["limit"] and (v["slot"] in slots or v["status"] == "待核")
+                and (v["status"] == "直接") == eligible,
+                "使用范围无本款原栏")
+        if v["status"] != "直接" or any(decisions[fingerprint(rules[t, a])][0] == "必需" for a in case["axes"]):
+            excluded[s, h].add(t)
+    return excluded
+
+
 def _evidence(graph, data, counts):
     audit = data["audit"]
+    excluded = _excluded(data)
     products, topics = graph["products"], graph["topics"]
     require(products.keys() == data["docs"].keys() and topics and topics == audit["topics"]
             and fingerprint(audit["votes"]) == audit["fingerprint"], "目录、归属或产品范围变化")
@@ -156,7 +186,8 @@ def _evidence(graph, data, counts):
                 if row["role"] == "核心":
                     counts["pending_core"] += 1
             counts["reasons"] += 1
-            require(actual[hid] == (set(choices or ()) if valid else set()), "同款另一条利益漏接或多接")
+            allowed = set(choices or ()) - excluded.get((sku, hid), set()) if valid else set()
+            require(actual[hid] == allowed, "同款另一条利益漏接或用途越界")
         require(product["pending"] == unresolved and fixes.keys() <= whole.keys()
                 and product.get("recoveries", {}) == fixes, "待核、回查或原始理由丢失")
     require(audit.get("recoveries", {}).keys() <= products.keys(), "跨款回查")
