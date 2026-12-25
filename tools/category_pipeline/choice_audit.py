@@ -3,9 +3,9 @@ import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import NamedTuple
 
 from check_evidence_scope import expected
+from choice_links_check import index
 from claim_induction import packed
 from claim_order import usage
 from comparison_order import bounded
@@ -13,43 +13,6 @@ from intake import read, require
 from recompute_evidence import Frozen
 from role_evidence import conflicts
 from run import digest, fingerprint, write_state
-
-
-class Witness(NamedTuple):
-    reason: str
-    question: str
-    point: str
-    ref: str
-    source: str
-    text: str
-    priority_supported: bool
-
-
-def index(sku, profile, needs, evidence):
-    """Preserve each anchored path. Core is the old selection criterion only."""
-    proof = defaultdict(set)
-    for (reason, local, point, ref), (source, text) in evidence.paths.items():
-        rid = sku + "/" + local
-        standard = profile["standards"][rid]
-        require(needs["questions"][rid]["source"]["compare"] == standard["compare"], "单款标准错连")
-        if ref not in standard["refs"]:
-            continue
-        passage = profile["passages"][ref]
-        require((source, text) == (passage["evidence_id"], passage["text"]), "引文与原图不符")
-        proof[reason, rid].add(Witness(reason, rid, point, ref, source, text, reason in evidence.priority))
-    active, core = defaultdict(set), defaultdict(set)
-    for topic, field in profile["fields"].items():
-        for h in field["active"]:
-            reason = profile["reasons"][h]
-            for rid in reason["standards"]:
-                paths = proof.get((h, rid))
-                if not paths:
-                    continue
-                for code in needs["questions"][rid]["codes"]["standards"]:
-                    active[topic, code].update(paths)
-                    if reason["role"] == "核心":
-                        core[topic, code].update(paths)
-    return core, active
 
 
 def extract(frozen):

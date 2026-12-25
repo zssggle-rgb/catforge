@@ -40,6 +40,21 @@ python3 -B tools/category_pipeline/role_emerging_order.py "$PLAN" "$PLAN_SHA256"
 
 2026-12-21 奥维 A 隔离核验 `fcd3c498`。小样 `em229-hfp-p2` 26 个观察对象、216 份同规格画像，独立单 `702bb327b1d4`。全量 `em229-hfp-f2` 361 款、13 个规格组，清单 `a1d3cd66c55a`、图 `1e895c261dd6`、独立单 `72d4ea635d66`。初筛 76 条，复核保留 26 条、降为观察 50 条。不同层次可能描述相同利益，不按记录数推算新价值种数。小样与全量一致，逆序一致，同源重放未升级。当前只有一份产品语义快照，独立跨期扩散只用合成样本验证。未发布。
 
+## 共同选择标准补查（#360，CR-06）
+
+在隔离目录用已封存的完整快照补查首位方向。没有正式发布或切换动作。显式传模型名将调用项目的模型服务。原文、模型缓存、复核结果和图只留在内部。离线复验加 `--replay`，缺少对应请求或答复摘要不一致即停止。
+
+```sh
+python3 -B tools/category_pipeline/choice_recompute.py --source "$SNAPSHOT" "$SHA" --model "$MODEL" --out "$NEW_DIR"
+python3 -B tools/category_pipeline/choice_recompute.py --source "$SNAPSHOT" "$SHA" --model "$MODEL" --replay "$NEW_DIR" --out "$NEW_REPLAY"
+```
+
+每个品类生成独立子目录。核对 `receipt.json` 的来源、方法、模型用量及 `files` 中的图和复核摘要。先按原始单款证据重建路径，再核对完整旧图与新增项以外内容逐项相同。调用 `driver_basis.compare_pair` 读取 `choices`。同方向同标准且两侧证据相同的多个战场共享一次判断。`topics` 只表示发现路径，不参加竞争计数。
+
+两侧的 `left`、`right` 仍各自归属原产品。D 表示直接比较候选，P 限共同部分，S 目标不同，U 待核。只有 D 和 P 可出现 `common`，其中 `refs` 为核查材料，`quote` 仅高亮各自原词。单侧描述不可归到另一侧。没有高亮时看原文。所有记录只作复核线索，不改原层级、主次、竞品顺序及市场角色。复核状态或实际效果未知时不得宣称对方不具备。
+
+如需在同版比较依据计划中复用已审阅的补查结果，可提供 `choice_receipt.path` 和 `choice_receipt.sha256`。小样和全量使用同一张收据。比较依据调度器核对历史输入、品类和方法摘要，独立重建引文与裁决，不发起模型请求。没有收据时沿用原计划。
+
 ## 单款价值驱动因素的比较依据（#229，PR-03、PR-06、CR-06）
 
 ```sh
