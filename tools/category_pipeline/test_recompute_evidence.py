@@ -10,6 +10,20 @@ from run import digest, write_state
 
 
 class ReplayTests(TestCase):
+    def test_check_order_does_not_change_manifest(self):
+        with TemporaryDirectory() as root, patch.object(job, "LAYERS", {"layer"}):
+            source = SimpleNamespace(scope={}, pin="snapshot")
+            graph = dict(scope={}, review_status="candidate")
+            receipts = []
+            for name, stats in (("x", dict(b=1, a=2)), ("y", dict(a=2, b=1))):
+                result = job.Candidate(source, Path(root) / name)
+                result.save("layer", graph, stats)
+                for key in ("votes", "reviews", "masks"):
+                    result.save(key, {})
+                result.finish()
+                receipts.append(digest(result.root / "isolated.json"))
+            self.assertEqual(*receipts)
+
     def test_replay_only_adds_pinned_use_decisions(self):
         with TemporaryDirectory() as root:
             path, dictionary = Path(root) / "audit.json", Path(root) / "dictionary.json"

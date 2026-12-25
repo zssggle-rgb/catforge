@@ -157,7 +157,8 @@ def run(source, rebuild, history, calls, out, previous_build=None, model=None):
             "比较候选不应改变时间序列或新兴判断")
     files["emerging"] = seal(out / "emerging.json", trend)
     report = dict(scope=source.scope, source=source.pin, reconstructed=sha, previous=history[1],
-                  program=digest(Path(__file__)), files=files, counts=counts, emerging=checked,
+                  program=digest(Path(__file__)), files=files, counts=dict(sorted(counts.items())),
+                  emerging=dict(sorted(checked.items())),
                   matched=len(retained), pending=len(pending), replayed=len(additional), publishable=False,
                   previous_build=previous_build[1] if previous_build else None, model=model)
     print(seal(out / "audit.json", report), len(rows), len(retained), len(additional),

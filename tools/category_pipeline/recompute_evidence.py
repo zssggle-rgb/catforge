@@ -84,7 +84,8 @@ class Candidate:
         path = self.root / (name + ".json")
         if counts is not None:
             require(graph["scope"] == self.frozen.scope and graph["review_status"] == "candidate", "图层越界")
-            self.checks[name] = counts
+            # Counter keys can be encountered in a different order across processes.
+            self.checks[name] = dict(sorted(counts.items()))
         write_state(path, graph)
         self.files[name] = digest(path)
         print(name, self.files[name][:12], flush=True)
