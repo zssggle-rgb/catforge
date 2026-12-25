@@ -55,6 +55,22 @@ def test_located_conflict(case):
     assert not read()
 
 
+def test_audience_conflict_keeps_independent_parameters(case):
+    p, _, read = case
+    p["parameters"]["P.mode"] = dict(field="mode", raw="auto", evidence_id="mode-X")
+    p["conflicts"] = [dict(field="P.mode", slot="E2", evidence_id="people-X")]
+    rows = read()
+    assert {s.evidence_id for s in rows if s.kind == "parameter"} == {"width-X"}
+    assert all("people-X" not in s.evidence_id for s in rows)
+    p["conflicts"][0]["field"] = "P.width"
+    assert not any(s.kind == "parameter" for s in read())
+    p["conflicts"][0]["evidence_id"] = "other"
+    assert not read()
+    p["conflicts"][0]["evidence_id"] = "people-X"
+    p["sources"]["E2"] = p["sources"]["E1"]
+    assert not read()
+
+
 def test_local_rule_identity_and_source(case):
     p, meta, read = case
     rule = dict(source=meta["source"], version=1, sku="X", closed=False, slots=[], fields=[],
