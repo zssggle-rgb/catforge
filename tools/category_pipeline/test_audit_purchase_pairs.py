@@ -12,7 +12,7 @@ from run import digest, write_state
 
 def product(sku):
     rid = sku + "/Q"
-    profile = dict(source_sha256=sku, reasons={"H": dict(role="核心", standards=[rid])},
+    profile = dict(source_sha256=sku, reasons={"H": dict(role="核心", text="理由", standards=[rid])},
                    standards={rid: dict(compare="用途", refs=["r"], codes=["v"])},
                    passages={"r": dict(slot="e", evidence_id=sku, text="结果")},
                    sources={"e": dict(title="标题", description="条件和结果", evidence_id=sku)},
@@ -118,10 +118,10 @@ class DiscoveryTests(TestCase):
 
 def archive():
     a, b = [[dict(heading="栏目", context="仅限搭配", text=s)] for s in "甲乙"]
-    return dict(schema="purchase-pair-audit-v2", publishable=False, scope={},
+    return dict(schema="purchase-pair-audit-v3", publishable=False, scope={},
                 limits={s: dict(spec=s, position=None, denied={}) for s in "ab"},
-                gaps=[dict(key=["a", "H", "b", "I"], focus=True, questions=["目的"], quotes=[a, b]),
-                      dict(key=["b", "I", "a", "H"], focus=False, questions=["目的"], quotes=[b, a])],
+                gaps=[dict(key=["a", "H", "b", "I"], reasons=["一", "二"], focus=True, questions=["目的"], quotes=[a, b]),
+                      dict(key=["b", "I", "a", "H"], reasons=["二", "一"], focus=False, questions=["目的"], quotes=[b, a])],
                 shared=[dict(key=[s, "v", t], questions=["主题"], quotes=[a, b])
                         for s, t in ("ab", "ba")])
 
@@ -138,6 +138,7 @@ class ReviewTests(TestCase):
 
         result = list(findings(entries, review(queue, answer, 3)))
         self.assertEqual(seen["purchase_forward"][0][2:], seen["purchase_reverse"][-1][2:][::-1])
+        self.assertIn({"一", "二"}, [{a[0], b[0]} for _, _, a, b in seen["purchase_forward"]])
         self.assertEqual(result[0]["label"], "P")
         self.assertNotEqual(result[0]["votes"][0]["reversed"], result[1]["votes"][0]["reversed"])
 

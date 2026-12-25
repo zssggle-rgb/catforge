@@ -157,6 +157,7 @@ def discover(frozen, basis, peers, comparison):
             quotes = [[evidence(profiles[k], ref) for ref in sorted({x.ref for x in side})]
                       for k, side in ((s, a), (t, b))]
             candidates.append(dict(key=[s, h, t, j], rank=rank, focus=focus, visible=visible, hinted=hints,
+                                   reasons=[profiles[s]["reasons"][h]["text"], profiles[t]["reasons"][j]["text"]],
                                    questions=[catalog[key]["name"] for key in keys], quotes=quotes))
         for shared in item["shared"]:
             code = shared["code"]
@@ -184,7 +185,7 @@ def extract(frozen, build, audit):
         return graph
 
     output = discover(frozen, layer("basis"), layer("peers"), layer("comparisons"))
-    return dict(schema="purchase-pair-audit-v2", scope=frozen.scope, publishable=False,
+    return dict(schema="purchase-pair-audit-v3", scope=frozen.scope, publishable=False,
                 sources=[frozen.pin, pin, sha], program=digest(Path(__file__)),
                 reader=digest(Path(__file__).with_name("observe_purchase_pairs.mjs")), **output)
 
