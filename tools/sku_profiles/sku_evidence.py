@@ -50,7 +50,11 @@ def generate(src: Material) -> Candidate:
                 values = (data["title"], data["description"])
                 if all((v.strip() if isinstance(v, str) else v) in src.mapping["fact_rules"]["unknown_values"]
                        for v in values):
-                    gaps[ref] = dict(state="unknown", reason="仅有栏目标签，不能作为产品承诺")
+                    # Keep the source pointer, but a label alone cannot supply a quotation.
+                    projected["source_slots"].pop(ref, None)
+                    gaps[ref] = dict(state="unknown", reason="仅有栏目标签，不能作为产品承诺",
+                                     node=src.nodes[ref]["id"], row=src.statements[sp["row_id"]],
+                                     columns=columns, raw={k: src.statements[c] for k, c in columns.items()})
     for ref, entry in projected["source_slots"].items():
         node = src.nodes.get(ref)
         if node is None:

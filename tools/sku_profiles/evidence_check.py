@@ -30,6 +30,7 @@ def _reference(src: Material):
         return (value.strip() if isinstance(value, str) else value) in unknown
 
     slots, params, origins, gaps = {}, {}, {}, {}
+    label_only = set()
     row = src.statements
     rid = row[sp["row_id"]]
     for group in sp["slot_groups"]:
@@ -50,14 +51,17 @@ def _reference(src: Material):
                     and node["evidence"] == dict(source_table=sp["table"], row_id=rid, slot=number)
                     and all(k in node["data"] and packed(node["data"][k]) == packed(v) for k, v in expected.items()),
                     f"厂家原始行与图中证据冲突或缺失，待核 {ref}")
+            if missing(texts["title"]) and missing(texts["description"]):
+                label_only.add(ref)
+                gaps[ref] = dict(state="unknown", reason="仅有栏目标签，不能作为产品承诺",
+                                 node=node["id"], row=rid, columns=cols, raw=texts)
+                continue
             slots[ref] = dict(kind=group["output_kind"], row_id=rid, slot=number, role=group["role"],
                               title=texts["title"], description=texts["description"],
                               evidence_id=f"{sp['table'].split('.')[-1]}:{rid}:{number}")
             origins[ref] = dict(node=node["id"], source_file_id=ident["manifest"], raw_row_id=rid,
                                 table=sp["table"], time=expected["source_time"], period=expected["period"],
                                 tag=texts["tag"], columns=cols, anchors=_positions(texts["title"], texts["description"]))
-            if missing(texts["title"]) and missing(texts["description"]):
-                gaps[ref] = {"state": "unknown", "reason": "仅有栏目标签，不能作为产品承诺"}
 
     for field in dim["parameter_fields"]:
         ref = "P." + field
@@ -79,7 +83,7 @@ def _reference(src: Material):
                             table=dim["table"], time=source_time, field=field, definition=definition,
                             unit=term.get("unit") if definition == "已确认" else None,
                             state="explicit_negative" if value == "否" or value is False else "recorded")
-    require(origins.keys() == src.nodes.keys(), "发现额外图节点，核对空值或配置范围")
+    require(origins.keys() | label_only == src.nodes.keys(), "发现额外图节点，核对空值或配置范围")
     return dict(identity=ident, source_slots=slots, parameters=params, origins=origins, unknown=gaps), gaps
 
 

@@ -104,6 +104,31 @@ class SourceTests(unittest.TestCase):
                          [["title", 0, 1, "甲"], ["description", 0, 1, "甲"], ["description", 2, 3, "乙"],
                           ["description", 4, 5, "甲"]])
 
+    def test_label_only_is_traceable_but_cannot_supply_evidence(self):
+        src = load_material(self.args)
+        node = src.nodes["E7"]
+        for title, body in (("", ""), (" - ", None), ("", "甲"), ("甲", "")):
+            with self.subTest(title=title, body=body):
+                src.statements.update(h7=title, d7=body)
+                node["data"].update(title=title, description=body)
+                src.product["statements"][0].update(title=title, description=body)
+                result = generate(src)
+                self.assertEqual(inspect_candidate(src, result)["status"], "verified")
+                if "甲" in (title, body):
+                    self.assertNotIn("E7", result["unknown"])
+                    self.assertTrue(result["origins"]["E7"]["anchors"])
+                    continue
+                self.assertNotIn("E7", result["source_slots"])
+                self.assertNotIn("E7", result["origins"])
+                gap = result["unknown"]["E7"]
+                self.assertEqual((gap["node"], gap["row"], gap["raw"]["tag"]), (node["id"], 2, "tag"))
+                bad = deepcopy(result)
+                bad["source_slots"]["E7"] = dict(src.product["statements"][0])
+                self.assertEqual(repair(src, bad), result)
+        src.statements.update(h7="", d7="")
+        with self.assertRaisesRegex(ValueError, "冲突"):
+            inspect_candidate(src, result)
+
     def test_bad_inventory_does_not_poison_checker(self):
         src = load_material(self.args)
         baseline = generate(src)
