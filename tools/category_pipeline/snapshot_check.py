@@ -94,6 +94,23 @@ def _product(data, s, index, counts):
         counts["other_searchable"] += item["role"] != "核心" and bool(links[h])
 
 
+def _check_reading(row, answer, left, right):
+    refs = answer["right_refs"]
+    basis = answer["basis"]
+    require(row == dict(basis=basis, refs=sorted(refs)) and set(refs) <= right.keys(),
+            "对手引用或归属改变")
+    if basis == "reported":
+        # Only paired manufacturer declarations. Never count them as established advantages.
+        rates = answer["rates"]
+        require(refs and rates and {item["right"][0] for item in rates} == set(refs)
+                and all(item["status"] == "conditions_unverified" and item["unit"] and item["subject"]
+                        and item["left"][0] in left and item["left"][0] in answer["left_refs"]
+                        for item in rates), "厂家标称比较缺少双方依据或条件限制")
+        return "reported"
+    require(bool(refs) == (basis in {"standard", "benefit", "local"}), "对手原文或线索被错误提升")
+    return "direct" if refs else "unknown" if basis == "unknown" else "lead"
+
+
 def _peers(data, s, index, counts):
     tracking = data.peers["tracking"]
     expected = [x["sku"] for x in tracking["main"][s]]
@@ -114,13 +131,8 @@ def _peers(data, s, index, counts):
                 "对手或核心比较范围不一致")
         counts["pairs"] += 1
         for h, r in rows.items():
-            answer = pair["reasons"][h]
-            refs = answer["right_refs"]
-            basis = answer["basis"]
-            require(r == dict(basis=basis, refs=sorted(refs))
-                    and set(refs) <= data.basis["profiles"][t]["passages"].keys()
-                    and bool(refs) == (basis in {"standard", "benefit", "local"}), "对手原文或线索被错误提升")
-            counts["direct" if refs else "unknown" if basis == "unknown" else "lead"] += 1
+            counts[_check_reading(r, pair["reasons"][h], data.basis["profiles"][s]["passages"],
+                                  data.basis["profiles"][t]["passages"])] += 1
 
 
 def verify(graph: Snapshot, data: Sources, keys: list[str]) -> dict:

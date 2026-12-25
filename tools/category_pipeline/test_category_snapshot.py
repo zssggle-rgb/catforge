@@ -53,6 +53,23 @@ def submit(agent, workspace, folder, name, phase, payload, **kwargs):
 
 
 class SnapshotTests(TestCase):
+    def test_declared_measurements_preserve_both_sources_and_conditions(self):
+        rate = dict(left=["a", "2"], right=["b", "3"], unit="h", subject="续航",
+                    status="conditions_unverified")
+        answer = dict(basis="reported", left_refs=["a"], right_refs=["b"], rates=[rate])
+        row = dict(basis="reported", refs=["b"])
+        left, right = {"a": {}}, {"b": {}, "c": {}}
+        self.assertEqual(check._check_reading(row, answer, left, right), "reported")
+        for change in (dict(rates=[]), dict(left_refs=[]), dict(rates=[dict(rate, status="verified")]),
+                       dict(rates=[dict(rate, right=["c", "2"])]), dict(rates=[dict(rate, unit="")])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check._check_reading(row, dict(answer, **change), left, right)
+        for a, b in (({}, right), (left, {})):
+            with self.assertRaises(ValueError):
+                check._check_reading(row, answer, a, b)
+        with self.assertRaises(ValueError):
+            check._check_reading(dict(row, basis="topic"), dict(answer, basis="topic"), left, right)
+
     def setUp(self):
         d = TemporaryDirectory()
         self.addCleanup(d.cleanup)
