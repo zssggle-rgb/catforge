@@ -10,6 +10,25 @@ from run import digest, write_state
 
 
 class ReplayTests(TestCase):
+    def test_replay_only_adds_pinned_use_decisions(self):
+        with TemporaryDirectory() as root:
+            path, dictionary = Path(root) / "audit.json", Path(root) / "dictionary.json"
+            write_state(dictionary, dict(category_code="demo", project_id="p", version="v", fields={}))
+            scope = dict(category_code="demo", project_id="p", version="v", dictionary_sha256=digest(dictionary))
+            write_state(path, dict(votes={}, uses={}, requirements={}, uses_sha256="receipt"))
+            pins = (path, digest(path), "graph")
+            data = dict(scope=scope, audit=dict(votes={}))
+            for altered in (dict(data, audit=dict(votes={"changed": []})),
+                            dict(data, scope=dict(scope, project_id="other"))):
+                with self.assertRaises(ValueError):
+                    job.apply_use_audit(altered, pins, dictionary)
+            job.apply_use_audit(data, pins, dictionary)
+            self.assertEqual(data["audit"], job.read(path))
+            self.assertEqual(data["use_fields"], {})
+            write_state(path, {})
+            with self.assertRaises(ValueError):
+                job.apply_use_audit(data, pins, dictionary)
+
     def test_pin_and_identity(self):
         with TemporaryDirectory() as root:
             root = Path(root)

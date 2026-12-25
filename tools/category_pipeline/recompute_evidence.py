@@ -71,8 +71,9 @@ class Frozen:
 
 
 class Candidate:
-    def __init__(self, frozen, root):
+    def __init__(self, frozen, root, use_audit=None):
         self.root = root
+        self.use_audit = use_audit
         root.mkdir(exist_ok=False)
         self.frozen = frozen
         self.files = {}
@@ -96,7 +97,22 @@ class Candidate:
             require(digest(self.root / (name + ".json")) == sha, "验收后产物发生变化")
         write_state(self.root / "isolated.json", dict(schema="scope-recompute-qa-v1",
             source=self.frozen.pin, scope=self.frozen.scope, files=self.files, checks=self.checks,
-            program=digest(Path(__file__)), publishable=False))
+            program=digest(Path(__file__)), publishable=False,
+            use_pins=list(self.use_audit[1:]) if self.use_audit else None))
+
+
+def apply_use_audit(data, pins, dictionary):
+    """Replay only the new use decisions. Do not replace votes, topics or recoveries."""
+    path, sha, expected = pins
+    require(sha and expected and data["scope"].get("dictionary_sha256"), "缺用途或字典摘要")
+    sealed = read(Path(path), sha)
+    added = {"uses", "requirements", "uses_sha256"}
+    require(added <= sealed.keys() and {k: v for k, v in sealed.items() if k not in added} == data["audit"],
+            "封存用途审核与原战场依据不一致")
+    fields = read(dictionary, data["scope"]["dictionary_sha256"])
+    require(all(fields[k] == data["scope"][k] for k in ("category_code", "project_id", "version")),
+            "用途字典错版")
+    data.update(audit=sealed, use_fields=fields["fields"])
 
 
 def membership(frozen, out):
@@ -130,8 +146,11 @@ def membership(frozen, out):
         whole = data["docs"][s]["groups"]["reasons"]["value"]["whole"]
         audit["recoveries"][s] = {h: r for h, r in rows.items() if whole[h]["role"] == "核心"
                                   and r["ref"] in whole[h]["sources"]}
+    if out.use_audit:
+        apply_use_audit(data, out.use_audit, Path(base["facts"]).parents[1] / "field-dictionary.json")
     fields = field_markets.project(data, audit["topics"], audit["votes"])
     pin = out.save("purposes", fields, field_audit.verify(fields, data))
+    require(not out.use_audit or pin == out.use_audit[2], "用途图与预验收图不符")
     ranking.update(purposes=fields, docs=data["docs"], comparison=data["comparison"], pin=pin)
     peers = peer_links.generate(ranking, None, 1)
     peer_pin = out.save("peers", peers, peer_verify.verify(peers, ranking))
@@ -263,8 +282,9 @@ if __name__ == "__main__":
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("sha256")
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--use-audit", nargs=3, metavar=("AUDIT", "AUDIT_SHA", "GRAPH_SHA"))
     args = parser.parse_args()
     source = Frozen(args.snapshot, args.sha256)
-    target = Candidate(source, args.destination)
+    target = Candidate(source, args.destination, args.use_audit)
     recompute(source, target)
     target.finish()

@@ -1,7 +1,9 @@
 """A historical lead follows one directed pair, never the slot at rank one."""
 from unittest import TestCase
+from unittest.mock import patch
+from types import SimpleNamespace
 
-from replay_choice_roles import trace
+from replay_choice_roles import checked_history, trace
 
 
 def case(rank=1, active=(), strict=False, in_pool=True):
@@ -21,6 +23,18 @@ def case(rank=1, active=(), strict=False, in_pool=True):
 
 
 class TraceTests(TestCase):
+    def test_checked_history_cannot_mix_shortlists(self):
+        source = SimpleNamespace(scope={}, pin="source")
+        report = dict(reconstructed="old", source="source", scope={}, publishable=False)
+        with patch("replay_choice_roles.read", return_value=report):
+            with self.assertRaises(ValueError):
+                checked_history(source, ("report", "sha"), ("build", "new"), {}, {})
+            with self.assertRaises(ValueError):
+                checked_history(source, ("report", ""), ("build", "old"), {}, {})
+            report["publishable"] = True
+            with self.assertRaises(ValueError):
+                checked_history(source, ("report", "sha"), ("build", "old"), {}, {})
+
     def test_distinguishes_fresh_support_from_reuse(self):
         row, = trace(*case(active=["key", "changed"]))
         self.assertEqual((row["previous"], row["retained"], row["added"]), (["key"], ["key"], ["changed"]))

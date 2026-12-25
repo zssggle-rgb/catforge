@@ -72,7 +72,33 @@ def _previous(source, path, sha, docs, needs):
     return graph, votes, item["model"]
 
 
-def run(source, rebuild, history, calls, out):
+def checked_history(source, history, build, docs, needs):
+    """Compare against a previously checked shortlist instead of the initial roster."""
+    report, sha = history
+    base, pin = build
+    require(pin and sha, "缺少历史重算凭据")
+    item = read(report, sha)
+    record = read(base, pin)
+    require(item["reconstructed"] == pin and item["source"] == record["source"] == source.pin
+            and item["scope"] == record["scope"] == source.scope
+            and item["publishable"] is False and record["publishable"] is False, "历史比较验收错版")
+    graph = read(report.with_name("basis.json"), item["files"]["basis"])
+    votes = read(report.with_name("reviews.json"), item["files"]["reviews"])
+    refs = graph["source"]
+    require(refs["reviews"] == item["files"]["reviews"] and refs["needs"] == source.assets["needs"]["files"]["graph"]
+            and refs["diff"] == record["files"]["differences"]
+            and refs["grounding"] == record["files"]["grounding"], "历史引用链不一致")
+
+    def load(key):
+        return read(base.with_name(key + ".json"), record["files"][key])
+
+    data = dict(scope=source.scope, docs=docs, nodes=load("peers")["nodes"], facts=load("facts"),
+                ground=load("grounding"), diff=load("differences"), pins=refs, needs=needs, choice_reviews=votes)
+    require(driver_basis_check.verify(graph, data, sorted(docs)) == item["counts"], "上一版主竞品证据复验失败")
+    return graph, votes
+
+
+def run(source, rebuild, history, calls, out, previous_build=None, model=None):
     """Recheck both snapshots. No model request, no write to either input."""
     out.mkdir(exist_ok=False)
     path, sha = rebuild
@@ -88,7 +114,11 @@ def run(source, rebuild, history, calls, out):
 
     docs, needs = source.originals(), source.load("needs")
     keys = sorted(docs)
-    old, votes, model = _previous(source, *history, docs, needs)
+    if previous_build:
+        require(model, "须明确比较判读缓存的模型版本")
+        old, votes = checked_history(source, history, previous_build, docs, needs)
+    else:
+        old, votes, model = _previous(source, *history, docs, needs)
     peers, basis = load("peers"), load("basis")
     data = dict(scope=source.scope, docs=docs, nodes=peers["nodes"], facts=load("facts"),
                 ground=load("grounding"), diff=load("differences"), pins=basis["source"])
@@ -128,7 +158,8 @@ def run(source, rebuild, history, calls, out):
     files["emerging"] = seal(out / "emerging.json", trend)
     report = dict(scope=source.scope, source=source.pin, reconstructed=sha, previous=history[1],
                   program=digest(Path(__file__)), files=files, counts=counts, emerging=checked,
-                  matched=len(retained), pending=len(pending), replayed=len(additional), publishable=False)
+                  matched=len(retained), pending=len(pending), replayed=len(additional), publishable=False,
+                  previous_build=previous_build[1] if previous_build else None, model=model)
     print(seal(out / "audit.json", report), len(rows), len(retained), len(additional),
           Counter(row["rank"] for row in directions), flush=True)
 
@@ -138,7 +169,10 @@ if __name__ == "__main__":
     for key in ("source", "rebuild", "history"):
         parser.add_argument("--" + key, nargs=2, required=True, metavar=("FILE", "SHA256"))
     parser.add_argument("--calls", type=Path, required=True)
+    parser.add_argument("--previous-build", nargs=2, metavar=("FILE", "SHA256"))
+    parser.add_argument("--model")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     run(recompute_evidence.Frozen(Path(args.source[0]), args.source[1]),
-        (Path(args.rebuild[0]), args.rebuild[1]), (Path(args.history[0]), args.history[1]), args.calls, args.out)
+        (Path(args.rebuild[0]), args.rebuild[1]), (Path(args.history[0]), args.history[1]), args.calls, args.out,
+        (Path(args.previous_build[0]), args.previous_build[1]) if args.previous_build else None, args.model)
