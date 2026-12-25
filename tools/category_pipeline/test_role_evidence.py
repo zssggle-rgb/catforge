@@ -116,6 +116,29 @@ class Grounding(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build.propose(self.data, lambda *args: answer)
 
+    def test_balanced_pages_cover_each_factor_once_per_view(self):
+        for size in (0, 1, 64, 65, 129):
+            with self.subTest(size=size):
+                data = dict(self.data, drivers={str(i): dict(name=str(i)) for i in range(size)})
+                pages = {f"driver_scope_{i}": [] for i in range(len(build.VIEWS))}
+
+                def record(stage, prompt, payload):
+                    factors = payload["factors"]
+                    pages[stage].append(list(factors.values()))
+                    return dict(rows={k: [] for k in factors})
+
+                votes = build.propose(data, record)
+                for view, vote in enumerate(votes):
+                    batches = pages[f"driver_scope_{view}"]
+                    self.assertEqual(len(batches), (size + 63) // 64)
+                    self.assertEqual([k for batch in batches for k in batch],
+                                     sorted(data["drivers"], reverse=view == 1))
+                    self.assertEqual(vote, {k: [] for k in data["drivers"]})
+                    if batches:
+                        sizes = list(map(len, batches))
+                        self.assertLessEqual(max(sizes), 64)
+                        self.assertLessEqual(max(sizes) - min(sizes), 1)
+
     def test_invalid_votes(self):
         def mixed(stage, prompt, payload):
             answer = ask(stage, prompt, payload)

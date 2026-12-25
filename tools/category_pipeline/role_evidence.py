@@ -47,7 +47,8 @@ def propose(data, ask):
         payload = dict(factors={str(i): data["drivers"][k]["name"] for i, k in enumerate(ids, 1)},
                        purposes={str(i): [data["topics"][q][x] for x in ("name", "question", "compare")]
                                  for i, q in enumerate(topics, 1)})
-        answer = ask("driver_scope_" + str(view), VIEWS[view] + PROMPT, payload)
+        scope = f"本页只回答 factors 中的 {len(ids)} 个因素，行号为 1 至 {len(ids)}。purposes 只用于选取答案。"
+        answer = ask("driver_scope_" + str(view), VIEWS[view] + PROMPT + scope, payload)
         rows = answer.get("rows") if isinstance(answer, dict) else None
         require(isinstance(rows, dict) and rows and rows.keys() <= payload["factors"].keys(), "目录为空或越界")
         result = {}
@@ -64,8 +65,13 @@ def propose(data, ask):
     def one(view):
         ids = sorted(data["drivers"], reverse=view == 1)
         result = {}
-        for start in range(0, len(ids), PAGE_SIZE):
-            result.update(page(view, ids[start:start + PAGE_SIZE]))
+        # Balance the same number of requests so the last page isn't a tiny
+        # list of factors next to a much larger, separately numbered purpose list.
+        pages = (len(ids) + PAGE_SIZE - 1) // PAGE_SIZE
+        for index in range(pages):
+            start = index * len(ids) // pages
+            stop = (index + 1) * len(ids) // pages
+            result.update(page(view, ids[start:stop]))
         return result
 
     with ThreadPoolExecutor(max_workers=len(VIEWS)) as pool:
