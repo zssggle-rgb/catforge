@@ -10,6 +10,7 @@ from check_evidence_scope import expected
 from check_value_comparison import check_sources
 from expert_pack import scope_products
 from intake import read, require
+from purpose_use import _labels, _negative
 from recompute_evidence import Frozen
 from run import digest, write_state
 
@@ -101,13 +102,21 @@ def observe(frozen, profiles, docs, axes, pairs):
     command = ["node", str(Path(__file__).with_name("observe_purchase_pairs.mjs"))]
     result = subprocess.run(command, input=json.dumps(dict(products=products, axes=axes, pairs=pairs),
                             ensure_ascii=False), capture_output=True, text=True, check=True, timeout=180)
-    return json.loads(result.stdout)
+    limits = {}
+    for sku, p in profiles.items():
+        fields = _labels(docs[sku]["groups"]["facts"]["value"], dictionary["fields"])
+        limits[sku] = dict(spec=p["market"].get("spec"), position=(p.get("position") or {}).get("text"),
+                           denied={k: v for k, v in fields.items() if _negative(v[1])})
+    return json.loads(result.stdout), limits
 
 
 def evidence(profile, ref):
     row = profile["passages"][ref]
+    source = profile["sources"][row["slot"]]
+    require(row["evidence_id"] == source["evidence_id"] and row["text"] and
+            any(row["text"] in (source.get(k) or "") for k in ("title", "description")), "引文与原栏不符")
     return dict(ref=ref, source=row["evidence_id"], text=row["text"],
-                heading=profile["sources"][row["slot"]].get("title"))
+                heading=source.get("title"), context=source.get("description"))
 
 
 def example(profile, full, code, needs):
@@ -135,7 +144,7 @@ def discover(frozen, basis, peers, comparison):
                 and sorted(p["relation"]["rank"] for p in directions[s].values()) == list(range(1, len(main[s])+1)),
                 "有向主榜缺项或排序错位")
     pairs = [(s, t) for s in sorted(directions) for t in sorted(directions[s])]
-    observed = observe(frozen, profiles, docs, basis["catalogue"], pairs)
+    observed, limits = observe(frozen, profiles, docs, basis["catalogue"], pairs)
     require([(x["s"], x["t"]) for x in observed["results"]] == pairs, "专家回放少对或串款")
     for item in observed["results"]:
         s, t = item["s"], item["t"]
@@ -155,7 +164,7 @@ def discover(frozen, basis, peers, comparison):
                               for k, ref in zip((s, t), shared["refs"], strict=True)]
             assertions.append(dict(key=[s, code, t], rank=rank, aligned=bool(x & y),
                                    questions=[basis["catalogue"][code]], quotes=[[a], [b]]))
-    return dict(products=len(docs), directions=len(pairs), gaps=candidates, shared=assertions)
+    return dict(products=len(docs), directions=len(pairs), limits=limits, gaps=candidates, shared=assertions)
 
 
 def extract(frozen, build, audit):
@@ -175,7 +184,7 @@ def extract(frozen, build, audit):
         return graph
 
     output = discover(frozen, layer("basis"), layer("peers"), layer("comparisons"))
-    return dict(schema="purchase-pair-audit-v1", scope=frozen.scope, publishable=False,
+    return dict(schema="purchase-pair-audit-v2", scope=frozen.scope, publishable=False,
                 sources=[frozen.pin, pin, sha], program=digest(Path(__file__)),
                 reader=digest(Path(__file__).with_name("observe_purchase_pairs.mjs")), **output)
 
