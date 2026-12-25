@@ -77,7 +77,7 @@ export function actionOptions(inputs, facts, goal) {
         const claims = sku => inputs.products.find(p=>p.sku===sku)?.sources.filter(v=>v.kind==="claim") ?? [];
         const right = claims(f.sku);
         if (claims(own).some(x=>right.some(y=>!inputs.axes ||
-          comparable({...x,sku:own},{...y,sku:f.sku},inputs.axes)))) add("message",ref,pair);
+          comparable({...x,sku:own},{...y,sku:f.sku},inputs.axes,inputs.outcomes?.[f.sku])))) add("message",ref,pair);
       }
     }
   }

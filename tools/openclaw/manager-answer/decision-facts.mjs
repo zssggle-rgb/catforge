@@ -112,7 +112,7 @@ export function assembleFacts(data, model, goal) {
   }
   const scope = { ...data.scope, sku: own.sku, version: data.version, edition, weeks, goal, segment };
   const context = { key: digest(["action-review-v4",scope,inputs]), scope, facts, sources,
-    axes:inputs.axes, places:data.position?.places?.filter(p=>p.market===segment) ?? [],
+    axes:inputs.axes, outcomes:inputs.outcomes, places:data.position?.places?.filter(p=>p.market===segment) ?? [],
     options:actionOptions(inputs,facts,goal), products:Object.fromEntries(products.map(p=>[p.sku,p.model])),
     stress:stressTest(inputs,goal), model: own.model };
   context.brief = prepareReview(context,inputs);

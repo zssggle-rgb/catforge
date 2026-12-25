@@ -2,6 +2,7 @@
 // reference numbers, weights, discounts or operating actions.
 import { createHash } from "node:crypto";
 import { indexPurchases, profileFor } from "./purchase-index.mjs";
+import { compareValues, outcomeTexts } from "./value-comparison.mjs";
 
 const hash = s=>createHash("sha256").update(JSON.stringify(s)).digest("hex");
 const sorted = xs=>[...new Set(xs)].sort();
@@ -66,6 +67,8 @@ export function preparePurchases(ctx, inputs) {
     const view = {A:brief(a), B:brief(b), relation:row.role, shared:row.common,
       registration:fields.map(({label,a,b})=>[label,a,b]), markets:row.markets};
     if (headings.length) view.sharedManufacturerClaims = sorted(headings.map(h=>h.text));
+    if (ctx.outcomes?.[row.sku])
+      view.reviewedQuestions = outcomeTexts(compareValues(ctx,row.sku),ctx.sources).map(r=>r.text);
     const key = hash([version,ctx.scope,row.sku,view]);
     pairs[row.sku] = {key,a,b,fields,headings,view};
   }

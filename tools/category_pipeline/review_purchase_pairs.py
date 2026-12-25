@@ -24,12 +24,12 @@ D 同一具体结果是双方明确主张。数字、手段、次要细节不同
 VIEWS = ("从买家实际需要的结果出发。", "独立检查能否替代，尤其留意足以否定替代的事实。")
 
 
-def tasks(archive):
+def tasks(archive, full=False):
     """Review all sparse comparisons and existing examples in the most exposed directions."""
     focus = {tuple(g["key"][::2]) for g in archive["gaps"] if g["focus"]}
     for kind in ("gaps", "shared"):
         for entry in archive[kind]:
-            if kind == "shared" and tuple(entry["key"][::2]) not in focus:
+            if not full and kind == "shared" and tuple(entry["key"][::2]) not in focus:
                 continue
             yield kind, entry
 
@@ -43,10 +43,10 @@ def material(limits, quotes):
             [[title, context, texts] for (title, context), texts in sections.items()]]
 
 
-def prepare(archive):
+def prepare(archive, full=False):
     entries, queue = [], {}
     seen = set()
-    for kind, entry in tasks(archive):
+    for kind, entry in tasks(archive, full):
         identity = tuple(entry["key"])
         require(identity not in seen and identity[0] != identity[2], "重复或自比")
         seen.add(identity)

@@ -1,6 +1,6 @@
 // All three reviewers see the same small, source-bound comparison. A citation
 // belongs to one pair, never to all products sharing a category label.
-import { compareValues } from "./value-comparison.mjs";
+import { compareValues, outcomeTexts } from "./value-comparison.mjs";
 import { pairScope, followUp } from "./action-options.mjs";
 
 function evidence(pair, sources) {
@@ -69,6 +69,7 @@ export function prepareReview(ctx,inputs) {
       const key = "P"+(Object.keys(pairs).length+1);
       const claims = Object.fromEntries(Object.entries(items).map(([id,v])=>[id,v.text]));
       values[key] = {partner:ctx.products[sku],fieldChecks:fieldChecks(items,ctx.sources),items:claims,
+        ...(pair?.outcomes?.length ? {purchaseQuestions:outcomeTexts(pair,ctx.sources).map(r=>r.text)} : {}),
         unresolved:pair?.shared.filter(r=>!r.example).map(r=>r.name) ?? [],
         possibleOverlap:pair?.recheck.map(r=>r.labels.join(" / ")) ?? []};
       pairs[sku] = {key,pair,items};

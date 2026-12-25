@@ -13,6 +13,7 @@ from .category_grounding import Route, build_routes
 from .decision_evidence import ValueSource, project_sources
 from .evidence_scope import bind as bind_scope
 from .purchase_context import PurchaseContext, purchase_context
+from .purchase_outcomes import Outcome, bind_outcomes
 from .release import Snapshot
 
 LAYERS = frozenset("snapshot emerging basis differences roles facts comparisons grounding peers "
@@ -70,6 +71,7 @@ class CategoryPack:
     check_digest: str | None = None
     decision_sources: dict[str, tuple[ValueSource, ...]] = field(default_factory=dict)
     purchase_contexts: dict[str, PurchaseContext | None] = field(default_factory=dict)
+    outcomes: dict[tuple[str, str], tuple[Outcome, ...]] = field(default_factory=dict)
 
     def check_current(self):
         for path, before in self.stamps.items():
@@ -161,7 +163,7 @@ def bind(snapshot: Snapshot, path: Path, digest: str, *, review: FilePin | None 
         apply_review(manifest, digest, cards, differences, _read(review.path, review.sha256, stamps))
         version.append(check_digest)
     pack = CategoryPack(manifest.edition, digest, stamps, cards, broad, differences, topics, drivers, weeks,
-                        routes, check_digest, evidence, contexts)
+                        routes, check_digest, evidence, contexts, bind_outcomes(root, cards, evidence))
     result = replace(snapshot, version=canonical_hash(version),
                      category_pack=pack, catalog=catalog, knowledge=index, choices=choices,
                      rankings=rankings, market_bands=None)
