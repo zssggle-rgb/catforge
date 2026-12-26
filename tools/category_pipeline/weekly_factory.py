@@ -84,6 +84,10 @@ def build(plan, target, mode):
         result, _ = chain_stages.refresh_relations(updated, before)
     else:
         result = compute.rebuild(updated)
+    return derive(plan, target, mode, frozen, active, updated, result, ledger, stats)
+
+
+def derive(plan, target, mode, frozen, active, updated, result, ledger, stats):
     counts = chain_check.verify_relations(result, updated)
     out = replay.Candidate(frozen, target)
     for k in ("peers", "purposes"):
