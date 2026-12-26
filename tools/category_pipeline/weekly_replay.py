@@ -106,6 +106,9 @@ def refresh(plan, frozen, data, previous, mode):
     nodes, ledger, stats = observations(cfg, batch, roster)
     rows = (data["weekly"] if incremental else []) + [n["data"] for n in nodes]
     require(indexed(rows) == indexed(certified), "独立汇总与周成交不符")
+    # Archived JSONL sorts object keys. Preserve list order and exact decimal
+    # strings, but serialize freshly aggregated observations the same way.
+    rows = [dict(sorted(r.items())) for r in rows]
     print(mode, stats, flush=True)
     return dict(data, config=config, weekly=rows, roster=roster), ledger, stats
 
@@ -117,6 +120,7 @@ def build(plan, dest, mode):
     frozen = source(plan)
     data, previous = baseline(frozen)
     updated, ledger, stats = refresh(plan, frozen, data, previous, mode)
+
     def relations(inputs, before):
         if mode == "incremental":
             return chain_stages.refresh_relations(inputs, before)

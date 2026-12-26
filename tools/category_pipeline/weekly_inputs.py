@@ -81,6 +81,7 @@ def _category(entry, files, checkpoint, report, folder):
     manifest = pinned(pack)
     snapshot = read(root / "snapshot.json", manifest["files"]["snapshot.json"])
     require(manifest["edition"] == entry["edition"] == snapshot["edition"]
+            == fingerprint([snapshot["scope"], snapshot["assets"]])
             and manifest["version"] == snapshot["scope"]["version"], "专家图与装载清单错版")
     for k in ("project_id", "category_code", "instance", "source_id"):
         require(release["scope"][k] == entry[k] == cert[k], "跨实例或来源")
@@ -96,6 +97,7 @@ def _category(entry, files, checkpoint, report, folder):
     own, peers = set(grant["own"]), set(grant["competitors"])
     allowed = own | peers
     require(not own & peers and len(allowed) == len(weekly["roster"]) == report["approved"]
+            and len(own) == len(grant["own"]) and len(peers) == len(grant["competitors"])
             and allowed == {r["model_code"] for r in weekly["roster"]}
             and allowed <= snapshot["products"].keys() | set(snapshot["coverage"]["market_only"]),
             "授权与批准范围不符")
@@ -109,7 +111,7 @@ def _category(entry, files, checkpoint, report, folder):
         require(fingerprint(pool) == read(history)["summary"]["supplement_digest"]
                 and fingerprint(read(history)) == event, "批准画像底稿不符")
         basis = read(root / "basis.json", manifest["files"]["basis.json"])
-        require(basis["scope"] == snapshot["scope"] and all(
+        require(basis["scope"] == snapshot["scope"] and basis["profiles"].keys() == snapshot["products"].keys() and all(
             b["source_sha256"] == snapshot["products"][s]["source"] for s, b in basis["profiles"].items()),
             "画像错版")
         items = pending_items(report, packet, pool["pool"]["profiles"], basis["profiles"], allowed)
@@ -128,7 +130,7 @@ def reconcile(plan):
     rows = registry["entries"]
     require(registry["schema"] == "category-registry-v1" and result["job"] == "profiles"
             and result["status"] == "unchanged" and Path(result["path"]) == folder
-            and len(rows) == len(reports) and {r["category_code"] for r in rows}
+            and plan["category_code"] in reports and len(rows) == len(reports) and {r["category_code"] for r in rows}
             == reports.keys() == checkpoint.keys() == plan["categories"].keys(), "批次或品类范围不符")
     result = {}
     for entry in rows:
