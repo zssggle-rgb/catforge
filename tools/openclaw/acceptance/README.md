@@ -1,0 +1,39 @@
+# 经营答复独立验收 v1
+
+供 [#386](https://github.com/zssggle-rgb/catforge/issues/386) 隔离验收使用。先封存经营目的检查通过的答复和同期诊断回执，核对清单摘要。工具只读私有材料，正式问答、MCP、建图、聊天投递都不引用它。保留同一提问的重复结果，禁止把题号、专家标签或变更说明交给审查模型。
+
+## 输入
+
+以下文件均为隔离环境内的 JSON，勿提交样本、凭据或答复。外层清单负责来源真实性，运行前核对摘要。程序不重新确认用户身份或获取权限。
+
+- `records.json` 是按验收顺序排列的数组，元素含原始 prompt、第二组已核对的 plan、evidence 及 answer。审查可见的 headline、判断依据、适用边界及 action。对照题只变一个可见字段或 decision 的一项结构信息。主动撤回的字段不复审。封存原答保持只读。
+- `graph.json` 的 responses 是按请求保存的同版诊断回执对象。用 analysis_id 关联，核对实例内的版本、品类、主体、证据范围及交易摘要。每份诊断包含八周 decision_inputs，缺报保留未知，份额仅对固定成员计算。
+- `census.json` 是可选的同版全组回查数组，无数据传空数组。每项提供 sku、edition、channel、totals、rank。rank 每项含 sku、model 和 nums。totals 与 nums 都按前四周、近期前两周、近期后两周、末周的顺序存放销量。须从同批授权资料取得全组，核对渠道、版本、成员、合计及可见成员量。总量无法对账时保留待核。未提供全组时不推断其他成员的排名。指定双方时不引入其他型号。
+
+## 执行
+
+在私有隔离目录执行。将 QA 指向本目录，OC_ROOT 指向项目已有 OpenClaw SDK 根目录。准备和重放均不联网。
+
+```sh
+umask 077
+node "$QA/business-replay.mjs" records.json graph.json census.json > requests.json
+node "$QA/business-replay.mjs" records.json graph.json census.json reviews.json > scores.json
+```
+
+首次在两条命令之间由已授权的无工具审查进程处理 requests.json。每个请求独立，无聊天历史。可以按请求摘要分批，按 digest 合并，不允许对同一摘要挑选更喜欢的答复。项目测试机通过服务管理器注入模型配置和获准的模型环境变量，使用 SDK 适配器的命令如下。
+
+```sh
+node "$QA/business-judge.mjs" "$OC_ROOT" < requests.json > reviews.jsonl
+node --input-type=module -e 'import {readFileSync} from "node:fs";console.log(JSON.stringify(readFileSync(0,"utf8").split("\n").filter(Boolean).map(JSON.parse)))' < reviews.jsonl > reviews.json
+```
+
+`reviews.json` 是含 digest 和 body 的数组，body 为审查返回的 JSON 文本。封存首次完整响应供重复验收。超时可只补缺失项。仅使用已授权服务，不提供图谱访问令牌。单测注入模拟响应，不调用外部模型。
+
+## 结果
+
+`business-audit-v1` 按输入顺序保留样本摘要、作用域、审阅摘要和原始发现。每条发现绑定 field、code、impact、refs 和 why。F 为输入证据，Q 为原问，M 为独立交易计算，W 为市场及业务周。审查者不参与生成。observations 是可复核的计算线索，涵盖销量仅差一个单位、价差由本品主导、价差扩大同时量份下行、末周分母敏感和跟踪范围外的异动。线索不能计作发现，更不能直接认定为因果或转单。
+
+- usable 表示本次未发现需处理的判断。qualify 保留主要结论并提示局部补证。
+- revise 指至少一个字段被审查者建议修订，须由业务验收者确认。修改理由不必改变决定。limited 保留原有局部限制或退回事实。
+- invalid 表示目标、引用或数量等基础检查未通过。pending 表示输入不完整、范围错误、审查缺失或格式异常，评分命令返回 2。进程完成不等同于业务验收通过。
+- 独立评估时区分原答、重复、反例和合理改写。按变更字段与实际错误核对命中，保留无关告警及误报。不同审查者可有合理分歧，不自动发布、改写或否决原答。
