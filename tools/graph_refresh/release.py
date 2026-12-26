@@ -149,8 +149,9 @@ def project(site, code, spec, stage, index, manifest, *, approved=None):
     base = bundle(site, code)
     release = read(base / "release.json")
     grant = copy.deepcopy(release["grant"])
-    for kind in ("own", "competitors"):
-        grant[kind] = sorted(set(grant[kind]) - set(release.get("expert_members", [])))
+    if release.get("expert_members"):
+        for kind in ("own", "competitors"):
+            grant[kind] = sorted(set(grant[kind]) - set(release["expert_members"]))
     grant["own"] = sorted(set(grant["own"]) - set(spec.get("supplemental_own", []))
                           - set(spec.get("supplemental_pool_own", [])))
     if spec.get("supplemental_competitors"):
@@ -175,11 +176,12 @@ def project(site, code, spec, stage, index, manifest, *, approved=None):
                 and read(dest / "market-bands.json") == evidence["domain"]["segmentation"],
                 "Unbound initial market band basis")
     old, new = (read(where / "metric-weekly.json") for where in (base, dest))
-    roster = {r["model_code"]: r for r in new["roster"]}
-    stable = old["roster"] == new["roster"] if approved is None else (
-        all(roster.get(r["model_code"], {}).get(k) == r[k] for r in old["roster"]
-            for k in ("model_code", "brand_name", "model_name", "own", "in_pool"))
-        and set(roster) == set(approved["own"] + approved["competitors"]))
+    stable = old["roster"] == new["roster"]
+    if approved is not None:
+        roster = {r["model_code"]: r for r in new["roster"]}
+        stable = (all(roster.get(r["model_code"], {}).get(k) == r[k] for r in old["roster"]
+                      for k in ("model_code", "brand_name", "model_name", "own", "in_pool"))
+                  and set(roster) == set(approved["own"] + approved["competitors"]))
     require(stable and sorted(old["pool_pairs"]) == sorted(new["pool_pairs"])
             and grant == dict(release["grant"], **(approved or {})), "Grant or purchase direction changed")
     src = index.parent / (code + ".json")
