@@ -36,7 +36,7 @@ def meaning(nodes, skus, *, include_tags=True):
 
 
 def generate(cfg, folder, products):
-    run = "weekly-" + hash_of([folder.name, folder.parent.name, digest(folder / "facts-check.json")])[:26]
+    run = "weekly-" + hash_of([folder.name, folder.parents[1].name, digest(folder / "facts-check.json")])[:26]
     pin = profile_order(folder, products, run, cfg["engine"])
     files = [folder / "deployment.json", *(folder / "input").rglob("*")]
     payload = dict(deployment=pin, release=cfg["release"],
@@ -126,7 +126,7 @@ def process(site, plan, alignment, policy, run):
     reports = pinned(plan["reports"])
     work = run / "materials"
     work.mkdir()
-    changes = {}
+    changes, pending = {}, {}
     for code, anchor in policy["categories"].items():
         row = alignment["categories"][code]
         items = {i["sku"]: i for i in row["pending"]}
@@ -145,9 +145,17 @@ def process(site, plan, alignment, policy, run):
         receipt = resolve(code, work / code, home, items, delta, cfg, site)
         changes[code] = receipt
         for k, decision in receipt["decisions"].items():
+            if decision["action"] == "bind_evidence":
+                pending.setdefault(code, {})[k] = dict(evidence=decision["evidence_id"],
+                        source=receipt["directory"], prior=decision["previous"], candidate=decision["current"])
             catalog.setdefault(code, {})[k] = dict(key=key, content=decision["content"],
                     directory=receipt["directory"], sha256=digest(work / code / "resolution.json"))
     write(work / "results.json", changes)
+    if pending:
+        alerts = index.parent / "alerts"
+        alerts.mkdir(exist_ok=True)
+        atomic(alerts / (run.name + "-evidence.json"), dict(status="pending", category_evidence=pending))
+        print("Pending new category evidence", sorted(pending), flush=True)
     write(work / "catalog.json", catalog)
     return catalog
 
