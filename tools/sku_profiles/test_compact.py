@@ -1,17 +1,46 @@
 """Offline only. Synthetic sources, model and SKU. No real product rules or prompts as answers."""
 import json
 from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
 from analysis import digest
 from compact_acceptance import inspect
-from compact_calls import Incomplete, VERSION, present, validate_policy
+from compact_calls import Incomplete, Ledger, VERSION, present, validate_policy
 from compact_projection import anchors
 from compact_readings import indexed, slices, supplement
 from product_material import fingerprint
 from sku_checkpoint import CheckpointError, atomic, read
 import test_sku_batch
+
+
+class RefreshTests(TestCase):
+    def test_prompt_and_identity_must_match(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            origin = dict(project_id="project", category_code="TV", version="v", dictionary_sha256="abc",
+                          sku="s", brand="b", model="m", manifest="before")
+            key = fingerprint([VERSION, "engine", origin, {}, "read", "claim"])
+            response = dict(key=key, answer=["ok"], sha=fingerprint(["ok"]))
+            saved = dict(sku="s", pipeline=VERSION, steps={key: fingerprint(response)})
+            atomic(root / "receipt.json", saved)
+            atomic(root / "origin.json", dict(receipt=fingerprint(saved), identity=origin))
+            path = root / "calls" / (key + ".json")
+            atomic(path, response)
+            opts = dict(version=VERSION)
+            with self.assertRaises(ValueError):
+                Ledger(root / "denied", "engine", dict(origin, brand="x"), opts, None, reuse=root)
+            job = Ledger(root / "new", "engine", dict(origin, manifest="next"), opts, None, reuse=root)
+            self.assertEqual(job._reply("read", "claim")["prior_key"], key)
+            with patch.object(job, "_request", side_effect=RuntimeError("fresh")):
+                with self.assertRaisesRegex(RuntimeError, "fresh"):
+                    job._reply("read", "changed")
+            atomic(path, dict(response, answer=["wrong"]))
+            with self.assertRaises(CheckpointError):
+                Ledger(root / "other", "engine", dict(origin, manifest="other"), opts, None,
+                       reuse=root)._reply("read", "claim")
 
 
 class CompactTests(TestCase):

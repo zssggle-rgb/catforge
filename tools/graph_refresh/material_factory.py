@@ -133,7 +133,7 @@ def rebuild(site, home, target, code, products):
     return receipt
 
 
-def profile_order(target, products, run_id, engine):
+def profile_order(target, products, run_id, engine, *, previous=None):
     """Bind a verified fact subset to the existing compact-v2 executor. No service grant."""
     from inventory import product_inputs
     from sku_checkpoint import program_hash
@@ -158,7 +158,7 @@ def profile_order(target, products, run_id, engine):
           source="candidate", manifest_sha256=mk, published=False, nodes_verified=len(nodes),
           edges_verified=len(links), sku_verified=len(roster), verification="incremental and full facts"))
     order = dict(action="build_sku_profiles", engine=engine, program_sha256=program_hash(), run_id=run_id,
-                 catalogue_sha256=None, reuse_from=None,
+                 catalogue_sha256=None, reuse_from=previous,
                  pipeline=dict(version="compact-v2", scope_check=True, schema_repair=True),
                  scheduling=dict(initial_workers=2, max_workers=4, rate_limit_retries=2,
                                  rate_limit_wait_seconds=15, sku_retries=1),
