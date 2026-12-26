@@ -4,12 +4,12 @@
 
 | 北京时间 | 作业 | 处理 |
 | --- | --- | --- |
-| 每天 01:00 | daily | 回看前七个完整日，停机后从上次截止日补齐。分来源检查报价，保留原始证据。 |
-| 每天 06:00 | weekly | 核对年初到共同完整周，提前到数的品类只暂存，核对同周修订。 |
-| 每天 06:30 | profiles | 检查机型池、身份、配置、定位和卖点，产生受影响范围的待审材料。 |
-| 周日 04:00 | history | 核对已发布年度的周量价和自首个已接入报价日起的日价。 |
+| 每天 01:00 | routine | 一次取两路报价，回看最近七个完整日，停机后从上次截止日补齐。核对名单身份，沿用已批准画像和封存周成交。 |
+| 周六同一轮 | routine 内的周处理 | 另查共同完整周、机型池、配置、定位和卖点。合并当轮报价，按品类生成一份候选和资料复核底稿。 |
 
-四个作业均检查名单和语义内容。数据库在只读事务内抽取，周量价按完整行去重，按 SKU、周和渠道对照独立 SQL 汇总。写入时间变化不会单独触发重建。每天按日替换新增或修订的报价分区，先按业务内容判断变化。当前实现会回读当年周表校对，受影响品类会重编整个不可变图包。提前周缓存不直接发布，发布时重新读取。当前年度取自正式版本，跨年先定版新的年初数据，禁止自动丢弃历史周。
+只安装一个定时器。按实际启动时的北京时间判定星期。手工入口 daily、weekly、profiles、history 保留原有扫描范围，可用于受控排查。历史复核不定时运行。数据库在只读事务内抽取。周量价按完整行去重，按 SKU、周和渠道对照独立 SQL 汇总。普通日不查询源周成交表和厂家资料。对有变化的品类，仍会使用封存输入重编不可变事实图包。提前周缓存不直接发布。跨年先定版新的年初数据，禁止自动丢弃历史周。
+
+每次 routine 检查生成 `actions.json`，普通日的 `profile_checks=null` 表示本轮没查资料。周六量价生效或确认无变化后，`result.json` 的 `profile_batch` 指向用同次抽取生成的资料复核批次。其 unchanged 只描述资料复核本身。量价状态以父批为准。详见[各类资料应该改哪些图以及下游如何读新版](UPDATE_DESIGN.md)。
 
 ## 变更分流
 
@@ -58,7 +58,7 @@ python -B -s -m tools.graph_refresh.profile_impact "$SITE" "$BATCH" --check impa
 1. 用独立 PostgreSQL 只读角色查询机型池、厂家资料和受控品类的配置、周量价表。MySQL 复用价格读取服务账号及 TLS。主进程需能切换服务用户、写入正式目录并调用已有发布程序。受控文件不可进 Git。
 2. 在私有配置中登记 graph、app、plan、primary、state、seed、reader、database、channels、markets、overrides、prices、endpoint、token、floor、reserve_bytes 和 publish。prices 指向原有 user、libs、profile、env。token 只存文件路径。seed 下的 raw 与 input 必须对应当前审核记录，首次启动对前三槽建基线。审批配置 approval 使用 scope=routine_facts，必须有独立来源的 reviewer、reference、review_status。保留私有配置和凭据的原有访问限制。
 3. 在源码根运行，PYTHONPATH 包含本次代码、已安装的 MCP 代码和配套 ops 目录，使用服务的 Python 环境。先设置 publish=false，运行 `python -B -s -m tools.graph_refresh history SITE` 和 `python -B -s -m tools.graph_refresh replay SITE`。核对七品类图包和审核报告。通过后才设置正式配置 publish=true。
-4. 运行 `python -B -s -m tools.graph_refresh.units SITE PROGRAM OUTPUT`，校验并安装生成的单元。服务执行版与 SOURCE_COMMIT 一起切换。确认四个 timer 的实际下次执行时间。检查 systemd 日志、state/journal.jsonl、受限 alerts 目录和 *.failed 标记。只有处理完对应异常才能归档告警。
+4. 运行 `python -B -s -m tools.graph_refresh.units SITE PROGRAM OUTPUT`，校验并安装生成的单元。服务执行版与 SOURCE_COMMIT 一起切换。确认已有七品类检查点，启用 catforge-refresh-routine.timer，停用旧 daily、weekly、profiles、history 四个定时器，核对下次执行时间和实际程序版本。检查 systemd 日志、state/journal.jsonl、受限 alerts 目录和 *.failed 标记。只有处理完对应异常才能归档告警。
 5. 每次发布前检查上版事件、配置、证书、MCP 版本和已批准关系。切换后经原 MCP 入口核实七品类、分页明细、合计、各分析入口和过期版本拒绝。连续执行相同输入应得到 unchanged。源数据、服务发布和指针更新横跨不同系统，采用固定版本、切换前复查和失败补偿，服务重启可能短暂不可用。
 
 ## 已有画像的局部证据候选
