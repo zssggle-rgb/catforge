@@ -41,6 +41,27 @@ node "$QA/choice-replay.mjs" records.json facts.json graph.json cohorts.jsonl --
 - options 按问题保留并列方案或解释。support 表示值得考虑的理由，limits 表示反例或限制，均须连回同题的渠道和对象。condition 是改变选择的前提，未经确认。列表顺序无优先含义，不能以引用条数投票。直接作答题列表为空。
 - `choice-check-v1` 复用声明式选项和使用边界，独立检查事实、链接和遗漏。verified 只表示本步结构及事实核对通过。可选的 --probe 在副本中替换对象、窗口、条件和证据或调整顺序。它不评估自然语言结论。入口不调用模型、初判、反方或裁决，也不写回正式服务。
 
+## 分题盲测
+
+仅限已授权环境。先验证所有封存文件摘要。questions.json 是仅保留 prompt 和 plan 的原问数组，baseline.json 是同一顺序的原答记录。每次提问保留一个位置，包含同题复问。不得传入标准结论或标签。前述 graph、facts、cohorts、choices 应属于同一批次。
+
+```sh
+umask 077
+node "$QA/question-replay.mjs" prepare questions.json facts.json graph.json cohorts.jsonl choices.json > packets.json
+node "$QA/question-replay.mjs" write "$OC_ROOT" < packets.json > written.jsonl
+sha256sum written.jsonl > written.sha256
+sha256sum -c written.sha256
+node "$QA/question-replay.mjs" requests packets.json written.jsonl baseline.json > requests.json
+node "$QA/question-replay.mjs" review "$OC_ROOT" < requests.json > replies.jsonl
+node "$QA/question-replay.mjs" score packets.json written.jsonl baseline.json replies.jsonl > scores.json
+```
+
+只有 write 与 review 使用已登记的 OpenClaw SDK 模型。以独立只读服务传入 OC_ROOT、已配置的模型环境及 openclaw.json 服务凭据。只挂载源码和运行时，通过标准输入提供本阶段数据。不要向模型进程挂载基线、标注、历史会话或业务凭据。两个阶段都无工具和共享会话。初判与反方仅有同一份事实。每道作答题有独立记录，裁决不复用其他问题。仅匿名评审可见一份待核答案，顺序按请求摘要打散。
+
+中断时保留原始文件。完整行中已有的阶段按摘要回放，缺少的阶段才发起调用。先执行 `node "$QA/question-replay.mjs" resume packets.json written.jsonl > resumed.json`，再将 resumed.json 交给 write，写到新的文件。输入摘要不符、整行丢失或重复时先查批次。请勿手工改写答案。后续 requests 和 score 使用封存后的同一份新文件。
+
+输出中 trace 保存阶段、摘要与结构化意见，events 用于重放。effect 记录反例是否改变结论范围、先后、对象或动作。candidate 是待审答复。previous、current 分别是同一标准下的原答与新答审查。usable 可用，qualify 需限定，revise 需修订，pending 暂无可靠裁决或审查。仅核实答复可见的实质主张。模型在不同阶段使用同一服务，独立上下文不代表独立模型。检查与重放均不会自动发布。
+
 ## 执行
 
 在私有隔离目录执行。将 QA 指向本目录，OC_ROOT 指向项目已有 OpenClaw SDK 根目录。准备和重放均不联网。
