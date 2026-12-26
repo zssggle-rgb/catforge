@@ -110,7 +110,7 @@ export function collectEvidence(plan,inputs) {
   return {evidence,scope,missing,unmatched:!!named && !peers.length};
 }
 
-export async function readPurpose(plan,read,signal) {
+export async function readPurpose(plan,read,signal,withReceipt=false) {
   const own=plan.subjects.find(s=>s.role==="own");
   const args={view:"diagnosis",lookup:"model",own:own.model,category_code:own.category_code,version:own.version};
   const task={tool:"analyze_key_product_performance",question:"BA-06",args,id:randomUUID()};
@@ -118,5 +118,5 @@ export async function readPurpose(plan,read,signal) {
   const {data}=inspectReceipt(task,receipt);
   if (!buildFacts(data,args,own.model,"销量及市场份额")) return;
   const pack=collectEvidence(plan,data.decision_inputs);
-  return {...pack,source:data.analysis_id,version:data.version};
+  return {...pack,source:data.analysis_id,version:data.version,...(withReceipt?{receipt:data}:{})};
 }

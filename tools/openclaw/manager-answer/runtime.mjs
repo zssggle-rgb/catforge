@@ -159,7 +159,16 @@ async function loadHost(configPath, root) {
     } finally { signal.removeEventListener("abort", cancel); }
   }
 
-  return {complete,Client,StreamableHTTPClientTransport,url};
+  // Each judgment stage gets only its own bound input and no tools or history.
+  async function turn({digest,instructions,input},signal) {
+    signal.throwIfAborted();
+    const messages=[{role:"user",timestamp:Date.now(),content:JSON.stringify(input)}];
+    const reply=await streamSimple(model,{systemPrompt:instructions,messages,tools:[]},
+      {apiKey,temperature:0,maxTokens:1250,maxRetries:0,signal}).result();
+    if (reply.stopReason!=="stop") throw Error("incomplete judgment");
+    return {digest,body:reply.content.filter(p=>p.type==="text").map(p=>p.text).join("").trim()};
+  }
+  return {complete,turn,Client,StreamableHTTPClientTransport,url};
 }
 
 // Use the same installed OpenClaw model and skill for approved frozen evidence.
@@ -204,7 +213,9 @@ export async function loadPurposeOps(configPath, root) {
 
 export async function loadRuntime(configPath, token, root, portfolio=null) {
   if (!token) throw Error("invalid expert host");
-  const {complete,Client,StreamableHTTPClientTransport,url} = await loadHost(configPath,root);
+  const {complete,turn,Client,StreamableHTTPClientTransport,url} = await loadHost(configPath,root);
+  const judgment=process.env.CATFORGE_QUESTION_JUDGMENT==="1"
+    ? (await import("./live-judgment.mjs")).liveJudgment(turn) : null;
   async function read(name, args, signal) {
     const client = new Client({ name: "catforge-expert", version: "1.0" });
     const transport = new StreamableHTTPClientTransport(url, {
@@ -217,6 +228,8 @@ export async function loadRuntime(configPath, token, root, portfolio=null) {
       const result = await client.callTool({ name, arguments: args }, undefined, { signal, timeout: 30000 });
       if (result.isError) throw toolFailure(name, args, result);
       if (!result.structuredContent) throw Error("missing expert data");
+      if (judgment && args.view==="diagnosis" && result._meta?.["catforge/cohorts"])
+        result.structuredContent.cohorts=result._meta["catforge/cohorts"];
       return captureReceipt(name, args, result.structuredContent);
     } finally {
       if (transport.sessionId) await transport.terminateSession().catch(() => {});
@@ -232,7 +245,7 @@ export async function loadRuntime(configPath, token, root, portfolio=null) {
     try {
       return await dispatch(prompt, signal, {
         lookup: text => read("query_monitored_products", {identity_prompt: text}, signal),
-        read, decision, ...purposeOps(complete), pick: complete, classify: classifier((skill, input) => complete(skill, input, signal)),
+        read, decision, judgment, ...purposeOps(complete), pick: complete, classify: classifier((skill, input) => complete(skill, input, signal)),
       }, resume);
     } catch (error) {
       if (error instanceof Clarify) return clarificationReply(error, prompt);

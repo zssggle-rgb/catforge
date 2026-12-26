@@ -5,6 +5,8 @@ import {checkMarketView,checkSides,inspectJudgment,reviewRequest,reviewResult} f
 import {assembleReviews,prepareQuestions,resumeInputs,writeQuestion} from "../acceptance/question-replay.mjs";
 import {replayChoices} from "../acceptance/choice-replay.mjs";
 import {replayFacts} from "../acceptance/fact-replay.mjs";
+import {liveJudgment} from "./live-judgment.mjs";
+import {managerCard} from "../feishu-expert/card.mjs";
 
 function fixture(goal="trial") {
   const common={category_code:"X",version:"v",edition:"e"};
@@ -67,6 +69,29 @@ test("an invalid opponent answer cannot be replaced with the initial answer",asy
     assert.equal(result.trace.decide,undefined);
     assert.ok(inspectJudgment(task.brief,result).length);
     assert.throws(()=>questionAnswer({problem:task},result));
+  }
+});
+
+test("live decisions render only after review, without internal opinions or extra reads",async()=>{
+  for (const goal of ["trial","compare"]) {
+    const {request,graph}=fixture(goal);
+    const receipt=graph.responses.receipt;
+    const pack={receipt,version:receipt.version,source:receipt.analysis_id,missing:[],evidence:[]};
+    for (const impact of [null,"qualify","change","broken"]) {
+      const phases=[];
+      const run=liveJudgment(job=>{
+        phases.push(job.phase);
+        if (job.phase!=="review") return response(job);
+        assert.equal(job.input.initial,undefined);
+        const findings=impact?[{impact,field:"answer",code:"support",refs:["Q"],why:"internal"}]:[];
+        return {digest:job.digest,body:JSON.stringify({assessment:"internal",findings})};
+      });
+      const result=await run(request.prompt,request.plan,pack,new AbortController().signal);
+      assert.deepEqual(phases,goal==="trial"?["initial","challenge","decide","review"]:["direct","review"]);
+      assert.equal(result.decision.review,({change:"revise",broken:"pending",qualify:"qualify"})[impact]??"usable");
+      assert.equal(result.headline.includes("待复核"),["change","broken"].includes(impact));
+      assert.doesNotMatch(JSON.stringify(managerCard(result)),/another explanation|internal|old answer/);
+    }
   }
 });
 

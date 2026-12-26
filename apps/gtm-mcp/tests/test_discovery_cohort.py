@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from catforge_gtm.discovery_cohort import discovery_cohorts
+from catforge_gtm.cli import _worker_meta
 from test_business_priority import pack_snapshot
 from test_diagnosis_findings import report, two
 from test_knowledge import bundle
@@ -32,6 +33,20 @@ def test_reconcile_and_keep_local_limit(two):
     assert not discovery_cohorts(snapshot, "A", inputs)[0].members["A"].leads["t"].benefits
     pack.cards["A"]["limits"] = ["source_conflicts"]
     assert not discovery_cohorts(snapshot, "A", inputs)[0].members["A"].leads
+
+
+def test_worker_supplement_is_bound_to_the_same_diagnosis(two):
+    snapshot = pack_snapshot(two)
+    snapshot.category_pack.cards["A"]["market"] = "example"
+    data = report(snapshot)
+    snapshots = {data.scope.category_code: snapshot}
+    rows = _worker_meta(snapshots, data)["catforge/cohorts"]
+    assert [r["cohort"] for r in rows] == [p.cohort for p in data.decision_inputs.panels]
+    assert _worker_meta({}, data) is None
+    assert _worker_meta(snapshots, object()) is None
+    assert _worker_meta(snapshots, data.model_copy(update={"version": "other"})) is None
+    changed = data.decision_inputs.model_copy(update={"edition": "0"*64})
+    assert _worker_meta(snapshots, data.model_copy(update={"decision_inputs": changed})) is None
 
 
 def test_reject_foreign_or_mixed_panels(two):

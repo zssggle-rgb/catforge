@@ -127,9 +127,10 @@ export async function answerPurpose(prompt,subjects,signal,ops) {
   const plan=await planPurpose(prompt,subjects,ops.purpose,signal);
   if (!plan) return;
   signal.throwIfAborted();
-  const pack=await readPurpose(plan,ops.read,signal);
+  const pack=await readPurpose(plan,ops.read,signal,!!ops.judgment);
   // Let a specialist answer pairs outside the tracked pool. Never silently
   // replace an explicitly requested product with a default comparator.
   if (!pack || pack.unmatched || !pack.evidence.length) return;
+  if (ops.judgment) return ops.judgment(prompt,plan,pack,signal);
   return interpretPurpose(prompt,plan,pack,signal,ops.verdict);
 }
