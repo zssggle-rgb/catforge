@@ -35,7 +35,8 @@ def plan_for(site, batch, original):
     from .release import layout
     state = Path(site["state"])
     require(batch.is_absolute() and batch.parent == state and not batch.is_symlink()
-            and not (state / "transaction.json").exists() and not (state / "expert-transaction.json").exists(),
+            and not (state / "transaction.json").exists() and not (state / "expert-transaction.json").exists()
+            and not (state / "category-transaction.json").exists(),
             "Unsettled facts or missing review batch")
     live = layout(site)
     checkpoint = state / "checkpoint.json"
@@ -124,9 +125,12 @@ def execute(site, policy, batch, mode):
     result = reconcile(base)
     write(run / "alignment.json", result)
     materials = None
+    from . import category_route
+    rebuilds = category_route.routes(result, policy) if mode == "update" else {}
     if mode == "update" and policy.get("materials"):
         from . import material_update
-        materials = material_update.process(site, base, result, policy, run)
+        retained = {k: v for k, v in selected.items() if k not in rebuilds}
+        materials = material_update.process(site, base, result, dict(policy, categories=retained), run)
     changed = {}
     for code, anchor in selected.items():
         plan = dict(base, category_code=code, anchor=anchor)
@@ -157,6 +161,9 @@ def execute(site, policy, batch, mode):
     if materials is not None:
         material_update.commit(site, materials)
     print("verified expert registry", ref["sha256"], sorted(changed), flush=True)
+    if rebuilds:
+        category_route.update(site, policy, Path(os.environ["CATFORGE_WEEKLY_POLICY"]), batch,
+                              rebuilds, run / ("category-" + run.name))
 
 
 if __name__ == "__main__":

@@ -106,6 +106,7 @@ def profile_batch(site, path, info):
 
 
 def run(site, job, path, today):
+    require(not (Path(site["state"]) / "category-transaction.json").exists(), "Pending category transaction")
     if job in ("recover", "rollback"):
         from .release import recover
         return recover(site, job == "rollback")
