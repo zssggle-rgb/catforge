@@ -66,6 +66,7 @@ def update(site, policy, config, batch, selected, run):
     import category_compare
     import weekly_factory
     from weekly_inputs import pinned
+    from .material_update import checked, meaning
 
     plan, guard = expert_weekly.plan_for(site, batch, registry())
     source = Path(pinned(plan["result"])["parent"])
@@ -89,6 +90,19 @@ def update(site, policy, config, batch, selected, run):
         products = {k: v for k, v in rows.items() if k not in market_only}
         src = run / "orders" / code
         control = category_inputs.freeze(site, original, src, products, {k: rows[k] for k in keys})
+        approved = Path(original.plan("chain")["facts"]).parents[1]
+        # A previously signed but unlisted profile needs a new grant, not another model vote.
+        if (original.snapshot["periods"]["weeks"] == read(work / code / "audit.json")["summary"]["weeks"]
+                and set(products) == original.snapshot["products"].keys()
+                and meaning(checked(approved)[0], keys, include_tags=False)
+                == meaning(checked(src / "input")[0], keys, include_tags=False)):
+            excluded = sorted(set(anchor.get("factory_only", [])) - set(report["added"]))
+            if excluded:
+                anchor["factory_only"] = excluded
+            else:
+                anchor.pop("factory_only", None)
+            anchors[code] = anchor
+            continue
         category_metrics.factory_metrics(work / code, src)
         cfg = policy["materials"]
         write(src / "job.json", dict(graph=anchor["graph"], control=control, category=code, engine=cfg["engine"]))

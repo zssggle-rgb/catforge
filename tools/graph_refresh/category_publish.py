@@ -121,6 +121,16 @@ def validate(site, policy, plan, run, targets):
         require(not expert_weekly.check_window(dict(proposed, category_code=code,
                 anchor=updated["categories"][code]), "same_window"), "New weekly baseline mismatch")
     expected = expert_weekly.preflight(proposed, proposed["registry"], updated["categories"])
+    for code in targets:
+        path = Path(proposed["categories"][code]["release"]["path"]).parent
+        roster = {p["model_code"]: p for p in read(path / "metric-weekly.json")["roster"]}
+        prior = pinned(plan["categories"][code]["release"])["grant"]
+        keys = roster.keys() - set(prior["own"] + prior["competitors"])
+        graph = updated["categories"][code]["graph"]
+        if graph != policy["categories"][code]["graph"]:
+            keys.update(read(Path(graph["path"]).parents[4] / "facts-check.json")["changed"])
+        expected[code]["members"] = {sku: {k: roster[sku][k] for k in
+                ("brand_name", "model_name", "own", "in_pool")} for sku in sorted(keys)}
     release.atomic(run / "preflight.json", expected)
     return tx, updated, packages, expected
 

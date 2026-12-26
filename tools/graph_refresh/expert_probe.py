@@ -50,6 +50,30 @@ def verify(expected, public, ranking, observation):
             == list(enumerate(expected["ranks"], 1)), "Returned ranking differs from the installed graph")
 
 
+async def member(call, code, item, sku, identity, public):
+    listed = await call("query_monitored_products", category_code=code, product=sku)
+    rows = listed["data"] if public else listed
+    role = "own" if identity["own"] else "competitor"
+    require(rows["matches"] == 1 and rows["products"] and all(
+            p["sku"] == sku and p["brand"] == identity["brand_name"] and p["model"] == identity["model_name"]
+            and p["in_pool"] is identity["in_pool"]
+            and (p["role"] == role if public else p["own"] is identity["own"]) for p in rows["products"]),
+            "Reader did not return the new identity or role")
+    if public:
+        result = await call("analyze_new_competitor_impact", category_code=code, view="rankings", **{role: sku})
+        require(listed["version"] == item["version"] and listed["scope"]["last_week"] == item["weeks"][-1]
+                and result["status"] in ("ok", "partial") and sku in {r["sku"] for r in result["subjects"]}
+                and any(r["id"] == "CG" and item["edition"] in r["label"]
+                        for r in result["provenance"]["evidence"]), "Public category identity mismatch")
+    else:
+        result = await call("get_sku_profile", category_code=code, sku=sku, profile_type="product_definition")
+        category = result["record"]["category"]
+        require(listed["categories"][0]["version"] == item["version"] and category["sku"] == sku
+                and category["edition"] == item["edition"] and category["weeks"] == item["weeks"],
+                "Feishu category identity mismatch")
+    require(result["version"] == item["version"], "Product and release versions differ")
+
+
 async def probe(endpoint, expected, public):
     import httpx
     from mcp import ClientSession
@@ -71,6 +95,8 @@ async def probe(endpoint, expected, public):
                 async def call(tool, **kw):
                     if public:
                         kw["detail"] = "full"
+                    elif tool == "get_sku_profile":
+                        kw.update(compact=True, plan=True, prompt="请介绍这款的购买理由和卖点", with_evidence=True)
                     elif tool != "query_monitored_products":
                         kw.update(prompt="这款产品的主要竞品有哪些？" if "impact" in tool else "比较两款的主要购买理由和取舍",
                                   compact=True, plan=True, with_evidence=True)
@@ -88,6 +114,8 @@ async def probe(endpoint, expected, public):
                     require(pair["version"] == item["version"] and item["edition"] in str(pair)
                             and (pair["status"] in ("ok", "partial") if public else pair["manager_report"]),
                             name + " comparison mismatch")
+                    for sku, identity in item.get("members", {}).items():
+                        await member(call, code, item, sku, identity, public)
     return dict(reader=name, verified=sorted(expected), anonymous=401)
 
 
