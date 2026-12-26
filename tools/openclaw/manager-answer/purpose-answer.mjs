@@ -7,6 +7,8 @@ const questions = {
   advantage:"PR-06", compare:"CR-06", facts:"BA-05",
 };
 
+const quantities=text=>text.match(/(?<![\w.-])\d+(?:\.\d+)?(?:[a-zA-Z]+|[%％℃])(?!\w)/gu)??[];
+
 // Supplement a missed citation only when the literal quantity with its unit
 // has exactly one source, on the subject, in the supplied product material.
 // Transactions and peer claims require the model's explicit references.
@@ -14,7 +16,6 @@ function citedFacts(verdict,evidence) {
   const selected=verdict.refs.map(id=>evidence.find(f=>f.id===id));
   if (!selected.every(Boolean)) return [];
   const prose=[verdict.answer,verdict.reason,verdict.caution,verdict.next].join(" ");
-  const quantities=text=>text.match(/(?<![\w.-])\d+(?:\.\d+)?(?:[a-zA-Z]+|[%％℃])(?!\w)/gu)??[];
   for (const term of new Set(quantities(prose))) {
     const exact=f=>quantities(f.text).includes(term);
     if (selected.some(exact)) continue;
@@ -38,20 +39,30 @@ function grounded(verdict,plan,{evidence,scope}) {
   // Inline reference groups are metadata, not market figures. Remove only
   // whole, verified citation groups, never substrings of a product code.
   const fields=["answer","reason","caution","next"];
+  const inline=id=>verdict.refs.includes(id) && !plan.subjects.some(s=>s.model===id);
   const clean=lines.map(line=>line.replace(/[（(](F\d+(?:[、,， ]+F\d+)*)[)）]/gu,
-    (group,ids)=>ids.match(/F\d+/g).every(id=>verdict.refs.includes(id))?"":group).trim());
+    (group,ids)=>ids.match(/F\d+/g).every(inline)?"":group)
+    .replace(/(?<![\w./-])F\d+(?![\w./-])/gu,id=>inline(id)?"引用资料":id).trim());
   if (clean.some(line=>!line)) return false;
   // Identical displayed values can have different trailing zeros. Reject
   // substrings (e.g. 19 inside 190) and numbers from uncited alternatives.
   const numbers=s=>(s.match(/\d+(?:\.\d+)?/g)??[]).map(Number);
   const known=new Set([scope,...selected.map(f=>f.text),...plan.subjects.map(s=>s.model)].flatMap(numbers));
-  const prose=clean.join(" ");
-  if (!numbers(prose).every(x=>known.has(x))) return false;
-  for (const [,value,unit] of prose.matchAll(/(\d+(?:\.\d+)?)\s*(元|台|%|％)/gu)) {
-    if (!selected.some(f=>f.measures?.[unit.normalize("NFKC")]?.includes(Number(value)) ||
-        (!f.channel && f.text.includes(value+unit)))) return false;
+  const technical=new Set(selected.filter(f=>!f.channel).flatMap(f=>quantities(f.text)));
+  function supported(prose) {
+    if (!numbers(prose).every(x=>known.has(x)) ||
+        quantities(prose).some(q=>!/[％%]$/.test(q) && !technical.has(q))) return false;
+    for (const [,value,unit] of prose.matchAll(/(\d+(?:\.\d+)?)\s*(元|台|%|％)/gu)) {
+      if (!selected.some(f=>f.measures?.[unit.normalize("NFKC")]?.includes(Number(value)) ||
+          (!f.channel && f.text.includes(value+unit)))) return false;
+    }
+    return true;
   }
-  return {...Object.fromEntries(fields.map((name,i)=>[name,clean[i]])),goal:plan.goal,refs:selected.map(f=>f.id)};
+  if (!supported(clean[0]) || !supported(clean[1])) return false;
+  // Preserve the supported comparison when only a secondary field is unsafe.
+  const omitted=fields.slice(2).filter((_,i)=>!supported(clean[i+2]));
+  return {...Object.fromEntries(fields.map((name,i)=>[name,omitted.includes(name)?null:clean[i]])),
+    goal:plan.goal,refs:selected.map(f=>f.id),omitted};
 }
 
 function exhibit(evidence,refs,plan) {
@@ -84,7 +95,8 @@ export async function interpretPurpose(prompt,plan,pack,signal,complete) {
   const names=subjects.map(s=>s.model);
   const headline=names.join(" 与 ")+" · "+(verdict?.answer??"目前只能核对以下事实，原问的综合判断待复核。");
   const sections=[];
-  if (verdict) sections.push({label:"判断依据",body:verdict.reason},{label:"适用边界",body:verdict.caution});
+  if (verdict) sections.push({label:"判断依据",body:verdict.reason},{label:"适用边界",
+    body:verdict.caution??"补充条件中的数值无法核实，仅保留已核对的比较。"});
   const channels=chosen.some(x=>x.channel);
   if (chosen.some(x=>!x.channel))
     sections.push({label:"产品口径",body:"只比较已收录的产品主张。未提及的能力仍待核，同一主题也可能有不同测试条件。",importance:"详情"});
@@ -98,7 +110,7 @@ export async function interpretPurpose(prompt,plan,pack,signal,complete) {
   const action=verdict?.next??"保留原问题和比较范围，待判断依据核实后再决定。";
   return {question:questions[goal],version,source,models:[],subjects:names,followUps:[],headline,sections,report,
     action,text:report+"\n\n"+action,decision:{method:"business-purpose-v1",goal,refs:verdict?.refs??[],
-      status:verdict && !missing.length?"reviewed":"limited"}};
+      omitted:verdict?.omitted??[],status:verdict && !missing.length && !verdict.omitted.length?"reviewed":"limited"}};
 }
 
 export async function answerPurpose(prompt,subjects,signal,ops) {

@@ -98,6 +98,12 @@ test("card preserves grounded responses, tolerates numeric formatting, rejects a
   assert.equal(result.text,result.report+"\n\n"+result.action);
   assert.ok(managerCard(result));
   assert.doesNotMatch((await render({reason:"均价回升（F1、F2）"})).report,/F1/);
+  assert.doesNotMatch((await render({reason:"F1显示均价回升"})).report,/F1/);
+  const partly=await render({caution:"容量50L"});
+  assert.equal(partly.decision.status,"limited");
+  assert.deepEqual(partly.decision.omitted,["caution"]);
+  assert.doesNotMatch(partly.report,/50L/);
+  assert.match(partly.report,/先不试降/);
   assert.equal((await render({reason:"均价回升（F999）"})).decision.status,"limited");
   for(const change of [{reason:"19元"},{goal:"follow"},{refs:["F1"]},{refs:["F8"]},{answer:"https://wrong.invalid"}]) {
     const limited=await render(change);
