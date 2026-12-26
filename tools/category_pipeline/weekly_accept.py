@@ -7,6 +7,7 @@ import category_snapshot
 import expert_pack
 import recompute_evidence as replay
 import snapshot_check
+import weekly_scope
 from intake import read, require
 from run import digest, fingerprint, write_state
 from snapshot_sources import Sources, limitations, recheck
@@ -72,6 +73,17 @@ def assemble(plan, frozen, active, run, record, cert):
     release = plan["categories"][plan["category_code"]]["release"]
     weekly = read(Path(release["path"]).with_name("metric-weekly.json"), pinned(release)["metric_weekly_sha256"])
     roster = {row["model_code"]: row for row in weekly["roster"]}
+    if plan["anchor"].get("factory_only"):
+        import chain_inputs
+        roster, _ = chain_inputs.metrics(frozen.plan("chain"), frozen.scope,
+                                         {s: d["identity"] for s, d in docs.items()})
+        weekly_scope.scoped(plan, roster)
+        support = dict(scope=frozen.scope, category_code=plan["category_code"],
+                       weeks=cert["weeks"], weekly=load("weekly"))
+        copy = run / "factory-weekly.json"
+        write_state(copy, support)
+        sha = digest(copy)
+        refs["raw_metrics"]["files"]["factory_weekly"] = sha
     peers = load("peers")
     tracking = peers["tracking"]
     require(tracking["weeks"][-1] == cert["weeks"][-1], "主榜窗口未更新")
@@ -88,8 +100,10 @@ def assemble(plan, frozen, active, run, record, cert):
     keys = sorted(docs)
     graph = category_snapshot.build(data, keys)
     checked = snapshot_check.verify(graph, data, keys)
+    allowed = {v["model_code"] for v in weekly["roster"]}
     require(graph["periods"]["weeks"] == cert["weeks"] and checked["pairs"] == len(indexed)
-            and graph["coverage"]["weekly_rows"] == len(weekly["nodes"]), "整图与正式成交或方向不一致")
+            and sum(v["model_code"] in allowed for v in load("weekly")) == len(weekly["nodes"]),
+            "整图与正式成交或方向不一致")
     graph["products"] = expert_pack.scope_products(graph, Path(refs["intake"]["manifest"]), data.basis["profiles"])
     graph["assets"] = {k: {i: v for i, v in a.items() if i != "manifest"} for k, a in refs.items()}
     if outcomes is not None:
@@ -111,6 +125,12 @@ def package(plan, left, right, commit, target):
     graph, paths, checks = assemble(plan, frozen, active, left[0], a, cert)
     control, _, counts = assemble(plan, frozen, active, right[0], b, cert)
     require(graph == control and counts == checks, "全量快照复验失败")
+    support = graph["assets"]["raw_metrics"]["files"].get("factory_weekly")
+    if support:
+        dest = weekly_scope.support_path(plan, support)
+        if not dest.exists():
+            write_state(dest, read(left[0] / "factory-weekly.json", support))
+        require(not dest.is_symlink() and digest(dest) == support, "私有成交底稿变化")
     acceptance = dict(schema="weekly-acceptance-v1", scope=frozen.scope, commit=commit, edition=graph["edition"],
                       previous=active["edition"], event=cert["event"], plan=fingerprint(plan),
                       incremental=left[1], control=right[1], snapshot=checks, through=status["through"],

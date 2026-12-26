@@ -62,16 +62,13 @@ def window_action(action, old_rows, rows):
 def check_window(plan, action):
     import chain_inputs
     import weekly_factory
-    from weekly_inputs import pinned
+    import weekly_scope
     frozen, active, _, _ = weekly_factory.inputs(plan)
     order = weekly_factory.old_window(plan, frozen, active)
     old_roster, prior = chain_inputs.metrics(order, frozen.scope, {s: d["identity"] for s, d in frozen.originals().items()})
-    release = plan["categories"][plan["category_code"]]["release"]
-    facts = Path(release["path"]).with_name("metric-weekly.json")
-    require(digest(facts) == pinned(release)["metric_weekly_sha256"], "Service projection changed")
-    current = read(facts)
-    require({v["model_code"] for v in current["roster"]} == old_roster.keys(), "Roster changed")
-    return window_action(action, prior, [r["data"] for r in current["nodes"]])
+    prior = weekly_scope.prior_rows(plan, active, prior, old_roster)
+    allowed, current = weekly_scope.scoped(plan, old_roster)
+    return window_action(action, [v for v in prior if v["model_code"] in allowed], current)
 
 
 def compute(plan, folder, commit):
@@ -133,6 +130,10 @@ def execute(site, policy, batch, mode):
         print("window", code, action, flush=True)
         if check_window(plan, action):
             require(mode == "update", "Reader is behind")
+            if anchor.get("factory_only"):
+                parent = Path(read(batch / "result.json")["parent"])
+                require(parent.parent == state and parent.name + "-profiles" == batch.name, "Missing parent batch")
+                plan["capture"] = pin(parent / code / "raw")
             require(shutil.disk_usage(state).free > site["reserve_bytes"], "No space for expert staging")
             changed[code] = compute(plan, run / code, commit)
         gc.collect()

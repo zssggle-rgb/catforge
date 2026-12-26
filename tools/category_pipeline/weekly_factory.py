@@ -9,6 +9,7 @@ import expert_pack
 import recompute_evidence as replay
 import snapshot_sources
 import weekly_replay as compute
+import weekly_scope
 from intake import read, require
 from run import digest, fingerprint, write_state
 from weekly_inputs import pinned, reconcile
@@ -38,7 +39,7 @@ def inputs(plan):
 
 def old_window(plan, frozen, active):
     base = frozen.plan("chain")
-    if active["periods"]["weeks"] == frozen.snapshot["periods"]["weeks"]:
+    if plan["anchor"].get("factory_only") or active["periods"]["weeks"] == frozen.snapshot["periods"]["weeks"]:
         return base
     # The approved fact event remains immutable when a later daily price edition is installed.
     asset = active["assets"]["raw_metrics"]
@@ -54,8 +55,11 @@ def previous(plan, frozen, active, path, manifest):
     data, _ = compute.baseline(frozen)
     base = old_window(plan, frozen, active)
     roster, rows = chain_inputs.metrics(base, frozen.scope, {s: d["identity"] for s, d in data["docs"].items()})
-    require(roster == data["roster"], "机型身份变化")
-    data.update(config=base["config"], weekly=rows)
+    require(roster.keys() == data["roster"].keys(), "机型名单变化")
+    weekly_scope.match_identity(roster, data["roster"])
+    rows = weekly_scope.prior_rows(plan, active, rows, roster)
+    config = dict(base["config"], market=dict(base["config"]["market"], periods=active["periods"]["weeks"]))
+    data.update(config=config, weekly=rows)
     replay.project_evidence(data, base["config"]["market"])
     if "uses" in plan["anchor"]:
         ref = plan["anchor"]["uses"]
@@ -75,7 +79,7 @@ def build(plan, target, mode):
     frozen, active, path, manifest = inputs(plan)
     snapshot_sources.recheck(frozen.assets)
     data, before = previous(plan, frozen, active, path, manifest)
-    updated, ledger, stats = compute.refresh(plan, frozen, data, before, mode)
+    updated, ledger, stats = weekly_scope.refresh(plan, data, before, mode)
     if mode == "incremental":
         result, _ = chain_stages.refresh_relations(updated, before)
     else:
