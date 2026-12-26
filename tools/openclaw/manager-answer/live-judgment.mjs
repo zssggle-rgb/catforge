@@ -8,8 +8,11 @@ import {checkFacts} from "../acceptance/fact-check.mjs";
 import {checkChoice} from "../acceptance/choice-check.mjs";
 import {checkMarketView,checkSides,inspectJudgment,reviewRequest,reviewResult} from "../acceptance/question-check.mjs";
 
-async function reviewed(prompt,plan,receipt,run) {
-  const books=receipt.cohorts??[], request={prompt,plan,receipt};
+async function reviewed(prompt,identity,{receipt,cohorts:books=[]},run) {
+  // The catalogue pins the snapshot version. Only the verified diagnosis
+  // supplies its graph edition. Never overwrite a previously pinned edition.
+  const plan={...identity,subjects:identity.subjects.map(s=>({edition:receipt.decision_inputs.edition,...s}))};
+  const request={prompt,plan,receipt};
   const facts=discoverFacts(plan,receipt,books);
   if (checkFacts(plan,receipt,books,facts).status!=="verified") return;
   const choice=prepareChoice(request,facts);
@@ -28,7 +31,7 @@ export function liveJudgment(turn) {
   return async (prompt,plan,pack,signal)=>{
     let checked;
     try {
-      checked=await reviewed(prompt,plan,pack.receipt,job=>turn(job,signal));
+      checked=await reviewed(prompt,plan,pack,job=>turn(job,signal));
     } catch {
       // Do not retry a different question or expose a draft after failure.
       signal.throwIfAborted();

@@ -228,9 +228,8 @@ export async function loadRuntime(configPath, token, root, portfolio=null) {
       const result = await client.callTool({ name, arguments: args }, undefined, { signal, timeout: 30000 });
       if (result.isError) throw toolFailure(name, args, result);
       if (!result.structuredContent) throw Error("missing expert data");
-      if (judgment && args.view==="diagnosis" && result._meta?.["catforge/cohorts"])
-        result.structuredContent.cohorts=result._meta["catforge/cohorts"];
-      return captureReceipt(name, args, result.structuredContent);
+      const cohorts=judgment && args.view==="diagnosis" ? result._meta?.["catforge/cohorts"] : undefined;
+      return captureReceipt(name, args, result.structuredContent, cohorts);
     } finally {
       if (transport.sessionId) await transport.terminateSession().catch(() => {});
       await client.close();

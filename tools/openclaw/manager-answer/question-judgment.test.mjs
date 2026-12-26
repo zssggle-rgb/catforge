@@ -77,6 +77,13 @@ test("live decisions render only after review, without internal opinions or extr
     const {request,graph}=fixture(goal);
     const receipt=graph.responses.receipt;
     const pack={receipt,version:receipt.version,source:receipt.analysis_id,missing:[],evidence:[]};
+    const catalogPlan={...request.plan,subjects:request.plan.subjects.map(({edition,...row})=>row)};
+    const crossed=structuredClone(catalogPlan);
+    crossed.subjects[0].edition="another-edition";
+    let calls=0;
+    const rejected=await liveJudgment(()=>calls++)(request.prompt,crossed,pack,new AbortController().signal);
+    assert.equal(calls,0);
+    assert.equal(rejected.decision.review,"pending");
     for (const impact of [null,"qualify","change","broken"]) {
       const phases=[];
       const run=liveJudgment(job=>{
@@ -86,7 +93,7 @@ test("live decisions render only after review, without internal opinions or extr
         const findings=impact?[{impact,field:"answer",code:"support",refs:["Q"],why:"internal"}]:[];
         return {digest:job.digest,body:JSON.stringify({assessment:"internal",findings})};
       });
-      const result=await run(request.prompt,request.plan,pack,new AbortController().signal);
+      const result=await run(request.prompt,catalogPlan,pack,new AbortController().signal);
       assert.deepEqual(phases,goal==="trial"?["initial","challenge","decide","review"]:["direct","review"]);
       assert.equal(result.decision.review,({change:"revise",broken:"pending",qualify:"qualify"})[impact]??"usable");
       assert.equal(result.headline.includes("待复核"),["change","broken"].includes(impact));
