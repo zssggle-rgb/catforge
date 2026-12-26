@@ -32,7 +32,11 @@ function checkPair(actual,ref,weekly,other,dates,check) {
     const [before,after]=ref.ownMinusPeer.slice(i,i+2);
     const driver=x==null || y==null || before===after ? null :
       Math.abs(x)>Math.abs(y) ? "own" : Math.abs(x)<Math.abs(y) ? "other" : "both";
-    check(same(actual[key],{before,after,own:x,other:y,driver}),"price-source");
+    // JSON stores a rounded -0 as 0. Numeric equality still rejects missing,
+    // stringified and nonzero changes and preserves the complete field set.
+    const expected={before,after,own:x,other:y,driver};
+    check(Object.keys(actual[key]).length===Object.keys(expected).length &&
+      Object.entries(expected).every(([k,v])=>actual[key][k]===v),"price-source");
   }
   check(same(actual.units,ref.units.slice(0,2)),"peer-volume");
 }

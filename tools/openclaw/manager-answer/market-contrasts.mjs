@@ -4,7 +4,7 @@ import { stressTest } from "./counterevidence.mjs";
 import { recentChange } from "./operating-trends.mjs";
 
 const valid=x=>["number","string"].includes(typeof x) && /^\d+(\.\d+)?$/.test(String(x)) && Number.isFinite(+x);
-const round=x=>Number.isFinite(x) ? +x.toFixed(2) : null;
+const round=x=>Number.isFinite(x) ? Number(x.toFixed(2))+0 : null;
 const ratio=(x,y)=>x!=null && y>0 ? x/y : null;
 const diff=(x,y)=>x==null || y==null ? null : x-y;
 const sum=(rows,key)=>rows.every(r=>valid(r?.[key])) ? rows.reduce((s,r)=>s + +r[key],0) : null;
@@ -26,6 +26,16 @@ function transition(a,b,c,d) {
   const driver=own==null || other==null || before===after ? null :
     Math.abs(own)===Math.abs(other) ? "both" : Math.abs(own)>Math.abs(other) ? "own" : "other";
   return {before,after,own,other,driver};
+}
+
+// Longer context for the choice reader. Preserve the sealed discovery schema.
+export function fourWeekContext(panel,sku,peer=null) {
+  const halves=id=>[0,4].map(i=>window(panel.series[id].slice(i,i+4),
+    panel.totals.slice(i,i+4),panel.included.includes(id)));
+  const own=halves(sku), rows=peer ? halves(peer) : own;
+  const result={units:rows.map(r=>r.units),price:rows.map(r=>round(r.price)),share:rows.map(r=>round(r.share))};
+  if (peer) result.gap=transition(...own,...rows);
+  return result;
 }
 
 function pair(subject,other,weeks,sku) {
