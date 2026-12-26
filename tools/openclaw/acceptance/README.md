@@ -10,6 +10,21 @@
 - `graph.json` 的 responses 是按请求保存的同版诊断回执对象。用 analysis_id 关联，核对实例内的版本、品类、主体、证据范围及交易摘要。每份诊断包含八周 decision_inputs，缺报保留未知，份额仅对固定成员计算。
 - `census.json` 是可选的同版全组回查数组，无数据传空数组。每项提供 sku、edition、channel、totals、rank。rank 每项含 sku、model 和 nums。totals 与 nums 都按前四周、近期前两周、近期后两周、末周的顺序存放销量。须从同批授权资料取得全组，核对渠道、版本、成员、合计及可见成员量。总量无法对账时保留待核。未提供全组时不推断其他成员的排名。指定双方时不引入其他型号。
 
+## 事实发现与复算
+
+独立于原答审查的离线入口。沿用下文的 records、graph。只把已确认的 plan 和匹配的诊断传给事实程序，原答、审查意见、反例标签及题号均不参与选取。每个经营对象须唯一匹配同版本、同品类、同版次的诊断。内部输入应先通过封存文件摘要检查。
+
+在授权读取侧，将同版本 snapshot、本品 sku 和 DecisionInputs 传给 `catforge_gtm.discovery_cohort.discovery_cohorts`。逐条保存返回值的 `model_dump_json()` 至私有 cohorts.jsonl。每条只含一个授权固定组，保留图谱周和交易周。只在隔离目录处理，不导入生产候选名单。可省略该文件，此时未扫描的成员为未知。
+
+```sh
+umask 077
+node "$QA/fact-replay.mjs" records.json graph.json cohorts.jsonl > facts.json
+```
+
+`operating-facts-v1` 以问题、SKU、渠道和证据版本为界。channels 包含最近两周对前两周、末周对上周、四周趋势去周检查。价差为本品减对手，成交均价以总额除总量。oneUnit 仅标记相差一台，tiedShare 同步调整固定组分母。competition 按销量、净增、份额增量和末周增量分别保留正向领先者及并列项。watch 表示跟踪之外待核，同门单列。focus 只索引需要关注的比较，明细保留在原表。profiles 和 comparisons 分开保留单款依据与定向比较。D、P、R 分别表示双方有据、部分重合与回查线索，未知不推定缺少功能。
+
+`fact-check-v1` 的 verified 仅表示事实复核通过，review 需查看 issues，命令退出 2。输入错版、范围错误或少列必要证据时不得当作通过。可另行调用 `probeFacts(plan,receipt,books)` 对同一资料的内存副本模拟遗漏、错向、重排和同周等权。复核不产生经营决定、不会修改图谱，也不调用模型。
+
 ## 执行
 
 在私有隔离目录执行。将 QA 指向本目录，OC_ROOT 指向项目已有 OpenClaw SDK 根目录。准备和重放均不联网。
