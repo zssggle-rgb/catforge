@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { managerCard, followCard, choices } from "./card.mjs";
 import { askWorker, bindCard, followWorker, replyCard } from "./transport.mjs";
 import { continueWith } from "../manager-answer/dispatch.mjs";
-import { explicitModels, modelText } from "../manager-answer/study-kit.mjs";
+import { explicitModels, mayNameProduct, modelText } from "../manager-answer/study-kit.mjs";
 import { continueBrand } from "../manager-answer/studies/brand-joint.mjs";
 import { hasStudyIntent } from "../manager-answer/study.mjs";
 
@@ -113,7 +113,7 @@ export function createHandler({ agentId, socket }, { ask = askWorker, send = rep
     if (!explicit && index < 0 && serviceRequest.test(text)) return;
     const change = text.match(channelChange);
     const brandUpdate = !explicit && index < 0 && continueBrand(prior, text, change);
-    const model = explicitModels(text).length > 0 || alias.test(modelText(text));
+    const model = mayNameProduct(text) || alias.test(modelText(text));
     const business = topic.test(text) || productTopic.test(text) || oralProduct.test(text) || oralAudience.test(text);
     const study = !explicit && index < 0 && !change && studyIntent(text);
     // A fresh category/brand question can start with 那 or 再. It must not

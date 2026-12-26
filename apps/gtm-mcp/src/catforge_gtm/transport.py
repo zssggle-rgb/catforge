@@ -71,7 +71,7 @@ class ReadOnlyEndpoint:
 
 
 def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[dict], BaseModel] | None = None, *, workflows=None,
-               check_current=None, developer_grant: Path | None = None, finish=None) -> Starlette:
+               check_current=None, developer_grant: Path | None = None, finish=None, private_meta=None) -> Starlette:
     server = Server("catforge-gtm")
     registry = workflows or {}
 
@@ -104,8 +104,10 @@ def create_app(token: str, tool: types.Tool | None = None, execute: Callable[[di
                     result = result.brief(full)
                 elif isinstance(result, Presentation):
                     result = await personalize(server.request_context.session, result, query)
+                meta = await run_in_threadpool(private_meta, result) if private_meta else None
                 await run_in_threadpool(check_current)
                 return types.CallToolResult(
+                    _meta=meta,
                     content=[types.TextContent(type="text", text=result.text())],
                     structuredContent=result.model_dump(mode="json", exclude_none=isinstance(
                         result, (ChoiceReport, RankingReport))))

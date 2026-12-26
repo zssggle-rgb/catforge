@@ -1,4 +1,5 @@
-import { plan, explicitModels, Clarify } from "./task.mjs";
+import { answerPurpose } from "./purpose-answer.mjs";
+import { plan, planConfirmed, confirmSubjects, explicitModels, Clarify } from "./task.mjs";
 import { answerJoint } from "./joint-study.mjs";
 import { answerBrandReview } from "./brand-review.mjs";
 import { confirmedOffers } from "./confirmed-offers.mjs";
@@ -110,7 +111,7 @@ export function accept(task, input) {
     verifyNativeSources(task, result, brief);
   }
   const subjects = brief.subjects.map(x => x.toUpperCase());
-  const exact = explicitModels(task.prompt);
+  const exact = task.subjects?.map(x => x.model.toUpperCase()) ?? explicitModels(task.prompt);
   check(exact.every(x => subjects.includes(x)) && new Set(subjects).size === subjects.length);
   const remaining = subjects.filter(s => !exact.includes(s));
   for (const model of task.models.filter(m => !exact.includes(m))) {
@@ -151,7 +152,12 @@ export function continueWith(prior, selected) {
 // One immutable primary read per decision. A timeout, an invalid answer or a data
 // gap must not cause a second question to take its place.
 export async function dispatch(prompt, signal, ops, resume) {
-  const task = await plan(prompt, ops.classify, resume, ops.modules);
+  const subjects = ops.lookup ? await confirmSubjects(prompt, ops.lookup) : [];
+  if (ops.purpose && !resume && !ops.modules) {
+    const brief=await answerPurpose(prompt,subjects,signal,ops);
+    if (brief) return brief;
+  }
+  const task = await planConfirmed(prompt, subjects, ops.classify, resume, ops.modules);
   if (task.review) return answerBrandReview(task, signal, ops, runOne);
   if (task.additional) return answerJoint(task, signal, ops, runOne);
   return runOne(task, signal, ops);

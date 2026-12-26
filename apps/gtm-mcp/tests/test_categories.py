@@ -6,7 +6,8 @@ import pytest
 
 from catforge_gtm import cli
 from catforge_gtm.catalog import Catalog
-from catforge_gtm.categories import MONITOR, MonitorRequest, RoutingError, monitor, select
+from catforge_gtm.categories import (MONITOR, ExpertMonitorRequest, MonitorRequest, RoutingError,
+                                     expert_monitor, monitor, select)
 from catforge_gtm.release import MonitorGrant, load_collection
 from catforge_gtm.retail import WeeklyEdition
 from catforge_gtm.sample import sample
@@ -26,6 +27,26 @@ def samples():
                    catalog=Catalog(grant, hood.catalog.products, retail=hood.catalog.retail),
                    version="5"*64, weekly_edition=edition)
     return {"REFRIGERATOR": first, "RANGE_HOOD": hood}
+
+
+def test_expert_identity_candidates_scoped_without_sales_or_public_fallback():
+    snaps = samples()
+    hood = snaps["RANGE_HOOD"]
+    hood.catalog.products = dict(hood.catalog.products)
+    hood.catalog.products["X"] = hood.catalog.products["X"].model_copy(
+        update={"model": "34Q-AB/12", "brand": "样牌"})
+    hood.catalog.products["UNLISTED"] = hood.catalog.products["X"].model_copy(update={"sku": "UNLISTED"})
+    query = ExpertMonitorRequest(identity_prompt="样牌 ３４q-ab/12 价格")
+    result = expert_monitor(snaps, query)
+    assert result.brands == ("样牌",)
+    assert [(r.sku, r.role, r.category_code, r.version) for r in result.matches] == [
+        ("X", "competitor", "RANGE_HOOD", hood.version)]
+    assert "channels" not in result.model_dump_json()
+    assert not expert_monitor(snaps, ExpertMonitorRequest(identity_prompt="未登记")).matches
+    for request in (lambda: MonitorRequest(identity_prompt="x"),
+                    lambda: ExpertMonitorRequest(identity_prompt="x", channel="x", category_code="AC")):
+        with pytest.raises(ValueError):
+            request()
 
 
 def test_monitor_uses_only_authorized_rows():
@@ -75,6 +96,8 @@ def test_collection_sdk():
         async with client(cli.collection_application(snaps, "fixture")) as session:
             assert [t.name for t in (await session.list_tools()).tools][-1] == MONITOR
             directory = await session.call_tool(MONITOR, {})
+            identity = await session.call_tool(MONITOR, {"identity_prompt": "未指定机型"})
+            assert identity.structuredContent["matches"] == []
             assert len(directory.structuredContent["categories"]) == 2
             res = await session.call_tool(MONITOR, {"category_code": "RANGE_HOOD", "product": "X"})
             assert res.structuredContent["products"][0]["channels"]["样例电商"][0]["units"] == "13"

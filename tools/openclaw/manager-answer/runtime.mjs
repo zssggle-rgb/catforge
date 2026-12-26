@@ -128,7 +128,7 @@ async function loadHost(configPath, root) {
     if (skill==="operating-review" && payload.method==="action-review-v9")
       skill=payload.phase==="audit" ? "decision-link" :
         payload.phase==="contrast" ? "decision-contrast" : "operating-judgment";
-    const review = ["operating-review","operating-judgment","purchase-study","work-fit","decision-link","decision-contrast",
+    const review = ["business-purpose","business-verdict","operating-review","operating-judgment","purchase-study","work-fit","decision-link","decision-contrast",
       "portfolio-reading","portfolio-audit","portfolio-judgment","portfolio-check","portfolio-value","portfolio-value-check"].includes(skill);
     const choice=skill==="operating-review" && payload.method==="portfolio-choice-v3";
     if(choice && !["initial","challenge","decide","audit"].includes(payload.phase)) throw Error("未知判断阶段");
@@ -159,7 +159,16 @@ async function loadHost(configPath, root) {
     } finally { signal.removeEventListener("abort", cancel); }
   }
 
-  return {complete,Client,StreamableHTTPClientTransport,url};
+  // Each judgment stage gets only its own bound input and no tools or history.
+  async function turn({digest,instructions,input},signal) {
+    signal.throwIfAborted();
+    const messages=[{role:"user",timestamp:Date.now(),content:JSON.stringify(input)}];
+    const reply=await streamSimple(model,{systemPrompt:instructions,messages,tools:[]},
+      {apiKey,temperature:0,maxTokens:1250,maxRetries:0,signal}).result();
+    if (reply.stopReason!=="stop") throw Error("incomplete judgment");
+    return {digest,body:reply.content.filter(p=>p.type==="text").map(p=>p.text).join("").trim()};
+  }
+  return {complete,turn,Client,StreamableHTTPClientTransport,url};
 }
 
 // Use the same installed OpenClaw model and skill for approved frozen evidence.
@@ -190,9 +199,23 @@ export async function loadPurchaseStudy(configPath, root) {
   return (payload, signal) => complete("purchase-study",payload,signal);
 }
 
+function purposeOps(complete) {
+  return {
+    purpose: (request,signal) => complete("business-purpose",request,signal),
+    verdict: (request,signal) => complete("business-verdict",request,signal),
+  };
+}
+
+// Frozen QA uses the same two inference calls without a live MCP token.
+export async function loadPurposeOps(configPath, root) {
+  return purposeOps((await loadHost(configPath,root)).complete);
+}
+
 export async function loadRuntime(configPath, token, root, portfolio=null) {
   if (!token) throw Error("invalid expert host");
-  const {complete,Client,StreamableHTTPClientTransport,url} = await loadHost(configPath,root);
+  const {complete,turn,Client,StreamableHTTPClientTransport,url} = await loadHost(configPath,root);
+  const judgment=process.env.CATFORGE_QUESTION_JUDGMENT==="1"
+    ? (await import("./live-judgment.mjs")).liveJudgment(turn) : null;
   async function read(name, args, signal) {
     const client = new Client({ name: "catforge-expert", version: "1.0" });
     const transport = new StreamableHTTPClientTransport(url, {
@@ -205,7 +228,8 @@ export async function loadRuntime(configPath, token, root, portfolio=null) {
       const result = await client.callTool({ name, arguments: args }, undefined, { signal, timeout: 30000 });
       if (result.isError) throw toolFailure(name, args, result);
       if (!result.structuredContent) throw Error("missing expert data");
-      return captureReceipt(name, args, result.structuredContent);
+      const cohorts=judgment && args.view==="diagnosis" ? result._meta?.["catforge/cohorts"] : undefined;
+      return captureReceipt(name, args, result.structuredContent, cohorts);
     } finally {
       if (transport.sessionId) await transport.terminateSession().catch(() => {});
       await client.close();
@@ -219,7 +243,8 @@ export async function loadRuntime(configPath, token, root, portfolio=null) {
     const signal = AbortSignal.any([parent, AbortSignal.timeout(turnTimeoutMs)]);
     try {
       return await dispatch(prompt, signal, {
-        read, decision, pick: complete, classify: classifier((skill, input) => complete(skill, input, signal)),
+        lookup: text => read("query_monitored_products", {identity_prompt: text}, signal),
+        read, decision, judgment, ...purposeOps(complete), pick: complete, classify: classifier((skill, input) => complete(skill, input, signal)),
       }, resume);
     } catch (error) {
       if (error instanceof Clarify) return clarificationReply(error, prompt);

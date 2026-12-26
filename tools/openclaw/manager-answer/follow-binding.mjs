@@ -18,14 +18,15 @@ function checkTool(question, tool) {
 }
 
 // Call at the authorized transport boundary, before asynchronous teardown.
-export function captureReceipt(tool, args, data) {
+export function captureReceipt(tool, args, data, cohorts) {
   check(data && typeof data === "object" && !Array.isArray(data));
   const original = originals.get(data);
   if (original) {
     check(original.tool === tool && same(original.args, args));
     return data;
   }
-  originals.set(data, structuredClone({ tool, args, data }));
+  // Supplementary context belongs to this read, outside the signed diagnosis.
+  originals.set(data, structuredClone({ tool, args, data, cohorts }));
   return data;
 }
 
@@ -54,7 +55,7 @@ export function inspectReceipt(task, input) {
     return intact;
   }
   if (owner) verify(input);
-  return { data, verify, authorized: !!owner };
+  return { data, verify, authorized: !!owner, cohorts: structuredClone(owner?.cohorts) };
 }
 
 async function reread(read, tool, query, signal) {

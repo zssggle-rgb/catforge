@@ -1,4 +1,5 @@
 import { marketName } from "./studies/market-scope.mjs";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 export class Clarify extends Error {}
 
@@ -25,12 +26,63 @@ export function asksIfCutHelps(prompt) {
 
 // Keep hyphenated identifiers intact. A signed price percentage and a week
 // in parentheses are query conditions rather than part of the SKU.
-const codeTail = String.raw`(?:[0-9A-Z]|-(?!\d+(?:\.\d+)?\s*%))*`;
-const codePattern = new RegExp(
-  String.raw`[A-Z]{2,}-\d{2,}${codeTail}(?:\((?!(?:20)?\d{2}W\d{2}\))[A-Z0-9]+\)${codeTail})?`, "gu");
+// A token is a lookup candidate, never evidence of a registered product.
+// Exclude measurements, business weeks and market identifiers before looking
+// for brand/capacity aliases. Never extract just one side of an internal slash.
+const token = /[A-Z0-9]+(?:(?:[-+](?!\d+(?:\.\d+)?\s*%)|[._/@])[A-Z0-9]+|\((?!(?:20)?\d{2}W\d{2}\))[A-Z0-9]+\)[A-Z0-9]*)*(?:\+(?!\d))?/gu;
+const measurement = /^(?:(?:20)?\d{2}W\d{1,2}|M\d+-\d+|\d+(?:\.\d+)?(?:L|KG|MM|CM|M|DB|KW|W|KWH|HZ|ML|K|D|V|PA))$/u;
+
+// Shared by the planner and its nested study adapters. No catalogue, grants
+// or mutable collection pass between concurrent requests.
+const directory = new AsyncLocalStorage();
+export const withSubjects = (rows, run) => directory.run(rows, run);
+export const currentSubjects = () => directory.getStore() ?? [];
+
+// The gateway has no catalogue. Split identifiers (including non-Latin
+// words) must reach the worker, without mistaking dates or measurements for SKUs.
+export function mayNameProduct(prompt) {
+  const words = (modelText(prompt).match(token) ?? []).filter(x => !measurement.test(x));
+  return words.some(x => /[A-Z]/u.test(x)) && words.some(x => /\d/u.test(x));
+}
+
+export function* modelSpans(text) {
+  const hits = [];
+  for (const row of currentSubjects()) {
+    const value = modelText(row.model);
+    for (let index = text.indexOf(value); index !== -1; index = text.indexOf(value, index + value.length))
+      hits.push({value, index, end:index + value.length, known:true});
+  }
+  for (const {0: value, index} of text.matchAll(token)) {
+    if (value.length < 4 || !/[A-Z]/u.test(value) || !/\d/u.test(value) || measurement.test(value) ||
+        /^\d+\(|^\d+K-\d+K$/u.test(value) || /编码\s*$/u.test(text.slice(0,index))) continue;
+    if (!hits.some(x => index >= x.index && index + value.length <= x.end))
+      hits.push({value, index, end:index + value.length});
+  }
+  let cursor = 0;
+  for (const hit of hits.sort((a,b) => a.index - b.index || b.end - a.end)) {
+    if (hit.index < cursor) continue;
+    yield hit;
+    cursor = hit.end;
+  }
+}
+
+// Only remove the attached, authorised name from the scope check. A second
+// mention of a shop elsewhere must still constrain the original request.
+export function outsideProducts(prompt) {
+  let text = modelText(prompt);
+  for (const span of [...modelSpans(text)].reverse()) {
+    if (!span.known) continue;
+    const row = currentSubjects().find(x => modelText(x.model) === span.value);
+    const brand = modelText(row.brand ?? "");
+    let left = text.slice(0, span.index).trimEnd();
+    if (brand && left.endsWith(brand)) left = left.slice(0, -brand.length);
+    text = left + " " + text.slice(span.end);
+  }
+  return text;
+}
 
 export function explicitModels(text) {
-  return modelText(text).match(codePattern) ?? [];
+  return Array.from(modelSpans(modelText(text)), x => x.value);
 }
 
 function afterModel(suffix) {
@@ -39,7 +91,7 @@ function afterModel(suffix) {
 }
 
 // Code and capacity lookups must both consume the whole model. A supported
-// parenthesized suffix is already part of codePattern; a second marker is not.
+// parenthesized suffix is already part of the token; a second marker is not.
 function unresolved(tail) {
   const qualifier = /^(?:VS\.?(?![A-Z0-9])|(?:\(|【|\[)?\s*(?:[+\-−]?\s*\d+(?:\.\d+)?\s*(?:%|°|度|元|台|折|周|毫米|厘米|CM|MM)|(?:20)?\d{2}W\d{2}))/u;
   if (qualifier.test(tail) || /^(?:\/\s*)?[A-Z]{2,}-\d{2,}/u.test(tail)) return false;
@@ -54,8 +106,8 @@ function unresolved(tail) {
 // The Feishu admission filter and the worker must agree before either one
 // takes a single-model operating question away from a specialist route.
 export function weeklySubject(prompt) {
-  const codes=modelText(prompt).match(/[A-Z0-9][A-Z0-9+()._\/-]*/gu) ?? [];
-  if (codes.length!==1 || !/[A-Z]/u.test(codes[0]) || !/\d/u.test(codes[0])) return;
+  const codes = explicitModels(prompt);
+  if (codes.length !== 1) return;
   const topic=modelText(prompt).replace(codes[0],"").replace(/[\s,!?。]/gu,"");
   if (/^(?:请|帮我)?(?:看一下|分析一下)?(?:我的产品|这款|的)?(?:经营五问|经营诊断|最近经营得怎么样|哪些竞(?:品|争对手)正在对我产生威胁|与竞品相比有什么优势和不足|卖点是否需要调整|价格是否需要调整(?:为什么)?)$/u.test(topic))
     return codes[0];
@@ -64,8 +116,9 @@ export function weeklySubject(prompt) {
 export function hasUnresolvedVariant(prompt) {
   if (weeklySubject(prompt)) return false;
   const text = modelText(prompt);
-  for (const match of text.matchAll(codePattern)) {
-    if (unresolved(afterModel(text.slice(match.index + match[0].length)))) return true;
+  for (const {value, end, known} of modelSpans(text)) {
+    if (!known && (/[+\/]/u.test(value) || /^\d+(?:L?[(-]|[A-Z]$)/u.test(value))) return true;
+    if (unresolved(afterModel(text.slice(end)))) return true;
   }
   for (const mention of capacityMentions(prompt)) {
     if (mention.variant) return true;
@@ -77,9 +130,11 @@ export function hasUnresolvedVariant(prompt) {
 // numerical constraints before looking for a suffix, never the other way round.
 export function* capacityMentions(prompt) {
   const text = modelText(prompt);
+  const codes = [...modelSpans(text)];
   const spans = /(\p{Script=Han}{2,30})\s*([1-9]\d{1,3})(?!\d)(?:L|升(?!级))?/gu;
   for (const match of text.matchAll(spans)) {
     const end = match.index + match[0].length;
+    if (codes.some(code => code.index < end && code.end > end - match[2].length)) continue;
     // Only an explicit door angle is equivalent to °. A capacity label
     // (e.g. 对开门505升) and a separate brand + number remain candidates.
     if (match[1].endsWith("开门") && match[0].endsWith(match[2]) && /^\s*度/u.test(text.slice(end))) continue;
@@ -227,8 +282,8 @@ export function subjectPrefix(prefix, tail) {
 export function checkNamedBrands(prompt, products) {
   const text = modelText(prompt);
   const names = new Map([...products].map(([code, label]) => [modelText(code), modelText(label)]));
-  for (const match of text.matchAll(codePattern)) {
-    const code = match[0];
+  for (const match of modelSpans(text)) {
+    const code = match.value;
     if (!names.has(code)) continue;
     // Peel off only the syntactic suffix attached to this particular model.
     // Splitting on spaces first would discard the brand in “品牌乙 型号：AB-301X”.

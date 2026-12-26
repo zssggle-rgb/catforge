@@ -15,7 +15,7 @@ from .brand_report import BrandRequest, brand_profiles_available, get_brand_prof
 from .brand_risk_report import BrandRiskReport
 from .business_performance import BusinessReport
 from .manager_decision import ManagerDecision
-from .categories import MONITOR, MonitorRequest, MonitorResult, monitor
+from .categories import MONITOR, ExpertMonitorRequest, MonitorResult, SubjectMatches, expert_monitor
 from .competitive_comparison import CompetitiveReport
 from .competitor_dynamics import DynamicsReport
 from .competitor_profile import CompetitorProfileReport
@@ -203,7 +203,23 @@ def application(snapshot: Snapshot, token: str, *, developer_grant: Path | None 
     return create_app(token, workflows=handlers, check_current=snapshot.check_current, developer_grant=developer_grant)
 
 
-def collection_application(snapshots: dict[str, Snapshot], token: str, *, developer_grant: Path | None = None):
+def _worker_meta(snapshots, result):
+    """Private, read-only supplement. Never extend diagnosis participants or public responses."""
+    if not isinstance(result, DiagnosisReport) or result.decision_inputs is None:
+        return None
+    from .discovery_cohort import discovery_cohorts
+    snap = snapshots.get(result.scope.category_code)
+    if not snap or snap.scope != result.scope or snap.version != result.version:
+        return None
+    try:
+        rows = discovery_cohorts(snap, result.own.identity.sku, result.decision_inputs)
+    except (ValueError, PermissionError, KeyError, StopIteration):
+        return None
+    return {"catforge/cohorts": [row.model_dump(mode="json") for row in rows]}
+
+
+def collection_application(snapshots: dict[str, Snapshot], token: str, *, developer_grant: Path | None = None,
+                           worker_cohorts: bool = False):
     from .category_pack import configured
     snapshots = configured(snapshots)
     if len(snapshots) == 1:
@@ -216,8 +232,9 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
     overview = types.Tool(
         name=MONITOR, description="不传参列出已开放品类。传 category_code 查询授权机型、分渠道周销量、销额和成交均价。"
                                   "可按编码或完整型号查询单款。own 表示本品，in_pool 表示价格监控池成员。",
-        inputSchema=MonitorRequest.model_json_schema(), annotations=TOOL.annotations,
-        outputSchema=MonitorResult.model_json_schema(mode="serialization"))
+        inputSchema=ExpertMonitorRequest.model_json_schema(), annotations=TOOL.annotations,
+        outputSchema={"type": "object", **TypeAdapter(
+            MonitorResult | SubjectMatches).json_schema(mode="serialization")})
     handlers = {
         TOOL.name: endpoint(TOOL, CategoryImpact, snapshots),
         PERFORMANCE.name: endpoint(PERFORMANCE, CategoryPerformance, snapshots),
@@ -233,8 +250,10 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
         handlers[BRAND.name] = BRAND, BrandRequest, lambda q: get_brand_profile(snapshots, q)
     if any(map(value_map_available, snapshots.values())):
         handlers[VALUE_MAP.name] = VALUE_MAP, ValueMapRequest, lambda q: get_product_value_map(snapshots, q)
-    handlers[MONITOR] = overview, MonitorRequest, lambda q: monitor(snapshots, q)
-    return create_app(token, workflows=handlers, check_current=check_current, developer_grant=developer_grant)
+    handlers[MONITOR] = overview, ExpertMonitorRequest, lambda q: expert_monitor(snapshots, q)
+    return create_app(token, workflows=handlers, check_current=check_current, developer_grant=developer_grant,
+                      private_meta=(lambda result: _worker_meta(snapshots, result))
+                      if worker_cohorts and not developer_grant else None)
 
 
 def main():
@@ -269,7 +288,8 @@ def main():
                 from .public_api import public_application
                 app = public_application(snapshots, token, developer_grant=grant, enable_experts=args.public_api == "1.3")
             else:
-                app = collection_application(snapshots, token, developer_grant=grant)
+                app = collection_application(snapshots, token, developer_grant=grant,
+                                             worker_cohorts=os.environ.get("CATFORGE_WORKER_COHORTS") == "1")
     except (ValueError, OSError, TypeError, KeyError):
         parser.error("无法载入已授权数据，请核对发布清单、凭据和图包")
     uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)

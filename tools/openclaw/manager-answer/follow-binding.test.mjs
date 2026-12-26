@@ -3,7 +3,18 @@ import assert from "node:assert/strict";
 import { managerCard } from "../feishu-expert/card.mjs";
 import { accept, dispatch } from "./dispatch.mjs";
 import { plan } from "./task.mjs";
-import { captureReceipt, followEvidence, resolveFollow, restoreReceipt } from "./follow-binding.mjs";
+import { captureReceipt, followEvidence, inspectReceipt, resolveFollow, restoreReceipt } from "./follow-binding.mjs";
+
+test("diagnosis stays intact and the private roster cannot transfer to a copy", () => {
+  const task={tool:"analyze_key_product_performance",args:{view:"diagnosis"},id:"one",question:"BA-06"};
+  const rows=[{sku:"A"}], original={analysis_id:"unchanged"};
+  const input=captureReceipt(task.tool,task.args,original,rows);
+  rows[0].sku="B";
+  const {data,cohorts}=inspectReceipt(task,input);
+  assert.deepEqual(data,{analysis_id:"unchanged"});
+  assert.deepEqual(cohorts,[{sku:"A"}]);
+  assert.equal(inspectReceipt(task,data).cohorts,undefined);
+});
 
 const prompt = "冰箱基础市场怎么分？";
 const signal = new AbortController().signal;
