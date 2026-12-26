@@ -148,3 +148,19 @@ test("resume binds exact phase inputs, accepts integer handles and never resampl
     assert.equal(result.status,"pending");
   }
 });
+
+test("only a unique literal display label can stand in for an option ID",async()=>{
+  const {task}=fixture();
+  const [a,b]=task.brief.options;
+  async function withChoice(choice) {
+    return judgeQuestion(task.brief,job=>{
+      const reply=response(job);
+      if (job.phase==="decide") reply.body=JSON.stringify({...JSON.parse(reply.body),choice});
+      return reply;
+    });
+  }
+  assert.equal((await withChoice(a.label+"，原因另列")).verdict.choice,a.id);
+  for (const ambiguous of [a.label+"，"+b.label,"反对"+a.label,a.label.slice(0,2),null]) {
+    assert.equal((await withChoice(ambiguous)).status,"pending");
+  }
+});

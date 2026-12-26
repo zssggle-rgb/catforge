@@ -22,6 +22,17 @@ const instructions={
 const requireOk=(ok,code)=>{if (!ok) throw Error(code);};
 const line=s=>typeof s==="string" && !!s.trim() && s.length<=800 && !/[\u0000-\u001f<>]|https?:\/\//iu.test(s);
 
+// Resolve a literal key or the unique display label in the designated field.
+// Never select the "closest" option from the answer or the reviewers' votes.
+function optionId(options,value) {
+  requireOk(line(value),"choice");
+  if (options.some(o=>o.id===value)) return value;
+  const text=value.trim(),matches=options.filter(o=>o.label && text.includes(o.label));
+  requireOk(matches.length===1 && text.startsWith(matches[0].label) &&
+    /^(?:$|[，。；：,;:])/u.test(text.slice(matches[0].label.length).trim()),"choice");
+  return matches[0].id;
+}
+
 // The caller has verified the ledger against the original diagnostic receipt.
 // Keep the full evidence IDs in the packet, short handles in model context.
 export function questionBrief(packet,ledger,subjects) {
@@ -67,9 +78,8 @@ function parse(brief,phase,raw) {
   // unambiguously. Never interpret a sentence, range or arbitrary prefix.
   const refs=v.refs.map(k=>Number.isSafeInteger(k) && k>0 ? "S"+k : k);
   requireOk(refs.every(k=>typeof k==="string" && Object.hasOwn(brief.facts,k)),"reference");
-  requireOk(direct || brief.options.some(o=>o.id===v.choice),"choice");
   const out={...Object.fromEntries(keys.map(k=>[k,v[k]])),refs:[...new Set(refs)]};
-  if (!direct) out.choice=v.choice;
+  if (!direct) out.choice=optionId(brief.options,v.choice);
   if (final) {
     requireOk(v.next==null || line(v.next),"next");
     requireOk(!brief.peer || out.refs.some(k=>brief.facts[k].sku===brief.peer),"peer");
