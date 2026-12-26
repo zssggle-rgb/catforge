@@ -138,6 +138,10 @@ def package(plan, left, right, commit, target):
                       previous=active["edition"], event=cert["event"], plan=fingerprint(plan),
                       incremental=left[1], control=right[1], snapshot=checks, through=status["through"],
                       checker=digest(Path(__file__)), checks=a["checks"], source=frozen.pin)
+    return emit(frozen, graph, paths, acceptance, commit, target)
+
+
+def emit(frozen, graph, paths, acceptance, commit, target):
     target.mkdir()
     write_state(target / "acceptance.json", acceptance)
     folder = target / "pack"

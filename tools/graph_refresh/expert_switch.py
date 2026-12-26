@@ -52,7 +52,8 @@ def install_candidate(site, original, packages, run):
         entry = rows[code]
         require(digest(target / "acceptance.json") == claim["acceptance_sha256"]
                 and claim["category_code"] == code and claim["project_id"] == entry["project_id"]
-                and receipt["schema"] == "weekly-acceptance-v1" and receipt["previous"] == entry["edition"]
+                and receipt["schema"] in ("weekly-acceptance-v1", "category-acceptance-v1")
+                and receipt["previous"] == entry["edition"]
                 and receipt["edition"] == claim["edition"] and not entry.get("review"),
                 "Candidate has no matching weekly acceptance")
         folder = app / "category-packs" / checksum

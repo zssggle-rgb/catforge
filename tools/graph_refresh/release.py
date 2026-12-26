@@ -143,12 +143,14 @@ def install_reviewed(root, work, stage, plan, audit, decision, gid):
     return event
 
 
-def project(site, code, spec, stage, index, manifest):
+def project(site, code, spec, stage, index, manifest, *, approved=None):
     from export import export_weekly
 
     base = bundle(site, code)
     release = read(base / "release.json")
     grant = copy.deepcopy(release["grant"])
+    for kind in ("own", "competitors"):
+        grant[kind] = sorted(set(grant[kind]) - set(release.get("expert_members", [])))
     grant["own"] = sorted(set(grant["own"]) - set(spec.get("supplemental_own", []))
                           - set(spec.get("supplemental_pool_own", [])))
     if spec.get("supplemental_competitors"):
@@ -173,8 +175,12 @@ def project(site, code, spec, stage, index, manifest):
                 and read(dest / "market-bands.json") == evidence["domain"]["segmentation"],
                 "Unbound initial market band basis")
     old, new = (read(where / "metric-weekly.json") for where in (base, dest))
-    require(old["roster"] == new["roster"] and sorted(old["pool_pairs"]) == sorted(new["pool_pairs"])
-            and grant == release["grant"], "Grant or purchase direction changed")
+    roster = {r["model_code"]: r for r in new["roster"]}
+    stable = old["roster"] == new["roster"] if approved is None else (
+        all(roster.get(r["model_code"]) == r for r in old["roster"])
+        and set(roster) == set(approved["own"] + approved["competitors"]))
+    require(stable and sorted(old["pool_pairs"]) == sorted(new["pool_pairs"])
+            and grant == dict(release["grant"], **(approved or {})), "Grant or purchase direction changed")
     src = index.parent / (code + ".json")
     require(digest(src) == manifest["categories"][code] == release["own_choices_sha256"],
             "Choice edition changed")
