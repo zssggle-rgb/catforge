@@ -44,6 +44,16 @@ test("weekly request keeps a single resolved model and never consumes a price tr
   assert.notEqual((await plan("ABC-505A 只看专业电商经营诊断")).weekly,true);
 });
 
+test("single literal identifiers keep their full suffix and never swallow constraints",async()=>{
+  for (const id of ["XY12D","21D-M+","AB-23C/D9-H(T)","RC/ZX-982","K900/Z-780"]) {
+    assert.equal((await plan(id+" 经营五问")).args.own,id);
+    assert.equal(hasStudyIntent(id+" 与竞品相比有什么优势和不足？"),true);
+  }
+  for (const text of ["AA-12 降价 5% 经营诊断","AA-12 和 BC-13 经营五问",
+     "AA-12 升级版经营五问","AA-12 只看平台电商经营诊断","30 经营五问"])
+    assert.equal(weeklySubject(text),undefined);
+});
+
 test("weekly output retains simultaneous growth, risk and shared evidence",()=>{
   const {data}=sample();
   for (const p of data.decision_inputs.products) {
@@ -53,12 +63,26 @@ test("weekly output retains simultaneous growth, risk and shared evidence",()=>{
   const a=weeklyBrief({},data);
   assert.match(a.report,/Model b 份额承压/);
   assert.match(a.report,/增长对手，跟踪Model p/);
-  assert.match(a.report,/双方都讲axis/);
+  assert.match(a.report,/对照线索【axis】/);
+  assert.doesNotMatch(a.report,/双方都讲/);
   assert.match(a.action,/Model b/);
   data.decision_inputs.products.reverse();
   assert.deepEqual(weeklyBrief({},data),a);
   data.decision_inputs.products.find(p=>p.role==="subject").sources[0].value="unrelated";
   assert.doesNotMatch(weeklyBrief({},data).report,/双方都讲/);
+});
+
+test("compare-only material remains paired across roles without authorising copy",()=>{
+  const {data}=sample(), d=data.decision_inputs;
+  d.comparisons={p:[{topic:"用途",basis:"P",reason:"r",left:"侧一",right:"侧二",
+    left_ids:["a"],right_ids:["b"]}]};
+  d.products[0].purchase.reasons.r.role="待核";
+  const brief=weeklyBrief({},data);
+  assert.match(brief.sections[2].body,/部分重合【用途】，本款「侧一」，对方「侧二」/);
+  assert.doesNotMatch(brief.sections[3].body,/侧一/);
+  delete d.comparisons;
+  d.outcomes={p:[{match:"U",axis:"v",left:["q"],right:["q"],reasons:[]}]};
+  assert.doesNotMatch(weeklyBrief({},data).sections[2].body,/Model p[^\n]*【/);
 });
 
 test("missing, zero, single-period peak and contradictory denominators remain distinct",()=>{

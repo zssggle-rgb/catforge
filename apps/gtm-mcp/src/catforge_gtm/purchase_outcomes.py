@@ -14,6 +14,17 @@ class Outcome(Record):
     match: Literal["D", "P", "S", "U"]
 
 
+class PairMaterial(Record):
+    """Atomic, directional quote pair. R is for inspection, never a shared claim."""
+    topic: Text
+    basis: Literal["D", "P", "R"]
+    left: Text
+    right: Text
+    left_ids: tuple[Text, ...]
+    right_ids: tuple[Text, ...]
+    reason: Text | None
+
+
 def bind_outcomes(root, cards, evidence):
     mark = root["assets"].get("outcomes")
     if not mark and "outcomes" not in root:
@@ -72,6 +83,67 @@ def _render(row, level, excerpts):
 def contrasts(pack, a, b):
     for row, level, excerpts in _rows(pack, a, b):
         yield row.reasons[0], _render(row, level, excerpts)
+
+
+def difference_rows(pack, a, b, covered):
+    """Use the same direction and hold decisions in both reports."""
+    for left, right in ((a, b), (b, a)):
+        items = pack.differences.get((left, right))
+        if not items:
+            continue
+        for code, item in items.items():
+            if left == a and code in covered and not item.get("evidence"):
+                continue
+            reason = pack.cards[left]["reasons"][code]["text"]
+            yield left, code, reason, item
+        return
+
+
+def pair_materials(pack, a, b):
+    """Read the signed specialist comparison, without expanding either product's own claims."""
+    if any(s not in pack.cards or pack.cards[s].get("evidence_scope", {}).get("closed")
+           for s in (a, b)):
+        return
+    covered = set()
+    quoted = False
+    for row, level, excerpts in _rows(pack, a, b):
+        covered.add(row.reasons[0])
+        quoted = True
+        if row.match in ("D", "P"):
+            yield PairMaterial(topic=" / ".join(row.questions), basis=row.match,
+                               left=excerpts[0], right=excerpts[1], left_ids=row.left,
+                               right_ids=row.right, reason=row.reasons[0])
+
+    def material(x, y, topic, reason, basis="R"):
+        def ids(v):
+            return ((v.get("evidence_id") or v["source"]) + "/" + v["ref"],)
+        return PairMaterial(topic=topic, basis=basis, left=x["text"], right=y["text"],
+                            left_ids=ids(x), right_ids=ids(y), reason=reason)
+
+    for left, code, topic, item in difference_rows(pack, a, b, covered):
+        if item.get("state") == "依据待核":
+            continue
+        ref = item.get("reference")
+        if ref:
+            if ref["status"] == "暂不作同题比较":
+                continue
+            x, y, basis = ref["left"], ref["right"], "R"
+        else:
+            pair = item.get("evidence") or {}
+            quoted |= bool(pair.get("left") or pair.get("right"))
+            if not pair.get("left") or not pair.get("right") or item["decision"] == "unknown":
+                continue
+            x, y = pair["left"][0], pair["right"][0]
+            basis = {"common": "D", "partial": "P"}.get(item["decision"], "R")
+        quoted = True
+        if left != a:
+            x, y = y, x
+        yield material(x, y, topic, code if left == a else None, basis)
+    if not quoted and a in pack.routes and b in pack.routes:
+        axes = shared_material(pack, a, b)
+        if axes:
+            key = max(axes, key=lambda k: sum(bool(x["reasons"]) for x in axes[k]))
+            yield material(*axes[key], pack.drivers[key], None)
 
 
 def shared_material(pack, a, b):

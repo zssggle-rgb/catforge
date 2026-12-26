@@ -49,7 +49,20 @@ function unresolved(tail) {
   return /^(?:[A-Z0-9]|(?!的|是|有|哪)\p{Script=Han}{1,6}版|(?:升级|标准|旗舰|纪念|经典|改进|新)款)/u.test(rest);
 }
 
+// Only take a whole token from a bare weekly request. The authorised catalogue
+// resolves the literal model and the study receipt must confirm the same model.
+// The Feishu admission filter and the worker must agree before either one
+// takes a single-model operating question away from a specialist route.
+export function weeklySubject(prompt) {
+  const codes=modelText(prompt).match(/[A-Z0-9][A-Z0-9+()._\/-]*/gu) ?? [];
+  if (codes.length!==1 || !/[A-Z]/u.test(codes[0]) || !/\d/u.test(codes[0])) return;
+  const topic=modelText(prompt).replace(codes[0],"").replace(/[\s,!?。]/gu,"");
+  if (/^(?:请|帮我)?(?:看一下|分析一下)?(?:我的产品|这款|的)?(?:经营五问|经营诊断|最近经营得怎么样|哪些竞(?:品|争对手)正在对我产生威胁|与竞品相比有什么优势和不足|卖点是否需要调整|价格是否需要调整(?:为什么)?)$/u.test(topic))
+    return codes[0];
+}
+
 export function hasUnresolvedVariant(prompt) {
+  if (weeklySubject(prompt)) return false;
   const text = modelText(prompt);
   for (const match of text.matchAll(codePattern)) {
     if (unresolved(afterModel(text.slice(match.index + match[0].length)))) return true;

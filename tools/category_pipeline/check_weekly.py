@@ -37,7 +37,87 @@ def pair(text, x, y):
     return found and matches(found[1], x) and matches(found[2], y)
 
 
-def audit_channel(section, panel, products, subject):
+def reference_inputs(inputs, pairs):
+    """An optional frozen two-product report is independent of the weekly hand-off."""
+    if pairs is None:
+        return inputs
+    index = {}
+    for peer, rows in pairs.items():
+        for topic, body in rows:
+            quotes = dict(re.findall(r"(我品|对方)资料写明「(.*?)」。", body))
+            if len(quotes) != 2 or "暂不认定共同利益" in body:
+                continue
+            basis = ("P" if "部分重合" in body else
+                     "D" if "双方均有依据" in body or "双方有相关依据" in body else "R")
+            index.setdefault(peer, []).append(dict(left=quotes["我品"], right=quotes["对方"],
+                                                   topic=topic, basis=basis))
+    return {**inputs, "comparisons": index}
+
+
+def audit_comparison(detail, left, right, inputs):
+    """Look for counterevidence in the receipt, without reproducing the JS ranking."""
+    peer = right["sku"]
+    claims = [{s["evidence_id"]: s for s in side["sources"] if s["kind"] == "claim"}
+              for side in (left, right)]
+    axes = []
+    for side in claims:
+        index = {}
+        for row in side.values():
+            for link in row.get("links", ()):
+                for code in link["axes"]:
+                    index.setdefault(code, set()).add(row["value"])
+        axes.append(index)
+    # Pair-only references may be shown together but never transplanted into
+    # a standalone marketing claim. A negative verdict overrides raw overlap.
+    reviewed = (inputs.get("outcomes") or {}).get(peer, ())
+    allowed = {}
+    for r in reviewed:
+        if r["match"] not in ("D", "P"):
+            continue
+        refs = [r["left"], r["right"]]
+        if all(keys and set(keys) <= side.keys() for side, keys in zip(claims, refs)):
+            pair = tuple("、".join(side[k]["value"] for k in keys) for side, keys in zip(claims, refs))
+            label = inputs["axes"].get(r["axis"]) if r["axis"] else " / ".join(r["questions"])
+            allowed.setdefault(pair, set()).add((label, r["match"]))
+    for item in (inputs.get("comparisons") or {}).get(peer, ()):
+        allowed.setdefault((item["left"], item["right"]), set()).add((item["topic"], item["basis"]))
+    common = axes[0].keys() & axes[1].keys() & (inputs.get("axes") or {}).keys()
+    shared = set() if reviewed else common
+    labeled = re.search(r"本款「(.*?)」，对方「(.*?)」(?:。|$)", detail)
+    q = labeled.groups() if labeled else tuple(re.findall("「([^」]+)」", detail))
+    if not q:
+        require("优劣待核" in detail, "缺比较状态")
+        require(not (allowed or shared), "误报缺少双方原文")
+        return
+    require(len(q) == 2 and (q in allowed or all(any(s["value"] == v for s in side.values())
+            for side, v in zip(claims, q))), "双方原文归属")
+    related = {inputs["axes"][k] for k in common
+               if q[0] in axes[0][k] and q[1] in axes[1][k]}
+    labels = allowed.get(q, set())
+    theme = re.search(r"(双方有据|部分重合|对照线索)【([^】]+)】", detail)
+    if theme:
+        name = theme[2]
+        grade = {"双方有据": "D", "部分重合": "P", "对照线索": "R"}[theme[1]]
+        require((name, grade) in labels or (grade == "R" and not reviewed and name in related),
+                "主题或适用范围错误")
+    elif "双方都讲" in detail:
+        # Archived reports predate explicit comparison levels.
+        name = detail.split("双方都讲", 1)[1].split("，", 1)[0]
+        require(name in related or (name, "D") in labels, "共同主题无双边依据")
+    else:
+        require(q not in allowed or all(any(s["value"] == v for s in side.values())
+                for side, v in zip(claims, q)), "回查材料需保留适用范围")
+        require(related or labels or not (shared or allowed), "有同题候选，当前并列需复核")
+
+
+def mentions(text, names):
+    # Match the longest complete catalogue name. Spaces and hyphens may
+    # introduce a variant, and a brand may itself contain the price delimiter.
+    pattern = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
+    return {hit[0]: text[hit.end():] for hit in re.finditer("(?:" + pattern + ")(?=[ ，])", text)}
+
+
+def audit_channel(section, panel, products, subject, inputs=None):
     series, total = panel["series"], panel["totals"]
     ids = set(panel["included"])
     if subject not in ids or panel["comparable"] < 2 or any(not Decimal(t["units"]) for t in total[4:]):
@@ -46,6 +126,7 @@ def audit_channel(section, panel, products, subject):
         return False
     rows = series[subject]
     by_name = {p["model"]: k for k, p in products.items() if k in ids}
+    siblings, peers = (mentions(body, by_name) for body in section[:2])
     amounts = [sum(Decimal(r["units"]) for r in rows[j:j+2]) for j in (4, 6)]
     count = re.match(r"([\d.]+)→([\d.]+)台", section[0])
     require(count and [Decimal(n) for n in count.groups()] == amounts, "销量")
@@ -61,17 +142,17 @@ def audit_channel(section, panel, products, subject):
         before, after = rate(data, total, 4, 6), rate(data, total, 6, 8)
         if products[key]["role"] == "peer":
             strongest.append((after-before, name, before, after))
-            if name in section[1]:
-                require(pair(section[1].split(name, 1)[1], before, after), "外部对手份额")
+            if part := peers.get(name):
+                require(pair(part, before, after), "外部对手份额")
             continue
         weekly = [rate(data, total, j, j+1) for j in range(4, 8)]
         if max(weekly[2:]) < min(weekly[:2]) or min(weekly[2:]) > max(weekly[:2]):
-            require(name in section[0] and pair(section[0].split(name, 1)[1], before, after),
+            require(pair(siblings.get(name, ""), before, after),
                     "缺同门反例")
     if strongest:
         delta, name, before, after = max(strongest)
         if delta > Decimal("0.01") and sum(abs(x[0]-delta) < Decimal("0.011") for x in strongest) == 1:
-            require(name in section[1] and pair(section[1].split(name, 1)[1], before, after), "遗漏外部增长")
+            require(pair(peers.get(name, ""), before, after), "遗漏外部增长")
     else:
         require("没有同口径" in section[1], "虚构竞品")
 
@@ -84,14 +165,8 @@ def audit_channel(section, panel, products, subject):
         name, detail = line.split("｜", 1)
         require(name in by_name and by_name[name] != subject, "越界比较")
         other = by_name[name]
-        q = re.findall("「([^」]+)」", detail)
-        require((not q and "优劣待核" in detail) or (len(q) == 2 and q[0] in quotes(subject)
-                and q[1] in quotes(other)), "双方原文归属")
-        theme = re.search("双方都讲([^，]+)，", detail)
-        if theme:
-            name = theme[1]
-            require(len(q) == 2 and any(all(name[i:i+2] in item for item in q)
-                    for i in range(len(name)-1)), "共同主题无双边依据")
+        for comparison in detail.split("另看一项，"):
+            audit_comparison(comparison, products[subject], products[other], inputs)
         left, right = price(rows[6:]), price(series[other][6:])
         if left is not None and right is not None and abs(left-right) > Decimal("0.005"):
             diff = re.match(r"后两周本款(贵|便宜)([\d.]+)元", detail)
@@ -99,9 +174,9 @@ def audit_channel(section, panel, products, subject):
                     and matches(diff[2], abs(left-right)), "价值比较价差")
     claims = re.findall("「([^」]+)」", section[3])
     require((claims and set(claims) <= quotes(subject)) or
-            (not claims and "缺可核" in section[3]), "卖点依据")
+            (not claims and ("缺可核" in section[3] or "暂不能用作主推依据" in section[3])), "卖点依据")
     require(pair(section[4], price(rows[4:6]), price(rows[6:])), "本品成交均价")
-    match = re.search("本款减(.+?)为(.+)", section[4])
+    match = re.search(r"本款减(.+?)为((?:[+-]?[\d.]+元|未知)→.+)", section[4])
     if match:
         require(match[1] in by_name and by_name[match[1]] != subject, "定价对象")
         ref = series[by_name[match[1]]]
@@ -115,8 +190,9 @@ def audit_channel(section, panel, products, subject):
     return True
 
 
-def check(data, result):
+def check(data, result, pairs=None):
     ident, inputs = data["own"]["identity"], data["decision_inputs"]
+    inputs = reference_inputs(inputs, pairs)
     require(result["sku"] == ident["sku"] and result["model"] == ident["model"]
             and result["version"] == data["version"], "身份或版本")
     sections = result["sections"]
@@ -140,7 +216,7 @@ def check(data, result):
             for other in panels:
                 content = content.split("\n"+other["channel"]+"｜")[0]
             parts.append(content)
-        topics[channel] = audit_channel(parts, p, products, ident["sku"])
+        topics[channel] = audit_channel(parts, p, products, ident["sku"], inputs)
     return topics
 
 
@@ -171,17 +247,18 @@ def mutations(ans):
 def run(source, digest, results):
     raw = Path(source).read_bytes()
     require(hashlib.sha256(raw).hexdigest() == digest, "批次")
-    items = [json.loads(line)["data"] for line in raw.splitlines()]
+    items = [json.loads(line) for line in raw.splitlines()]
     answers = [json.loads(line) for line in Path(results).read_bytes().splitlines()]
-    require(len({a["sku"] for a in answers}) == len(items) > 0, "重复或遗漏")
+    require(len(answers) == len({a["sku"] for a in answers}) == len(items) > 0, "重复或遗漏")
     total = good = blocked = 0
-    for data, ans in zip(items, answers, strict=True):
-        scopes = check(data, ans)
+    for item, ans in zip(items, answers, strict=True):
+        data = item["data"]
+        scopes = check(data, ans, item.get("pairs"))
         total += len(scopes)
         good += sum(scopes.values())
         for bad in mutations(ans):
             try:
-                check(data, bad)
+                check(data, bad, item.get("pairs"))
             except ValueError:
                 blocked += 1
             else:

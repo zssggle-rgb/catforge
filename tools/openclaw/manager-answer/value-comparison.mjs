@@ -2,6 +2,76 @@
 // never a numerical ranking, exclusive benefit, or explanation of sales.
 const ordered = ids => [...new Set(ids)].sort();
 const common = (a,b) => a.some(code=>b.includes(code));
+
+// Keep each specialist pair intact, including compare-only passages that must
+// never become independent copy. Importance orders questions, not permissions.
+export function comparisonOptions(inputs, peer) {
+  const own=inputs.products.find(p=>p.role==="subject");
+  const other=inputs.products.find(p=>p.sku===peer);
+  if (!own || !other || own===other) return [];
+  const roles=own.purchase?.reasons ?? {};
+  const priority=r=>({核心:0,重要:1,辅助:2}[roles[r.reason]?.role] ?? 3);
+  const rows=inputs.comparisons?.[peer] ?? [];
+  if (rows.length) return [...rows].sort((a,b)=>priority(a)-priority(b) ||
+    "DPR".indexOf(a.basis)-"DPR".indexOf(b.basis) ||
+    (a.reason??"").localeCompare(b.reason??"","en",{numeric:true}) || a.topic.localeCompare(b.topic));
+
+  const claims=p=>new Map((p.sources??[]).filter(s=>s.kind==="claim").map(s=>[s.evidence_id,s]));
+  const left=claims(own),right=claims(other),reviews=inputs.outcomes?.[peer];
+  if (reviews) {
+    const excerpt=(ids,book)=>ids.length && ids.every(k=>book.has(k)) ?
+      ids.map(k=>book.get(k).value).join("、") : null;
+    return reviews.filter(r=>r.match==="D" || r.match==="P").map(r=>({
+      basis:r.match,topic:r.axis ? inputs.axes?.[r.axis] : r.questions.join(" / "),
+      left:excerpt(r.left,left),right:excerpt(r.right,right),
+      left_ids:r.left,right_ids:r.right,reason:r.reasons[0]
+    })).filter(r=>r.topic && r.left && r.right).sort((a,b)=>priority(a)-priority(b) ||
+      a.basis.localeCompare(b.basis) || a.topic.localeCompare(b.topic));
+  }
+  // Without a reviewed comparison, the same driver is only a reading lead.
+  // Do not promote two passages under a broad label to a shared outcome.
+  const group=(side,book)=>{
+    const axes=new Map();
+    for (const s of book.values()) for (const link of s.links) {
+      for (const code of link.axes) {
+        if (!inputs.axes?.[code]) continue;
+        for (const reason of link.reasons) {
+          const item=side.purchase?.reasons[reason];
+          if (!item?.uses.some(u=>u.standard===link.standard && u.evidence.includes(s.evidence_id))) continue;
+          const rank=({核心:0,重要:1,辅助:2}[item.role] ?? 3);
+          const prev=axes.get(code);
+          if (!prev || rank<prev.rank || rank===prev.rank && s.evidence_id<prev.s.evidence_id)
+            axes.set(code,{s,reason,rank});
+        }
+      }
+    }
+    return axes;
+  };
+  const a=group(own,left),b=group(other,right);
+  return [...a.keys()].filter(k=>b.has(k)).sort((x,y)=>a.get(x).rank-a.get(y).rank ||
+    b.get(x).rank-b.get(y).rank || x.localeCompare(y)).map(k=>({
+      topic:inputs.axes[k],basis:"R",reason:a.get(k).reason,
+      left:a.get(k).s.value,right:b.get(k).s.value,
+      left_ids:[a.get(k).s.evidence_id],right_ids:[b.get(k).s.evidence_id]
+    }));
+}
+
+export function pairText(row) {
+  const level={D:"双方有据",P:"部分重合",R:"对照线索"}[row.basis];
+  return level+"【"+row.topic+"】，本款「"+row.left+"」，对方「"+row.right+"」。";
+}
+
+// A price test may turn on a second issue. Prefer a different question with
+// evidence across the peer set, never a second fragment of the same quotation.
+export function priceAlternative(inputs, peer, first) {
+  if (!first) return;
+  const question=r=>r.reason || r.topic;
+  const breadth=r=>Object.values(inputs.comparisons??{}).filter(items=>
+    items.some(x=>question(x)===question(r))).length;
+  return (inputs.comparisons?.[peer]??[]).filter(r=>question(r)!==question(first) &&
+    r.topic!==first.topic && !common(r.left_ids,first.left_ids) && !common(r.right_ids,first.right_ids))
+    .sort((a,b)=>breadth(b)-breadth(a) || question(a).localeCompare(question(b),"en",{numeric:true}))[0];
+}
 // A compound standard may be displayed for context. It cannot by itself
 // establish which of its axes a specific short excerpt supports.
 const parts = label => label.normalize("NFKC").toLowerCase();
