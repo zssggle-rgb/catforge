@@ -117,6 +117,8 @@ def build(plan, dest, mode):
     require(not dest.exists() and not dest.is_symlink(), "需全新隔离目录")
     require(os.environ.get("PYTHONHASHSEED") == "0", "请在启动前固定 PYTHONHASHSEED=0")
     alignment = reconcile(plan)
+    require(alignment["categories"][plan["category_code"]]["action"] == "check_append",
+            "专家图与成交窗口不满足单周追加")
     frozen = source(plan)
     data, previous = baseline(frozen)
     updated, ledger, stats = refresh(plan, frozen, data, previous, mode)
@@ -129,6 +131,8 @@ def build(plan, dest, mode):
     # Keep the old evidence policy as a separate time-only control. Never use it
     # to authorize new comparisons or pass the current safety check.
     legacy, _ = relations(updated, previous)
+    require(previous["markets"]["periods"]["history"] == frozen.snapshot["periods"]["weeks"],
+            "旧窗与封存整图不符")
     replay.project_evidence(data, data["config"]["market"])
     replay.project_evidence(updated, updated["config"]["market"])
     scoped = rebuild(data)

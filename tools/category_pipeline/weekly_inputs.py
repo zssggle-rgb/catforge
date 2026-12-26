@@ -1,4 +1,6 @@
 """Resolve an explicit refresh, service and expert edition. No discovery or live writes."""
+import argparse
+import json
 from collections import Counter
 from pathlib import Path
 from typing import TypedDict
@@ -26,6 +28,14 @@ class Pending(TypedDict):
 def pinned(ref: Pin):
     require(ref["sha256"] and Path(ref["path"]).is_absolute(), "需要绝对路径和摘要")
     return read(Path(ref["path"]), ref["sha256"])
+
+
+def weekly_action(previous, target):
+    if previous and target == previous:
+        return "same_window"
+    if previous and target[:-1] == previous:
+        return "check_append"
+    return "review_window"
 
 
 def _route(old, new, basis):
@@ -108,8 +118,9 @@ def _category(entry, files, checkpoint, report, folder):
                 and packet["project_id"] == entry["project_id"], "待核包范围不符")
         pool = read(base / "pool.ev")
         history = Path(files["metric"]["path"]).parent / "history" / event / "event.json"
-        require(fingerprint(pool) == read(history)["summary"]["supplement_digest"]
-                and fingerprint(read(history)) == event, "批准画像底稿不符")
+        recorded = read(history)
+        require(fingerprint(pool) == recorded["summary"]["supplement_digest"]
+                and fingerprint(recorded) == event, "批准画像底稿不符")
         basis = read(root / "basis.json", manifest["files"]["basis.json"])
         require(basis["scope"] == snapshot["scope"] and basis["profiles"].keys() == snapshot["products"].keys() and all(
             b["source_sha256"] == snapshot["products"][s]["source"] for s, b in basis["profiles"].items()),
@@ -120,6 +131,7 @@ def _category(entry, files, checkpoint, report, folder):
                 pack=pack["sha256"], expert=entry["edition"], grant=fingerprint(grant),
                 semantic=checkpoint["semantic"], incoming=report["sources"], weekly=release["metric_weekly_sha256"],
                 through=cert["weeks"][-1], graph_through=snapshot["periods"]["weeks"][-1],
+                action=weekly_action(snapshot["periods"]["weeks"], cert["weeks"]),
                 pending=items, counts=dict(Counter(i["route"] for i in items)))
 
 
@@ -161,3 +173,15 @@ def source(plan):
             and frozen.scope["category_code"] == code and frozen.scope["project_id"] == entry["project_id"],
             "工厂快照与实际装载图不符")
     return frozen
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("plan", type=Path)
+    parser.add_argument("sha256")
+    parser.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    alignment = reconcile(read(args.plan, args.sha256))
+    with args.destination.open("x") as out:
+        json.dump(alignment, out, ensure_ascii=False, indent=2)
+    print(alignment["evidence_id"])
