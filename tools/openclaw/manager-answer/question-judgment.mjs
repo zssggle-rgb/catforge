@@ -33,9 +33,39 @@ function optionId(options,value) {
   return matches[0].id;
 }
 
+// Intervals, actor and denominator are part of a metric. A tracked product
+// need not belong to the fixed market, and a census member need not be tracked.
+function marketView(row,panel,scope) {
+  const {sku,weeks}=scope, {kind,value,peer}=row;
+  const span=weeks.slice(-4);
+  const weekly=values=>Object.fromEntries(span.map((w,i)=>[w,values[i]]));
+  const fixed=id=>panel.included.includes(id);
+  if (kind==="trade") return {
+    fourWeek:value.fourWeek,近期前后两周:{本品台数:value.units,固定组台数:value.group,本品份额百分比:value.share},
+    逐周本品台数:weekly(value.weeklyUnits),逐周本品固定组份额百分比:value.weekly?weekly(value.weekly):null,
+    末两周固定组台数:value.lastGroup,末周本品均价:value.lastPrice
+  };
+  if (kind==="pair") {
+    const cells=panel.series[peer].slice(-4);
+    const quantities=cells.map(r=>r?.units!=null && String(r.units).trim()!=="" && Number.isFinite(+r.units)?+r.units:null);
+    const {gap,...history}=value.fourWeek;
+    return {对手属于固定组:fixed(peer),对手前后四周:history,对手近期前后两周台数:value.units,
+      对手逐周台数:weekly(quantities),本品减对手成交价差:{前后四周:gap,近期前后两周:value.recent,末两单周:value.last},
+      本品逐周:value.weekly.map(w=>({周:w.week,本品减对手价差:w.gap,本品固定组份额:w.share,本品占两款百分比:w.mix}))};
+  }
+  if (value?.graphWeeks) return {型号:value.model,属于成交固定组:true,交易周及销量:weekly(value.units),
+    末周成交均价:value.price,末周增长的其他成员数:value.growing,入选信号:value.signals,
+    产品图谱截止周仅限价值资料:value.graphWeeks.at(-1)};
+  if (kind==="flip") return {暂扣成员:peer,末两周其余组台数:value.remaining,本品占其余组百分比:value.share};
+  if (kind==="overlap") return value.map(q=>[q.topic,q.left.map(v=>v.benefit),q.right.map(v=>v.benefit)]);
+  return value;
+}
+
+const peerFacts=new Set(["base","movement","outside","tracked","sibling","uncertain"]);
+
 // The caller has verified the ledger against the original diagnostic receipt.
 // Keep the full evidence IDs in the packet, short handles in model context.
-export function questionBrief(packet,ledger,subjects) {
+export function questionBrief(packet,ledger,subjects,receipt) {
   requireOk(packet.method==="choice-input-v1" && digest(ledger)===packet.ledger,"ledger");
   const {prompt,scope,mode}=packet.problem;
   const {sku,peer,goal,channel,weeks,market}=scope;
@@ -45,9 +75,19 @@ export function questionBrief(packet,ledger,subjects) {
       s.edition===scope.edition && s.version===scope.version),"subjects");
   const models=Object.fromEntries(subjects.map(s=>[s.sku,s.model]));
   const facts={};
-  for (const {ref,kind,peer:id,channel:source,value} of packet.evidence) {
+  for (const row of packet.evidence) {
+    const {ref,kind,peer:id,channel:source,value}=row;
     let data=value;
-    if (kind==="product") {
+    if (source) {
+      const panel=receipt.decision_inputs.panels.find(p=>p.channel===source);
+      requireOk(panel && receipt.analysis_id===scope.source,"source");
+      if (value?.model && id) models[id]=value.model;
+      data=marketView(row,panel,scope);
+      const actor=peerFacts.has(kind)?id:sku;
+      facts[ref]={kind,sku:actor,channel:source,主体:actor===sku?"本品":"固定组成员",
+        对照:id && actor!==id?id:null,value:data};
+      continue;
+    } else if (kind==="product") {
       const p=ledger.profiles.find(x=>x.sku===id);
       models[id]=p.model;
       const claims=mode==="direct" || peer || goal==="message" || goal==="premium";
@@ -55,17 +95,15 @@ export function questionBrief(packet,ledger,subjects) {
         claims:claims?p.claims.map(c=>[c.label,c.value,c.boundary??null]):undefined};
     } else if (["lead","partial","bilateral"].includes(kind)) {
       data=value.map(q=>[q.topic,q.left,q.right]);
-    } else if (kind==="overlap") {
-      data=value.map(q=>[q.topic,q.left.map(v=>v.benefit),q.right.map(v=>v.benefit)]);
-    } else if (value?.evidence) {
-      const {evidence,cohort,...rest}=value;
-      data=rest;
-      if (rest.model && id) models[id]=rest.model;
     }
     facts[ref]={kind,sku:id??sku,channel:source,value:data};
   }
-  return {prompt,sku,peer,models,goal,mode,channel,weeks,market,facts,
-    boundaries:packet.boundaries,options:packet.options};
+  const boundaries={...packet.boundaries};
+  if (packet.evidence.some(x=>x.channel)) {
+    boundaries.归属="价差始终为本品减对手。own、other 为各自成交均价变化，driver 是价差变化主导方。份额和两款占比均指本品。任何周数据按明确标出的交易周读取。";
+    boundaries.范围="名单外异动来自固定组成交。对手属于固定组为否时，只可作组外比较，不能计入组份额。图谱周只界定产品资料时效。先用现有成交分清哪方在变化，不把已知的周、入组或方向当成待查。";
+  }
+  return {prompt,sku,peer,models,goal,mode,channel,weeks,market,facts,boundaries,options:packet.options};
 }
 
 function parse(brief,phase,raw) {
@@ -82,7 +120,7 @@ function parse(brief,phase,raw) {
   if (!direct) out.choice=optionId(brief.options,v.choice);
   if (final) {
     requireOk(v.next==null || line(v.next),"next");
-    requireOk(!brief.peer || out.refs.some(k=>brief.facts[k].sku===brief.peer),"peer");
+    requireOk(!brief.peer || out.refs.some(k=>[brief.facts[k].sku,brief.facts[k].对照].includes(brief.peer)),"peer");
     out.next=v.next??null;
   }
   if (phase==="decide") {

@@ -10,6 +10,33 @@ Q 指原问，S 编号是证据。fourWeek 比较前后四周，recent 和 units
 重点看是否回答了原问的全部关键部分。明确回答后允许简洁取舍，不强求其他路线或所有时段。只问事实、比较、文案时不要求经营动作或反方意见。不得仅因没有补查而扣分。
 只输出 JSON {assessment:一句业务评价,findings:数组}。无实质问题用空数组。至多三项，每项 {field:有问题的原字段 answer/reason/caution/next,code:fact/overreach/conflict/unanswered/alternative/priority/reversal/check/support,impact:change 或 qualify,refs:非空的 S 编号或 Q 数组,why:原句的实质问题与对应反证}。change 仅用于需要改变判断、对象、顺序或更正错误事实，qualify 是保留主张只需限定。仅审查实际出现的字段。`;
 
+// Audit the presentation against the raw series, including members outside
+// the tracked shortlist. Product graph weeks cannot date a transaction.
+export function checkMarketView(brief,receipt,books) {
+  const {sku,weeks}=brief;
+  const times=weeks.slice(-4);
+  const quantities=rows=>Object.fromEntries(rows.slice(-4).map((r,i)=>[times[i],
+    r?.units!=null && /^\d+(\.\d+)?$/.test(String(r.units))?Number(r.units):null]));
+  return Object.values(brief.facts).every(e=>{
+    if (!e.channel) return true;
+    const panel=receipt.decision_inputs.panels.find(p=>p.channel===e.channel);
+    if (!panel || !same(weeks,receipt.decision_inputs.weeks)) return false;
+    if (e.kind==="trade") return e.sku===sku &&
+      same(e.value.逐周本品台数,quantities(panel.series[sku]));
+    if (e.kind==="pair") return e.sku===sku && e.对照!==sku &&
+      e.value.对手属于固定组===panel.included.includes(e.对照) &&
+      same(e.value.对手逐周台数,quantities(panel.series[e.对照]));
+    if (["tracked","sibling","outside","uncertain","movement","base"].includes(e.kind)) {
+      const book=books.find(b=>b.channel===e.channel && b.sku===sku && b.cohort===panel.cohort);
+      if (!book?.members[e.sku] || e.sku===sku) return false;
+      return ["movement","base"].includes(e.kind) || e.value.属于成交固定组===true &&
+        same(e.value.交易周及销量,quantities(book.members[e.sku].series)) &&
+        e.value.产品图谱截止周仅限价值资料===book.graph_weeks.at(-1);
+    }
+    return e.sku===sku;
+  });
+}
+
 // Check each binding independently of any scoring model.
 export function inspectJudgment(brief,result) {
   const issues=[];
@@ -26,7 +53,7 @@ export function inspectJudgment(brief,result) {
       if (direct?v.choice!=null:!brief.options.some(o=>o.id===v.choice)) issues.push("choice");
     }
     const cited=verdict.refs.map(id=>brief.facts[id]);
-    if (brief.peer && !cited.some(e=>e.sku===brief.peer)) issues.push("peer");
+    if (brief.peer && !cited.some(e=>e.sku===brief.peer || e.对照===brief.peer)) issues.push("peer");
     if (brief.channel && cited.some(e=>e.channel && e.channel!==brief.channel)) issues.push("channel");
     if (!direct) {
       if (!verdict.response || !["keep","scope","order","target","action"].includes(verdict.effect))

@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {digest,judgeQuestion,questionBrief,questionAnswer} from "./question-judgment.mjs";
-import {inspectJudgment,reviewRequest,reviewResult} from "../acceptance/question-check.mjs";
+import {checkMarketView,inspectJudgment,reviewRequest,reviewResult} from "../acceptance/question-check.mjs";
 import {assembleReviews,prepareQuestions,resumeInputs,writeQuestion} from "../acceptance/question-replay.mjs";
 import {replayChoices} from "../acceptance/choice-replay.mjs";
 import {replayFacts} from "../acceptance/fact-replay.mjs";
@@ -163,4 +163,37 @@ test("only a unique literal display label can stand in for an option ID",async()
   for (const ambiguous of [a.label+"，"+b.label,"反对"+a.label,a.label.slice(0,2),null]) {
     assert.equal((await withChoice(ambiguous)).status,"pending");
   }
+});
+
+test("a tracked comparison may be outside the denominator and a change belongs to the subject",()=>{
+  const {request,graph}=fixture();
+  const panel=graph.responses.receipt.decision_inputs.panels[0];
+  panel.included=["A"];
+  panel.series.A=structuredClone(panel.series.A).map(r=>({...r}));
+  panel.series.A[7].revenue=6;
+  const facts=replayFacts([request.plan],graph,[]);
+  const choices=replayChoices([request],facts,graph,[]);
+  const [{brief}]=prepareQuestions([request],facts,graph,[],choices);
+  const signals=Object.values(brief.facts);
+  const pair=signals.find(e=>e.kind==="pair");
+  assert.equal(pair.value.对手属于固定组,false);
+  assert.equal(pair.value.本品减对手成交价差.末两单周.own,-1);
+  const counter=signals.find(e=>e.kind==="exception");
+  assert.equal(counter.sku,"A");
+  assert.equal(counter.对照,"B");
+  pair.value.对手属于固定组=true;
+  assert.equal(checkMarketView(brief,graph.responses.receipt,[]),false);
+});
+
+test("census sales date follows the transaction week even when product material lags",()=>{
+  const {graph}=fixture();
+  const receipt=graph.responses.receipt;
+  const book={sku:"A",channel:"web",cohort:"c",graph_weeks:[4,5,6,7],
+    members:{C:{series:[1,1,1,1,1,2,3,4].map(units=>({units}))}}};
+  const brief={sku:"A",weeks:receipt.decision_inputs.weeks,facts:{S1:{
+    kind:"outside",sku:"C",channel:"web",value:{交易周及销量:{5:1,6:2,7:3,8:4},
+      属于成交固定组:true,产品图谱截止周仅限价值资料:7}}}};
+  assert.equal(checkMarketView(brief,receipt,[book]),true);
+  brief.facts.S1.value.交易周及销量={4:1,5:2,6:3,7:4};
+  assert.equal(checkMarketView(brief,receipt,[book]),false);
 });

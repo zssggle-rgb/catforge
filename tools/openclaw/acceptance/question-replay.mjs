@@ -5,7 +5,7 @@ import {resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {isDeepStrictEqual as same} from "node:util";
 import {questionBrief,judgeQuestion,questionAnswer,digest} from "../manager-answer/question-judgment.mjs";
-import {inspectJudgment,isReviewRequest,reviewRequest,reviewResult} from "./question-check.mjs";
+import {checkMarketView,inspectJudgment,isReviewRequest,reviewRequest,reviewResult} from "./question-check.mjs";
 import {offlineModel} from "./business-judge.mjs";
 import {replayChoices} from "./choice-replay.mjs";
 
@@ -16,7 +16,9 @@ export function prepareQuestions(questions,discovery,graph,books,choices) {
     if (status!=="verified" || !choices.some(c=>c.status==="verified" && same(c.candidate,candidate)))
       throw Error("unverified choice");
     const ledger=discovery.find(d=>d.facts && digest(d.facts)===candidate.ledger).facts;
-    const brief=questionBrief(candidate,ledger,plan.subjects);
+    const receipt=Object.values(graph.responses).find(r=>r?.analysis_id===candidate.problem.scope.source && r.decision_inputs);
+    const brief=questionBrief(candidate,ledger,plan.subjects,receipt);
+    if (!checkMarketView(brief,receipt,books)) throw Error("market binding");
     if (brief.prompt!==prompt) throw Error("question");
     return {brief,scope:candidate.problem.scope,token:digest(candidate)};
   });
