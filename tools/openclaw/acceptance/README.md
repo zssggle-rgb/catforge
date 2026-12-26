@@ -25,6 +25,22 @@ node "$QA/fact-replay.mjs" records.json graph.json cohorts.jsonl > facts.json
 
 `fact-check-v1` 的 verified 仅表示事实复核通过，review 需查看 issues，命令退出 2。输入错版、范围错误或少列必要证据时不得当作通过。可另行调用 `probeFacts(plan,receipt,books)` 对同一资料的内存副本模拟遗漏、错向、重排和同周等权。复核不产生经营决定、不会修改图谱，也不调用模型。
 
+## 经营问题与备选方案
+
+在上述事实通过复核后执行。仅使用私有验收目录，与事实发现使用同一份问题、诊断及可选成员资料。下例的 facts.json 是 fact-replay 的原样输出。
+
+```sh
+umask 077
+node "$QA/choice-replay.mjs" records.json facts.json graph.json cohorts.jsonl --probe > choices.json
+```
+
+每条只读取 prompt 和已确认的 plan。按分析来源、型号、对手、目的和渠道匹配事实，再对照同版回执复算。重复来源须一致。输入错版、缺少指定对象、无法唯一匹配时该题返回 review，不阻断其他问题。检查异常退出 2。不得透传未验收的记录。
+
+- `choice-input-v1` 的 problem 绑定原问、引用片段、需求及 scope。ledger 是解析后事实对象的 JSON 序列化摘要。evidence 中的 ref 只在当前题内有效。product 的 claims 由同份事实的 profiles 按 SKU 和 evidence_id 回查原文及适用限制。产品证据与渠道交易分开。
+- trade 和 pair 的 fourWeek 对应八周的前后四周。recent 和 last 分别对照后四周内的前后两周及末两单周。各期间以销售额除销量计算均价。份额与双款占比单位为百分比。flip 只表示扣除该固定组成员时末周方向反转。boundaries 限定相关信号的使用范围。
+- options 按问题保留并列方案或解释。support 表示值得考虑的理由，limits 表示反例或限制，均须连回同题的渠道和对象。condition 是改变选择的前提，未经确认。列表顺序无优先含义，不能以引用条数投票。直接作答题列表为空。
+- `choice-check-v1` 复用声明式选项和使用边界，独立检查事实、链接和遗漏。verified 只表示本步结构及事实核对通过。可选的 --probe 在副本中替换对象、窗口、条件和证据或调整顺序。它不评估自然语言结论。入口不调用模型、初判、反方或裁决，也不写回正式服务。
+
 ## 执行
 
 在私有隔离目录执行。将 QA 指向本目录，OC_ROOT 指向项目已有 OpenClaw SDK 根目录。准备和重放均不联网。
