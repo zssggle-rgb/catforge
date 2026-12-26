@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { capacityMentions, Clarify, explicitModels, modelText, requireInput, subjectPrefix, weeklySubject } from "./study-kit.mjs";
+import { capacityMentions, Clarify, currentSubjects, explicitModels, modelText, requireInput, subjectPrefix, weeklySubject } from "./study-kit.mjs";
 import { planReview, reviewIntent } from "./brand-review-plan.mjs";
 import { jointOrder } from "./joint-study.mjs";
 import { needChoice } from "./studies/need-choice.mjs";
@@ -33,7 +33,7 @@ const labels = { 冰箱: "REFRIGERATOR", 空调: "AC", 彩电: "TV", 电视: "TV
 const codes = new Set(Object.values(labels));
 const unique = items => [...new Set(items)];
 
-function categories(prompt) {
+export function categories(prompt) {
   const names = Object.keys(labels).filter(label => prompt.includes(label));
   const words = modelText(prompt).match(/[A-Z0-9_-]+/g) ?? [];
   return unique([...names.map(label => labels[label]), ...words.filter(word => codes.has(word))]);
@@ -144,6 +144,7 @@ function candidates(ctx, modules) {
 function context(prompt, constraints) {
   const scope = categories(prompt);
   const models = Object.freeze(subjects(prompt));
+  if (!scope.length && models.length && currentSubjects().length) scope.push(currentSubjects()[0].category_code);
   const { channels, dates, dimension } = constraints;
   const ctx = Object.freeze({ prompt, models, category: scope.length === 1 ? scope[0] : undefined,
     channels: Object.freeze(channels), dates: Object.freeze(dates), dimension: dimension && Object.freeze(dimension),
@@ -615,6 +616,7 @@ function prepare(selected, ctx, constraints, resume) {
       "选款的原始机型或角色已变化，请用完整型号重新查询。");
     args.version = resume.version;
   }
+  if (!resume && currentSubjects().length) args.version = currentSubjects()[0].version;
   Object.freeze(args);
   return { question, models: ctx.models, via: resume ? "selection" : "rule", prompt, tool, skill,
     id: resume?.id ?? randomUUID(), required: [title], conditions: constraints, args,

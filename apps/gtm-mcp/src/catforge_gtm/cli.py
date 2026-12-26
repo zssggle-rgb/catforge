@@ -15,7 +15,7 @@ from .brand_report import BrandRequest, brand_profiles_available, get_brand_prof
 from .brand_risk_report import BrandRiskReport
 from .business_performance import BusinessReport
 from .manager_decision import ManagerDecision
-from .categories import MONITOR, MonitorRequest, MonitorResult, monitor
+from .categories import MONITOR, ExpertMonitorRequest, MonitorResult, SubjectMatches, expert_monitor
 from .competitive_comparison import CompetitiveReport
 from .competitor_dynamics import DynamicsReport
 from .competitor_profile import CompetitorProfileReport
@@ -216,8 +216,9 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
     overview = types.Tool(
         name=MONITOR, description="不传参列出已开放品类。传 category_code 查询授权机型、分渠道周销量、销额和成交均价。"
                                   "可按编码或完整型号查询单款。own 表示本品，in_pool 表示价格监控池成员。",
-        inputSchema=MonitorRequest.model_json_schema(), annotations=TOOL.annotations,
-        outputSchema=MonitorResult.model_json_schema(mode="serialization"))
+        inputSchema=ExpertMonitorRequest.model_json_schema(), annotations=TOOL.annotations,
+        outputSchema={"type": "object", **TypeAdapter(
+            MonitorResult | SubjectMatches).json_schema(mode="serialization")})
     handlers = {
         TOOL.name: endpoint(TOOL, CategoryImpact, snapshots),
         PERFORMANCE.name: endpoint(PERFORMANCE, CategoryPerformance, snapshots),
@@ -233,7 +234,7 @@ def collection_application(snapshots: dict[str, Snapshot], token: str, *, develo
         handlers[BRAND.name] = BRAND, BrandRequest, lambda q: get_brand_profile(snapshots, q)
     if any(map(value_map_available, snapshots.values())):
         handlers[VALUE_MAP.name] = VALUE_MAP, ValueMapRequest, lambda q: get_product_value_map(snapshots, q)
-    handlers[MONITOR] = overview, MonitorRequest, lambda q: monitor(snapshots, q)
+    handlers[MONITOR] = overview, ExpertMonitorRequest, lambda q: expert_monitor(snapshots, q)
     return create_app(token, workflows=handlers, check_current=check_current, developer_grant=developer_grant)
 
 

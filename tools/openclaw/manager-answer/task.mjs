@@ -1,8 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { checkChannelScope, confirmChannelRequest, hasUnresolvedVariant, Clarify, explicitModels, modelText,
-  weakSalesContext } from "./study-kit.mjs";
+  outsideProducts, weakSalesContext, withSubjects } from "./study-kit.mjs";
 import { planStudy, studyCatalog, weeklySubject } from "./study.mjs";
+import { bindSubjects } from "./subjects.mjs";
+export { confirmSubjects } from "./subjects.mjs";
 export { Clarify, explicitModels };
+
+export async function planConfirmed(prompt, subjects, classify, resume, modules) {
+  return withSubjects(subjects, async () =>
+    bindSubjects(await plan(prompt, classify, resume, modules), subjects));
+}
 
 // One registry for scheduling and receipt validation. Roles are candidates;
 // only the graph grant can resolve ownership and authorize a model.
@@ -125,7 +132,7 @@ export async function plan(prompt, classify, resume, modules, pricing) {
   }
   const restrictedChannel = /只看\s*(?:专业|平台)电商/u.test(prompt);
   const constraints = conditions(prompt);
-  const store = /(?:京东|天猫|苏宁|拼多多|抖音|淘宝|快手|线下|自营店|旗舰店)/.test(prompt);
+  const store = /(?:京东|天猫|苏宁|拼多多|抖音|淘宝|快手|线下|自营店|旗舰店)/.test(outsideProducts(prompt));
   const channelMessage = "当前简报只能区分平台电商和专业电商，无法将某个店铺或平台当作成交渠道。";
   const selection = resume && resumeChoice(prompt, resume);
   // Neither an isolated diagnosis nor a generic recap can retain both goals.

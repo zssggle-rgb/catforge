@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from .catalog import Record, Selector, Text, require
+from .catalog import Record, Selector, Text, normalized, require
 from .release import Snapshot
 from .retail import Point, mean, series
 
@@ -47,6 +47,58 @@ class MonitorFields(Record):
 
 class MonitorRequest(MonitorFields, CategoryInput):
     pass
+
+
+class ExpertMonitorRequest(MonitorRequest):
+    """Local expert only. Never extend the public monitoring contract."""
+    identity_prompt: Text | None = Field(default=None, max_length=1800)
+
+    @model_validator(mode="after")
+    def identity_only(self):
+        if self.identity_prompt is not None and self.model_fields_set != {"identity_prompt"}:
+            raise ValueError("机型确认不能混入成交查询条件")
+        return self
+
+
+class Subject(Record):
+    sku: Text
+    model: Text
+    brand: str | None
+    category_code: Text
+    version: Text
+    role: Literal["own", "competitor"]
+
+
+class SubjectMatches(Record):
+    matches: tuple[Subject, ...]
+    brands: tuple[Text, ...]
+
+    def text(self):
+        return f"授权机型候选 {len(self.matches)} 条，仅供核对原文。"
+
+
+def expert_monitor(snapshots, query: ExpertMonitorRequest):
+    """Return literal candidates including collisions, never a guessed SKU or sales facts."""
+    if query.identity_prompt is None:
+        return monitor(snapshots, query)
+    text = normalized(query.identity_prompt)
+    matches, brands = [], set()
+    for code, snap in snapshots.items():
+        catalog = snap.catalog
+        grant = catalog.grant
+        if not grant.evidence:
+            continue
+        for sku in sorted((grant.own | grant.competitors) & catalog.products.keys()):
+            product = catalog.products[sku]
+            if product.brand and normalized(product.brand) in text:
+                brands.add(product.brand)
+            if normalized(product.model) not in text:
+                continue
+            for role, ids in (("own", grant.own), ("competitor", grant.competitors)):
+                if sku in ids:
+                    matches.append(Subject(sku=sku, model=product.model, brand=product.brand,
+                                           category_code=code, version=snap.version, role=role))
+    return SubjectMatches(matches=matches, brands=sorted(brands))
 
 
 class CategoryInfo(Record):

@@ -131,7 +131,7 @@ export async function audit(target, cases, lookup) {
   return results;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [root, folder] = process.argv.slice(2);
   const file = name => JSON.parse(readFileSync(resolve(folder, name + ".json"), "utf8"));
   const rows = file("catalog");
@@ -139,7 +139,10 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const load = name => import(pathToFileURL(resolve(root, "tools/openclaw", name + ".mjs")));
   const target = { ...await load("feishu-expert/index"), ...await load("manager-answer/study-kit"),
     ...await load("manager-answer/task") };
-  const lookup = async prompt => rows.filter(x => norm(prompt).includes(norm(x.model)));
+  const lookup = async prompt => ({
+    matches: rows.filter(x => norm(prompt).includes(norm(x.model))),
+    brands: [...new Set(rows.map(x => x.brand).filter(Boolean))],
+  });
   const results = await audit(target, cases, lookup);
   console.log(JSON.stringify(results));
   if (target.confirmSubjects && results.some(x => !x.pass)) process.exitCode = 1;

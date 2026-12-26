@@ -88,7 +88,8 @@ function args({ prompt, models, category, channel, channels = [], dimension, sel
   requireInput(category && models.length === 1 && !hasUnresolvedVariant(prompt),
     "请提供一款产品的品类和完整型号。我会保留" + (channel ?? "分渠道") + "范围，按" + range + "比较。");
   requireInput(channels.length <= 1 && !dimension && !/全渠道|跨渠道|合计|同比|环比|日均|上周|本周|昨天|上月|本月|季度|去年|渠道(?:占比|份额)|(?:中|里|内)的?(?:专业|平台)电商的?(?:销量|销售额|销额)?(?:份额|占)|不含|排除|不要|不看|除外|剔除|价带|档位|价位|线下|线上|同档(?!参考份额)|(?:品牌|品类)内/u.test(text),
-    "请指定一个渠道或分渠道查看本款在所属基础市场的份额与名次，不能合并渠道或自定分母。");
+    channel ? "已识别" + channel + "。当前市场位置分析只支持按完整业务周、在所属市场内比较，其他条件需分开核对。" :
+      "请指定一个渠道或分渠道查看本款在所属基础市场的份额与名次，不能合并渠道或自定分母。");
   const sku = models[0];
   const fields = text.match(field) ?? [];
   requireInput(fields.length <= 1 && (fields.length || !/(?:在|指定|这个|该|只看)战场/u.test(text)),
@@ -100,7 +101,7 @@ function args({ prompt, models, category, channel, channels = [], dimension, sel
     // The common receipt checks the exact brand immediately preceding a full model.
     return !excess || (/^[A-Z]{2,}-/u.test(sku) && !/月|周|年|天|季度|昨天|同比|环比|同价|线上|线下/u.test(excess) && /^(?:\p{Script=Han}{2,8}|[A-Z]{2,14})$/u.test(excess) &&
       part.replace(/\s|型号为|型号|机型|[:：]/gu, "").includes(excess + "本款"));
-  }), "请核对完整型号、业务周和市场范围，指定战场时请用其编码。");
+  }), "本次只能核对该款所在市场的份额和名次。请将其他分析要求分开提出，指定战场时请用其编码。");
   const topic = scope.join(" ");
   const units = /销量|成交量|量份额|量排名/u.test(topic) && !/销售额|销额|成交额|量额|额份额|额排名/u.test(topic);
   return { category_code: category, sku, lookup: "model", view: "position", position_comparison: true,

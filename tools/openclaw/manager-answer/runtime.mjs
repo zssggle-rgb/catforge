@@ -219,6 +219,7 @@ export async function loadRuntime(configPath, token, root, portfolio=null) {
     const signal = AbortSignal.any([parent, AbortSignal.timeout(turnTimeoutMs)]);
     try {
       return await dispatch(prompt, signal, {
+        lookup: text => read("query_monitored_products", {identity_prompt: text}, signal),
         read, decision, pick: complete, classify: classifier((skill, input) => complete(skill, input, signal)),
       }, resume);
     } catch (error) {
