@@ -6,9 +6,17 @@ import {pathToFileURL} from "node:url";
 import assert from "node:assert/strict";
 import {requestDigest,reviewInstructions} from "./business-check.mjs";
 
-export async function judge(request,model,apiKey,streamSimple) {
+function checkRequest(request) {
   const {digest,input,instructions}=request;
   assert.ok(digest===requestDigest(input) && instructions===reviewInstructions,"unexpected review request");
+}
+
+export async function judge(request,model,apiKey,streamSimple) {
+  checkRequest(request);
+  return complete(request,model,apiKey,streamSimple);
+}
+
+async function complete({digest,input,instructions},model,apiKey,streamSimple) {
   const messages=[{role:"user",timestamp:Date.now(),content:JSON.stringify(input)}];
   const options={apiKey,temperature:0,maxTokens:1250,maxRetries:0,signal:AbortSignal.timeout(180000)};
   const reply=await streamSimple(model,{systemPrompt:instructions,messages,tools:[]},options).result();
@@ -17,8 +25,9 @@ export async function judge(request,model,apiKey,streamSimple) {
   return {digest,body,model:model.id,usage:reply.usage?.totalTokens};
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href===import.meta.url) {
-  const host=createRequire(resolve(process.argv[2],"package.json"));
+// Stateless adapter for isolated, pre-authorised business evaluations only.
+export async function offlineModel(root) {
+  const host=createRequire(resolve(root,"package.json"));
   const {streamSimple}=await import(host.resolve("openclaw/plugin-sdk/llm"));
   const config=JSON.parse(readFileSync(resolve(process.env.CREDENTIALS_DIRECTORY,"openclaw.json")));
   const [provider,id]=config.agents.defaults.model.primary.split("/");
@@ -28,8 +37,16 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href===import.met
   assert.ok(registered && env && process.env[env] && service.api==="openai-completions");
   const model={...registered,provider,api:service.api,baseUrl:service.baseUrl,
     cost:{input:0,output:0,cacheRead:0,cacheWrite:0}};
+  return request=>complete(request,model,process.env[env],streamSimple);
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href===import.meta.url) {
+  const run=await offlineModel(process.argv[2]);
   for (const request of JSON.parse(readFileSync(0,"utf8"))) {
-    try { console.log(JSON.stringify(await judge(request,model,process.env[env],streamSimple))); }
+    try {
+      checkRequest(request);
+      console.log(JSON.stringify(await run(request)));
+    }
     catch { process.exitCode=2; }
   }
 }

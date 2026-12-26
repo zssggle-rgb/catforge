@@ -36,7 +36,7 @@ function bind({prompt,plan,answer,evidence},receipt) {
 }
 
 // Only assess statements the user could see. An omitted unsafe field is not a claim.
-function visible(answer) {
+export function visible(answer) {
   const section=label=>answer.sections.find(s=>s.label===label)?.body;
   const visible={answer:answer.headline,reason:section("判断依据"),
     caution:section("适用边界"),next:answer.action};
@@ -80,7 +80,7 @@ function request(record,inputs,own,other,claims,extra) {
 }
 
 // A broken review or an invented reference must not become an approval.
-function parse(raw,input) {
+export function parseReview(raw,input) {
   const result=JSON.parse(raw.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gu,""));
   assert.ok(named(result.assessment) && Array.isArray(result.findings) && result.findings.length<=5);
   const findings=result.findings.map(({field,code,impact,refs,why})=>{
@@ -115,7 +115,7 @@ export async function audit(record,receipt,extra,complete) {
     if (Object.values(input.facts).some(f=>f.rosterMismatch)) return {...trace,status:"pending",issue:"roster"};
     trace.observations=Object.values(input.facts).filter(f=>f.ownQty).flatMap(observations);
     const raw=await complete({instructions,input,digest});
-    const result=parse(raw,input);
+    const result=parseReview(raw,input);
     const status=result.findings.some(f=>f.impact==="change")?"revise":
       answer.decision.status==="limited"?"limited":result.findings.length?"qualify":"usable";
     return {...trace,...result,status};

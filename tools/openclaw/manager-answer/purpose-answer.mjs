@@ -1,7 +1,7 @@
 import { decode, planPurpose } from "./purpose.mjs";
 import { readPurpose } from "./purpose-evidence.mjs";
 
-const questions = {
+export const questions = {
   overview:"BA-06", explain:"BA-06", monitor:"CR-07", adjust:"PS-01", follow:"PS-01",
   trial:"PS-01", premium:"CS-01", message:"CS-01", copy:"CS-03",
   advantage:"PR-06", compare:"CR-06", facts:"BA-05",
