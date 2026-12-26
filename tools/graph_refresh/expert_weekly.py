@@ -1,0 +1,169 @@
+"""Run the weekly expert factory after the approved fact batch, under the same refresh lock."""
+import argparse
+import asyncio
+import fcntl
+import gc
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from tools.metric_graph.sources import require
+from .engine import digest, write
+from .expert_probe import both, expectation
+from .expert_switch import activate, install_candidate, pin, registry
+from .sources import read
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def environment():
+    paths = [ROOT, *(ROOT / "tools" / k for k in ("category_pipeline", "sku_profiles", "category_research"))]
+    return dict(os.environ, PYTHONHASHSEED="0", PYTHONPATH=os.pathsep.join(
+        [*map(str, paths), os.environ.get("PYTHONPATH", "")]))
+
+
+def launch(site_file, policy_file, batch, mode="update"):
+    cmd = [sys.executable, "-B", "-s", "-m", "tools.graph_refresh.expert_weekly",
+           str(site_file), str(policy_file), str(batch), mode, "--locked"]
+    subprocess.run(cmd, cwd=ROOT, env=environment(), check=True)
+
+
+def plan_for(site, batch, original):
+    from .release import layout
+    state = Path(site["state"])
+    require(batch.is_absolute() and batch.parent == state and not batch.is_symlink()
+            and not (state / "transaction.json").exists() and not (state / "expert-transaction.json").exists(),
+            "Unsettled facts or missing review batch")
+    live = layout(site)
+    checkpoint = state / "checkpoint.json"
+    require(live["events"] == {k: v["event"] for k, v in read(checkpoint).items()}, "Checkpoint drift")
+    files = {}
+    for code in site["markets"]:
+        root = Path(site["graph"]) / code
+        bundle = Path(live["bundle"]) / ("" if code == site["primary"] else code)
+        files[code] = dict(metric=pin((root / "verified.json").resolve()), release=pin(bundle / "release.json"))
+    return dict(registry=original, checkpoint=pin(checkpoint), result=pin(batch / "result.json"),
+                reports=pin(batch / "reports.json"), categories=files), dict(
+                    bundle=live["bundle"], checkpoint=digest(checkpoint))
+
+
+def window_action(action, old_rows, rows):
+    from weekly_replay import indexed
+    left, right = indexed(old_rows), indexed(rows)
+    require(action in ("same_window", "check_append") and all(right.get(k) == v for k, v in left.items()),
+            "Weekly history or year changed, separate full-window review required")
+    require(action != "same_window" or left == right, "Observed weeks match but facts differ")
+    return action == "check_append"
+
+
+def check_window(plan, action):
+    import chain_inputs
+    import weekly_factory
+    from weekly_inputs import pinned
+    frozen, active, _, _ = weekly_factory.inputs(plan)
+    order = weekly_factory.old_window(plan, frozen, active)
+    old_roster, prior = chain_inputs.metrics(order, frozen.scope, {s: d["identity"] for s, d in frozen.originals().items()})
+    release = plan["categories"][plan["category_code"]]["release"]
+    facts = Path(release["path"]).with_name("metric-weekly.json")
+    require(digest(facts) == pinned(release)["metric_weekly_sha256"], "Service projection changed")
+    current = read(facts)
+    require({v["model_code"] for v in current["roster"]} == old_roster.keys(), "Roster changed")
+    return window_action(action, prior, [r["data"] for r in current["nodes"]])
+
+
+def compute(plan, folder, commit):
+    from weekly_accept import package
+    folder.mkdir()
+    path = folder / "plan.json"
+    write(path, plan)
+    runs = []
+    for mode in ("incremental", "full"):
+        out = folder / mode
+        cmd = [sys.executable, "-B", "-s", "tools/category_pipeline/weekly_factory.py",
+               str(path), digest(path), str(out), mode]
+        with (folder / (mode + ".log")).open("x") as log:
+            subprocess.run(cmd, cwd=ROOT, env=environment(), check=True, stdout=log)
+        runs.append((out, digest(out / "factory.json")))
+    target = folder / "accepted"
+    checksum = package(plan, *runs, commit, target)
+    # Keep receipts and the verified layer files. Do not accumulate two complete extra copies.
+    for out, _ in runs:
+        for k in read(out / "factory.json")["files"]:
+            (out / (k + ".json")).unlink()
+    return target, checksum
+
+
+def preflight(plan, ref, selected):
+    from catforge_gtm.release import load_release
+    from weekly_inputs import pinned
+    entries = {v["category_code"]: v for v in pinned(ref)["entries"]}
+    expected = {}
+    for code in selected:
+        row = plan["categories"][code]
+        pinned(row["release"])
+        sample = expectation(load_release(Path(row["release"]["path"])), entries[code], selected[code].get("probe"))
+        require(sample["weeks"][-1] == pinned(row["metric"])["weeks"][-1], "Expert and fact weeks differ")
+        expected[code] = sample
+        gc.collect()
+    return expected
+
+
+def execute(site, policy, batch, mode):
+    from weekly_inputs import reconcile
+    commit = (ROOT / "SOURCE_COMMIT").read_text().strip()
+    selected = policy["categories"]
+    require(policy["scope"] == "weekly_experts" and policy["reference"].strip() and policy["commit"] == commit
+            and selected and selected.keys() <= site["markets"].keys() and mode in ("check", "update")
+            and (mode == "check" or site["publish"]), "No weekly expert authority for this installation")
+    old = registry()
+    base, guard = plan_for(site, batch, old)
+    state = Path(site["state"])
+    run = Path(tempfile.mkdtemp(dir=state, prefix="experts-" + batch.name + "-"))
+    print("expert batch", run, flush=True)
+    base.update(category_code=next(iter(selected)))
+    result = reconcile(base)
+    write(run / "alignment.json", result)
+    changed = {}
+    for code, anchor in selected.items():
+        plan = dict(base, category_code=code, anchor=anchor)
+        action = result["categories"][code]["action"]
+        print("window", code, action, flush=True)
+        if check_window(plan, action):
+            require(mode == "update", "Reader is behind")
+            require(shutil.disk_usage(state).free > site["reserve_bytes"], "No space for expert staging")
+            changed[code] = compute(plan, run / code, commit)
+        gc.collect()
+    ref = install_candidate(site, old, changed, run) if changed else old
+    expected = preflight(base, ref, selected)
+    write(run / "verification.json", dict(before=old, registry=ref, expected=expected,
+          scope=policy["scope"], reference=policy["reference"], commit=commit, updated=sorted(changed)))
+    current, latest = plan_for(site, batch, old)
+    require(registry() == old and guard == latest and base == dict(current, category_code=base["category_code"]),
+            "Live source changed")
+    if changed:
+        activate(site, policy, old, ref, expected, run, guard)
+    else:
+        readers = asyncio.run(both(policy["endpoints"], expected))
+        require(registry() == old, "Concurrent reader change")
+        write(run / "live.json", dict(registry=old, readers=readers, checked=expected))
+    print("verified expert registry", ref["sha256"], sorted(changed), flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ("config", "policy", "batch"):
+        parser.add_argument(key, type=Path)
+    parser.add_argument("mode", choices=["check", "update"])
+    parser.add_argument("--locked", action="store_true")
+    opts = parser.parse_args()
+    os.umask(0o077)
+    site = read(opts.config)
+    if opts.locked:
+        execute(site, read(opts.policy), opts.batch, opts.mode)
+    else:
+        with (Path(site["state"]) / ".lock").open("a") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            launch(opts.config, opts.policy, opts.batch, opts.mode)

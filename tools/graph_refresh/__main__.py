@@ -107,6 +107,7 @@ def run(site, job, path, today):
         from .release import recover
         return recover(site, job == "rollback")
     require(not (Path(site["state"]) / "transaction.json").exists(), "Pending transaction")
+    require(not (Path(site["state"]) / "expert-transaction.json").exists(), "Pending expert transaction")
     require(shutil.disk_usage(site["graph"]).free > site["reserve_bytes"], "Insufficient staging space")
     reports = scan(site, job, path, today)
     if job == "replay":
@@ -123,6 +124,24 @@ def run(site, job, path, today):
     from .release import publish
     publish(site, path, reports)
     return "published"
+
+
+def finish_week(site, config, path, info, policy, before):
+    try:
+        info["profile_batch"] = profile_batch(site, path, info)
+        if policy:
+            from .expert_weekly import launch
+            launch(config, policy, info["profile_batch"])
+            info["experts"] = "verified"
+    except BaseException:
+        if policy and info["status"] == "published":
+            from .expert_switch import registry
+            from .release import recover
+            state = Path(site["state"])
+            require(not (state / "expert-transaction.json").exists() and registry() == before
+                    and read(state / "last.json")["path"] == str(path), "Review expert activation before recovery")
+            info["status"] = recover(site, True)
+        raise
 
 
 def main(args):
@@ -146,11 +165,17 @@ def main(args):
         print("run", path, info["revision"], flush=True)
         try:
             site["revision"] = (Path(site["app"]) / "active/app/SOURCE_COMMIT").read_text().strip()
+            policy = os.environ.get("CATFORGE_WEEKLY_POLICY") if weekly_run(job, now.date()) else None
+            before = None
+            if policy:
+                from .expert_switch import registry
+                require(read(policy)["commit"] == info["revision"], "Expert policy not installed for this revision")
+                before = registry()
             info["status"] = run(site, job, path, now.date())
             if info["status"] == "held":
                 raise ValueError("Changes held for review or incomplete observations")
             if weekly_run(job, now.date()) and info["status"] in ("published", "unchanged"):
-                info["profile_batch"] = profile_batch(site, path, info)
+                finish_week(site, config, path, info, policy, before)
         except BaseException as error:
             info.setdefault("status", "failed")
             info["error"] = type(error).__name__
