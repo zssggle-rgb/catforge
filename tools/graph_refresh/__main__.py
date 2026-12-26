@@ -168,11 +168,16 @@ def main(args):
         print("run", path, info["revision"], flush=True)
         try:
             site["revision"] = (Path(site["app"]) / "active/app/SOURCE_COMMIT").read_text().strip()
-            policy = os.environ.get("CATFORGE_WEEKLY_POLICY") if weekly_run(job, now.date()) else None
+            installed = os.environ.get("CATFORGE_WEEKLY_POLICY") if job == "routine" else None
+            if installed:
+                config_policy = read(installed)
+                require(config_policy["commit"] == info["revision"], "Expert policy not installed for this revision")
+                if config_policy.get("materials"):
+                    site["material_candidates"] = list(config_policy["categories"])
+            policy = installed if weekly_run(job, now.date()) else None
             before = None
             if policy:
                 from .expert_switch import registry
-                require(read(policy)["commit"] == info["revision"], "Expert policy not installed for this revision")
                 before = registry()
             info["status"] = run(site, job, path, now.date())
             if info["status"] == "held":

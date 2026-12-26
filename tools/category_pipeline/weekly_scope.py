@@ -71,7 +71,9 @@ def refresh(plan, data, previous, mode):
         require(Path(capture["path"]) == folder / code / "raw" and folder.parent == approved.parents[2]
                 and digest(folder / code / "raw") == capture["sha256"], "缺少同批完整市场快照")
         raw = read_extract(Path(capture["path"]), cfg)
-        require(raw.weeks == cert["weeks"] and identities(raw).keys() == roster.keys(), "完整快照错期或跨范围")
+        require(raw.weeks == cert["weeks"] and roster.keys() <= identities(raw).keys(), "完整快照错期或缺少原机型")
+        raw = replace(raw, **{key: [r for r in getattr(raw, key) if r["model_code"] in roster]
+                              for key in ("roster", "attributes", "retail", "controls")})
         match_identity(identities(raw), roster)
     market = data["config"]["market"]
     config = dict(data["config"], market=dict(market, periods=raw.weeks))

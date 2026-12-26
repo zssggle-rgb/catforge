@@ -105,6 +105,14 @@ def _quotes(site, cfg, ev, prices, days):
     return merge_daily(ev.daily, selected, days, site["floor"])
 
 
+def factory_entries(site, code, changes, allowed):
+    """A newly listed model may be profiled. It cannot enter the active service grant here."""
+    if code not in site.get("material_candidates", []):
+        return set()
+    return {sku for sku, reasons in changes.items()
+            if sku not in allowed and "entered" in reasons and set(reasons) <= {"entered", "eligibility"}}
+
+
 def prepare_quotes(site, folder, prior, code, through, prices, days):
     """Only the two price feeds may change. Keep the signed week and profile inputs."""
     require(prior and days, "Price refresh requires a checkpoint and a price window")
@@ -114,6 +122,8 @@ def prepare_quotes(site, folder, prior, code, through, prices, days):
     require(old.weeks[-1] == through == active["summary"]["weeks"][-1], "Stale weekly baseline")
     guard = price_scope(site, cfg)
     blocked = impact(baseline, guard)
+    for sku in factory_entries(site, code, blocked, ev.pool["profiles"]):
+        del blocked[sku]
     daily, pending, added = _quotes(site, cfg, ev, prices, days)
     folder.mkdir()
     write(folder / "source-changes.json", dict(previous=active["event"], baseline=prior["semantic"],
@@ -154,6 +164,11 @@ def prepare(site, job, folder, prior, code, through, prices, days, replay=False,
     if prior:
         delta = reconcile(raw.roster, material, baseline, ev.inventory, valid, allowed)
         semantic, pending_profiles = delta.blocked, delta.pending
+        for sku in factory_entries(site, code, semantic, allowed):
+            if sku in valid:
+                pending_profiles[sku] = semantic.pop(sku)
+            elif sku in gaps and gaps[sku] in ("empty_claim_fields", "no_source_row"):
+                del semantic[sku]
         write(folder / "source-changes.json", dict(previous=active["event"], baseline=prior["semantic"],
               incoming=latest, control=source_changes, references=delta.references))
     else:

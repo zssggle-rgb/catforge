@@ -66,5 +66,5 @@ def reconcile(roster, material, baseline, inventory, valid, allowed):
         changes.setdefault(sku, []).append("eligibility")
     for sku, reasons in changes.items():
         if set(reasons) & {"scope", "entered", "exited"}:
-            blocked[sku] = reasons
+            blocked.setdefault(sku, reasons)
     return Reconciliation(blocked, {s: v for s, v in changes.items() if s not in blocked}, references)

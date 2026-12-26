@@ -54,7 +54,7 @@ def window_action(action, old_rows, rows):
     from weekly_replay import indexed
     left, right = indexed(old_rows), indexed(rows)
     require(action in ("same_window", "check_append") and all(right.get(k) == v for k, v in left.items()),
-            "Weekly history or year changed, separate full-window review required")
+            "Weekly history changed, separate full-window review required")
     require(action != "same_window" or left == right, "Observed weeks match but facts differ")
     return action == "check_append"
 
@@ -123,6 +123,10 @@ def execute(site, policy, batch, mode):
     base.update(category_code=next(iter(selected)))
     result = reconcile(base)
     write(run / "alignment.json", result)
+    materials = None
+    if mode == "update" and policy.get("materials"):
+        from . import material_update
+        materials = material_update.process(site, base, result, policy, run)
     changed = {}
     for code, anchor in selected.items():
         plan = dict(base, category_code=code, anchor=anchor)
@@ -150,6 +154,8 @@ def execute(site, policy, batch, mode):
         readers = asyncio.run(both(policy["endpoints"], expected))
         require(registry() == old, "Concurrent reader change")
         write(run / "live.json", dict(registry=old, readers=readers, checked=expected))
+    if materials is not None:
+        material_update.commit(site, materials)
     print("verified expert registry", ref["sha256"], sorted(changed), flush=True)
 
 
