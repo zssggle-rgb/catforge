@@ -164,8 +164,10 @@ def add_own_choices(base: Choices, catalog, scope, metrics, release, graph) -> C
     # Keep the approved incremental batch intact. Today's roster determines the role.
     moved = release.supplemental_pool_own
     require(not moved or "peer_increment" in graph, "池内补充本品缺少原选购批次")
-    own = catalog.grant.own - base.members - moved
-    require(own and own == {r.model_code for r in metrics.roster if r.own and r.in_pool is False},
+    # New members get direction and rank only from the independently verified expert graph.
+    expert = getattr(release, "expert_members", frozenset())
+    own = catalog.grant.own - base.members - moved - expert
+    require(own and own == {r.model_code for r in metrics.roster if r.own and r.in_pool is False} - expert,
             "补充选购主体与正式清单不符")
     outgoing = {k: [] for k in own}
     incoming = {}

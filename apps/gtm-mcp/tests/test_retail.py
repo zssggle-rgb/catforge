@@ -8,9 +8,29 @@ import pytest
 from catforge_gtm.catalog import ProductScope, Weekly
 from catforge_gtm.observations import Observations, Review, Selection
 from catforge_gtm.release import load_release
-from catforge_gtm.retail import compare_series, monday, series
+from catforge_gtm.retail import MetricWeekly, compare_series, monday, series
 from catforge_gtm.sample import sample
 from test_release import release
+
+
+def test_expert_additions_need_pinned_roster_and_role():
+    stamp = "3" * 64
+    edition = dict(version=stamp, weeks=["26W51"], input_sha256=stamp, weekly_sha256=stamp, release_sha256=stamp)
+    claim = dict(slot=4, title="保温", description="断电保冷", tag=None, row_id=10, period="2026-11",
+                 evidence_id=stamp)
+    rows = [dict(model_code=sku, brand_name="B", model_name=sku, own=own, in_pool=not own,
+                 claims=[claim]) for sku, own in (("new", True), ("other", False))]
+    batch = MetricWeekly(edition=edition, nodes=[], roster=rows, pool_pairs=[])
+    additions = frozenset({"new", "other"})
+    assert set(batch.supplemental(frozenset(), expert=additions)) == additions
+    with pytest.raises(ValueError):
+        batch.supplemental(frozenset())
+    with pytest.raises(ValueError):
+        batch.supplemental(frozenset(), expert=additions | {"absent"})
+    rows[1]["in_pool"] = False
+    outside = MetricWeekly(edition=edition, nodes=[], roster=rows, pool_pairs=[])
+    with pytest.raises(ValueError):
+        outside.supplemental(frozenset(), expert=additions)
 
 
 def period(sku, w, q, a, c="专业"):
