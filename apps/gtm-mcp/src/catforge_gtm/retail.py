@@ -103,7 +103,7 @@ class MetricWeekly(Record):
     pool_pairs: frozenset[tuple[Text, Text]] | None = None
 
     def supplemental(self, expected: frozenset[str], competitors: frozenset[str] = frozenset(),
-                     pool_own: frozenset[str] = frozenset()):
+                     pool_own: frozenset[str] = frozenset(), expert: frozenset[str] = frozenset()):
         result = {}
         for row in self.roster:
             if not row.claims:
@@ -112,6 +112,8 @@ class MetricWeekly(Record):
             permitted = (row.own and row.in_pool is False and row.model_code in expected) or (
                 row.in_pool is True and row.profile is not None
                 and row.model_code in (pool_own if row.own else competitors))
+            if row.model_code in expert:
+                permitted = row.profile is None and row.in_pool is not None and (row.own or row.in_pool)
             require(self.pool_pairs is not None and permitted and row.model_code not in result
                     and len({(c.row_id, c.period) for c in row.claims}) == 1
                     and len({c.slot for c in row.claims}) == len(row.claims), "厂家补充范围或来源冲突")
@@ -125,7 +127,7 @@ class MetricWeekly(Record):
                               source=claims[0].source, row_ids=(claims[0].raw_row_id,),
                               node="sku:" + row.model_code, facts=claims)
             result[row.model_code] = (product, claims)
-        require(result.keys() == expected | competitors | pool_own, "缺少补充机型资料")
+        require(result.keys() == expected | competitors | pool_own | expert, "缺少补充机型资料")
         return result
 
     def bind(self, catalog: Catalog, scope: ProductScope):

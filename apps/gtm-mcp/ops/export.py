@@ -29,6 +29,7 @@ class Plan(TypedDict):
     supplemental_own: NotRequired[list[str]]
     supplemental_pool_own: NotRequired[list[str]]
     supplemental_competitors: NotRequired[list[str]]
+    expert_members: NotRequired[dict[str, list[str]]]
     own_choices: NotRequired[str]
     own_choices_sha256: NotRequired[str]
 
@@ -56,7 +57,7 @@ def copy_files(source, destination, names):
         shutil.copyfile(src, destination / name)
 
 
-def add_manufacturer_claims(rows, nodes, selected, catalog):
+def add_manufacturer_claims(rows, nodes, selected, catalog, expert=frozenset()):
     """Project the named additions, never the entire graph's eligible roster."""
     pending = set()
     linked = set()
@@ -66,7 +67,7 @@ def add_manufacturer_claims(rows, nodes, selected, catalog):
         if sku not in selected:
             continue
         if node["kind"] == "availability" and data["product"] == "manufacturer_only":
-            require(rows[sku]["own"] and sku not in catalog)
+            require((rows[sku]["own"] or sku in expert) and sku not in catalog)
             pending.add(sku)
         if node["kind"] == "availability" and data["product"] == "linked":
             require(sku in catalog)
@@ -166,6 +167,19 @@ def export_weekly(plan, destination, grant, purchase_manifest, release):
         grant["own"] = sorted(set(grant["own"]) | selected)
         allowed.update(selected)
     require(not plan.get("monitor_only") or pooled)
+    expert = plan.get("expert_members", {})
+    members = set()
+    if expert:
+        require(pooled and rule == "own_or_in_pool" and plan.get("own_choices")
+                and not plan.get("monitor_only") and set(expert) == {"own", "competitors"})
+        for kind in ("own", "competitors"):
+            items = expert[kind]
+            require(isinstance(items, list) and items == sorted(set(items)) and set(items).isdisjoint(allowed))
+            grant[kind] = sorted(set(grant[kind]) | set(items))
+            allowed.update(items)
+            members.update(items)
+        require(members and members.isdisjoint(manifest["pool"].get("catalog", {})))
+        release["expert_members"] = sorted(members)
     pool_has_own = False
     for row in map(json.loads, checked("roster.jsonl").splitlines()):
         if pooled:
@@ -184,7 +198,7 @@ def export_weekly(plan, destination, grant, purchase_manifest, release):
         # The graph is an additional restriction, never an access grant.
         require(manifest["purchase_manifest"] == purchase_manifest)
         allowed = {r["model_code"] for r in roster}
-        require(len(roster) == len(allowed) and (selected | competitors | moved) <= allowed)
+        require(len(roster) == len(allowed) and (selected | competitors | moved | members) <= allowed)
         for key in ("own", "competitors"):
             grant[key] = sorted(allowed.intersection(grant[key]))
         if plan.get("monitor_only") is True:
@@ -194,14 +208,14 @@ def export_weekly(plan, destination, grant, purchase_manifest, release):
             require(grant["own"] and grant["competitors"])
         pairs = []
         graph_nodes = checked("nodes.jsonl")
-        if selected or competitors or moved:
+        if selected or competitors or moved or members:
             by_code = {r["model_code"]: r for r in roster}
             require(not any(by_code[k]["in_pool"] for k in selected))
             require(all(by_code[k]["in_pool"] and not by_code[k]["own"] for k in competitors))
             require(all(by_code[k]["in_pool"] and by_code[k]["own"] for k in moved))
             add_manufacturer_claims(by_code, map(json.loads, graph_nodes.splitlines()),
-                                    selected | competitors | moved, manifest["pool"].get("catalog", {}))
-        allowed_pairs = allowed - selected - competitors - moved
+                                    selected | competitors | moved | members, manifest["pool"].get("catalog", {}), members)
+        allowed_pairs = allowed - selected - competitors - moved - members
         battlefield = release.get("knowledge", {}).get("battlefield")
         for node in map(json.loads, graph_nodes.splitlines()):
             if node["kind"] == "band_basis" and battlefield and not plan.get("monitor_only"):
