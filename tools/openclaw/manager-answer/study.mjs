@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { capacityMentions, Clarify, explicitModels, modelText, requireInput, subjectPrefix } from "./study-kit.mjs";
+import { capacityMentions, Clarify, explicitModels, modelText, requireInput, subjectPrefix, weeklySubject } from "./study-kit.mjs";
 import { planReview, reviewIntent } from "./brand-review-plan.mjs";
 import { jointOrder } from "./joint-study.mjs";
 import { needChoice } from "./studies/need-choice.mjs";
@@ -42,6 +42,8 @@ function categories(prompt) {
 // A brand and capacity is only a literal span for an authorized MCP lookup.
 // Do not trim a longer model to a capacity or treat a price or week as a model.
 function subjects(prompt) {
+  const full = weeklySubject(prompt);
+  if (full) return [full];
   const text = modelText(prompt);
   const exact = explicitModels(prompt);
   const found = exact.map(value => [text.indexOf(value), value]);
@@ -149,15 +151,7 @@ function context(prompt, constraints) {
   return { ctx, scope };
 }
 
-// The Feishu admission filter and the worker must agree before either one
-// takes a single-model operating question away from a specialist route.
-export function weeklySubject(prompt) {
-  const codes=explicitModels(prompt);
-  if (codes.length!==1) return;
-  const topic=modelText(prompt).replace(codes[0],"").replace(/[\s,!?。]/gu,"");
-  if (/^(?:请|帮我)?(?:看一下|分析一下)?(?:我的产品|这款|的)?(?:经营五问|经营诊断|最近经营得怎么样|哪些竞(?:品|争对手)正在对我产生威胁|与竞品相比有什么优势和不足|卖点是否需要调整|价格是否需要调整(?:为什么)?)$/u.test(topic))
-    return codes[0];
-}
+export { weeklySubject };
 
 export function hasStudyIntent(prompt, modules = available) {
   if (!modules.size || typeof prompt !== "string" || prompt.length > 1800) return false;

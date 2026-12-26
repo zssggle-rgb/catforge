@@ -9,7 +9,7 @@ from .category_grounding import focus_pair, topic_gaps
 from .manager_brief import name
 from .public_contract import Scope
 from .public_report import Document, subject
-from .purchase_outcomes import contrasts, requested, shared_material
+from .purchase_outcomes import contrasts, difference_rows, requested, shared_material
 from .research import Draft, follow, part, present
 
 LIMITS = {
@@ -93,41 +93,35 @@ def _parallel(first, second, left, right):
 
 
 def _contrast(pack, a, b):
-    for left, right, first, second in ((a, b, "我品", "对方"), (b, a, "对方", "我品")):
-        covered = set()
-        if left == a:
-            for code, row in contrasts(pack, left, right):
-                covered.add(code)
-                yield row
-        for code, item in pack.differences.get((left, right), {}).items():
-            if code in covered and not item.get("evidence"):
+    covered = set()
+    for code, row in contrasts(pack, a, b):
+        covered.add(code)
+        yield row
+    for left, _, reason, item in difference_rows(pack, a, b, covered):
+        first, second = ("我品", "对方") if left == a else ("对方", "我品")
+        pair = item["evidence"] or {}
+        if item.get("state") == "依据待核":
+            yield reason, "本项对照依据待核，暂不判断双方差异。"
+            continue
+        if ref := item.get("reference"):
+            if ref["status"] == "暂不作同题比较":
+                yield reason, "复核未确认双方围绕同一利益，保留各自资料待核。"
                 continue
-            pair = item["evidence"] or {}
-            reason = pack.cards[left]["reasons"][code]["text"]
-            if item.get("state") == "依据待核":
-                yield reason, "本项对照依据待核，暂不判断双方差异。"
-                continue
-            if ref := item.get("reference"):
-                if ref["status"] == "暂不作同题比较":
-                    yield reason, "复核未确认双方围绕同一利益，保留各自资料待核。"
-                    continue
-                status = ("同一选择标准下回查双方销售资料，购买理由尚未逐项复核。"
-                          if "review" not in ref else "两次独立核读厂家资料，" + ref["status"] + "，效果待核。")
-                yield reason, status + _parallel(first, second, ref["left"], ref["right"])
-                continue
-            if not pair and item.get("state") in ("未排入", "未召回"):
-                yield reason, ("此项尚未安排双方复核。" if item["state"] == "未排入"
-                               else "此项尚未找到可供核对的对应材料。")
-                continue
-            text = DECISION[item["decision"]] + "。"
-            for side, label in (("left", first), ("right", second)):
-                if pair.get(side):
-                    text += f"{label}资料写明「{pair[side][0]['text']}」。"
-                else:
-                    text += f"{label}缺少可比引文。"
-            yield reason, text
-        if pack.differences.get((left, right)):
-            return
+            status = ("同一选择标准下回查双方销售资料，购买理由尚未逐项复核。"
+                      if "review" not in ref else "两次独立核读厂家资料，" + ref["status"] + "，效果待核。")
+            yield reason, status + _parallel(first, second, ref["left"], ref["right"])
+            continue
+        if not pair and item.get("state") in ("未排入", "未召回"):
+            yield reason, ("此项尚未安排双方复核。" if item["state"] == "未排入"
+                           else "此项尚未找到可供核对的对应材料。")
+            continue
+        text = DECISION[item["decision"]] + "。"
+        for side, label in (("left", first), ("right", second)):
+            if pair.get(side):
+                text += f"{label}资料写明「{pair[side][0]['text']}」。"
+            else:
+                text += f"{label}缺少可比引文。"
+        yield reason, text
 
 
 def _pair_context(snap, a, b):

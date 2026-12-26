@@ -44,7 +44,7 @@ def reference_inputs(inputs, pairs):
     index = {}
     for peer, rows in pairs.items():
         for topic, body in rows:
-            quotes = dict(re.findall(r"(我品|对方)资料写明「([^」]+)」", body))
+            quotes = dict(re.findall(r"(我品|对方)资料写明「(.*?)」。", body))
             if len(quotes) != 2 or "暂不认定共同利益" in body:
                 continue
             basis = ("P" if "部分重合" in body else
@@ -83,7 +83,8 @@ def audit_comparison(detail, left, right, inputs):
         allowed.setdefault((item["left"], item["right"]), set()).add((item["topic"], item["basis"]))
     common = axes[0].keys() & axes[1].keys() & (inputs.get("axes") or {}).keys()
     shared = set() if reviewed else common
-    q = tuple(re.findall("「([^」]+)」", detail))
+    labeled = re.search(r"本款「(.*?)」，对方「(.*?)」(?:。|$)", detail)
+    q = labeled.groups() if labeled else tuple(re.findall("「([^」]+)」", detail))
     if not q:
         require("优劣待核" in detail, "缺比较状态")
         require(not (allowed or shared), "误报缺少双方原文")
@@ -93,10 +94,10 @@ def audit_comparison(detail, left, right, inputs):
     related = {inputs["axes"][k] for k in common
                if q[0] in axes[0][k] and q[1] in axes[1][k]}
     labels = allowed.get(q, set())
-    theme = re.search(r"(双方都讲|部分重合|对照线索)【([^】]+)】", detail)
+    theme = re.search(r"(双方有据|部分重合|对照线索)【([^】]+)】", detail)
     if theme:
         name = theme[2]
-        grade = {"双方都讲": "D", "部分重合": "P", "对照线索": "R"}[theme[1]]
+        grade = {"双方有据": "D", "部分重合": "P", "对照线索": "R"}[theme[1]]
         require((name, grade) in labels or (grade == "R" and not reviewed and name in related),
                 "主题或适用范围错误")
     elif "双方都讲" in detail:
@@ -109,6 +110,13 @@ def audit_comparison(detail, left, right, inputs):
         require(related or labels or not (shared or allowed), "有同题候选，当前并列需复核")
 
 
+def mentions(text, names):
+    # Match the longest complete catalogue name. Spaces and hyphens may
+    # introduce a variant, and a brand may itself contain the price delimiter.
+    pattern = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
+    return {hit[0]: text[hit.end():] for hit in re.finditer("(?:" + pattern + ")(?=[ ，])", text)}
+
+
 def audit_channel(section, panel, products, subject, inputs=None):
     series, total = panel["series"], panel["totals"]
     ids = set(panel["included"])
@@ -118,6 +126,7 @@ def audit_channel(section, panel, products, subject, inputs=None):
         return False
     rows = series[subject]
     by_name = {p["model"]: k for k, p in products.items() if k in ids}
+    siblings, peers = (mentions(body, by_name) for body in section[:2])
     amounts = [sum(Decimal(r["units"]) for r in rows[j:j+2]) for j in (4, 6)]
     count = re.match(r"([\d.]+)→([\d.]+)台", section[0])
     require(count and [Decimal(n) for n in count.groups()] == amounts, "销量")
@@ -133,17 +142,17 @@ def audit_channel(section, panel, products, subject, inputs=None):
         before, after = rate(data, total, 4, 6), rate(data, total, 6, 8)
         if products[key]["role"] == "peer":
             strongest.append((after-before, name, before, after))
-            if name in section[1]:
-                require(pair(section[1].split(name, 1)[1], before, after), "外部对手份额")
+            if part := peers.get(name):
+                require(pair(part, before, after), "外部对手份额")
             continue
         weekly = [rate(data, total, j, j+1) for j in range(4, 8)]
         if max(weekly[2:]) < min(weekly[:2]) or min(weekly[2:]) > max(weekly[:2]):
-            require(name in section[0] and pair(section[0].split(name, 1)[1], before, after),
+            require(pair(siblings.get(name, ""), before, after),
                     "缺同门反例")
     if strongest:
         delta, name, before, after = max(strongest)
         if delta > Decimal("0.01") and sum(abs(x[0]-delta) < Decimal("0.011") for x in strongest) == 1:
-            require(name in section[1] and pair(section[1].split(name, 1)[1], before, after), "遗漏外部增长")
+            require(pair(peers.get(name, ""), before, after), "遗漏外部增长")
     else:
         require("没有同口径" in section[1], "虚构竞品")
 
@@ -156,7 +165,8 @@ def audit_channel(section, panel, products, subject, inputs=None):
         name, detail = line.split("｜", 1)
         require(name in by_name and by_name[name] != subject, "越界比较")
         other = by_name[name]
-        audit_comparison(detail, products[subject], products[other], inputs)
+        for comparison in detail.split("另看一项，"):
+            audit_comparison(comparison, products[subject], products[other], inputs)
         left, right = price(rows[6:]), price(series[other][6:])
         if left is not None and right is not None and abs(left-right) > Decimal("0.005"):
             diff = re.match(r"后两周本款(贵|便宜)([\d.]+)元", detail)
@@ -164,9 +174,9 @@ def audit_channel(section, panel, products, subject, inputs=None):
                     and matches(diff[2], abs(left-right)), "价值比较价差")
     claims = re.findall("「([^」]+)」", section[3])
     require((claims and set(claims) <= quotes(subject)) or
-            (not claims and "缺可核" in section[3]), "卖点依据")
+            (not claims and ("缺可核" in section[3] or "暂不能用作主推依据" in section[3])), "卖点依据")
     require(pair(section[4], price(rows[4:6]), price(rows[6:])), "本品成交均价")
-    match = re.search("本款减(.+?)为(.+)", section[4])
+    match = re.search(r"本款减(.+?)为((?:[+-]?[\d.]+元|未知)→.+)", section[4])
     if match:
         require(match[1] in by_name and by_name[match[1]] != subject, "定价对象")
         ref = series[by_name[match[1]]]

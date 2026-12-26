@@ -1,4 +1,5 @@
 import {weeklyFacts} from "./weekly-facts.mjs";
+import {comparisonOptions,pairText,priceAlternative} from "./value-comparison.mjs";
 
 const labels=["经营表现","竞争威胁","双方价值与取舍","卖点要不要调","价格要不要调"];
 const direction={growth:"份额增长",recovery:"恢复中，仍低于此前四周",pressure:"份额承压",
@@ -58,22 +59,11 @@ function evidence(book) {
     a.text.length-b.text.length || a.ref.localeCompare(b.ref) || a.id.localeCompare(b.id));
 }
 
-// The same graph axis can contain evidence for different clauses. Only
-// describe a shared theme if both excerpts also name part of that theme.
-function anchors(a,b) {
-  if (a.id!==b.id || a.name!==b.name) return false;
-  const terms=a.name.matchAll(/(?=([\p{L}]{2}))/gu);
-  return [...terms].some(([,t])=>a.text.includes(t) && b.text.includes(t));
-}
-
-function values(subject,other,priceGap) {
-  const left=evidence(subject),right=evidence(other);
-  const common=left.find(a=>a.role==="核心" && right.some(b=>b.role==="核心" && anchors(a,b)));
-  const paired=common && right.find(b=>b.role==="核心" && anchors(common,b));
-  const a=common ?? left[0], b=paired ?? right[0];
-  const both=common ? "双方都讲"+common.name : "两款宣传侧重分别看";
-  const lines=a && b ? both+"，本款"+quote(a.text)+"，对方"+quote(b.text) :
-    "缺双方可核原文，优劣待核";
+function values(subject,other,priceGap,pair,alternative) {
+  const a=evidence(subject)[0], b=evidence(other)[0];
+  const lines=pair ? pairText(pair) : a && b ?
+    "分别列举，不作同题判断，本款"+quote(a.text)+"，对方"+quote(b.text)+"。" :
+    "缺双方可核原文，优劣待核。";
   const settings=[];
   for (const x of subject.parameters) {
     const y=other.parameters.find(v=>v.field===x.field && v.label===x.label);
@@ -81,30 +71,34 @@ function values(subject,other,priceGap) {
     if (x.value!==y.value) settings.push(x.label+"分别为"+x.value+"、"+y.value);
     else if (x.value==="无") settings.push(x.label+"均为无");
   }
-  const details=settings.length?"。"+settings.join("，"):"";
-  const condition=common && priceGap>0 ? "共同主张不足以解释溢价。" : "";
+  const details=settings.length?settings.join("，")+"。":"";
+  const condition=pair && priceGap>0 ? "宣传材料不足以解释溢价。" : "";
   const difference=priceGap==null?"":priceGap===0?"后两周同价。":
     "后两周本款"+(priceGap>0?"贵":"便宜")+money(Math.abs(priceGap))+"。";
-  return other.model+"｜"+difference+lines+details+"。"+condition;
+  const more=alternative?"另看一项，"+pairText(alternative):"";
+  return other.model+"｜"+difference+lines+more+details+condition;
 }
 
-function promotion(subject,others,pressure) {
+function promotion(subject,pairs,pressure) {
   const rows=evidence(subject).filter(x=>x.role!=="辅助");
-  if (!rows.length) return "缺可核的主要利益原文，先保留现有表达。";
-  const references=others.flatMap(evidence);
-  const shared=new Set(rows.filter(x=>references.some(y=>anchors(x,y))).map(x=>x.id));
-  const primary=rows.filter(r=>r.role===rows[0].role);
-  const first=primary.find(r=>!shared.has(r.id) && /\d/u.test(r.text) && !r.text.endsWith("%")) ??
-    primary.find(r=>!shared.has(r.id)) ?? rows[0];
+  if (!rows.length) return pairs.length?"可比材料暂不能用作主推依据，先保留现有表达。" :
+    "缺可核的主要利益原文，先保留现有表达。";
+  const shared=r=>pairs.some(p=>p.reason===r.reason || p.left_ids.includes(r.ref));
+  const first=rows.find(r=>r.role===rows[0].role && shared(r)) ?? rows[0];
   const next=rows.filter(r=>r.id!==first.id && r.ref!==first.ref && r.text!==first.text);
-  const second=next.find(r=>!shared.has(r.id) && r.role===first.role) ?? next[0];
+  const second=next.find(r=>r.role===first.role && !shared(r)) ?? next[0];
   const show=r=>quote(r.text);
   return (pressure?"建议先试换首屏，验证":"保留主线，突出")+show(first)+
     (second?"，再用"+show(second)+"说明选购条件":"")+"。"+
-    (references.some(y=>anchors(first,y))?"也有对照款宣传首项利益，重点讲具体条件。":"仅作为本款选择理由，不宣称独有。");
+    (shared(first)?"有相关对照，核实适用条件后再讲差异。":"仅作为本款选择理由，不宣称独有。");
 }
 
-function pricing({own,reference:p}) {
+function trial({own,reference:p}) {
+  return own.kind==="pressure" && p?.gaps[1]>0 && ["growth","recovery"].includes(p.kind);
+}
+
+function pricing(row) {
+  const {own,reference:p}=row;
   const base="本款成交均价"+own.prices.map(money).join("→")+"。";
   if (!p || p.gaps[1]==null) return base+"缺可比价差，调价待核。";
   const compare="本款减"+p.model+"为"+p.gaps.map(gap).join("→")+"。";
@@ -112,19 +106,21 @@ function pricing({own,reference:p}) {
   if (own.kind!=="pressure") return base+compare+(own.kind==="recovery"?
     "先守恢复，未回历史水平，不据此提价。":"未见稳定失份额，维持标价，观察下个完整周期。");
   if (p.gaps[1]<=0) return base+compare+"已不贵仍失份额，先改表达，不追降。";
-  if (!["growth","recovery"].includes(p.kind))
+  if (!trial(row))
     return base+compare+"价高但对方未稳定走强，先看下期，不跟价。";
   return base+compare+"低价替代走强。本周核实同渠道到手权益，若下期仍价高且丢份额，做小范围价格试验，暂不全面降价。";
 }
 
-function channelFacts(row) {
+function channelFacts(row,inputs) {
   if (!row.own) return ["本款缺可比基线，销量和份额趋势未知。","竞争待核。","不跨渠道补比较。","暂缓改动。","暂缓调价。"];
   const subject=row.products.find(x=>x.sku===row.sku);
   const comparisons=[...new Set([row.inside,...row.peers,row.reversal].filter(Boolean))];
   const others=comparisons.map(x=>row.products.find(p=>p.sku===x.sku));
-  const facts=others.map((x,i)=>values(subject,x,comparisons[i].gaps[1]));
+  const pairs=others.map(x=>comparisonOptions(inputs,x.sku)[0]);
+  const facts=others.map((x,i)=>values(subject,x,comparisons[i].gaps[1],pairs[i],
+    trial(row) && x.sku===row.reference.sku && priceAlternative(inputs,x.sku,pairs[i])));
   return [results(row),threats(row),facts.join("\n") || "缺可比对象，优劣待核。",
-    promotion(subject,others,row.own.kind==="pressure"),pricing(row)];
+    promotion(subject,pairs.filter(Boolean),row.own.kind==="pressure"),pricing(row)];
 }
 
 export function weeklyBrief(result,ledger) {
@@ -133,11 +129,11 @@ export function weeklyBrief(result,ledger) {
   const headline=ledger.own.identity.model+" · "+rows.map(r=>r.channel+
     (r.own?direction[r.own.kind]:"待核")).join("，")+"。"+segment+"，固定组销量份额，"+
     weeks.slice(4,6).join("–")+" 对 "+weeks.slice(6).join("–")+"。";
-  const answers=rows.map(channelFacts);
+  const answers=rows.map(row=>channelFacts(row,ledger.decision_inputs));
   const sections=labels.map((label,i)=>({label,importance:"重点",
     body:rows.map((r,j)=>r.channel+"｜"+answers[j][i]).join("\n")}));
   sections.push({label:"判断边界",importance:"详情",body:"仅限本款关联的可比产品。份额此消彼长不能证明销量转移。"+
-    "引文来自宣传资料，条件不同不能直接排性能高低。成交均价不代表官方调价或消费者愿付。"});
+    "括号内是待比较的选购问题，仅比较双方原文交集。对照线索待核，不代表具备相同能力。引文来自宣传资料，条件不同不能直接排性能高低。成交均价不代表官方调价或消费者愿付。"});
   const report=[headline,...sections.map(s=>s.label+"　"+s.body)].join("\n\n");
   const risks=[...new Set(rows.flatMap(r=>r.risks?.map(x=>x.model)??[]))];
   const action=rows.every(r=>!r.own)?"补齐本品同口径周数据后再判断。":rows.some(r=>r.own?.kind==="pressure") ?

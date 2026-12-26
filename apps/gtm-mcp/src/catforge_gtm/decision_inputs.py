@@ -7,7 +7,7 @@ from .catalog import Digest, Record, Text, canonical_hash, known, require
 from .decision_evidence import ValueSource, sources
 from .evidence_scope import available
 from .purchase_context import PurchaseContext
-from .purchase_outcomes import Outcome
+from .purchase_outcomes import Outcome, PairMaterial, pair_materials
 from .manager_brief import name
 from .market_size import MarketSlice, comparable_skus, market_members
 
@@ -49,6 +49,7 @@ class DecisionInputs(Record):
     products: tuple[Participant, ...]
     axes: dict[Text, Text] | None = None
     outcomes: dict[Text, tuple[Outcome, ...]] | None = None
+    comparisons: dict[Text, tuple[PairMaterial, ...]] | None = None
     panels: tuple[ChannelPanel, ...]
     confidence: Literal["conditional"] = "conditional"
     review_status: Literal["internal"] = "internal"
@@ -131,6 +132,8 @@ def decision_inputs(snapshot, subject, position, study, channels):
                     for s in sorted(selected)]
     return DecisionInputs(edition=pack.edition, market=card["market"], products=participants,
                           axes=named_axes(participants, pack.drivers),
+                          comparisons={t: pairs for t in sorted(peers)
+                                       if (pairs := tuple(pair_materials(pack, sku, t)))} or None,
                           outcomes={t: rows for (s, t), rows in getattr(pack, "outcomes", {}).items()
                                     if s == sku and t in selected} or None,
                           weeks=(*study.windows.previous, *study.windows.current),
