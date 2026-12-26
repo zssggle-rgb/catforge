@@ -177,7 +177,8 @@ def project(site, code, spec, stage, index, manifest, *, approved=None):
     old, new = (read(where / "metric-weekly.json") for where in (base, dest))
     roster = {r["model_code"]: r for r in new["roster"]}
     stable = old["roster"] == new["roster"] if approved is None else (
-        all(roster.get(r["model_code"]) == r for r in old["roster"])
+        all(roster.get(r["model_code"], {}).get(k) == r[k] for r in old["roster"]
+            for k in ("model_code", "brand_name", "model_name", "own", "in_pool"))
         and set(roster) == set(approved["own"] + approved["competitors"]))
     require(stable and sorted(old["pool_pairs"]) == sorted(new["pool_pairs"])
             and grant == dict(release["grant"], **(approved or {})), "Grant or purchase direction changed")
