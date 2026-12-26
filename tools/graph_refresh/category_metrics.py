@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import shutil
 
-from tools.fact_graph.review import hash_of
+from tools.fact_graph.review import canonical, hash_of
 from tools.metric_graph.evidence import Evidence
 from tools.metric_graph.sources import configuration, identities, read_extract, require
 from tools.metric_graph.release import current
@@ -38,6 +38,29 @@ def subset(raw, target, skus):
                 stream.write(line)
 
 
+def relink(ev, products):
+    """Preserve existing support only for the same SKU, source slot, title and body."""
+    supplement = ev.pool.get("supplement")
+    if not supplement:
+        return
+    require(hash_of(supplement) == ev.pool["summary"]["catalog_graph"], "Changed legacy graph")
+    changes = {}
+    for sku in ev.pool["summary"]["catalog"]:
+        before, after = ev.pool["profiles"][sku], products[sku]["profile"]
+        latest = {r["slot"]: r for r in after["claims"]}
+        for row in before["claims"]:
+            other = latest.get(row["slot"])
+            old = hash_of([ev.project_id, ev.category_code, sku, before["material_digest"], row])
+            if other and all(row[k] == other[k] for k in ("title", "description")):
+                new = hash_of([ev.project_id, ev.category_code, sku, after["material_digest"], other])
+                changes["source_claim:" + old] = "source_claim:" + new
+    for edge in supplement["links"]:
+        if edge[2].startswith("source_claim:"):
+            require(edge[2] in changes, "Legacy supplier evidence needs replacement")
+            edge[2] = changes[edge[2]]
+    ev.pool["summary"]["catalog_graph"] = hash_of(supplement)
+
+
 def prepare(site, capture, folder, checkpoint):
     code = folder.name
     cfg = configuration(code)
@@ -65,6 +88,7 @@ def prepare(site, capture, folder, checkpoint):
     require(not lost and all(key[0] in added for key in changed), "Old weekly observation changed")
     inv = [row for row in full if row["model_code"] in products]
     require(identities(frozen).keys() == products.keys() and len(inv) == len(products), "Missing raw members")
+    relink(ev, products)
     ev.pool.update(profiles={k: r["profile"] for k, r in products.items()})
     ev.pool["summary"].update(eligible=len(products), excluded=dict(Counter(gaps.values())),
                               source_roster=len(full), origin_sha256=frozen.digest, inventory_sha256=hash_of(inv))
@@ -92,7 +116,6 @@ def factory_metrics(folder, target):
         shutil.copyfile(src, out / name)
     with (out / "attributes.jsonl").open("xb") as stream:
         for row in read_extract(folder / "input.jsonl", configuration(folder.name)).attributes:
-            from tools.fact_graph.review import canonical
             stream.write((canonical(row) + "\n").encode())
     record = dict(status="verified", category_code=folder.name, project_id=model["project_id"],
                   weeks=model["weeks"], publication=dict(metrics="metrics"), published=False,
