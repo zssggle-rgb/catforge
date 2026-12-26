@@ -291,7 +291,7 @@ def recompute(frozen, out):
     downstream(frozen, out, data, ranking, originals)
 
 
-def downstream(frozen, out, data, ranking, originals, *, metrics=None):
+def downstream(frozen, out, data, ranking, originals, *, metrics=None, choice_votes=None):
     keys, pin = data["skus"], out.files["grounding"]
     raw = dict(data, docs=originals)
     blocked = unsafe_refs(raw)
@@ -302,6 +302,15 @@ def downstream(frozen, out, data, ranking, originals, *, metrics=None):
     bd = dict(facts=facts, scope=data["scope"], nodes=data["nodes"], ground=data["graph"],
               diff=diff, docs=originals, pins=pins)
     basis = driver_basis.generate(bd, keys)
+    if choice_votes is not None:
+        import choice_links
+
+        needs = frozen.load("needs")
+        options = choice_links.candidates(basis, originals, needs)
+        retained = {k: choice_votes[k] for k in sorted(options.keys() & choice_votes.keys())}
+        bd.update(needs=needs, choice_reviews=retained,
+                  pins=dict(pins, reviews=fingerprint(retained), needs=frozen.assets["needs"]["files"]["graph"]))
+        basis = driver_basis.generate(bd, keys)
     out.save("basis", basis, driver_basis_check.verify(basis, bd, keys))
     spec = frozen.plan("emerging")
     require(not spec.get("previous"), "前期跟踪图未绑定，不能替代原时间序列")
