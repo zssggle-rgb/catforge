@@ -6,7 +6,7 @@ const business = ["volume","share","gap","pressure"];
 const goals = {
   overview: [...business,"value"], adjust: [...business,"value"], follow: [...business,"value"],
   trial: [...business,"value"], premium: ["gap","claim","value"], monitor: [...business,"value"],
-  explain: business, advantage: ["value"], message: ["claim","value"], copy: ["claim","value"],
+  explain: business, advantage: ["claim","value"], message: ["claim","value"], copy: ["claim","value"],
   compare: ["value"], facts: [],
 };
 const available = new Set(Object.values(goals).flat());

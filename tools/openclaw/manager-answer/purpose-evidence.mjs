@@ -98,7 +98,8 @@ export function collectEvidence(plan,inputs) {
     evidence.push({id:"F"+(evidence.length+1),sku:subject.sku,version:subject.version,edition,
       peer,channel,kinds,text,refs,measures});
   }
-  for (const panel of scoped) trading(plan,panel,own,peers,add);
+  if (plan.needs.some(k=>["volume","share","gap"].includes(k)))
+    for (const panel of scoped) trading(plan,panel,own,peers,add);
   if (plan.needs.some(k=>["value","claim"].includes(k)))
     buying(own,peers,comparisons,add,plan.needs.includes("claim") || !!named);
   const missing=plan.needs.filter(k=>!evidence.some(f=>f.kinds.includes(k)));

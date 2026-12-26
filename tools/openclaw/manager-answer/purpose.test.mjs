@@ -34,6 +34,10 @@ test("purpose does not derive an action from a price comparison or assume a tria
   const price=await planPurpose("T-50 价格是否需要调整？",[own],()=>assert.fail("model"),signal);
   assert.equal(price.via,"standard");
   assert.equal(price.goal,"adjust");
+  const strengths=await planPurpose("T-50 与竞品相比有什么优势和不足？",[own],route,signal);
+  assert.deepEqual(strengths.needs,["claim","value"]);
+  const bundle=collectEvidence(strengths,inputs());
+  assert.ok(bundle.evidence.some(f=>!f.peer && f.refs.includes("A")));
 });
 
 test("specialists retain explicit scope, malformed requests cannot create tasks or tools",async()=>{
