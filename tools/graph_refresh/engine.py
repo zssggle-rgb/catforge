@@ -285,7 +285,7 @@ async def capture(site, cfg, frozen):
                 phase="joint_input_check")
 
 
-def build(site, folder):
+def build(site, folder, *, additions=()):
     cfg = configuration(folder.name)
     logging.disable(logging.INFO)
     old = current(Path(site["graph"]) / folder.name)
@@ -300,7 +300,8 @@ def build(site, folder):
     result = verify(output, cfg, frozen, receipt, ev)
     summary = audit(result, frozen, read(output / "evidence.json"))
     delta = changes(old["summary"], summary)
-    require(not any(delta[k] for k in ("removed", "flags", "added")) and not summary["missing"]
+    require(not delta["removed"] and not delta["flags"] and delta["added"] == sorted(additions)
+            and not summary["missing"]
             and not summary["no_units"] and not summary["weekly"]["quarantined"], "Incomplete graph")
     require(all(r["status"] == "capture_checked" for r in read(output / "tools.json"))
             and all(r["units"] is not None and r["revenue"] is not None for r in result[3]),
