@@ -117,6 +117,8 @@ test("card preserves grounded responses, tolerates numeric formatting, rejects a
   }
   const limited=await interpretPurpose(prompt,plan,{...pack,missing:["share"]},signal,async()=>{throw Error();});
   assert.match(limited.report,/尚缺/);
+  assert.match(limited.report,/方便清洗/);
+  assert.doesNotMatch(limited.report,/Z91\/Y/);
 });
 
 test("only one unambiguous original product claim may repair a missing quantity citation",async()=>{

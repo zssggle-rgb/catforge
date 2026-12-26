@@ -72,6 +72,16 @@ function exhibit(evidence,refs,plan) {
   if (plan.needs.some(k=>["volume","share","gap"].includes(k))) {
     for (const f of evidence) if (f.channel && (!f.peer || plan.subjects.length===2)) add(f);
   }
+  // When the judgment cannot be published, retain one linked comparison
+  // per peer rather than displaying unrelated isolated claims as the answer.
+  if (!refs.length && plan.needs.includes("value")) {
+    const shown=new Set();
+    for (const f of evidence) {
+      if (!f.peer || shown.has(f.peer) || !f.kinds.includes("claim") || !f.kinds.includes("value")) continue;
+      add(f);
+      shown.add(f.peer);
+    }
+  }
   for (const k of plan.needs)
     if (!selected.some(f=>f.kinds.includes(k))) add(evidence.find(f=>f.kinds.includes(k)));
   return selected;
