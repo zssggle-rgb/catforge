@@ -4,7 +4,7 @@ import os
 from dataclasses import replace
 from pathlib import Path
 
-from tools.metric_graph.sources import configuration, identities, read_extract, week, year_to_date
+from tools.metric_graph.sources import calendar_weeks, configuration, identities, read_extract, week
 from tools.metric_graph.weekly import observations
 
 import chain_check
@@ -29,9 +29,10 @@ def indexed(rows):
 
 
 def extend(prior, weeks, target, target_rows, channels):
-    """An append is deliberately narrower than correction, backfill or rollover."""
-    require(weeks and target and target == year_to_date(target[-1]) and target[:-1] == weeks,
-            "只允许同年连续增加一个完整周")
+    """History remains immutable across ISO year boundaries."""
+    require(weeks and target and weeks[0].endswith("W01")
+            and target == calendar_weeks(weeks[0], target[-1]) and target[:-1] == weeks,
+            "只允许连续增加一个完整周")
     old, new = indexed(prior), indexed(target_rows)
     require(all(new.get(k) == v for k, v in old.items())
             and all(k[1] == target[-1] for k in new.keys() - old.keys()),

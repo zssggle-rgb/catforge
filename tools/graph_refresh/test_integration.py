@@ -157,7 +157,8 @@ class Integration(unittest.TestCase):
             with self.assertRaises(ValueError):
                 engine.prepare_quotes(site, self.root / "unknown", None, code, "26W02", incoming, [])
 
-        def snapshot(site, cfg, through, folder):
+        def snapshot(site, cfg, through, folder, *, first):
+            self.assertEqual(first, "26W01")
             (folder / "raw").write_bytes((src / "input.jsonl").read_bytes())
             for name, rows in (("material", fixture.materials), ("inventory", ev.inventory)):
                 (folder / name).write_text("".join(json.dumps(r) + "\n" for r in rows))

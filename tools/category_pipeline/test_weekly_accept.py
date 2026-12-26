@@ -8,6 +8,14 @@ from run import digest, fingerprint, write_state
 
 
 class Acceptance(unittest.TestCase):
+    def test_control_checks_all_appended_weeks(self):
+        rows = [dict(week=k) for k in ("26W52", "26W53", "27W01")]
+        def receipt(n):
+            return dict(stats=dict(groups=n), checks={}, files=dict.fromkeys(FILES, "same"))
+        compare(receipt(2), receipt(3), ["26W53", "27W01"], rows[1:], rows)
+        with self.assertRaises(ValueError):
+            compare(receipt(1), receipt(3), ["26W53", "27W01"], rows[2:], rows)
+
     def test_only_explicit_factory_members_can_be_ungranted(self):
         self.assertEqual(visible({"A", "B"}, {"A"}, ["B"]), {"A"})
         for given, excluded in [({"A"}, []), ({"A", "B"}, ["B"]), ({"C"}, ["B"])]:

@@ -138,7 +138,7 @@ def prepare(site, job, folder, prior, code, through, prices, days, replay=False,
     active = current(Path(site["graph"]) / code)
     folder.mkdir()
     if captured is None:
-        snapshot(site, cfg, through, folder)
+        snapshot(site, cfg, through, folder, first=active["summary"]["weeks"][0])
         captured = folder
     else:
         require(job == "profiles" and prior and not (days or prices or replay), "Not a profile-only review")
@@ -173,8 +173,8 @@ def prepare(site, job, folder, prior, code, through, prices, days, replay=False,
         freeze_weekly(src / "input.jsonl", folder / "raw", target, allowed)
         require(compare_weekly(old, read_extract(target, cfg)) == (weekly, removed),
                 "Changed weekly observation scope")
-        require({(int(r["week"]), r["channel_type"]) for r in raw.controls}
-                == {(i, ch) for i in range(1, len(raw.weeks) + 1) for ch in site["channels"]},
+        require({(week(r["year"], r["week"]), r["channel_type"]) for r in raw.controls}
+                == {(label, ch) for label in raw.weeks for ch in site["channels"]},
                 "Missing week or unexpected channel")
     changed = {s: list(reasons) for s, reasons in {**pending_profiles, **semantic}.items()}
     for sku in {key[0] for key in weekly}:

@@ -20,7 +20,10 @@ from .sources import common, coverage, hold_weeks, price_days, prices, read
 
 def _weekly_cutoff(site, codes, through, today, path):
     year, _ = parse_week(through)
-    counts = {c: coverage(site, configuration(c), year) for c in codes}
+    counts = {c: {} for c in codes}
+    for c in codes:
+        for y in range(year, today.isocalendar().year + 1):
+            counts[c].update(coverage(site, configuration(c), y))
     cutoff, limits = common(counts, {c: site["channels"] for c in codes}, through, today, site["floor"])
     ahead = {c: hold_weeks(site, configuration(c), cutoff, limits[c]) for c in codes}
     write(path / "coverage.json", dict(common=cutoff, ready=limits, counts=counts, ahead=ahead))

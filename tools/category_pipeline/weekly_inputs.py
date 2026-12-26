@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TypedDict
 
 import expert_pack
+from tools.metric_graph.sources import calendar_weeks
 import recompute_evidence as replay
 from intake import read, require
 from run import fingerprint
@@ -33,7 +34,8 @@ def pinned(ref: Pin):
 def weekly_action(previous, target):
     if previous and target == previous:
         return "same_window"
-    if previous and target[:-1] == previous:
+    if (previous and target and target[:len(previous)] == previous
+            and target == calendar_weeks(previous[0], target[-1])):
         return "check_append"
     return "review_window"
 

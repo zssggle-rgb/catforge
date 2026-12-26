@@ -36,8 +36,10 @@ def validate(run, pin, mode, plan, source, edition):
 def compare(left, right, week, ledger, control):
     require(left["checks"] == right["checks"] and all(left["files"][name] == right["files"][name]
             for name in FILES - {"ledger"}), "增量与全量图层不一致")
+    weeks = [week] if isinstance(week, str) else week
     require(len(ledger) == left["stats"]["groups"] > 0 and len(control) == right["stats"]["groups"]
-            and ledger == [r for r in control if r["week"] == week], "逐笔来源不同")
+            and {r["week"] for r in ledger} == set(weeks)
+            and ledger == [r for r in control if r["week"] in weeks], "逐笔来源不同")
 
 
 def project_outcomes(active, tracking):
@@ -120,8 +122,9 @@ def package(plan, left, right, commit, target):
     require(status["action"] == "check_append", "复验时窗口变化")
     a, b = [validate(path, pin, mode, plan, frozen.pin, active["edition"])
             for (path, pin), mode in zip((left, right), ("incremental", "full"))]
-    compare(a, b, status["through"], read(left[0] / "ledger.json"), read(right[0] / "ledger.json"))
     cert = pinned(plan["categories"][plan["category_code"]]["metric"])
+    compare(a, b, cert["weeks"][len(active["periods"]["weeks"]):],
+            read(left[0] / "ledger.json"), read(right[0] / "ledger.json"))
     graph, paths, checks = assemble(plan, frozen, active, left[0], a, cert)
     control, _, counts = assemble(plan, frozen, active, right[0], b, cert)
     require(graph == control and counts == checks, "全量快照复验失败")

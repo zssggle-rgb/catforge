@@ -12,7 +12,7 @@ from tools.fact_graph.review import canonical, hash_of, ident
 from tools.metric_graph.availability import inventory_sql
 from tools.metric_graph.daily import FEEDS, daily_sql
 from tools.metric_graph.pool import material_sql
-from tools.metric_graph.sources import export_sql, parse_week, require, roster_filter, week, year_to_date
+from tools.metric_graph.sources import calendar_weeks, export_sql, parse_week, require, roster_filter, week, year_to_date
 
 
 def read(path):
@@ -66,9 +66,10 @@ def common(counts, channels, previous, today, floor):
     require(counts and counts.keys() == channels.keys() and 0 < floor <= 1, "Invalid coverage policy")
     for code, rows in counts.items():
         last = None
-        for label in year_to_date(max(rows)):
+        require(rows, "No weekly coverage: " + code)
+        for label in calendar_weeks(week(year, 1), max(rows)):
             y, n = parse_week(label)
-            if date.fromisocalendar(y, n, 7) >= today or y != year:
+            if date.fromisocalendar(y, n, 7) >= today:
                 break
             if set(rows.get(label, {})) != set(channels[code]):
                 break
@@ -93,7 +94,7 @@ def hold_weeks(site, cfg, common_label, ready):
     if ready == common_label:
         target.unlink(missing_ok=True)
         return None
-    labels = [label for label in year_to_date(ready) if label > common_label]
+    labels = calendar_weeks(common_label, ready)[1:]
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         file = Path(tmp) / "ahead"
         file.write_bytes(pg(site, export_sql(cfg, labels)))
@@ -117,9 +118,10 @@ def profile_sql(cfg, *, include_dates=False):
     return material.replace('"slot4_tag"', fields + ',"slot4_tag"')
 
 
-def snapshot(site, cfg, through, folder):
+def snapshot(site, cfg, through, folder, *, first=None):
     material = profile_sql(cfg)
-    sql = [export_sql(cfg, year_to_date(through)), material, inventory_sql(cfg, through)]
+    labels = calendar_weeks(first, through) if first else year_to_date(through)
+    sql = [export_sql(cfg, labels), material, inventory_sql(cfg, through)]
     query = "\n".join(stmt.split("ROLLBACK;")[0].split("READ ONLY;", 1)[1] for stmt in sql)
     data = pg(site, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n" + query + "\nROLLBACK;")
     files = dict(raw=bytearray(), material=bytearray(), inventory=bytearray())

@@ -41,6 +41,16 @@ def year_to_date(through):
     return [week(year, i) for i in range(1, end + 1)]
 
 
+def calendar_weeks(first, through):
+    """Inclusive ISO sequence. December 28 is always in the final ISO week."""
+    start, lo = parse_week(first)
+    end, hi = parse_week(through)
+    require(first <= through, "Reversed week window")
+    return [week(y, w) for y in range(start, end + 1)
+            for w in range(lo if y == start else 1,
+                           (hi if y == end else date(y, 12, 28).isocalendar().week) + 1)]
+
+
 def roster_filter(cfg):
     return (f"project_id={literal(cfg.project)} AND category_code={literal(cfg.category)} "
             "AND (own IS TRUE OR in_pool IS TRUE)")

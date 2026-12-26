@@ -1,7 +1,8 @@
 """Keep factory-only market observations outside the service's grant."""
+from dataclasses import replace
 from pathlib import Path
 
-from tools.metric_graph.sources import configuration, identities, read_extract
+from tools.metric_graph.sources import configuration, identities, read_extract, week
 from tools.metric_graph.weekly import observations
 from intake import read, require
 from run import digest
@@ -75,8 +76,20 @@ def refresh(plan, data, previous, mode):
     market = data["config"]["market"]
     config = dict(data["config"], market=dict(market, periods=raw.weeks))
     incremental = mode == "incremental"
-    nodes, ledger, stats = observations(cfg, partition(raw) if incremental else raw, roster)
+    earlier = market["periods"]
+    appended = raw.weeks[len(earlier):]
+    require(appended and raw.weeks[:len(earlier)] == earlier, "正式周序列变化")
+    delta = partition(raw) if len(appended) == 1 else replace(
+        raw, weeks=appended,
+        retail=[r for r in raw.retail if week(r["dt_year"], r["dt_week"]) in appended],
+        controls=[r for r in raw.controls if week(r["year"], r["week"]) in appended])
+    nodes, ledger, stats = observations(cfg, delta if incremental else raw, roster)
     combined = (data["weekly"] if incremental else []) + [n["data"] for n in nodes]
-    extend(data["weekly"], market["periods"], raw.weeks, combined, previous["markets"]["periods"]["channels"])
+    old = data["weekly"]
+    for end in range(len(earlier) + 1, len(raw.weeks) + 1):
+        target = raw.weeks[:end]
+        current = [r for r in combined if r["period_label"] in target]
+        extend(old, target[:-1], target, current, previous["markets"]["periods"]["channels"])
+        old = current
     require(indexed([v for v in combined if v["model_code"] in allowed]) == indexed(rows), "服务授权成交不符")
     return dict(data, config=config, weekly=[dict(sorted(r.items())) for r in combined]), ledger, stats
