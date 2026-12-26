@@ -33,6 +33,15 @@ function optionId(options,value) {
   return matches[0].id;
 }
 
+// A common topic is not a claim shared verbatim by the two products.
+function sides(sku,peer,values) {
+  requireOk(!!peer && peer!==sku,"sides");
+  const content=x=>Array.isArray(x)?x.map(v=>v.benefit):x;
+  return values.map(({topic,left,right})=>({
+    比较主题:topic,本品:{sku,材料:content(left)},对手:{sku:peer,材料:content(right)}
+  }));
+}
+
 // Intervals, actor and denominator are part of a metric. A tracked product
 // need not belong to the fixed market, and a census member need not be tracked.
 function marketView(row,panel,scope) {
@@ -49,15 +58,23 @@ function marketView(row,panel,scope) {
     const cells=panel.series[peer].slice(-4);
     const quantities=cells.map(r=>r?.units!=null && String(r.units).trim()!=="" && Number.isFinite(+r.units)?+r.units:null);
     const {gap,...history}=value.fourWeek;
-    return {对手属于固定组:fixed(peer),对手前后四周:history,对手近期前后两周台数:value.units,
+    const shares=value.units.map((n,i)=>{
+      const totals=panel.totals.slice(4+i*2,6+i*2).map(r=>r?.units);
+      if (!fixed(peer) || n==null || totals.length!==2 || !totals.every(v=>/^\d+(\.\d+)?$/.test(String(v)))) return null;
+      const group=Number(totals[0])+Number(totals[1]);
+      return group>0?+(n/group*100).toFixed(2):null;
+    });
+    return {对手属于固定组:fixed(peer),对手前后四周:history,对手近期前后两周:{台数:value.units,固定组份额百分比:shares},
       对手逐周台数:weekly(quantities),本品减对手成交价差:{前后四周:gap,近期前后两周:value.recent,末两单周:value.last},
       本品逐周:value.weekly.map(w=>({周:w.week,本品减对手价差:w.gap,本品固定组份额:w.share,本品占两款百分比:w.mix}))};
   }
   if (value?.graphWeeks) return {型号:value.model,属于成交固定组:true,交易周及销量:weekly(value.units),
     末周成交均价:value.price,末周增长的其他成员数:value.growing,入选信号:value.signals,
     产品图谱截止周仅限价值资料:value.graphWeeks.at(-1)};
-  if (kind==="flip") return {暂扣成员:peer,末两周其余组台数:value.remaining,本品占其余组百分比:value.share};
-  if (kind==="overlap") return value.map(q=>[q.topic,q.left.map(v=>v.benefit),q.right.map(v=>v.benefit)]);
+  if (kind==="flip") return {暂扣成员:peer,仅限末两单周:span.slice(-2).map((周,i)=>({
+    周,其余组台数:value.remaining[i],本品占其余组百分比:value.share[i]
+  }))};
+  if (kind==="overlap") return sides(sku,peer,value);
   return value;
 }
 
@@ -94,11 +111,13 @@ export function questionBrief(packet,ledger,subjects,receipt) {
       data={position:p.position?.text,reasons:p.reasons.map(r=>[r.role,r.benefit]),
         claims:claims?p.claims.map(c=>[c.label,c.value,c.boundary??null]):undefined};
     } else if (["lead","partial","bilateral"].includes(kind)) {
-      data=value.map(q=>[q.topic,q.left,q.right]);
+      data=sides(sku,id,value);
     }
     facts[ref]={kind,sku:id??sku,channel:source,value:data};
   }
   const boundaries={...packet.boundaries};
+  if (packet.evidence.some(e=>["lead","partial","bilateral","overlap"].includes(e.kind)))
+    boundaries.比较="主题只给出比较问题。逐侧按所标 SKU 引用，不能互借，不能把一侧的参数或结果当成双方共有。比较受限不撤销各自的单款原文，共同利益也可以主推。";
   if (packet.evidence.some(x=>x.channel)) {
     boundaries.归属="价差始终为本品减对手。own、other 为各自成交均价变化，driver 是价差变化主导方。份额和两款占比均指本品。任何周数据按明确标出的交易周读取。";
     boundaries.范围="名单外异动来自固定组成交。对手属于固定组为否时，只可作组外比较，不能计入组份额。图谱周只界定产品资料时效。先用现有成交分清哪方在变化，不把已知的周、入组或方向当成待查。";

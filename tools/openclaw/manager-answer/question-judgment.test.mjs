@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {digest,judgeQuestion,questionBrief,questionAnswer} from "./question-judgment.mjs";
-import {checkMarketView,inspectJudgment,reviewRequest,reviewResult} from "../acceptance/question-check.mjs";
+import {checkMarketView,checkSides,inspectJudgment,reviewRequest,reviewResult} from "../acceptance/question-check.mjs";
 import {assembleReviews,prepareQuestions,resumeInputs,writeQuestion} from "../acceptance/question-replay.mjs";
 import {replayChoices} from "../acceptance/choice-replay.mjs";
 import {replayFacts} from "../acceptance/fact-replay.mjs";
@@ -177,12 +177,40 @@ test("a tracked comparison may be outside the denominator and a change belongs t
   const signals=Object.values(brief.facts);
   const pair=signals.find(e=>e.kind==="pair");
   assert.equal(pair.value.对手属于固定组,false);
+  assert.deepEqual(pair.value.对手近期前后两周.固定组份额百分比,[null,null]);
   assert.equal(pair.value.本品减对手成交价差.末两单周.own,-1);
   const counter=signals.find(e=>e.kind==="exception");
   assert.equal(counter.sku,"A");
   assert.equal(counter.对照,"B");
   pair.value.对手属于固定组=true;
   assert.equal(checkMarketView(brief,graph.responses.receipt,[]),false);
+});
+
+test("two-sided evidence belongs to each speaker even with the same topic",()=>{
+  const {request,discovery,choices,graph}=fixture("compare");
+  const candidate=structuredClone(choices[0].candidate);
+  candidate.evidence.push({ref:"SX",kind:"partial",peer:"B",value:[{topic:"use",left:"only a",right:"only b"}]},
+    {ref:"SY",kind:"overlap",channel:"web",peer:"B",value:[{topic:"use",left:[{benefit:"a"}],right:[{benefit:"b"}]}]});
+  const present=()=>questionBrief(candidate,discovery[0].facts,request.plan.subjects,graph.responses.receipt);
+  const brief=present();
+  assert.ok(checkSides(brief,candidate));
+  for (const ref of ["SX","SY"]) {
+    const changed=structuredClone(brief),item=changed.facts[ref].value[0];
+    assert.equal(item.本品.sku,"A");
+    assert.equal(item.对手.sku,"B");
+    item.对手.材料=item.本品.材料;
+    assert.equal(checkSides(changed,candidate),false);
+  }
+  candidate.evidence.at(-1).peer="A";
+  assert.throws(present,/sides/);
+});
+
+test("peer share uses the same dates and denominator as peer volume",()=>{
+  const {task,graph}=fixture();
+  const pair=Object.values(task.brief.facts).find(e=>e.kind==="pair");
+  assert.deepEqual(pair.value.对手近期前后两周,{台数:[4,4],固定组份额百分比:[50,50]});
+  pair.value.对手近期前后两周.固定组份额百分比[0]=0;
+  assert.equal(checkMarketView(task.brief,graph.responses.receipt,[]),false);
 });
 
 test("census sales date follows the transaction week even when product material lags",()=>{
