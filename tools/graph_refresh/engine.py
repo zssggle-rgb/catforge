@@ -15,12 +15,12 @@ from tools.fact_graph.review import canonical, hash_of
 from tools.metric_graph.evidence import Evidence
 from tools.metric_graph.package import compile_files, verify, write_package
 from tools.metric_graph.release import audit, changes, current
-from tools.metric_graph.sources import configuration, identities, read_extract, require
+from tools.metric_graph.sources import configuration, identities, read_extract, require, week
 from tools.metric_graph.weekly import observations
 
 from .candidates import impact, profiles, review, verify_review
 from .reconcile import reconcile
-from .sources import fingerprints, lines, merge_daily, read, snapshot
+from .sources import fingerprints, lines, merge_daily, price_scope, read, snapshot
 
 
 def digest(path):
@@ -79,16 +79,10 @@ def freeze_weekly(previous, fresh, target, allowed):
                 out.write(line)
 
 
-def prepare(site, job, folder, prior, code, through, prices, days, replay=False):
-    cfg = configuration(code)
-    root = Path(site["graph"]) / code
-    active = current(root)
+def _baseline(site, cfg, active, prior, latest):
     before = active["summary"]
-    folder.mkdir()
-    snapshot(site, cfg, through, folder)
-    raw = read_extract(folder / "raw", cfg)
-    material, inv = lines(folder / "material"), lines(folder / "inventory")
-    latest = fingerprints(raw.roster, material)
+    code = cfg.category
+    root = Path(site["graph"]) / code
     if prior:
         require(prior["event"] == active["event"], "External graph publication, rebase required")
         src = Path(prior["input"])
@@ -102,6 +96,58 @@ def prepare(site, job, folder, prior, code, through, prices, days, replay=False)
     require(hash_of(manifest) == before["manifest_digest"] and old.digest == manifest["input_sha256"]
             and ev.digest == manifest["supplement_digest"]
             and ev.pool["profiles"].keys() == before["roster"].keys(), "Wrong baseline")
+    return src, baseline, old, ev
+
+
+def _quotes(site, cfg, ev, prices, days):
+    selected = [r for r in prices if r["category"] in cfg.facts["category"]["price_labels"]
+                and r["model_code"] in ev.pool["profiles"]]
+    return merge_daily(ev.daily, selected, days, site["floor"])
+
+
+def prepare_quotes(site, folder, prior, code, through, prices, days):
+    """Only the two price feeds may change. Keep the signed week and profile inputs."""
+    require(prior and days, "Price refresh requires a checkpoint and a price window")
+    cfg = configuration(code)
+    active = current(Path(site["graph"]) / code)
+    src, baseline, old, ev = _baseline(site, cfg, active, prior, None)
+    require(old.weeks[-1] == through == active["summary"]["weeks"][-1], "Stale weekly baseline")
+    guard = price_scope(site, cfg)
+    blocked = impact(baseline, guard)
+    daily, pending, added = _quotes(site, cfg, ev, prices, days)
+    folder.mkdir()
+    write(folder / "source-changes.json", dict(previous=active["event"], baseline=prior["semantic"],
+          checked="scope", incoming=guard, control=blocked))
+    report = dict(category=code, previous=active["event"], through=through, roster=len(guard),
+                  eligible=None, approved=len(ev.pool["profiles"]), excluded=None, semantic=blocked,
+                  pending_profiles={}, profiles_checked=False, weekly=0, lost=0, review=None,
+                  sources=digest(folder / "source-changes.json"), daily=added, pending=pending,
+                  rows=len(daily), update=bool(added) and not (pending or blocked))
+    write(folder / "report.json", report)
+    if report["update"]:
+        for name in ("input.jsonl", "semantic.json"):
+            (folder / name).write_bytes((src / name).read_bytes())
+        require(digest(folder / "input.jsonl") == old.digest and
+                digest(folder / "semantic.json") == prior["semantic"], "Changed price baseline")
+        write(folder / "pool.ev", replace(ev, daily=daily).payload())
+    return report
+
+
+def prepare(site, job, folder, prior, code, through, prices, days, replay=False, *, captured=None):
+    cfg = configuration(code)
+    active = current(Path(site["graph"]) / code)
+    folder.mkdir()
+    if captured is None:
+        snapshot(site, cfg, through, folder)
+        captured = folder
+    else:
+        require(job == "profiles" and prior and not (days or prices or replay), "Not a profile-only review")
+        require(active["summary"]["weeks"][-1] == through, "Review period is not active")
+    raw = read_extract(captured / "raw", cfg)
+    require(raw.weeks[-1] == through, "Unexpected captured week")
+    material, inv = lines(captured / "material"), lines(captured / "inventory")
+    latest = fingerprints(raw.roster, material)
+    src, baseline, old, ev = _baseline(site, cfg, active, prior, latest)
     source_changes = impact(baseline, latest)
     valid, gaps = profiles(cfg, raw, material, inv)
     allowed = set(ev.pool["profiles"])
@@ -116,7 +162,7 @@ def prepare(site, job, folder, prior, code, through, prices, days, replay=False)
         for sku in allowed ^ valid.keys():
             semantic.setdefault(sku, ["eligibility"])
     if replay:
-        semantic.update({s: ["historical_entry"] for s in before["domain"]["missing"]})
+        semantic.update({s: ["historical_entry"] for s in active["summary"]["domain"]["missing"]})
     target = folder / "input.jsonl"
     # A missing previously published observation blocks even a daily-only release.
     weekly, removed = [], []
@@ -142,13 +188,12 @@ def prepare(site, job, folder, prior, code, through, prices, days, replay=False)
                         site["overrides"].get(code, []), ev.domain["ranks"] + edges)
         verify_review(packet, valid)
         write(folder / "review.json", packet)
-    selected = [r for r in prices if r["category"] in cfg.facts["category"]["price_labels"]
-                and r["model_code"] in allowed]
-    daily, pending, added = merge_daily(ev.daily, selected, days, site["floor"])
+    daily, pending, added = _quotes(site, cfg, ev, prices, days)
     update = bool(added or weekly) and not (semantic or removed or pending)
     report = dict(category=code, previous=active["event"], through=through, roster=len(latest),
                   eligible=len(valid), approved=len(allowed), excluded=gaps, semantic=semantic,
                   pending_profiles=pending_profiles, weekly=len(weekly),
+                  changed_weeks=sorted({week(year, number) for _, _, year, number in weekly}),
                   sources=digest(folder / "source-changes.json") if prior else None,
                   lost=len(removed), daily=added, pending=pending, rows=len(daily), update=update,
                   review=digest(folder / "review.json") if changed else None)

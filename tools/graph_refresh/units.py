@@ -7,8 +7,7 @@ from .sources import read
 from tools.metric_graph.sources import require
 
 
-SCHEDULE = {"daily": "*-*-* 01:00:00", "weekly": "*-*-* 06:00:00", "profiles": "*-*-* 06:30:00",
-            "history": "Sun *-*-* 04:00:00"}
+SCHEDULE = {"routine": "*-*-* 01:00:00"}
 
 
 def render(site, program, config):

@@ -29,6 +29,20 @@ def pg(site, sql):
     return subprocess.check_output(command, input=sql.encode(), cwd="/", timeout=240)
 
 
+def price_scope(site, cfg):
+    """Guard identity and own/pool flags without reading retail or product material."""
+    table = ident(cfg.tables["scope"])
+    sql = f"""BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout='30s';
+SELECT row_to_json(s) FROM (
+    SELECT model_code, model_name, brand_name, own, in_pool
+    FROM {table} WHERE {roster_filter(cfg)}) s;
+ROLLBACK;"""
+    roster = [json.loads(line) for line in pg(site, sql).splitlines()]
+    require(roster and len(roster) == len({r["model_code"] for r in roster}), "Missing or duplicate price scope")
+    return {sku: dict(scope=v["scope"]) for sku, v in fingerprints(roster, []).items()}
+
+
 def coverage(site, cfg, year):
     table, scope = (ident(cfg.tables[k]) for k in ("retail", "scope"))
     sql = f"""BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
