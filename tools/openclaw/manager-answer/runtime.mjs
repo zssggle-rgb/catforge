@@ -128,7 +128,7 @@ async function loadHost(configPath, root) {
     if (skill==="operating-review" && payload.method==="action-review-v9")
       skill=payload.phase==="audit" ? "decision-link" :
         payload.phase==="contrast" ? "decision-contrast" : "operating-judgment";
-    const review = ["operating-review","operating-judgment","purchase-study","work-fit","decision-link","decision-contrast",
+    const review = ["business-purpose","business-verdict","operating-review","operating-judgment","purchase-study","work-fit","decision-link","decision-contrast",
       "portfolio-reading","portfolio-audit","portfolio-judgment","portfolio-check","portfolio-value","portfolio-value-check"].includes(skill);
     const choice=skill==="operating-review" && payload.method==="portfolio-choice-v3";
     if(choice && !["initial","challenge","decide","audit"].includes(payload.phase)) throw Error("未知判断阶段");
@@ -190,6 +190,18 @@ export async function loadPurchaseStudy(configPath, root) {
   return (payload, signal) => complete("purchase-study",payload,signal);
 }
 
+function purposeOps(complete) {
+  return {
+    purpose: (request,signal) => complete("business-purpose",request,signal),
+    verdict: (request,signal) => complete("business-verdict",request,signal),
+  };
+}
+
+// Frozen QA uses the same two inference calls without a live MCP token.
+export async function loadPurposeOps(configPath, root) {
+  return purposeOps((await loadHost(configPath,root)).complete);
+}
+
 export async function loadRuntime(configPath, token, root, portfolio=null) {
   if (!token) throw Error("invalid expert host");
   const {complete,Client,StreamableHTTPClientTransport,url} = await loadHost(configPath,root);
@@ -220,7 +232,7 @@ export async function loadRuntime(configPath, token, root, portfolio=null) {
     try {
       return await dispatch(prompt, signal, {
         lookup: text => read("query_monitored_products", {identity_prompt: text}, signal),
-        read, decision, pick: complete, classify: classifier((skill, input) => complete(skill, input, signal)),
+        read, decision, ...purposeOps(complete), pick: complete, classify: classifier((skill, input) => complete(skill, input, signal)),
       }, resume);
     } catch (error) {
       if (error instanceof Clarify) return clarificationReply(error, prompt);

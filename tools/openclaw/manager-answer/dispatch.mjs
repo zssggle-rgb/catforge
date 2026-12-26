@@ -1,3 +1,4 @@
+import { answerPurpose } from "./purpose-answer.mjs";
 import { plan, planConfirmed, confirmSubjects, explicitModels, Clarify } from "./task.mjs";
 import { answerJoint } from "./joint-study.mjs";
 import { answerBrandReview } from "./brand-review.mjs";
@@ -152,6 +153,10 @@ export function continueWith(prior, selected) {
 // gap must not cause a second question to take its place.
 export async function dispatch(prompt, signal, ops, resume) {
   const subjects = ops.lookup ? await confirmSubjects(prompt, ops.lookup) : [];
+  if (ops.purpose && !resume && !ops.modules) {
+    const brief=await answerPurpose(prompt,subjects,signal,ops);
+    if (brief) return brief;
+  }
   const task = await planConfirmed(prompt, subjects, ops.classify, resume, ops.modules);
   if (task.review) return answerBrandReview(task, signal, ops, runOne);
   if (task.additional) return answerJoint(task, signal, ops, runOne);
