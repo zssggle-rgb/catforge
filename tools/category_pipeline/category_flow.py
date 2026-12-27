@@ -165,6 +165,15 @@ class Job:
             if number == "7":
                 path = self.manifest("f07")
                 cfg.update(max_calls=6, reference=dict(manifest=str(path), sha256=digest(path)))
+            if cache.exists():
+                pin = read(cache)
+                path = Path(pin["path"])
+                archived = read(path, pin["sha256"])
+                require(all(archived[k] == cfg[k] for k in ("peer_plan_sha256", "peer_manifest_sha256", "skus")),
+                        "Mismatched evidence replay")
+                calls = path.parent / "grounding" / identifier(archived["run_id"]) / "calls"
+                # Projection-only repair. Only identical, hash-checked prompts can be reused.
+                cfg.update(max_calls=0, prior={p.stem: ref(p) for p in calls.glob("*.json") if "answer" in read(p)})
         elif i <= 12:
             bind("plan", i - 1, "manifest_sha256")
             if i in (8, 11):

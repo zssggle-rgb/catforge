@@ -110,15 +110,16 @@ def scope_notes(item, field, topic, local):
                 texts.update(local.get(r, {}).get("benefits", []))
     notes = {}
     title = topic["name"]
-    for start in range(len(title)):
-        for end in range(len(title), start + 1, -1):
-            part = title[start:end]
+    # A later occurrence can extend an earlier, shorter hit. Prefer the longest
+    # supported fragments across the whole title, independent of word order.
+    for width in range(len(title), 1, -1):
+        for start in range(len(title) - width + 1):
+            part = title[start:start + width]
             if any(part in old for old in notes) or not any(part in text for text in texts):
                 continue
             matches = [r for r in sorted(refs) if part in item["passages"][r]["text"]]
             if matches:
                 notes[part] = matches
-                break
     return notes
 
 
