@@ -26,23 +26,27 @@ def binding(study, identity):
                            to_jsonable_python(study.context)])
 
 
-def references(study, facts):
+def references(study, facts, prepared):
     product, *rivals = study.products
     keys = {f"P{i}": p.sku for i, p in enumerate([product, *sorted(rivals, key=lambda v: v.sku)])}
     if study.context:
         keys.update({f"X{i+1}": a.sku for i, a in enumerate(study.context.alternatives)})
     for ref, proof in facts.items():
+        if prepared:
+            require(ref.partition(".")[0] in keys, "未知机型")
+            keys[ref] = ref
+            continue
         require(keys.get(ref.partition(".")[0]) == proof.sku, "引文与审阅机型不符")
         keys[ref] = canonical_hash(to_jsonable_python(proof))[:20]
     return keys
 
 
-def validate_desk(desk, study, identity, facts, unsafe):
+def validate_desk(desk, study, identity, facts, unsafe, *, prepared=False):
     require(desk.binding == binding(study, identity), "成交、型号或比较范围已变化")
     rows = desk.chapters
     require(set(rows) == set("012345678") and all(rows.values()), "业务审阅章节不全")
     require(tuple(r[0] for r in rows["0"]) == OPENING, "首屏决策缺项")
-    keys = references(study, facts)
+    keys = references(study, facts, prepared)
     peers = {k for k in keys if k.startswith("P") and k != "P0" and "." not in k}
     tracked = set()
     for chapter, group in rows.items():
@@ -55,7 +59,8 @@ def validate_desk(desk, study, identity, facts, unsafe):
             if chapter == "1":
                 tracked.update(codes & peers)
             if chapter == "6":
-                own = {k for k in refs if k.startswith("P0.") and facts[k].prominence != "仅比较"}
+                own = {k for k in refs if k.startswith("P0.")
+                       and (facts[k][0] if prepared else facts[k].prominence) != "仅比较"}
                 partners = {k.partition(".")[0] for k in refs if "." in k and k.partition(".")[0] in peers}
                 require(own and partners, "组合缺少本款或对手原句")
     require(tracked == peers, "跟踪对象未覆盖指定对手")

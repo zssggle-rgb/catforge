@@ -147,7 +147,7 @@ def test_partial_replay_still_requires_the_exact_package_and_quotations(sample, 
                           subjects=["A", "B"], evidence=r.refs, quotes=r.quotes, confidence="conditional")
                  for r in reversed(item.rows) if r.kind in EDITORIAL]
     biz = Obj(identity=s.key, method="sku-business-v3", model=item.model, instructions=item.instructions,
-              review=item.review, decisions=decisions)
+              review=item.review, decisions=decisions, desk=None)
     s.report.business = biz
 
     def verify(bundle):

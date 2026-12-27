@@ -4,9 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from catforge_gtm.benefit_alignment import Proof
-from catforge_gtm.catalog import require
-from catforge_gtm.sku_brief import Bundle, UNSAFE_DEMO, product_context
+from catforge_gtm.catalog import canonical_hash, require
+from catforge_gtm.sku_brief import Bundle, UNSAFE_DEMO, product_context, validate_rows
 from catforge_gtm.sku_competition import Study
 from catforge_gtm.sku_desk import Desk, binding, validate_desk
 from ops.sku_desk import task
@@ -17,18 +16,14 @@ def merge(bundle, model, report, source, sent, chapters):
     require(sent == task(report, source), "送审输入已改变")
     identity = source["identity"]
     require(x.business and x.business.identity == identity and x.business.review, "缺少原始业务分析")
-    sides = [x.products[0].sku, *sorted(p.sku for p in x.products[1:])]
-    facts = {}
-    for key, (level, labels, statement, quotes) in source["claims"].items():
-        alias, reason = key.split(".", 1)
-        facts[key] = Proof(sku=sides[int(alias[1:])], reason=reason, prominence=level, features=labels,
-                           statement=statement, passages=quotes, basis="原句", questions=[],
-                           quotes=[str(i) for i in range(len(quotes))])
-    item = bundle.resolve(identity, facts, product_context(x))
+    item = bundle.items[identity]
+    require(item.identity == identity and item.binding == canonical_hash(product_context(x)), "购买依据错版")
+    validate_rows(item.rows, source["claims"])
     require(item.method == "choice-brief-v3", "仅支持带原句的复核版本")
     instructions = hashlib.sha256(Path(__file__).with_name("sku_desk.md").read_bytes()).hexdigest()
     desk = Desk(binding=binding(x, identity), model=model, instructions=instructions, chapters=chapters)
-    validate_desk(desk, x, identity, facts, UNSAFE_DEMO)
+    # Full evidence and exact authorised quote checks run again when opening the package.
+    validate_desk(desk, x, identity, source["claims"], UNSAFE_DEMO, prepared=True)
     return item.model_copy(update={"desk": desk})
 
 

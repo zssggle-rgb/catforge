@@ -1,0 +1,72 @@
+from types import SimpleNamespace as Obj
+
+import pytest
+
+from catforge_gtm.sku_brief import UNSAFE_DEMO
+from catforge_gtm.sku_desk import OPENING, Desk, binding, validate_desk
+from ops.sku_challenge import adjudicate, challenges
+from ops.sku_decisions import compile_choices
+from ops.sku_panel import assess
+
+
+def setup():
+    claims = {f"P{n}.H{i}": ["核心", [name], name, [name+"的适用条件"]]
+              for i, name in enumerate(("自动干燥", "储藏保温"), 1) for n in range(3)}
+    pairs = {f"P0.H{n}": [f"P1.H{n}", f"P2.H{n}"] for n in (1, 2)}
+    plan = {"主推": "P0.H1", "守住": "P0.H2", "逐项": {
+        k: ["何时有效？", "存放", v, "检查适用条件", "关注开关状态"] for k, v in pairs.items()}}
+    notes = [plan, {"对照": pairs}, {}, {}, {}, {}]
+    return claims, notes
+
+
+def test_adjudication_requires_both_reads_and_valid_coordinates():
+    claims, notes = setup()
+    notes[4] = {"不同对象": {"P0.H1": ["P1.H1", "P2.H1", "P1.H2"]}}
+    answer = {"可比": [["D1", "L1", "R1"], ["D2", "L1", "R9"], ["D3", "L1", "R1"]]}
+    corrected = adjudicate(claims, notes, lambda *_: answer)
+    assert corrected[4]["不同对象"]["P0.H1"] == ["P2.H1", "P1.H2"]
+    assert len(notes[4]["不同对象"]["P0.H1"]) == 3
+    assert adjudicate(claims, corrected, None) is corrected
+
+
+def test_panel_repair_reuses_primary_pair_and_rejects_wrong_sku():
+    claims, notes = setup()
+    brief, _ = compile_choices("a"*64, claims, notes, "test")
+    source = dict(claims=claims, context={})
+    def ask(_, data):
+        if "组合选项" in data:
+            return {"专题": [{"选择": "T3", "本款原句": "L2"}]}
+        return {"专题": [dict(选择="T1", 本款原句="L1", 竞品原句="R1", 标题="何时干燥", 判断="对手关机后干燥",
+                           现款="先看干燥时长", 条件="若仍需人工介入", 改款="再评估自动关机", 定位="夜间需要干燥",
+                           首屏="突出运行结束后的干燥")]}
+    fixed, _, errors = assess(brief, source, notes, ask)
+    assert errors and {r.kind for r in fixed.rows} >= {"专题", "定位", "行动"}
+    answer = dict(序号="D1", 本款="L1", 对手="R1", 场景="同时存放", 判断="对手也能干燥", 决策="核对持续时间")
+    reviewed, _, skipped = challenges(fixed, source, notes, lambda *_: {
+        "反例": [answer, dict(answer, 序号="D90"), dict(answer, 本款="L5"), answer]})
+    assert len(skipped) == 3
+    assert reviewed.rows[-1].refs == ("P0.H1", "P1.H1")
+    assert reviewed.rows[-1].kind == "取舍"
+
+
+def test_review_binds_prices_scope_order_and_references():
+    claims, _ = setup()
+    group = Obj(graph_version="g", board_version="b", context=None,
+                products=[Obj(sku=c, name=c) for c in "ABC"],
+                price_volume_analysis={"trades": [{"sku": c, "price": "30"} for c in "ABC"]})
+    make = lambda title: (title, "两款都有干燥", "确认适用条件", ("P0.H1", "P1.H1", "P2.H1"))
+    chapters = {str(i): [make("存放要求")] for i in range(1, 9)}
+    chapters["0"] = [make(t) for t in OPENING]
+    key = "b"*64
+    review = Desk(binding=binding(group, key), model="synthetic", instructions="f"*64, chapters=chapters)
+    verify = lambda r: validate_desk(r, group, key, claims, UNSAFE_DEMO, prepared=True)
+    group.products[1:] = reversed(group.products[1:])
+    group.price_volume_analysis["trades"].reverse()
+    assert verify(review)["P1"] == "B"
+    for action, refs in (("核对开关", ["P4.H1"]), ("遮挡风口", ["P1.H1"]), ("核对开关", ["P0.H1"])):
+        invalid = {**chapters, "6": [["干燥", "条件", action, refs]]}
+        with pytest.raises(ValueError):
+            verify(Desk(**{**review.model_dump(), "chapters": invalid}))
+    group.price_volume_analysis["trades"][0]["price"] = "29"
+    with pytest.raises(ValueError, match="成交"):
+        verify(review)
