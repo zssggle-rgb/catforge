@@ -126,7 +126,7 @@ def snapshot(site, cfg, through, folder, *, first=None, additions=()):
     if additions:
         table = ident(cfg.tables["scope"])
         require(all(r["category_code"] == cfg.category and r["project_id"] == cfg.project
-                    and r["in_pool"] is True and r["own"] is False for r in additions), "Invalid pool overlay")
+                    and r["in_pool"] is True and type(r["own"]) is bool for r in additions), "Invalid pool overlay")
         virtual = (f"(SELECT * FROM {table} UNION ALL SELECT * FROM json_populate_recordset("
                    f"NULL::{table},{literal(canonical(additions))}::json)) AS candidate_scope")
         query = query.replace("FROM " + table, "FROM " + virtual)

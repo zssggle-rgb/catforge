@@ -3,18 +3,23 @@ from pathlib import Path
 
 from tools.fact_graph.review import canonical, literal
 from tools.metric_graph.sources import require
+from .admission import norm, own_brands
 from .admission_source import pool
 from .engine import digest
 from .sources import pg, read
 
 
-def additions(roster, decisions, source, stamp, first, last):
+def additions(roster, decisions, source, stamp, first, last, *, allow_own=False):
     require(source.is_file(), "Missing admission source")
     pin = digest(source)
     rows = {}
     existing = {r["model_code"] for r in roster}
+    brands = own_brands(roster)
     for key, item in sorted(decisions.items()):
         if item["reasons"]:
+            continue
+        require(item["own"] is (norm(item["brand"]) in brands), "Unexpected ownership")
+        if item["own"] and not allow_own:
             continue
         code = item["category_code"]
         (project, label, version), = {(r["project_id"], r["category"], r["version"])
@@ -23,9 +28,9 @@ def additions(roster, decisions, source, stamp, first, last):
                 and item["price_rows"] and item["source_row"] and item["images"]
                 and item["brand"] and item["model"], "Invalid pool addition")
         row = dict(project_id=project, category_code=code, category=label, version=version, model_code=key,
-                   model_name=item["model"], brand_name=item["brand"], own=False, in_pool=True,
+                   model_name=item["model"], brand_name=item["brand"], own=item["own"], in_pool=True,
                    source_file_id=pin, source_file_name=source.name, imported_at=stamp.isoformat(),
-                   source_sheet="checker-" + first.replace("-", "") + "-" + last.replace("-", ""))
+                   source_sheet=("direct-" if item["own"] else "checker-") + first.replace("-", "") + "-" + last.replace("-", ""))
         rows.setdefault(code, []).append(row)
     return rows
 
@@ -35,7 +40,7 @@ def verify(rows, expected):
     for row in rows:
         sku = row["model_code"]
         item = expected[row["category_code"]]["members"][sku]
-        require(row["own"] is False and row["in_pool"] is True and sku not in keys and
+        require(type(row["own"]) is bool and row["in_pool"] is True and sku not in keys and
                 item == {k: row[k] for k in ("brand_name", "model_name", "own", "in_pool")},
                 "Unsigned pool addition")
         keys.add(sku)
@@ -49,10 +54,11 @@ def payload(value):
 
 def statement(before, rows, reverse=False, dry=False):
     project, = {r["project_id"] for r in before + rows}
+    brands = own_brands(before)
     require(before and rows and len({r["model_code"] for r in rows}) == len(rows)
-            and all(r["own"] is False and r["in_pool"] is True for r in rows)
+            and all(r["own"] is (norm(r["brand_name"]) in brands) and r["in_pool"] is True for r in rows)
             and not {r["model_code"] for r in before}.intersection(r["model_code"] for r in rows),
-            "Only new monitored competitors can be inserted")
+            "Only new monitored models with the correct brand role can be inserted")
     table = "public.sku_pool"
     check = f"""DO $guard$ BEGIN
 IF EXISTS ((SELECT * FROM {table} WHERE project_id={literal(project)} EXCEPT ALL TABLE pg_temp.expected)

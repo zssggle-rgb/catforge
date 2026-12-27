@@ -1,4 +1,4 @@
-"""Identify traceable competitors without promoting ambiguous or supplier-only evidence."""
+"""Identify direct price candidates. Brand determines ownership, not the price feed."""
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from datetime import timedelta
@@ -33,7 +33,9 @@ class Decision:
     source_row: int | None
     images: int
     price_rows: int
+    own: bool | None
     reasons: list[str]
+    observations: dict[str, list[str]]
 
 
 def norm(value):
@@ -51,6 +53,13 @@ def positive(value):
         return x if x.is_finite() and x > 0 else None
     except InvalidOperation:
         return None
+
+
+def own_brands(roster):
+    brands = {norm(row["brand_name"]) for row in roster
+              if row["own"] is True and not missing(row["brand_name"])}
+    require(brands, "Missing own brand scope")
+    return brands
 
 
 def numbers(code, text):
@@ -72,14 +81,19 @@ def title_numbers(code, title):
     return numbers(code, text)
 
 
-def conflicts(code, attrs, material, titles, capacity):
+def conflicts(code, attrs, material, titles, capacity, observations=None):
+    def note(reason, detail):
+        if observations is not None:
+            observations.setdefault(reason, []).append(detail)
+        return reason
+
     # A compartment or optional size does not replace the registered total.
     main = " ".join(norm(material.get("slot1_" + k)) for k in ("title", "desc"))
     if code == "FREEZER" and "冰吧" in main and attrs.get("prod_class") in (
             "小冷冻柜", "大冷冻小冷藏", "商用冷藏柜"):
-        yield "柜型与主定位不一致"
+        yield note("柜型与主定位不一致", f"登记 {attrs['prod_class']}，E1 {main}")
     if code == "WASHER" and attrs.get("drying") == "无" and "洗烘" in main:
-        yield "烘干类型与主定位不一致"
+        yield note("烘干类型与主定位不一致", f"登记无烘干，E1 {main}")
     if not capacity:
         return
     for i in range(1, 14):
@@ -93,17 +107,19 @@ def conflicts(code, attrs, material, titles, capacity):
                 if code == "WASHER" and re.search(r"\d+\s*KG\s*\+\s*\d+\s*KG", clause):
                     parts = re.findall(r"(\d+(?:\.\d+)?)\s*KG", clause)
                     if sum(map(Decimal, parts)) != capacity:
-                        yield "组合筒容量待核"
+                        yield note("组合筒容量待核", f"登记 {capacity} kg，E{i} {clause}")
                 if re.search("分室|抽屉|冷藏室|冷冻室|变温室|冷藏区|冷冻区|制冰|单筒|小筒|多容积|可选|增容|出水|热水量", clause):
                     continue
                 total = re.search("总容积|总容量|有效容积|洗涤容量", clause) or (
                     code in ("FREEZER", "REFRIGERATOR") and "大容量" in clause
                     and not re.search(r"接水|约\s*\d|近\s*\d", clause))
                 if (i == 1 or total) and capacity not in values:
-                    yield "主规格与厂家资料待核"
+                    yield note("主规格与厂家资料待核", f"登记 {capacity}，E{i} {clause}")
     mentions = [title_numbers(code, t) for t in titles]
     if sum(bool(v and capacity not in v) for v in mentions) * 2 > len(titles):
-        yield "过半报价标题另标规格"
+        values = sorted({str(n) for row in mentions if row and capacity not in row for n in row})
+        count = sum(bool(v and capacity not in v) for v in mentions)
+        yield note("过半报价标题另标规格", f"登记 {capacity}，报价标题 {'、'.join(values)}（{count}/{len(titles)} 条）")
 
 
 def link(row):
@@ -112,6 +128,7 @@ def link(row):
 
 def decide(code, sku, entries, market, prices, brands, links, label, hold):
     reasons = [hold] if hold else []
+    observations = defaultdict(list)
     attrs, m, sale, images = entries[0] if len(entries) == 1 else ({}, {}, None, None)
     brand, model = m.get("brand") or "", m.get("model_name") or ""
     if not (len(entries) == 1 and not missing(brand) and not missing(model)
@@ -119,8 +136,9 @@ def decide(code, sku, entries, market, prices, brands, links, label, hold):
             and brand in (attrs.get("brand_name"), attrs.get("sub_brand_name"))
             and model == attrs.get("model_name")):
         reasons.append("配置或最新厂家资料不能唯一对应")
-    if norm(brand) in brands or any(p["source"] == "market_order" for p in prices):
-        reasons.append("本品身份待核")
+    own = None if missing(brand) else norm(brand) in brands
+    if own is False and any(p["source"] == "market_order" for p in prices):
+        reasons.append("本品报价表出现范围外品牌")
     if norm(model).isdigit():
         reasons.append("疑似商品编号")
     valid = []
@@ -128,8 +146,9 @@ def decide(code, sku, entries, market, prices, brands, links, label, hold):
         ref = link(r)
         if all(ref) and links[ref] - {sku}:
             reasons.append("同一商品关联多个编码")
+            observations[reasons[-1]].append(f"{ref[0]} 商品 {ref[2]} 还关联 " + "、".join(sorted(links[ref] - {sku})))
         amount = positive(r.get("hand"))
-        if (r["source"] != "checker" or not all(ref) or not amount or amount == 99999):
+        if (r["source"] not in ("checker", "market_order") or not all(ref) or not amount or amount == 99999):
             continue
         if (r.get("category") != label or norm(r.get("brand")) != norm(brand)
                 or norm(r.get("model")) != norm(model)):
@@ -137,7 +156,11 @@ def decide(code, sku, entries, market, prices, brands, links, label, hold):
         else:
             valid.append(r)
     if not valid:
-        reasons.append("无有效可追溯竞品到手价")
+        reasons.append("无有效可追溯到手价")
+        fields = ("平台", "店铺", "商品", "平台 SKU")
+        gaps = sorted({name for r in prices for name, value in zip(fields, link(r)) if not value})
+        if gaps:
+            observations[reasons[-1]].append("报价缺少" + "、".join(gaps))
     if not sale:
         reasons.append("近四周无可核正成交")
     # E1-E3 describe positioning. The first five selling points are E4-E8.
@@ -147,18 +170,25 @@ def decide(code, sku, entries, market, prices, brands, links, label, hold):
     cap = positive(attrs.get(market["capacity_field"]))
     if not cap or not any(specs in g["specs"] for g in market["base_markets"]):
         reasons.append("无主规格或现有分组未覆盖")
+        observations[reasons[-1]].append(f"登记主规格 {cap or '缺失'}，分组 " + "、".join(specs))
     for field in EXTRA[code]:
         if missing(attrs.get(field)):
             reasons.append("缺关键配置 " + field)
-    reasons.extend(conflicts(code, attrs, m, [r.get("title") for r in valid], cap))
+    reasons.extend(conflicts(code, attrs, m, [r.get("title") for r in valid], cap, observations))
+    if "过半报价标题另标规格" in reasons:
+        refs = [f"{r['source']}:{r['id']}" for r in valid if r.get("id") and
+                (values := title_numbers(code, r.get("title"))) and cap not in values]
+        if refs:
+            observations["过半报价标题另标规格"].append("报价行 " + "、".join(refs))
     return Decision(code, sku, brand, model, hash_of([entries, prices]), m.get("id"),
-                    images[0] if images else 0, len(valid), sorted(set(reasons)))
+                    images[0] if images else 0, len(valid), own, sorted(set(reasons)),
+                    {k: sorted(set(v)) for k, v in observations.items()})
 
 
 def screen(site, rows, day, through, holds, *, scope=None):
     roster = source.pool(site)
     existing = {r["model_code"] for r in roster}
-    brands = {norm(r["brand_name"]) for r in roster if r["own"]}
+    brands = own_brands(roster)
     links, prices = defaultdict(set), defaultdict(list)
     first = (day - timedelta(days=6)).isoformat()
     for row in rows:

@@ -33,14 +33,52 @@ class AdmissionTests(unittest.TestCase):
                     market=self.market, prices=[self.quote], brands={"OWN"}, links=self.links, label="冰柜", hold="")
         return rule.decide(**dict(opts, **kw))
 
-    def test_only_new_competitors(self):
+    def test_non_own_feed_and_identity(self):
         self.assertFalse(self.decide().reasons)
         for item in (dict(hand="NaN"), dict(hand="0"), dict(hand="99999"), dict(shop=None),
                      dict(brand="Other"), dict(model="x"), dict(source="market_order")):
             self.assertTrue(self.decide(prices=[dict(self.quote, **item)]).reasons)
-        self.assertTrue(self.decide(brands={"BRAND"}).reasons)
+        self.assertFalse(self.decide().own)
         self.links[rule.link(self.quote)].add("OTHER")
         self.assertTrue(self.decide().reasons)
+
+    def test_own_is_brand_based_across_categories_and_feeds(self):
+        brands = rule.own_brands([dict(self.old, brand_name="Ｂrand ", category_code="TV")])
+        for source in ("market_order", "checker"):
+            result = self.decide(brands=brands, prices=[dict(self.quote, source=source)])
+            self.assertTrue(result.own)
+            self.assertEqual(result.reasons, [])
+        conflict = self.decide(brands=brands, prices=[dict(self.quote, id=4, title="181L")])
+        self.assertTrue(conflict.own)
+        self.assertEqual(conflict.reasons, ["过半报价标题另标规格"])
+        self.assertIn("checker:4", str(conflict.observations))
+        self.assertFalse(self.decide(brands={"BRAND HOME"}).own)
+        self.assertIsNone(self.decide(entries=[]).own)
+        with self.assertRaises(ValueError):
+            rule.own_brands([dict(self.old, brand_name="-")])
+
+    def test_own_admission_requires_compatible_policy_and_signed_role(self):
+        from dataclasses import asdict
+        prior = [dict(self.old, brand_name="Brand")]
+        result = asdict(self.decide(brands={"BRAND"}))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "admission.json"
+            write(path, result)
+            args = prior, {self.sku: result}, path, datetime(2027, 1, 3), "2026-12-27", "2027-01-02"
+            self.assertEqual(store.additions(*args), {})
+            row, = store.additions(*args, allow_own=True)["FREEZER"]
+            self.assertTrue(row["own"] and row["in_pool"])
+            member = {k: row[k] for k in ("brand_name", "model_name", "own", "in_pool")}
+            expected = {"FREEZER": {"members": {self.sku: member}}}
+            store.verify([row], expected)
+            self.assertTrue(store.statement(prior, [row], dry=True).endswith("ROLLBACK;"))
+            with self.assertRaises(ValueError):
+                store.statement(prior, [dict(row, own=False)])
+            with self.assertRaises(ValueError):
+                store.verify([dict(row, own=False)], expected)
+            result["own"] = False
+            with self.assertRaises(ValueError):
+                store.additions(*args, allow_own=True)
 
     def test_absence_is_not_a_claim(self):
         for records in ([], [(self.attrs, self.doc, None, [1, 2])], [(self.attrs, self.doc, {}, None)],

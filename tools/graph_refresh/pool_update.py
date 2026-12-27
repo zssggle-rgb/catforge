@@ -1,4 +1,4 @@
-"""Daily checked competitor admission under the routine refresh lock."""
+"""Daily direct price admission under the routine refresh lock."""
 from datetime import datetime, timedelta
 import os
 from pathlib import Path
@@ -27,7 +27,8 @@ def authorize(site, policy):
     cfg = policy["admission"]
     cats = policy["categories"].keys()
     require(site["publish"] and policy["scope"] == "weekly_experts" and cfg["reference"].strip()
-            and cfg["scope"] == "direct_checker_competitors" and cfg["review_status"] == "approved"
+            and cfg["scope"] in ("direct_checker_competitors", "direct_priced_models")
+            and cfg["review_status"] == "approved"
             and set(cfg["categories"]) == cats == site["markets"].keys()
             and policy["commit"] == (expert_weekly.ROOT / "SOURCE_COMMIT").read_text().strip(),
             "Admission policy does not match installation")
@@ -151,7 +152,8 @@ def daily(site, config, routine, stamp):
     src = batch / ("price-admission-" + stamp.strftime("%Y%m%d") + ".json")
     write(src, dict(project_id=configuration(site["primary"]).project, through=through, days=window,
                     decisions=decisions, program=policy["commit"], approval=policy["admission"]["reference"]))
-    selected = admission_store.additions(before, decisions, src, stamp, window[0], window[-1])
+    selected = admission_store.additions(before, decisions, src, stamp, window[0], window[-1],
+                                         allow_own=policy["admission"]["scope"] == "direct_priced_models")
     summary = dict(batch=str(batch), source=digest(src), checked=len(decisions),
                    admitted={c: len(rows) for c, rows in selected.items()})
     write(batch / "reports.json", summary)
