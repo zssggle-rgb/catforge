@@ -56,7 +56,12 @@ def scan(site, job, path, today):
         since = min(s["sources"][feed]["days"][0 if job == "history" else -1]
                     for s in summaries.values() for feed in ("market_order", "checker"))
         days = price_days(today, 7, since)
-        incoming = mysql(site, days)
+        if scheduled and site.get("admission_enabled"):
+            listings = mysql(site, days, titles=True)
+            write(path / "checker-input.json", listings)
+            incoming = [{k: v for k, v in row.items() if k != "title"} for row in listings]
+        else:
+            incoming = mysql(site, days)
     reports = {}
     for code in codes:
         if scheduled and not weekly:
@@ -176,6 +181,7 @@ def main(args):
                 require(config_policy["commit"] == info["revision"], "Expert policy not installed for this revision")
                 if config_policy.get("materials"):
                     site["material_candidates"] = list(config_policy["categories"])
+                site["admission_enabled"] = bool(config_policy.get("admission"))
             policy = installed if weekly_run(job, now.date()) else None
             before = None
             if policy:
@@ -186,6 +192,10 @@ def main(args):
                 raise ValueError("Changes held for review or incomplete observations")
             if weekly_run(job, now.date()) and info["status"] in ("published", "unchanged"):
                 finish_week(site, config, path, info, policy, before)
+            if installed and site.get("admission_enabled") and info["status"] in ("published", "unchanged"):
+                from .pool_update import launch
+                info["admission"] = launch(config, installed, path, info["start"])
+                (path / "checker-input.json").unlink()
         except BaseException as error:
             info.setdefault("status", "failed")
             info["error"] = type(error).__name__
