@@ -149,8 +149,9 @@ def finish_week(site, config, path, info, policy, before):
 
 
 def main(args):
-    if args[0] == "prices":
-        for row in prices(Path(args[1]), Path(args[2]), configuration(args[3]), args[4:]):
+    if args[0] in ("prices", "admission-prices"):
+        for row in prices(Path(args[1]), Path(args[2]), configuration(args[3]), args[4:],
+                          titles=args[0] == "admission-prices"):
             print(json.dumps(row, ensure_ascii=False))
         return
     job, config = args

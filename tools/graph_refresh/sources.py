@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 
-from tools.fact_graph.review import canonical, hash_of, ident
+from tools.fact_graph.review import canonical, hash_of, ident, literal
 from tools.metric_graph.availability import inventory_sql
 from tools.metric_graph.daily import FEEDS, daily_sql
 from tools.metric_graph.pool import material_sql
@@ -118,11 +118,18 @@ def profile_sql(cfg, *, include_dates=False):
     return material.replace('"slot4_tag"', fields + ',"slot4_tag"')
 
 
-def snapshot(site, cfg, through, folder, *, first=None):
+def snapshot(site, cfg, through, folder, *, first=None, additions=()):
     material = profile_sql(cfg)
     labels = calendar_weeks(first, through) if first else year_to_date(through)
     sql = [export_sql(cfg, labels), material, inventory_sql(cfg, through)]
     query = "\n".join(stmt.split("ROLLBACK;")[0].split("READ ONLY;", 1)[1] for stmt in sql)
+    if additions:
+        table = ident(cfg.tables["scope"])
+        require(all(r["category_code"] == cfg.category and r["project_id"] == cfg.project
+                    and r["in_pool"] is True and r["own"] is False for r in additions), "Invalid pool overlay")
+        virtual = (f"(SELECT * FROM {table} UNION ALL SELECT * FROM json_populate_recordset("
+                   f"NULL::{table},{literal(canonical(additions))}::json)) AS candidate_scope")
+        query = query.replace("FROM " + table, "FROM " + virtual)
     data = pg(site, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n" + query + "\nROLLBACK;")
     files = dict(raw=bytearray(), material=bytearray(), inventory=bytearray())
     for line in data.splitlines(keepends=True):
@@ -140,7 +147,7 @@ def price_days(today, span, since):
     return [(start + timedelta(days=i)).isoformat() for i in range((yesterday - start).days + 1)]
 
 
-def prices(profile, env, cfg, days):
+def prices(profile, env, cfg, days, *, titles=False):
     """Executed as the price reader. The password never enters argv or the release."""
     import pymysql
 
@@ -152,7 +159,11 @@ def prices(profile, env, cfg, days):
         with db.cursor() as cursor:
             cursor.execute("SHOW SESSION STATUS LIKE 'Ssl_cipher'")
             require(cursor.fetchall()[0][1], "TLS required")
-            for statement in daily_sql(cfg, days).split(";"):
+            query = daily_sql(cfg, days)
+            if titles:
+                query = query.replace("'source','checker',", "'source','checker','title',goods_name,")
+                require(query.count("'title',goods_name") == 1, "Missing listing title")
+            for statement in query.split(";"):
                 if statement.strip():
                     cursor.execute(statement)
                     if cursor.description:

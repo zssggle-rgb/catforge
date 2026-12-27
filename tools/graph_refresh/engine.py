@@ -35,10 +35,11 @@ def bundle(site, code):
     return Path(site["app"]) / "active" / ("" if code == site["primary"] else code)
 
 
-def mysql(site, days):
+def mysql(site, days, *, titles=False):
     opts = site["prices"]
     cmd = ["runuser", "-u", opts["user"], "--", "env", "PYTHONPATH=" + opts["libs"], "python3",
-           "-B", "-s", "-m", "tools.graph_refresh", "prices", opts["profile"], opts["env"],
+           "-B", "-s", "-m", "tools.graph_refresh", "admission-prices" if titles else "prices",
+           opts["profile"], opts["env"],
            site["primary"], *days]
     result = subprocess.check_output(cmd, cwd=Path(__file__).resolve().parents[2], timeout=600)
     return [json.loads(line) for line in result.splitlines()]
