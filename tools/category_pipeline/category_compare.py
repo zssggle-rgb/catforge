@@ -5,6 +5,7 @@ import chain_stages
 import field_config
 import recompute_evidence as replay
 import snapshot_sources
+import wash_capacity
 import weekly_accept
 import weekly_factory
 import weekly_replay
@@ -31,6 +32,7 @@ def compare(plan, target, commit):
             == weekly_replay.indexed(rows), "Factory sales differ from full certified release")
     market = data["config"]["market"]
     replay.project_evidence(data, market)
+    wash_capacity.apply_review(data, selected)
     if "uses" in selected:
         use = selected["uses"]
         replay.apply_use_audit(data, (use["path"], use["sha256"], use["original"]),

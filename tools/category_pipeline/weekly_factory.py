@@ -9,6 +9,7 @@ import expert_pack
 import field_config
 import recompute_evidence as replay
 import snapshot_sources
+import wash_capacity
 import weekly_replay as compute
 import weekly_scope
 from intake import read, require
@@ -62,6 +63,7 @@ def previous(plan, frozen, active, path, manifest):
     config = dict(base["config"], market=dict(base["config"]["market"], periods=active["periods"]["weeks"]))
     data.update(config=config, weekly=rows)
     replay.project_evidence(data, base["config"]["market"])
+    wash_capacity.apply_review(data, plan["anchor"])
     if "uses" in plan["anchor"]:
         ref = plan["anchor"]["uses"]
         replay.apply_use_audit(data, (ref["path"], ref["sha256"], ref["original"]),
