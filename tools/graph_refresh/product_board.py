@@ -135,6 +135,18 @@ def prepare(site, plan, entry, anchor, run, *, reassigned=()):
     board, first = reviewer.publish(allowed)
     reviewed = apply_selections(reviewer, board, decisions.get("selections", {}), allowed)
     budget = apply_budget(reviewer, board, allowed, decisions.get("selections", {}))
+    comparison = anchor.get("comparison_review")
+    if comparison:
+        from peer_market import review_market
+        from .comparison_source import market
+
+        rule = pinned(comparison)
+        require(rule.get("schema") == "comparison-v1" and rule.get("review_status") == "approved"
+                and rule["reference"] and all(rule[key] == source["scope"][key]
+                for key in ("category_code", "project_id")), "市场竞品审核依据或范围不符")
+        reviewer, evidence, audit = review_market(data, board, allowed, decisions.get("selections", {}),
+                                                 market(site, data), rule["facts"])
+        allowed = allowed.union(evidence)
     verify(board, source, allowed)
     after = reviewer.audit(board["main"])
     directory = run / "product-boards" / code
@@ -145,6 +157,13 @@ def prepare(site, plan, entry, anchor, run, *, reassigned=()):
                   roles=fingerprint(data["scope"]), tracking=board)
     if pin:
         record.update(approval=pin["sha256"], query_members=members)
+    if comparison:
+        proof = dict(scope=source["scope"], members=evidence, review=audit, rule=rule)
+        release.atomic(directory / "comparison-evidence.json", proof)
+        record.update(comparison_approval=comparison["sha256"], comparison_evidence=fingerprint(proof),
+                      comparison_members={k: v["identity"] for k, v in evidence.items()})
+        record["comparison_digest"] = fingerprint([record["scope"], record["comparison_approval"],
+                                                   record["comparison_evidence"], record["comparison_members"]])
     release.atomic(directory / "board.json", record)
     release.atomic(directory / "verification.json",
                    dict(before=first, after=after, reviewed=reviewed, budget=budget))
@@ -165,6 +184,7 @@ def prepare(site, plan, entry, anchor, run, *, reassigned=()):
 
 def validate(entry, state=None):
     from peer_board import verify
+    from run import fingerprint
     from weekly_inputs import pinned
     from intake import read as checked
 
@@ -175,6 +195,10 @@ def validate(entry, state=None):
     require(current["scope"] == graph["scope"] and current["edition"] == entry["edition"]
             and current["pack"] == entry["pack"]["sha256"], "正式竞品版本不一致")
     tracking = current["tracking"]
+    if "comparison_members" in current:
+        require(current["comparison_members"].keys() <= tracking["main"].keys()
+                and current["comparison_digest"] == fingerprint([current["scope"], current["comparison_approval"],
+                    current["comparison_evidence"], current["comparison_members"]]), "市场竞品身份不符")
     verify(tracking, graph, set(tracking["main"]))
     total = len(tracking["main"])
     if state is not None:
@@ -184,6 +208,13 @@ def validate(entry, state=None):
         folder = Path(state) / name / "product-boards" / entry["category_code"]
         require(folder.resolve() == folder and folder.is_relative_to(state), "竞品来源目录错误")
         full = checked(folder / "board.json", current["factory"])
+        if "comparison_members" in full:
+            proof = json.loads((folder / "comparison-evidence.json").read_bytes())
+            require(full["comparison_digest"] == current.get("comparison_digest")
+                    and fingerprint(proof) == full["comparison_evidence"] == current["comparison_evidence"]
+                    and proof["scope"] == current["scope"]
+                    and {k: v["identity"] for k, v in proof["members"].items()}
+                    == full["comparison_members"] == current["comparison_members"], "市场竞品证据不符")
         require(full["pack"] == entry["pack"]["sha256"] and full["scope"] == current["scope"]
                 and full.get("approval") == current.get("approval")
                 and full.get("query_members") == current.get("query_members")
@@ -207,4 +238,9 @@ def daily_check(ref, categories, state):
         if anchor:
             pinned(anchor)
             require(pinned(entry["board"]).get("approval") == anchor["sha256"], "竞品审核批准版本已变化")
+        comparison = categories[code].get("comparison_review")
+        if comparison:
+            pinned(comparison)
+            require(pinned(entry["board"]).get("comparison_approval") == comparison["sha256"],
+                    "市场竞品批准版本已变化")
     return dict(registry=ref, categories=results)
