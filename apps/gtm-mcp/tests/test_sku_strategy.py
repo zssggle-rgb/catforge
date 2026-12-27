@@ -169,3 +169,74 @@ def test_review_does_not_introduce_unverified_assertions(text):
     with pytest.raises(ValueError):
         validate_entry(Entry(kind="专题", title="评审", judgment=text, action="观察",
                              refs=["P0.H1", "P1.H1"]), claims)
+
+
+def test_document_binds_one_review_to_a_real_channel_and_degrades_without_it(tmp_path, monkeypatch):
+    from catforge_gtm import sku_report
+    from catforge_gtm.benefit_alignment import Proof
+    from catforge_gtm.sku_competition import Item, Role, Selling, Study
+
+    claims, notes = plan()
+    source = compile_sample(claims, notes)
+    snap, _, book = evidence_sample()
+    snap.weekly_edition = Obj(version="week")
+    names = ("本款", "本地竞品", "同档竞品")
+    products = []
+    for k, name in zip("ABC", names, strict=True):
+        snap.catalog.products[k] = Obj(sku=k, model=name, brand=None)
+        products.append(Item(sku=k, name=name, lead=[], core=[], operations=[], unresolved=0))
+    facts = {k: Proof(sku="ABC"[int(k[1])], reason=k[3:], prominence=p, features=f, statement=t,
+                      passages=q, questions=[], quotes=[k], basis="原句")
+             for k, (p, f, t, q) in claims.items()}
+    links = [Role(sku=k, primary="专项", secondary=[], reasons=[], forward_rank=None, reverse_rank=None,
+                  selection="指定", relation=None, shared=[], distinct=[], overlap_pct=None, direct=0,
+                  partial=0, reverse_direct=0, reverse_count=0, forward=[], reverse=[]) for k in "BC"]
+    raw = Study(graph_version="g", board_version="r", selection="指定", products=products, competitor_roles=links,
+                price_volume_analysis=ledger(book.trades[1], trade("C", 120, 92)),
+                selling_point_analysis=Selling(values=[], bundles=[], unique=0, supports=0,
+                                               common=[], shared_features=[]), evidence_index={})
+    monkeypatch.setattr(sku_report, "study", lambda *args, **kwargs: raw)
+    monkeypatch.setattr(sku_report, "materials", lambda *_: (source.identity, facts))
+    data = dict(context=product_context(raw), claims=claims)
+
+    def ask(_, payload):
+        first = ["P0.H1", "P1.H1", "自动干燥", "自动干燥"]
+        second = ["P0.H2", "P2.H2", "持续抑菌", "持续抑菌"]
+        return {"结论": [["定位", "日常存放", "P1也能在运行后干燥", "面向常用家庭", *first],
+                       ["专题", "隔夜存放", "P2同样提及抑菌", "核对储存条件", *second],
+                       ["行动", "改款评审", "若常用模式需要再次启动", "评估自动续接", *second]]}
+
+    audited, _, rejected = integrate(source, data, notes, ask)
+    assert not rejected
+    path = tmp_path/"sku.json"
+    path.write_text(Bundle(items={audited.identity: audited}).model_dump_json())
+    monkeypatch.setenv("CATFORGE_SKU_BRIEFS", str(path))
+    monkeypatch.setenv("CATFORGE_SKU_BRIEFS_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+    q = Obj(own="A", category_code="OTHER", peer_skus=["B", "C"], top_n=2, channel=book.channel)
+    report = sku_report.document(snap, q)
+    assert len(report.sections) == 8 and report == sku_report.document(snap, q)
+    assert report.details["sku_report"].business.method == "sku-business-v3"
+    assert "隔夜存放" in report.sections[3].body and "评估自动续接" in str(report.sections[7].table)
+    assert "P2" not in str(report.sections) and not report.gaps
+    monkeypatch.setenv("CATFORGE_SKU_BRIEFS_SHA256", "0"*64)
+    partial = sku_report.document(snap, q)
+    assert partial.gaps and "隔夜存放" not in str(partial.sections)
+
+
+def test_nonpromoted_reverse_evidence_blocks_new_development():
+    from catforge_gtm.sku_brief import direct_pairs
+    store = {
+        "p": Obj(reason="H1", conditions=["定时"]),
+        "o": Obj(reason="H2", conditions=["定时"], basis="原句"),
+        "u": Obj(reason="H3", conditions=[], basis="原句"),
+    }
+    anchor = Obj(core=[Obj(level="结果", label="干燥", evidence=["p"])])
+    hits = [Obj(state="具备", label="干燥", evidence=["o", "u"])]
+    pairs = direct_pairs(Obj(evidence_index=store), anchor, hits, "P1", "P0")
+    assert pairs == [("P1.H1", "P0.H2", "干燥")]
+    claims, notes = plan()
+    claims["P1.H1"][2:] = ["干燥结果受定时影响", ["定时功能开启时干燥"]]
+    notes[4]["本款已具备"] = []
+    assert any(r.kind == "补强" for r in compile_sample(claims, notes).rows)
+    brief, _ = compile_choices("a"*64, claims, notes, "mock", {"P1": {"本款已回应": pairs}})
+    assert not any(r.kind == "补强" for r in brief.rows)

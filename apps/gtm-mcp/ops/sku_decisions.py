@@ -32,7 +32,7 @@ def compatible(a, b):
     return not (left and right and left.isdisjoint(right))
 
 
-def compile_choices(identity, claims, notes, model):
+def compile_choices(identity, claims, notes, model, context=None):
     plan, matches, advice, repeated, review, outside = notes
     claims = {k:v for k,v in claims.items() if k not in outside}
     # A scope suggestion is never sufficient to veto an independently corroborated product benefit.
@@ -75,6 +75,11 @@ def compile_choices(identity, claims, notes, model):
     blocked = review.get("不同对象", {})
     same = review.get("同一结果", {})
     known = set(review.get("本款已具备", []))
+    # A reverse proof prevents suggesting a feature addition even if the home
+    # product does not advertise the corresponding user outcome prominently.
+    for profile in (context or {}).values():
+        known.update(peer for peer, own_ref, _ in profile.get("本款已回应", ())
+                     if own_ref in claims and peer in claims)
     for k, topic in plan.get("逐项", {}).items():
         if k not in own or not isinstance(topic, list) or len(topic) != 5 or not isinstance(topic[2], list):
             continue
@@ -190,7 +195,7 @@ def compile_choices(identity, claims, notes, model):
             if not isinstance(row, list) or len(row) != 3 or row[1] != k:
                 continue
             rr = unique(r for r in evidence(row[2]) if r in related[k] and
-                        ("同一结果" not in review or r in same.get(k, [])) and compatible(claims[k], claims[r]))
+                        ((context is None and "同一结果" not in review) or r in same.get(k, [])) and compatible(claims[k], claims[r]))
             if len({side(r) for r in rr}) < 2:
                 continue
             # Do not accept the model's possibly stronger joint result; expose the comparison axis.
@@ -202,7 +207,7 @@ def compile_choices(identity, claims, notes, model):
                  checks[k][3] or priority(k), [k, *selected])
             break
 
-    for k in unique(review.get("激活", [lead, deep])):
+    for k in unique(review.get("激活", [] if context is not None else [lead, deep])):
         if k not in checks or not related[k]:
             continue
         phrases = tradeoffs.get(k, [])
@@ -230,7 +235,7 @@ def compile_choices(identity, claims, notes, model):
             continue
         title = label(a) + "与" + label(b)
         proofs = review.get("组合对照", {}).get(str(i), [])
-        if "组合对照" not in review:
+        if context is None and "组合对照" not in review:
             proofs = [[r, r] for r in sorted(set(related[a]) & set(related[b]))]
         seen = set()
         for pair_refs in proofs:
@@ -247,7 +252,7 @@ def compile_choices(identity, claims, notes, model):
     # A single buying reason can already connect a mechanism and its outcome.
     # Keep it intact rather than pairing unrelated features merely to fill the chapter.
     presented = {k for row in rows if row.kind == "组合" for k in row.refs}
-    for k in ([] if "组合对照" in review else unique([lead, deep, guard])):
+    for k in ([] if context is not None or "组合对照" in review else unique([lead, deep, guard])):
         if k not in checks or k in presented or len(claims[k][3]) < 2:
             continue
         if sum(r.kind == "组合" for r in rows) >= 2:

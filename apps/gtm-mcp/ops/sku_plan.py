@@ -88,7 +88,7 @@ def run(path, dest, model):
     raw = model_claims(source)
     second = client(root / "repeat", model)(PLAN, raw)
     notes = [*first, second, review(source, first, [second], ask), outside(source, client(dest / "scope", model))]
-    item, rejected = compile_choices(source["identity"], source["claims"], notes, model)
+    item, rejected = compile_choices(source["identity"], source["claims"], notes, model, source.get("context"))
     if "context" in source:
         from ops.sku_editor import integrate
         item, result, omissions = integrate(item, source, notes, ask)

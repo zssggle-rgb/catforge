@@ -95,6 +95,21 @@ def validate_rows(rows, claims):
     return seen
 
 
+def direct_pairs(study, item, matches, origin, target):
+    """Link only supported outcomes to their anonymous purchase reasons."""
+    proof = study.evidence_index
+    pairs = set()
+    for unit, match in zip(item.core, matches, strict=True):
+        if unit.level != "结果" or match.state not in ("主打", "具备"):
+            continue
+        for left in unit.evidence:
+            for right in match.evidence:
+                a, b = proof[left], proof[right]
+                if b.basis in ("原句", "图谱解释") and set(a.conditions) <= set(b.conditions):
+                    pairs.add((origin + "." + a.reason, target + "." + b.reason, unit.label))
+    return sorted(pairs)
+
+
 def product_context(study):
     """Product comparisons only. No commercial indicators, IDs or ranks."""
     own, *others = study.products
@@ -102,11 +117,15 @@ def product_context(study):
     result = {}
     for i, p in enumerate([own, *sorted(others, key=lambda item: item.sku)]):
         specs = study.context.specifications.get(p.sku, ()) if study.context else ()
+        specs = [s for s in specs if not re.search(r"型号|品牌|条码|价格|售价|单价|销售额|销量|sku|model|brand|price",
+                                                s.field + s.label, re.I)]
         data = {"参数": [[s.label, s.display(), s.boundary] for s in specs],
                 "操作": [o.label for o in p.operations],
                 "核心": [[c.label, list(c.conditions)] for c in p.core]}
         if i:
             link = links[p.sku]
+            data["本款已回应"] = direct_pairs(study, p, link.reverse, f"P{i}", "P0")
+            data["竞品已回应"] = direct_pairs(study, own, link.forward, "P0", f"P{i}")
             for name, path in (("正向", link.forward), ("反向", link.reverse)):
                 data[name] = [[m.label, m.state, list(m.conditions)] for m in path]
         result[f"P{i}"] = data
