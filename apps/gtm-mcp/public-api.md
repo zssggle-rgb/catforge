@@ -37,7 +37,14 @@
 
 简报读取 `summary`、`report.findings` 和 `data.related_competitors`。全文保留结构化数据及八节文字。必须保留 `partial` 与具体缺口。无单项直接依据时不能从未覆盖推导产品缺失，单看主题重合或样本均价不能断言替代、性能胜负或偏好。
 
-`data.sku_report.business.method=sku-business-v2`。产品结论按 decisions[].evidence 逐项展开同级 evidence_index。assessment 分问题记录可用范围，缺依据时不填充卖点。基础研究仍保留 sku-competition-v1。未绑定专家成果或摘要失配时仅提供有依据的对照和成交，显式 partial。参见[工厂运行与只读绑定](ops/README.md#单款竞品业务报告)。
+`data.sku_report.business.method` 按绑定结果返回 `sku-business-v2` 或 `sku-business-v3`。产品结论按 decisions[].evidence 逐项展开同级 evidence_index。assessment 分问题记录可用范围，缺依据时不填充卖点。基础研究仍保留 sku-competition-v1。未绑定专家成果或摘要失配时仅提供有依据的对照和成交，显式 partial。参见[工厂运行与只读绑定](ops/README.md#单款竞品业务报告)。
+
+新增字段均位于 `data.sku_report`。旧版本没有这些字段时维持原有显示。
+
+- `business.rivals[]` 同时列出产品角色、成交角色、认定依据和量价影响。按 sku 与既有 `competitor_roles` 关联，原榜不变。
+- `context.specifications` 按 sku 读取已授权参数及来源。`context.contrasts` 仅比较相同字段、单位和适用范围，差值为本款减对手。参数差值不代表用户利益强弱。
+- `context.alternatives` 是独立观察名单，不计入指定组份额。跨规格只在所选产品成交预算区间、有共同主打时观察，增长只比较同组且两期均完整的产品。共同主打不证明双方实际达成同一结果。
+- v3 的 `business.decisions` 增加定位、专题、行动。按 `evidence` 关联双方引文。第四章采用已审阅的主题，第八章列明决策条件。若无可验证的定位、专题或对应行动，保留有据部分并返回缺口。销售额持平情景不表示利润持平，也不预测降价后的实际销量。
 
 ## 读报告
 
