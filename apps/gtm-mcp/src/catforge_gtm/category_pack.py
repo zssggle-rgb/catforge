@@ -43,6 +43,7 @@ class Binding(Record):
     edition: Digest
     pack: FilePin
     review: FilePin | None = None
+    board: FilePin | None = None
 
 
 class Registry(Record):
@@ -72,6 +73,8 @@ class CategoryPack:
     decision_sources: dict[str, tuple[ValueSource, ...]] = field(default_factory=dict)
     purchase_contexts: dict[str, PurchaseContext | None] = field(default_factory=dict)
     outcomes: dict[tuple[str, str], tuple[Outcome, ...]] = field(default_factory=dict)
+    market_tracking: dict = field(default_factory=dict)
+    board_digest: str | None = None
 
     def check_current(self):
         for path, before in self.stamps.items():
@@ -91,7 +94,8 @@ def _read(path, digest, stamps, *, parse=True):
     return json.loads(raw) if parse else None
 
 
-def bind(snapshot: Snapshot, path: Path, digest: str, *, review: FilePin | None = None) -> Snapshot:
+def bind(snapshot: Snapshot, path: Path, digest: str, *, review: FilePin | None = None,
+         board: FilePin | None = None) -> Snapshot:
     """Never follow references to build directories. Keep projections, not graph layers."""
     from .category_projection import build_projection, read_peers, read_differences
     from .category_claims import attach_claims
@@ -149,7 +153,16 @@ def bind(snapshot: Snapshot, path: Path, digest: str, *, review: FilePin | None 
                                    catalog.materials[s], index.parameters) for s in cards}
     contexts = {s: purchase_context(s, basis["profiles"][s], products[s], rows) for s, rows in evidence.items()}
     del markets, roles, basis
-    choices, rankings, broad, weeks = read_peers(catalog, cards, topics, graph("peers", "category-purpose-peers-v3"), edition)
+    peers = graph("peers", "category-purpose-peers-v3")
+    market_tracking = {}
+    if board:
+        from .category_projection import checked_board
+        update = _read(board.path, board.sha256, stamps)
+        checked_board(update, peers, digest, manifest.edition, allowed, grant.own)
+        peers["published"] = update["tracking"]
+        peers["board_digest"] = board.sha256
+    choices, rankings, broad, weeks = read_peers(catalog, cards, topics, peers, edition, market_tracking)
+    del peers
     require(len(weeks) >= 4 and len(set(weeks)) == len(weeks), "主要跟踪观察窗口不完整")
     differences = read_differences(cards, graph("differences", "peer-contrast-v2"), routes)
     from .category_projection import attach_needs
@@ -157,13 +170,16 @@ def bind(snapshot: Snapshot, path: Path, digest: str, *, review: FilePin | None 
     check_digest = review.sha256 if review else None
     version = [snapshot.version, manifest.edition, digest, "decision-evidence-v3",
                index.parameter_source, index.parameters]
+    if board:
+        version.append(board.sha256)
     if review:
         from .category_recheck import apply_review
 
         apply_review(manifest, digest, cards, differences, _read(review.path, review.sha256, stamps))
         version.append(check_digest)
     pack = CategoryPack(manifest.edition, digest, stamps, cards, broad, differences, topics, drivers, weeks,
-                        routes, check_digest, evidence, contexts, bind_outcomes(root, cards, evidence))
+                        routes, check_digest, evidence, contexts, bind_outcomes(root, cards, evidence),
+                        market_tracking, board.sha256 if board else None)
     result = replace(snapshot, version=canonical_hash(version),
                      category_pack=pack, catalog=catalog, knowledge=index, choices=choices,
                      rankings=rankings, market_bands=None)
@@ -179,11 +195,13 @@ def _pin(name):
     return FilePin(path=path, sha256=digest)
 
 
-def _attach(current: Snapshot, pin: FilePin, review: FilePin | None) -> Snapshot:
+def _attach(current: Snapshot, pin: FilePin, review: FilePin | None, board: FilePin | None = None) -> Snapshot:
     pack = current.category_pack
     if pack is None:
-        return bind(current, pin.path, pin.sha256, review=review)
+        return bind(current, pin.path, pin.sha256, review=review, board=board)
     require(pack.digest == pin.sha256 and pin.path in pack.stamps
+            and pack.board_digest == (board.sha256 if board else None)
+            and (not board or board.path in pack.stamps)
             and pack.check_digest == (review.sha256 if review else None)
             and (not review or review.path in pack.stamps), "换版须从原始授权快照加载")
     current.check_current()
@@ -205,7 +223,8 @@ def load_registry(snapshots: dict[str, Snapshot], registry: FilePin) -> dict[str
                 and old.knowledge.parameter_source == row.parameter_source, "授权实例或参数来源错位")
         require(row.pack.path.is_absolute() and (not row.review or row.review.path.is_absolute()),
                 "图包和复核包须用明确路径")
-        candidate = _attach(old, row.pack, row.review)
+        require(not row.board or row.board.path.is_absolute(), "竞品榜路径无效")
+        candidate = _attach(old, row.pack, row.review, row.board)
         require(candidate.category_pack.edition == row.edition, "图谱版次错误")
         if old is not candidate:
             candidate = replace(candidate, watched=(*candidate.watched, (registry.path, registry.sha256)))

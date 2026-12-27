@@ -60,6 +60,10 @@ def _tracking(pack, row):
     window = "近四周" if row["current"] else "历史窗口"
     if row["close"]:
         reason += f"。{window}有{len(row['close'])}周在同渠道成交价接近"
+    if row.get("selection") == "补位":
+        reason += "。按" + row["use"] + "选入产品对标，不代表成交压力"
+    if row.get("limits"):
+        reason += "。" + "、".join(row["limits"])
     return ("同一细分市场" if row["same_segment"] else "跨细分市场") + "，" + reason + "。"
 
 
@@ -69,7 +73,7 @@ def _basis(pack, a, b):
 
 
 def _rank(pack, a, b):
-    return pack.cards.get(a, {}).get("tracking", {}).get(b)
+    return pack.cards.get(a, {}).get("tracking", getattr(pack, "market_tracking", {}).get(a, {})).get(b)
 
 
 def _directions(pack, a, b):
@@ -298,7 +302,7 @@ def relations(snap, q, *, private=False):
     headline = f"{name(product)} · {period} "
     if q.view == "choices":
         headline += f"广义关联共{len(details['choices'])}款。"
-    elif card:
+    elif card or key in getattr(pack, "market_tracking", {}):
         headline += f"授权范围内主要跟踪{len(primary)}款。"
     else:
         headline += "本款缺少跟踪画像。"

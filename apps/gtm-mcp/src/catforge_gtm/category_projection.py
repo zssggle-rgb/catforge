@@ -281,39 +281,79 @@ def attach_needs(index, catalog, cards, graph):
                                                           name="归入通用" + label, evidence={}))
 
 
-def read_peers(catalog, cards, topics, graph, edition):
-    main = graph["tracking"]["main"]
+def checked_board(obj, graph, digest, edition, allowed, own):
+    require(obj["schema"] == "product-board-v1" and obj["pack"] == digest and obj["edition"] == edition
+            and obj["scope"] == graph["scope"], "竞品榜来源或版本不符")
+    board, raw = obj["tracking"], graph["tracking"]
+    require(board["weeks"] == raw["weeks"] and board["main"].keys() == allowed, "竞品榜授权或周次不符")
+    inverse = {k: [] for k in allowed}
+    for k, rows in sorted(board["main"].items()):
+        targets = [r["sku"] for r in rows]
+        require(3 <= len(set(targets)) == len(rows) <= 10 and set(targets) <= allowed and k not in targets
+                and (k not in own or not own.intersection(targets))
+                and all(r["rank"] == i for i, r in enumerate(rows, 1)), "竞品资格、顺位或数量不符")
+        source = {r["sku"]: r for r in raw["main"].get(k, [])}
+        require(source.keys() <= set(targets), "原始跟踪证据丢失")
+        for r in rows:
+            t = r["sku"]
+            if t in source:
+                require(all(r.get(f) == v for f, v in source[t].items() if f != "rank"), "原始跟踪证据已变")
+            else:
+                require(r["selection"] in ("补位", "反向验证") and r["use"] and len(r["evidence"]) == 2
+                        and r["roles"] == {} and not r["persistent"], "补位依据缺失或经营角色被改写")
+            inverse[t].append(k)
+    require(inverse == board["tracked_by"], "竞品反查错位")
+
+
+def read_peers(catalog, cards, topics, graph, edition, market_tracking=None):
+    source = graph["tracking"]["main"]
+    main = graph.get("published", graph["tracking"])["main"]
     rankings = Rankings(catalog)
     edges, broad = {}, {}
     board = Board(graph=edition.graph, version=edition.version, batch=edition.version,
-                  manifest_sha256=edition.manifest_sha256, top_n=10)
-    for sku, card in cards.items():
-        node = graph["nodes"][sku]
-        require(node["model"] == catalog.products[sku].model and node["segment"] == card["segment"]
-                and card["outgoing"] == [row["sku"] for row in main[sku]], "跟踪关系与总图不一致")
+                  manifest_sha256=graph.get("board_digest", edition.manifest_sha256), top_n=10)
+    members = main.keys() if "published" in graph else cards.keys()
+    for sku in members:
+        card = cards.get(sku)
+        if card is not None:
+            node = graph["nodes"][sku]
+            require(node["model"] == catalog.products[sku].model and node["segment"] == card["segment"]
+                    and card["outgoing"] == [row["sku"] for row in source[sku]], "跟踪关系与总图不一致")
+            card["tracking"] = {}
+            selected = card["tracking"]
+        else:
+            selected = market_tracking[sku] = {}
         rankings.boards[sku] = board
-        card["tracking"] = {}
         for row in main[sku]:
             peer = row["sku"]
-            if peer not in cards:
+            if peer not in members:
                 continue
             tracking = {key: row[key] for key in (
                 "rank", "same", "joint", "covered", "other", "backup", "close", "current", "persistent", "unknown")}
-            tracking["same_segment"] = card["segment"] == cards[peer]["segment"]
-            card["tracking"][peer] = tracking
+            tracking["same_segment"] = bool(card and peer in cards and card["segment"]
+                                             and card["segment"] == cards[peer]["segment"])
+            for field in ("selection", "limits", "use", "review_status", "evidence", "adjacent"):
+                if field in row:
+                    tracking[field] = row[field]
+            selected[peer] = tracking
             shared = "、".join(topics[k] for k in row["joint"])
             explanation = f"主要跟踪第{row['rank']}位。" + (f"双方主打{shared}。" if shared else "共同主打待核。")
             ref = f"{edition.version}/tracking/{sku}/{peer}"
+            if "board_digest" in graph:
+                ref += "/" + graph["board_digest"]
+            if row.get("limits"):
+                explanation += "、".join(row["limits"]) + "。"
             rankings.pairs[sku, peer] = Pair(outcome="认定", rank=row["rank"],
                                              evidence=Evidence(evidence_id=ref, explanation=explanation))
             edges[sku, peer] = Alternative(anchor=sku, peer=peer, types=("主要跟踪",),
-                                           confidence=graph["confidence"], evidence_id=ref,
-                                           review_status=edition.review_status)
-        for row in graph["peers"][sku]:
+                                           confidence="待核" if row.get("limits") else graph["confidence"],
+                                           evidence_id=ref, review_status=row.get("review_status", edition.review_status))
+        for row in graph["peers"].get(sku, []):
             if row["sku"] in cards:
                 broad[sku, row["sku"]] = tuple(row["kinds"])
-        del card["outgoing"]
-    return Choices(edition, frozenset(cards), edges), rankings, broad, tuple(graph["tracking"]["weeks"])
+        if card is not None:
+            del card["outgoing"]
+    return Choices(edition, frozenset(members), edges), rankings, broad, tuple(graph["tracking"]["weeks"])
 
 
 def read_differences(cards, graph, routes):
