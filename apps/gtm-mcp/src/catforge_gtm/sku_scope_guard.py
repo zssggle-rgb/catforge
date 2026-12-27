@@ -9,6 +9,10 @@ ACCESSORY = re.compile(r"套装|主机与副机|主副机|另购|搭配购买|�
 UNPROVED = re.compile(r"(?:原文|对手|对方|竞品|材料|资料|P\d+).{0,12}(?:[未没无仅只]|主要靠)|"
                       r"未提|未写|没有(?:明确|提|说明|给出)|未说明|未明确|这一半|主要靠|仅有|只回应|并未|只强调")
 SIMULTANEOUS = re.compile(r"(?:能够|能|支持|可以|可)(?:共同|同时|一起)(?:用|开|启|运行|生效)|同档同时")
+# Separate performance assertions from differences in declared specifications.
+# Independent vendor claims are not a head-to-head result, even within a scenario.
+OUTCOME_RANK = re.compile(r"更(?:稳|快|省|安静|持久|均匀|舒适|洁净|干净|流畅|耐用|有效|可靠)|"
+                          r"得(?:更)?(?:快|稳|均匀|干净)|体验领先|效果(?:更好|优于)")
 CONDITION = re.compile(r"能否|是否|核对|核实|验证|不承诺|暂不|不得")
 
 
@@ -51,7 +55,9 @@ def scoped_copy(row, facts):
                                           "。应分项看效果，再确认同一配置下能否连续使用。",
                                           title=left or row.title))
     text = row.judgment
-    if UNPROVED.search(text) or SIMULTANEOUS.search(text) and not CONDITION.search(text):
+    ranking = row.kind in ("取舍", "专题") and peers and own and any(
+        OUTCOME_RANK.search(part) and not CONDITION.search(part) for part in re.split("[。！？]", text))
+    if ranking or UNPROVED.search(text) or SIMULTANEOUS.search(text) and not CONDITION.search(text):
         if row.kind == "行动":
             text = "若同一使用条件下确实能减少人工操作"
         else:

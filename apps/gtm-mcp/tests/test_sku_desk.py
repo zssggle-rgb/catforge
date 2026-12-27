@@ -128,3 +128,19 @@ def test_comparison_only_prompts_do_not_become_promotional_evidence():
     brief, _ = compile_choices("c"*64, claims, notes, "test", {})
     assert [r.refs[0] for r in brief.rows if r.kind == "条件核对"] == ["P0.H2"]
     assert not any(r.kind in {"主推", "组合", "定位", "门槛"} for r in brief.rows)
+
+
+@pytest.mark.parametrize("claim", ["重载时本款更稳，轻载时P1更快。", "P1处理得快。", "先核对容量。用久后本款更省电。"])
+def test_separate_manufacturer_claims_do_not_prove_performance_ranking(claim):
+    from catforge_gtm.sku_scope_guard import scoped_copy
+    from catforge_gtm.sku_brief import Entry
+    pair = Entry(kind="取舍", title="连续运行", judgment=claim, action="在同一负载下记录耗时",
+                 refs=("P0.H1", "P1.H2"))
+    facts = {"P0.H1": Obj(statement="大负载运行"), "P1.H2": Obj(statement="定时运行")}
+    safe = scoped_copy(pair, facts)
+    assert safe.judgment == "本款提出大负载运行。P1提出定时运行。"
+    assert safe.refs == pair.refs and safe.action == pair.action
+    question = pair.model_copy(update={"judgment": "同样的负载下本款能否更快完成？"})
+    assert scoped_copy(question, facts) == question
+    parameter = pair.model_copy(update={"judgment": "本款标称容量更大。"})
+    assert scoped_copy(parameter, facts) == parameter
