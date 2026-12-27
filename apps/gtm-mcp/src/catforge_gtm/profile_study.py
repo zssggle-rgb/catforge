@@ -3,6 +3,7 @@
 import re
 
 from .catalog import known, normalized
+from .definition import COOLING_ONLY
 from .demand_report import _condition
 from .manager_brief import name
 from .profile import DemandReport, ProfileReport, _specs
@@ -135,6 +136,9 @@ def _definition(d, prompt):
         lead = f"{subject} 主打 {len(core)} 项核心价值。以下为厂家主张，实际效果需另核。"
     else:
         lead = f"{subject} 缺少核心价值分组，暂不推定主次。"
+
+    if d.gaps and d.gaps[0].startswith(COOLING_ONLY):
+        sections.append(part("适用范围", d.gaps[0], "/definition/gaps/0"))
 
     def show_position(detail):
         if positioning:

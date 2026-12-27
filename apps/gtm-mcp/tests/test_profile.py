@@ -43,6 +43,29 @@ def snap(tmp_path, bundle):
     return s
 
 
+def test_cooling_only_restricts_family_copy_without_changing_sources(snap):
+    from catforge_gtm.definition import _project
+    from catforge_gtm.knowledge import read_products
+    data = read_products(snap, [Selector(role="own", value="A")])
+    data = data.model_copy(update={"scope": data.scope.model_copy(update={"category_code": "AC"})})
+    k = data.products["A"]
+    raw = Material(kind="positioning", evidence_id="multi", value="速冷暖", source="sample")
+    mode = Material(kind="parameter", evidence_id="mode", source="sample", label="temperature", value="单冷")
+    unconfirmed = k.model_copy(update={"materials": k.materials + (raw,)})
+    assert raw in _project(data, unconfirmed).positioning
+    single = k.model_copy(update={"materials": unconfirmed.materials + (mode,)})
+    d = _project(data, single)
+    assert raw not in d.positioning and raw in single.materials
+    assert "单冷" in d.gaps[0] and "mode" in d.gaps[0] and d.points and d.groups
+    conflict = single.model_copy(update={"materials": single.materials + (mode.model_copy(
+        update={"value": "冷暖", "evidence_id": "other"}),)})
+    assert raw in _project(data, conflict).positioning
+    pt = next(p for p in single.definitions if p.kind == "sku_parsed_selling_point")
+    pt.attributes["name"] = "低温制热"
+    result = _project(data, single)
+    assert not result.groups and not result.points
+
+
 def test_batch_reuses_one_point_for_several_groups(snap):
     a, x = read_product_definitions(snap, [Selector(role="own", value="A"),
                                             Selector(role="competitor", value="X")]).values()
