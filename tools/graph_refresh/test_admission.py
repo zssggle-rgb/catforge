@@ -20,7 +20,7 @@ class AdmissionTests(unittest.TestCase):
         self.attrs = dict(model_code=self.sku, brand_name="Brand", model_name="M-12", width=60,
                           height=78, thickness=44, prod_class="小冷冻柜", conpacity="120")
         self.doc = dict(model_code=self.sku, category="冰柜", brand="Brand", model_name="M-12", id=4)
-        self.doc.update({f"slot{i}_{k}": "120升大容量" for i in range(1, 6) for k in ("title", "desc")})
+        self.doc.update({f"slot{i}_{k}": "120升大容量" for i in range(1, 9) for k in ("title", "desc")})
         self.market = dict(spec_fields=["prod_class"], capacity_field="conpacity",
                            base_markets=[dict(specs=[["小冷冻柜"]])])
         self.quote = dict(source="checker", model_code=self.sku, category="冰柜", platform="JD", shop="S",
@@ -47,7 +47,7 @@ class AdmissionTests(unittest.TestCase):
                         [(self.attrs, self.doc, {"units": 1}, [2, 4])] * 2):
             self.assertTrue(self.decide(entries=records).reasons)
         self.attrs["width"] = "0.00"
-        self.doc["slot5_desc"] = "-"
+        self.doc["slot8_desc"] = "-"
         self.assertEqual(len(self.decide().reasons), 2)
         self.assertTrue(self.decide(market=dict(self.market, base_markets=[])).reasons)
 
@@ -56,7 +56,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertFalse(self.decide().reasons)
         self.doc["slot7_title"] = "冷柜容量130升大容量"
         self.assertTrue(self.decide().reasons)
-        self.doc.pop("slot7_title")
+        self.doc["slot7_title"] = "120升大容量"
         other = dict(self.quote, title="130L")
         self.assertFalse(self.decide(prices=[other, self.quote]).reasons)
         self.assertTrue(self.decide(prices=[other, other, self.quote]).reasons)

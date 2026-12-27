@@ -140,8 +140,9 @@ def decide(code, sku, entries, market, prices, brands, links, label, hold):
         reasons.append("无有效可追溯竞品到手价")
     if not sale:
         reasons.append("近四周无可核正成交")
-    if not images or any(missing(m.get(f"slot{i}_{k}")) for i in range(1, 6) for k in ("title", "desc")):
-        reasons.append("定位、前五栏或图片关联不足")
+    # E1-E3 describe positioning. The first five selling points are E4-E8.
+    if not images or any(missing(m.get(f"slot{i}_{k}")) for i in range(1, 9) for k in ("title", "desc")):
+        reasons.append("定位、前五个卖点或图片关联不足")
     specs = [str(attrs.get(k)) for k in market["spec_fields"]]
     cap = positive(attrs.get(market["capacity_field"]))
     if not cap or not any(specs in g["specs"] for g in market["base_markets"]):
