@@ -16,6 +16,9 @@ PANEL = """你是本款的产品负责人。目标是定产品方向、投入顺
 只从提供的选项中抄编号，不要在正文中抄编号。每一项填写简短完整的中文句子，禁止输出营销口号。"""
 
 
+REPAIR = """仅有一个主推问题需要补写。只选一个专题，不写组合。请将定位、首屏、标题、判断、现款、条件、改款七个字段全部填完整。每一字段都禁止出现英文、数字、参数、价格、销量或结论夸大的词。不得使用绝对安全承诺或建议危险操作。"""
+
+
 def _extract(claim, prefix):
     return [claim[2], {f"{prefix}{i+1}": t for i, t in enumerate(claim[3]) if len(t.strip()) >= 4}]
 
@@ -112,10 +115,23 @@ def assess(brief, source, notes, ask):
     result = ask(PANEL, data) if options else {}
     decoded, additions, errors = unpack(result, claims, agenda, options, bundles)
     item, _, rejected = integrate(brief, source, notes, lambda *_: decoded)
+    primary = {k: v[1] for k, v in options.items() if v[0][0] == agenda["主推"]}
+    if primary and not any(r.kind == "定位" for r in item.rows):
+        retry = ask(PANEL + REPAIR, {"专题选项": primary})
+        fixed, _, issues = unpack(retry, claims, agenda, options, {})
+        errors.extend(issues)
+        # Never splice the correction into an unrelated pair or carry over an orphan action.
+        anchor = agenda["主推"]
+        corrected = [row for row in fixed["结论"] if row[4] == anchor]
+        retained = [row for row in decoded["结论"] if row[4] != anchor]
+        revised, _, skipped = integrate(brief, source, notes, lambda *_: {"结论": corrected + retained})
+        if all(any(r.kind == k and r.refs[0] == anchor for r in revised.rows) for k in ("定位", "专题", "行动")):
+            item, rejected = revised, skipped
+        result = {"初审": result, "修订": retry}
     rows = list(item.rows)
     paired = {frozenset(r.refs[:2]) for r in rows if r.kind == "组合"}
     rows.extend(r for r in additions if frozenset(r.refs[:2]) not in paired)
     validate_rows(rows, claims)
-    final = item.model_copy(update=dict(rows=tuple(rows), instructions=canonical_hash([item.instructions, PANEL]),
+    final = item.model_copy(update=dict(rows=tuple(rows), instructions=canonical_hash([item.instructions, PANEL, REPAIR]),
                                         review=canonical_hash([item.review, data, result, errors])))
     return final, result, [*errors, *rejected]
