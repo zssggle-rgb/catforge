@@ -8,6 +8,48 @@ from .test_material_update import product
 
 
 class CategoryTests(unittest.TestCase):
+    def test_explicit_brand_promotion_and_grant_partition(self):
+        prior = dict(own=["A"], competitors=["B", "C", "D", "E"])
+        report = dict(grant=dict(own=["A", "B", "C", "D", "N"], competitors=["E"]),
+                      reassigned=["B", "C", "D"], added=["N"])
+        cfg = dict(supplemental_competitors=["C"], expert_members=dict(own=[], competitors=["D", "E"]))
+        category_stage.expand(cfg, prior, report)
+        self.assertEqual(cfg["expert_members"], dict(own=["D", "N"], competitors=["E"]))
+        self.assertEqual(cfg["supplemental_competitors"], [])
+        self.assertEqual(cfg["supplemental_pool_own"], ["C"])
+        with self.assertRaises(ValueError):
+            category_stage.expand({}, prior, dict(report, reassigned=["A", "B", "C", "D"]))
+        with self.assertRaises(ValueError):
+            category_stage.expand({}, prior, dict(report, reassigned=["C", "D"]))
+
+    def test_reclassification_preserves_models_and_reverse_evidence(self):
+        from types import SimpleNamespace
+        row = dict(brand_name="Brand", model_name="Model", own=False, in_pool=True, status="matched")
+        item = dict(product(), own=True)
+        updated = dict(row, own=True)
+        grant = category_metrics.membership({"A": row}, {"A": item}, {"A": updated}, {}, {"A"})
+        self.assertEqual(grant["own"], ["A"])
+        with self.assertRaises(ValueError):
+            category_metrics.membership({"A": dict(row, model_name="X")}, {"A": item}, {"A": updated}, {}, {"A"})
+        rows = [dict(anchor=k, peer=v) for k, v in ("AB", "BA", "AC", "CA")]
+        ev = SimpleNamespace(domain=dict(ranks=rows), pool=dict(summary={}))
+        category_metrics.reclassify(ev, dict(A=updated, B=row, C=updated))
+        self.assertEqual(ev.domain["ranks"], [rows[0]])
+        self.assertEqual(ev.domain["reverse_evidence"], [rows[1]])
+
+    def test_only_own_to_own_edges_leave_approved_peer_projection(self):
+        from .release import filter_peers
+        rows = [dict(anchor="A", peer=k) for k in "BCDE"]
+        original = dict(edges=rows, index=dict(outgoing={"A": list("BCDE")}))
+        graph = dict(peer_increment=original)
+        filter_peers(graph, {"A", "B"}, {"B"})
+        revised = graph["peer_increment"]
+        self.assertEqual(revised["index"]["outgoing"]["A"], list("CDE"))
+        self.assertEqual(revised["role_filter"]["excluded"], [["A", "B"]])
+        self.assertEqual(len(original["edges"]), 4)
+        with self.assertRaises(ValueError):
+            filter_peers(graph, {"A", "B", "C"}, {"C"})
+
     def test_verified_roles_only(self):
         row = dict(brand_name="Brand", model_name="Model", own=False, in_pool=True, status="matched")
         roster = {"A": row, "X": {}}

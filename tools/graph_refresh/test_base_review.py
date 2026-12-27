@@ -33,7 +33,13 @@ class ReviewTests(unittest.TestCase):
             self.group["skipped"]["T1"] = "no_source_row"
             changed = run(first)
             self.assertEqual(changed["counts"], {"新增": 1, "变化": 1})
-            self.assertEqual(changed["not_observed"][0]["sku"], "T2")
+            self.assertEqual(changed["closed"][0]["sku"], "T2")
+            self.assertFalse(changed["not_observed"])
+            saved = self.pending.pop("T3")
+            gap = run(changed)
+            self.assertEqual(gap["not_observed"][0]["sku"], "T3")
+            self.assertEqual(run(gap)["not_observed"], gap["not_observed"])
+            self.pending["T3"] = saved
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp) / "result"
                 review.export(changed, root, {"TV": "彩电"})
@@ -74,3 +80,33 @@ class ReviewTests(unittest.TestCase):
             pin("basis.json", {})
             with self.assertRaises(ValueError):
                 review.collect(self.pool, {}, self.spec)
+
+    def test_daily_uses_post_release_roster_and_pinned_sources(self):
+        from .expert_switch import pin
+        from tools.fact_graph.review import hash_of
+        with tempfile.TemporaryDirectory() as tmp, patch.object(review, "graph_evidence", return_value=[]), \
+                patch("tools.graph_refresh.admission_source.pool", return_value=self.pool), \
+                patch("tools.graph_refresh.expert_switch.registry", return_value=self.spec["registry"]):
+            folder = Path(tmp)
+            site = dict(state=tmp)
+            for row in self.pool:
+                row["category"] = "彩电"
+            source = folder / "candidates.json"
+            write(source, dict(project_id="p", days=["2026-12-26"], through="26W51", decisions=self.pending))
+            write(folder / "admission-current.json", dict(registry=self.spec["registry"], source=pin(source),
+                                                         roster=hash_of(self.pool), program="commit"))
+            spec = folder / "spec-review"
+            spec.mkdir()
+            write(spec / "review.json", self.spec)
+            write(spec / "current.json", dict(report=pin(spec / "review.json")))
+            first = review.daily(site)
+            self.assertEqual(review.daily(site), first)
+            self.assertEqual(first["skus"], 2)
+            self.assertEqual(first, review.read(folder / "base-review/current.json"))
+            self.pool[1]["own"] = True
+            with self.assertRaises(ValueError):
+                review.daily(site)
+            self.pool[1]["own"] = False
+            write(source, {})
+            with self.assertRaises(ValueError):
+                review.daily(site)

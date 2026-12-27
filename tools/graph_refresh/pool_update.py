@@ -13,6 +13,7 @@ from . import admission, admission_store, category_inputs, category_metrics, cat
 from . import category_route, category_stage, expert_weekly
 from .engine import digest, write
 from .expert_switch import registry
+from .release import atomic
 from .sources import lines, read, snapshot
 
 
@@ -76,6 +77,11 @@ def order(site, policy, plan, batch, run, code, additions, prices, decisions):
                                             prices=prices, reassigned=moved)
     keys = {r["model_code"] for r in additions}
     require(set(report["added"]) == keys - moved, "Admitted roster differs from shadow pool")
+    for member in additions:
+        row = rows[member["model_code"]]
+        require((row["brand"], row["model"], row["own"], row["in_pool"]) ==
+                (member["brand_name"], member["model_name"], member["own"], member["in_pool"]),
+                "Unexpected membership or brand during build")
     dest = batch / "orders" / code
     products = {k: v for k, v in rows.items() if k not in original.snapshot["coverage"]["market_only"]}
     control = category_inputs.freeze(site, original, dest, products, {k: rows[k] for k in keys})
@@ -157,7 +163,9 @@ def daily(site, config, routine, stamp):
     selected = admission_store.additions(before, decisions, src, stamp, window[0], window[-1],
                                          allow_own=policy["admission"]["scope"] == "direct_priced_models")
     summary = dict(batch=str(batch), source=digest(src), checked=len(decisions),
-                   admitted={c: len(rows) for c, rows in selected.items()})
+                   admitted={c: sum(r["model_code"] in decisions for r in rows) for c, rows in selected.items()},
+                   reassigned=sorted(r["model_code"] for rows in selected.values() for r in rows
+                                     if r["model_code"] not in decisions))
     write(batch / "reports.json", summary)
     write(batch / "result.json", dict(job="admission", parent=str(routine), through=through, source=digest(src)))
     if selected:
@@ -178,6 +186,11 @@ def daily(site, config, routine, stamp):
     else:
         summary["status"] = "unchanged"
     write(routine / "admission-summary.json", summary)
+    if policy["admission"]["scope"] == "direct_priced_models":
+        from .admission_source import pool
+        record = dict(source=dict(path=str(src), sha256=summary["source"]), registry=registry(),
+                      roster=hash_of(pool(site)), program=policy["commit"], summary=summary)
+        atomic(state / "admission-current.json", record)
 
 
 if __name__ == "__main__":

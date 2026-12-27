@@ -1,7 +1,11 @@
 """Read-only consolidation of admission, specification and published graph findings."""
 from collections import Counter
 import csv
+import fcntl
+import os
 from pathlib import Path
+import sys
+import tempfile
 from typing import TypedDict
 
 from tools.fact_graph.review import hash_of
@@ -128,10 +132,17 @@ def collect(roster, decisions, spec, *, previous=None):
         issue["state"] = "首次" if previous is None else (
             "新增" if key not in old else "变化" if old[key] != fingerprint else "持续")
     ordered = sorted(issues.values(), key=lambda i: (i["action"], i["category_code"], i["sku"], i["field"]))
+    absent, closed = [], []
+    for row in prior.get("issues", []) + prior.get("not_observed", []):
+        if hash_of([project, row["category_code"], row["sku"], row["field"], row["action"]]) in fingerprints:
+            continue
+        sku = row["sku"]
+        resolved = sku in members and (
+            row["action"] == "入池前检查" or (row["action"] == "同步本品标记" and members[sku]["own"]))
+        (closed if resolved else absent).append(row)
     return dict(schema="base-review-v1", project_id=project, registry=spec["registry"]["sha256"],
                 review_status="candidate", source=spec["source_digest"], issues=ordered, fingerprints=fingerprints,
-                not_observed=[r for r in prior.get("issues", []) if hash_of(
-                    [project, r["category_code"], r["sku"], r["field"], r["action"]]) not in fingerprints],
+                not_observed=absent, closed=closed,
                 counts=dict(Counter(i["state"] for i in ordered)))
 
 
@@ -157,9 +168,10 @@ def export(report, folder, categories):
     write(folder / "base-review.json", report)
     with (folder / "base-review.csv").open("x", newline="", encoding="utf-8-sig") as stream:
         out = csv.writer(stream)
-        out.writerow(["本次状态", "处理事项", "品类", "SKU", "品牌", "型号", "按新口径归属", "字段或原因",
-                      "登记值和对照证据", "证据编号", "图谱清单摘要"])
-        for group, state in [(report["issues"], None), (report["not_observed"], "本轮未见，待确认关闭")]:
+        out.writerow(["本次状态", "处理事项", "品类", "SKU", "品牌", "型号", "按品牌归属", "字段或原因",
+                      "登记值和对照证据", "证据编号", "图谱清单摘要", "报价截止日", "成交截止周"])
+        for group, state in [(report["issues"], None), (report["not_observed"], "本轮未见，待确认关闭"),
+                             (report["closed"], "已解决")]:
             for r in group:
                 prefix = "缺关键配置 " if r["field"].startswith("缺关键配置 ") else ""
                 field = r["field"].removeprefix(prefix)
@@ -167,4 +179,49 @@ def export(report, folder, categories):
                 out.writerow(map(safe, [state or r["state"], r["action"], categories[r["category_code"]],
                                         r["sku"], r["brand"], r["model"], role, prefix + FIELDS.get(field, field),
                                         " / ".join(r["observations"]), " / ".join(r["evidence"]),
-                                        report["registry"][:12]]))
+                                        report["registry"][:12], report.get("window", [""])[-1],
+                                        report.get("through", "")]))
+
+
+def daily(site):
+    from .admission_source import pool
+    from .expert_switch import pin, registry
+    from .release import atomic
+
+    state = Path(site["state"])
+    with (state / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        require(not any(state.glob("*transaction.json")), "Unsettled refresh")
+        intake = read(state / "admission-current.json")
+        checks = read(state / "spec-review/current.json")
+        source, spec = _checked(intake["source"]), _checked(checks["report"])
+        members = pool(site)
+        require(intake["registry"] == registry() == spec["registry"] and source["project_id"] == spec["project_id"]
+                and hash_of(members) == intake["roster"], "Stale price, pool or specification snapshot")
+        root = state / "base-review"
+        root.mkdir(exist_ok=True)
+        pointer = root / "current.json"
+        prior = read(pointer) if pointer.exists() else None
+        last = _checked(prior["report"]) if prior else None
+        identity = hash_of([intake["source"], spec["source_digest"], spec["registry"], checks["report"]["sha256"]])
+        if prior and prior["batch"] == identity:
+            require(digest(prior["csv"]["path"]) == prior["csv"]["sha256"], "Changed review CSV")
+            return prior
+        report = collect(members, source["decisions"], spec, previous=last)
+        report.update(version=intake["program"], through=source["through"], window=source["days"],
+                      admission=intake["source"], specifications=checks["report"])
+        folder = Path(tempfile.mkdtemp(dir=root, prefix=source["days"][-1] + "-")) / "result"
+        export(report, folder, {r["category_code"]: r["category"] for r in members})
+        receipt = dict(batch=identity, registry=spec["registry"], counts=report["counts"],
+                       skus=len({i["sku"] for i in report["issues"]}), closed=len(report["closed"]),
+                       not_observed=len(report["not_observed"]), report=pin(folder / "base-review.json"),
+                       csv=pin(folder / "base-review.csv"))
+        require(registry() == intake["registry"] and hash_of(pool(site)) == intake["roster"]
+                and checks == read(state / "spec-review/current.json"), "Changed during review")
+        atomic(pointer, receipt)
+        return receipt
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    print(daily(read(sys.argv[1])))

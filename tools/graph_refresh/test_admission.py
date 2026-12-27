@@ -146,6 +146,18 @@ class AdmissionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             store.statement([row], [row])
 
+    def test_promotion_changes_only_the_flag_and_reverts_without_deleting(self):
+        row = dict(self.old, model_code="FZ00000056", own=False, in_pool=True, source_file_id="original")
+        before = [self.old, row]
+        new = store.promotions(before)
+        self.assertEqual(new, [dict(row, own=True)])
+        self.assertIn("UPDATE public.sku_pool s SET own=TRUE", store.statement(before, new))
+        self.assertIn("UPDATE public.sku_pool s SET own=FALSE", store.statement(before, new, reverse=True))
+        for r in (dict(new[0], source_file_id="other"), dict(new[0], in_pool=False), row):
+            with self.assertRaises(ValueError):
+                store.statement(before, [r])
+        self.assertFalse(store.promotions([self.old, *new]))
+
     def test_no_switch_after_failed_comparison_or_moved_checkpoint(self):
         with patch.object(pool_update.category_publish, "activate") as switch, patch.object(
                 pool_update.category_publish, "validate", side_effect=ValueError("diverged")) as verify:

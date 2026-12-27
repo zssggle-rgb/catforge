@@ -44,6 +44,9 @@ UMask=0077
 ExecStart=/usr/bin/logger -p daemon.err -t catforge-refresh -- Refresh %i failed. Check the protected journal and recovery marker.
 ExecStart=/usr/bin/touch {site['state']}/%i.failed
 """}
+    units["catforge-spec-review.service.d/90-base-review.conf"] = (
+        f"[Service]\nExecStartPost=/usr/bin/env PYTHONPATH={program}:{app}/active/app/src:{program}/apps/gtm-mcp/ops "
+        f"{app}/runtime/py/bin/python -B -P -s -m tools.graph_refresh.base_review {config}\n")
     for name, schedule in SCHEDULE.items():
         units[f"catforge-refresh@{name}.service.d/98-admission.conf"] = ROUTINE_TIMEOUT
         units[f"catforge-refresh-{name}.timer"] = f"""[Unit]

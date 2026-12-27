@@ -26,7 +26,10 @@ def recheck(root, work, rule):
     require(rule["scope"] == "checked_category" and rule["reference"].strip()
             and rule["review_status"] == "approved" and work.name in rule["categories"]
             and report["previous"] == audit["previous"] == prior["event"]
-            and delta == audit["changes"] and not delta["removed"] and not delta["flags"]
+            and delta == audit["changes"] and not delta["removed"]
+            and delta["flags"] == report.get("reassigned", [])
+            and all(prior["summary"]["roster"][s] == [False, True] and summary["roster"][s] == [True, True]
+                    for s in delta["flags"])
             and delta["added"] == report["added"] and not summary["weekly"]["quarantined"]
             and summary == audit["summary"] and hash_of(summary) == audit["audit_sha256"]
             and not summary["missing"] and not summary["no_units"]
@@ -56,12 +59,22 @@ def metric(site, work, stage, spec, rule):
 
 def expand(spec, previous, report):
     added = set(report["added"])
+    moved = set(report.get("reassigned", []))
+    require(moved <= set(previous["competitors"]) and moved <= set(report["grant"]["own"])
+            and not added.intersection(previous["own"] + previous["competitors"]), "Unexpected role change")
+    extra = set(spec.get("supplemental_competitors", []))
+    if extra & moved:
+        spec["supplemental_competitors"] = sorted(extra - moved)
+        spec["supplemental_pool_own"] = sorted(set(spec.get("supplemental_pool_own", [])) | (extra & moved))
+    expert = spec.get("expert_members", {})
+    promoted = set(expert.get("competitors", [])) & moved
     members = {}
     for k in ("own", "competitors"):
         new = set(report["grant"][k])
-        old = set(previous[k])
+        old = (set(previous[k]) | moved) if k == "own" else (set(previous[k]) - moved)
         require(old <= new and new - old == new & added, "Grant reassignment")
-        members[k] = sorted(set(spec.get("expert_members", {}).get(k, [])) | (new - old))
+        prior = set(expert.get(k, []))
+        members[k] = sorted(((prior | promoted) if k == "own" else (prior - promoted)) | (new - old))
     require(not set(members["own"]) & set(members["competitors"])
             and added <= set(members["own"] + members["competitors"]), "Overlapping roles")
     if any(members.values()):
@@ -91,11 +104,15 @@ def prepare(site, policy, work, run, codes):
         dest = bundle / ("" if code == site["primary"] else code)
         data = read(dest / "release.json")
         expand(spec, data["grant"], report)
-        q = release.project(site, code, spec, stage, index, manifest, approved=report["grant"])
+        q = release.project(site, code, spec, stage, index, manifest, approved=report["grant"],
+                            reassigned=report.get("reassigned", []))
         write(choices / (code + ".json"), q)
         write(dest / "own-choices.json", q)
         shutil.copyfile(stage / ("export-" + code) / "metric-weekly.json", dest / "metric-weekly.json")
         data["grant"].update(report["grant"])
+        for k in ("supplemental_competitors", "supplemental_pool_own"):
+            if k in spec:
+                data[k] = spec[k]
         if "expert_members" in spec:
             data["expert_members"] = sorted(sum(spec["expert_members"].values(), []))
         data.update(metric_weekly_sha256=q["metric_sha256"], own_choices_sha256=digest(dest / "own-choices.json"))

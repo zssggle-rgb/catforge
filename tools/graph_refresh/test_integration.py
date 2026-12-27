@@ -102,6 +102,9 @@ class Integration(unittest.TestCase):
         self.assertEqual(len(timers), 1)
         self.assertIn("Unit=catforge-refresh@routine.service", timers[0])
         self.assertIn("OnCalendar=*-*-* 01:00:00 Asia/Shanghai", timers[0])
+        post = files["catforge-spec-review.service.d/90-base-review.conf"]
+        self.assertIn("ExecStartPost=", post)
+        self.assertIn(" -m tools.graph_refresh.base_review ", post)
         self.assertTrue(all("Asia/Shanghai" in t and "Persistent=yes" in t for t in timers))
         self.assertRaises(ValueError, units.render, site, Path("../tmp"), self.root)
 

@@ -143,12 +143,42 @@ def install_reviewed(root, work, stage, plan, audit, decision, gid):
     return event
 
 
-def project(site, code, spec, stage, index, manifest, *, approved=None):
+def filter_peers(graph, own, moved):
+    """Project a signed batch without exposing an own-to-own comparison as rivalry."""
+    peer = graph.get("peer_increment")
+    if not moved or not peer:
+        return
+    kept, removed = [], []
+    outgoing = {k: [] for k in peer["index"]["outgoing"]}
+    incoming = {}
+    for edge in peer["edges"]:
+        a, b = edge["anchor"], edge["peer"]
+        if a in own and b in own:
+            require(a in moved or b in moved, "Unexpected historical own pair")
+            removed.append([a, b])
+            continue
+        kept.append(edge)
+        outgoing[a].append(b)
+        incoming.setdefault(b, []).append(a)
+    if removed:
+        require(min(map(len, outgoing.values())) >= 3, "Insufficient signed peer coverage after promotion")
+        graph["peer_increment"] = dict(peer, edges=kept, index=dict(outgoing=outgoing, incoming=incoming),
+                                       role_filter=dict(source_sha256=hash_of(peer), excluded=removed,
+                                                        reason="both_own", promoted=sorted(moved)))
+
+
+def project(site, code, spec, stage, index, manifest, *, approved=None, reassigned=()):
     from export import export_weekly
 
     base = bundle(site, code)
     release = read(base / "release.json")
     grant = copy.deepcopy(release["grant"])
+    moved = set(reassigned)
+    if moved:
+        require(approved and moved <= set(grant["competitors"]) and moved <= set(approved["own"]),
+                "Invalid promotion grant")
+        grant["own"] = sorted(set(grant["own"]) | moved)
+        grant["competitors"] = sorted(set(grant["competitors"]) - moved)
     if release.get("expert_members"):
         for kind in ("own", "competitors"):
             grant[kind] = sorted(set(grant[kind]) - set(release["expert_members"]))
@@ -179,10 +209,12 @@ def project(site, code, spec, stage, index, manifest, *, approved=None):
     stable = old["roster"] == new["roster"]
     if approved is not None:
         roster = {r["model_code"]: r for r in new["roster"]}
-        stable = (all(roster.get(r["model_code"], {}).get(k) == r[k] for r in old["roster"]
+        stable = (all(roster.get(r["model_code"], {}).get(k) ==
+                      (True if k == "own" and r["model_code"] in moved else r[k]) for r in old["roster"]
                       for k in ("model_code", "brand_name", "model_name", "own", "in_pool"))
                   and set(roster) == set(approved["own"] + approved["competitors"]))
-    require(stable and sorted(old["pool_pairs"]) == sorted(new["pool_pairs"])
+    delta = set(map(tuple, old["pool_pairs"])) ^ set(map(tuple, new["pool_pairs"]))
+    require(stable and all(a in moved or b in moved for a, b in delta)
             and grant == dict(release["grant"], **(approved or {})), "Grant or purchase direction changed")
     src = index.parent / (code + ".json")
     require(digest(src) == manifest["categories"][code] == release["own_choices_sha256"],
@@ -194,6 +226,7 @@ def project(site, code, spec, stage, index, manifest, *, approved=None):
     edges = [dict(row, version=record["version"]) for row in q["edges"]]
     graph = dict(q, edges=edges, metric_version=record["version"],
                  metric_release_sha256=spec["metric_release_sha256"], metric_sha256=weekly)
+    filter_peers(graph, set(grant["own"]), moved)
     return graph
 
 
