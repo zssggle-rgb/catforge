@@ -24,6 +24,13 @@ def ref(path):
     return dict(path=str(path), sha256=digest(path))
 
 
+def stage_id(name, stage, program, cache):
+    # A re-planned stage needs its own order and acknowledgement in the shared
+    # workspace. Requests can still be reused only through the pinned index.
+    suffix = "-" + program[:12] + "-" + digest(cache)[:12] if cache.is_file() else ""
+    return identifier(name + "-" + stage + suffix)
+
+
 def store(path, value):
     if not path.exists():
         write_state(path, value)
@@ -76,8 +83,10 @@ class Job:
         module = import_module(ORDERS[i])
         dep = read(self.root / "deployment.json")
         keys = sorted(row["sku"] for row in dep["scope"])
-        cfg = dict(action=module.ACTION, run_id=identifier(self.name + "-" + stage),
-                   program_sha256=module.program_hash())
+        program = module.program_hash()
+        cache = self.root / "resume" / (stage + ".json")
+        cfg = dict(action=module.ACTION, run_id=stage_id(self.name, stage, program, cache),
+                   program_sha256=program)
         if not i:
             report = self.root / "candidates" / self.name / "report.json"
             require(read(report)["finished"] and set(read(self.root / "verify.json")) == set(keys),
@@ -107,7 +116,6 @@ class Job:
                 cfg["model_dir"] = str(self.home / "runtime/claim-model")
             else:
                 cfg.update(claims_manifest=str(self.manifest("f1")), claims_sha256=digest(self.manifest("f1")))
-                cache = self.root / "resume" / (stage + ".json")
                 if cache.exists():
                     cfg["resume_calls"] = read(cache)
         elif i == 3:
@@ -116,7 +124,6 @@ class Job:
             market = dict(old["config"]["market"], periods=read(metrics)["weeks"])
             cfg.update(facts=str(facts), facts_sha256=digest(facts), metrics=str(metrics),
                        metrics_sha256=digest(metrics), config=dict(old["config"], market=market))
-            cache = self.root / "resume" / (stage + ".json")
             if cache.exists():
                 cfg["resume_calls"] = read(cache)
         elif i == 4:

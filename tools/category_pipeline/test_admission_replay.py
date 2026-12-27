@@ -1,5 +1,7 @@
 """Truncated model responses must not silently remove any SKU evidence."""
 import unittest
+from pathlib import Path
+import tempfile
 
 from field_order import allowance
 from need_review import _flags
@@ -7,6 +9,19 @@ from value_induction import _align, _examples, _read
 
 
 class AdmissionReplayTests(unittest.TestCase):
+    def test_replanned_job_cannot_overwrite_the_original_order(self):
+        from category_flow import stage_id
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "p3.json"
+            self.assertEqual(stage_id("batch", "p3", "1" * 64, cache), "batch-p3")
+            cache.write_text("{}")
+            name = stage_id("batch", "p3", "1" * 64, cache)
+            self.assertNotEqual(name, "batch-p3")
+            self.assertEqual(name, stage_id("batch", "p3", "1" * 64, cache))
+            self.assertNotEqual(name, stage_id("batch", "p3", "2" * 64, cache))
+            cache.write_text('{"new": true}')
+            self.assertNotEqual(name, stage_id("batch", "p3", "1" * 64, cache))
+
     def test_cutoff_preserves_original_rows_in_each_value_stage(self):
         def request(stage, instruction, data):
             if len(data["rows"]) > 1:
