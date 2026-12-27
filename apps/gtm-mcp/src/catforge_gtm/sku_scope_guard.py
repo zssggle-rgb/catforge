@@ -39,6 +39,49 @@ def conflict_scope(claims, context):
     return disputed, dict(warnings)
 
 
+# A graph label can describe the topic more broadly than the passage actually attached
+# to this SKU. Do not extend a specification, warranty, temperature or level of automation.
+QUALIFIER = re.compile(r"高温|低温|恒温|变频|定频|免费|包换|全自动|无需|免拆|免维护|零费用|更高|更低|全程")
+
+
+def supported_text(proof, wording):
+    passages = getattr(proof, "passages", ())
+    if not passages:
+        return wording
+    if any(not any(term in line for line in passages) for term in QUALIFIER.findall(wording)):
+        # Retain full sentences and their qualifications. Never borrow an adjacent SKU's text.
+        return "。".join(dict.fromkeys(line.rstrip("。") for line in passages))
+    return wording
+
+
+def grounded_copy(row, facts):
+    """Bind a generated label or restated benefit to its own underlying source."""
+    result = scoped_copy(row, facts)
+    fields = {"title": result.title, "judgment": result.judgment}
+    changes = {}
+    owners = defaultdict(set)
+    for ref in row.refs:
+        proof = facts[ref]
+        for text in (proof.statement, *proof.features):
+            value = text.rstrip("。")
+            if value and any(value in content for content in fields.values()):
+                owners[value].add(ref.partition(".")[0])
+                exact = supported_text(proof, value)
+                if value != exact:
+                    changes.setdefault(value, set()).add(exact)
+    if not changes:
+        return result
+    pattern = re.compile("|".join(map(re.escape, sorted(changes, key=len, reverse=True))))
+
+    def replace(match):
+        values = changes[match.group()]
+        if len(values) == 1 and len(owners[match.group()]) == 1:
+            return next(iter(values))
+        return "相应功能的适用条件需分款确认"
+
+    return result.model_copy(update={k: pattern.sub(replace, v) for k, v in fields.items()})
+
+
 def scoped_copy(row, facts):
     """A missing reference or two different feature names prove neither absence nor co-use."""
     if row.kind not in ("取舍", "专题", "定位", "行动", "组合"):

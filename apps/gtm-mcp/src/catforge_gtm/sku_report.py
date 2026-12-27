@@ -9,7 +9,7 @@ from .sku_brief import Business, Decision, TOKEN, materials, product_context, re
 from .sku_competition import study
 from .sku_desk import apply_desk, validate_desk
 from .sku_brief import UNSAFE_DEMO, inputs
-from .sku_scope_guard import conflict_scope, scoped_copy
+from .sku_scope_guard import conflict_scope, grounded_copy, supported_text
 from .sku_market import market
 from .sku_trading import roles, standing
 
@@ -54,7 +54,7 @@ def _decisions(x, names, brief, facts, index):
         for row in brief.rows:
             if row.kind != "范围" and blocked.intersection(row.refs):
                 continue
-            row = scoped_copy(row, facts)
+            row = grounded_copy(row, facts)
             item = emit(row.kind, display(row.title), display(row.judgment), display(row.action),
                         row.refs, "conditional", row.quotes)
             if row.kind == "对手":
@@ -167,8 +167,8 @@ def _comparison(x, names, d):
     left = next((p for p in claims if p.sku == own), None)
     if not left:
         return d.judgment
-    right = [names[p.sku] + "强调" + p.statement.rstrip("。") for p in claims if p.sku != own]
-    lefts = [p.statement.rstrip("。") for p in claims if p.sku == own]
+    right = [names[p.sku] + "强调" + supported_text(p, p.statement).rstrip("。") for p in claims if p.sku != own]
+    lefts = [supported_text(p, p.statement).rstrip("。") for p in claims if p.sku == own]
     return "。".join([*dict.fromkeys(lefts), *dict.fromkeys(right)]) + "。"
 
 
@@ -228,8 +228,8 @@ def _chapters(doc, x, names, groups):
     doc.section("第二章 产品对比与重点风险", groups["定位"][0].action if groups["定位"] else biz.price_action,
                 ["G", "T", "C"], ["风险与观察对象", "对购买选择的影响", "应对措施"], risk)
 
-    needs = [(d.title, x.evidence_index[d.evidence[0]].statement, d.judgment, d.action)
-             for d in groups["需求"] if x.evidence_index[d.evidence[0]].sku == own]
+    needs = [(d.title, supported_text(proof, proof.statement), d.judgment, d.action)
+             for d in groups["需求"] if (proof := x.evidence_index[d.evidence[0]]).sku == own]
     pitches = list(dict.fromkeys(d.title for k in ("主推", "守住", "加分") for d in groups[k]))
     needs.extend((d.title, "本款宣传涉及" + "、".join(x.evidence_index[d.evidence[0]].features),
                   d.judgment, d.action) for d in limits)
@@ -259,7 +259,7 @@ def _chapters(doc, x, names, groups):
         anchor = focus.evidence[0]
         left = x.evidence_index[anchor]
         question = next((d.title for d in groups["需求"] if d.evidence[0] == anchor), "")
-        body = (topic.title + " " + topic.judgment if topic else question) + " 本款承诺" + left.statement.rstrip("。") + "。"
+        body = (topic.title + " " + topic.judgment if topic else question) + " 本款承诺" + supported_text(left, left.statement).rstrip("。") + "。"
         for d in deep:
             if d.evidence[0] == anchor and not (topic and set(d.subjects) == set(topic.subjects) and topic.quotes):
                 paths.append((d.title, d.judgment))

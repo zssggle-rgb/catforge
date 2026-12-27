@@ -144,3 +144,20 @@ def test_separate_manufacturer_claims_do_not_prove_performance_ranking(claim):
     assert scoped_copy(question, facts) == question
     parameter = pair.model_copy(update={"judgment": "本款标称容量更大。"})
     assert scoped_copy(parameter, facts) == parameter
+
+
+def test_stronger_graph_label_and_summary_cannot_expand_a_passage():
+    from catforge_gtm.sku_scope_guard import grounded_copy, supported_text
+    from catforge_gtm.sku_brief import Entry
+    proof = Obj(statement="两年内全部免费包换", features=["全自动换新"],
+                passages=["仅限原装部件", "申请换新需提交凭证"])
+    other = Obj(statement="申请后免费包换", features=["一键换新"], passages=["申请后免费包换"])
+    item = Entry(kind="需求", title="全自动换新", judgment="P1强调两年内全部免费包换。",
+                 refs=("P0.H1", "P1.H2"), action="查阅售后条款")
+    fixed = grounded_copy(item, {"P0.H1": other, "P1.H2": proof})
+    assert fixed.title == "仅限原装部件。申请换新需提交凭证"
+    assert fixed.judgment == "P1强调仅限原装部件。申请换新需提交凭证。"
+    assert supported_text(other, other.statement) == other.statement
+    assert fixed.refs == item.refs and fixed.action == item.action
+    other.features = proof.features
+    assert "仅限原装" not in grounded_copy(item, {"P0.H1": other, "P1.H2": proof}).title
