@@ -84,8 +84,8 @@ def _examples(page, proposals, seed):
     """Keep all approved labels and all rows. Shortlist only unapproved examples."""
     approved = set(seed)
     draft = [text for text in proposals if text not in approved]
-    if sum(map(len, draft)) <= 5000:
-        return draft
+    if sum(map(len, proposals)) <= 5000:
+        return proposals
 
     def grams(text):
         return set(zip(text, text[1:]))
