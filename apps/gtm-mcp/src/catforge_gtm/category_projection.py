@@ -192,6 +192,25 @@ def card_reasons(b, meta):
     return result
 
 
+def _card_claims(category, b, meta):
+    """Apply the registered capability to the card included with the profile as well."""
+    from .definition import HEATING_COPY
+
+    reasons, position = card_reasons(b, meta), b.get("position")
+    if category != "AC" or b.get("parameters", {}).get("P.temperature", {}).get("raw") != "单冷":
+        return reasons, position
+    kept = {}
+    for h, item in reasons.items():
+        if HEATING_COPY.search(item["text"]):
+            continue
+        quotes = [q for q in item["quotes"] if not HEATING_COPY.search(q["text"])]
+        if quotes:
+            kept[h] = dict(item, quotes=quotes, refs=[q["ref"] for q in quotes])
+    if position and HEATING_COPY.search(position["text"]):
+        position = None
+    return kept, position
+
+
 def build_projection(snapshot, root, markets, drivers, roles, basis, digest):
     edition = Edition(graph="category-expert-v1", version=root["edition"], entry="category-expert-v1",
                       manifest_sha256=digest, review_status=root["review_status"])
@@ -234,9 +253,9 @@ def build_projection(snapshot, root, markets, drivers, roles, basis, digest):
         catalog.materials[sku] = tuple(_materials(b, index.parameter_source))
         blocked = restricted(meta)
         _profile(profile, product, b, r["fields"], name, drivers, catalog.materials[sku], blocked=blocked)
-        reasons = card_reasons(b, meta)
+        reasons, position = _card_claims(root["scope"]["category_code"], b, meta)
         cards[sku] = dict(state=meta["profile_state"], limits=meta["limits"], market=name, segment=segment,
-                          fields=r["fields"], reasons=reasons, position=b.get("position"),
+                          fields=r["fields"], reasons=reasons, position=position,
                           outgoing=meta["outgoing"], source=meta["source"])
         if "evidence_scope" in meta:
             cards[sku]["evidence_scope"] = meta["evidence_scope"]

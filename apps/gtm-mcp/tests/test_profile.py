@@ -66,6 +66,20 @@ def test_cooling_only_restricts_family_copy_without_changing_sources(snap):
     assert not result.groups and not result.points
 
 
+def test_category_card_projects_only_compatible_claims_and_passages():
+    from catforge_gtm.category_projection import _card_claims
+    b = dict(parameters={"P.temperature": dict(raw="单冷")}, position=dict(text="冬季送暖"),
+             passages={"a": dict(text="快速制冷"), "b": dict(text="垂直暖风")},
+             reasons={"H1": dict(text="快速降温"), "H2": dict(text="低温制热")})
+    meta = dict(reasons={h: dict(factors=[], refs=["a", "b"]) for h in b["reasons"]})
+    reasons, position = _card_claims("AC", b, meta)
+    assert position is None and list(reasons) == ["H1"]
+    assert reasons["H1"]["refs"] == ["a"] and len(reasons["H1"]["quotes"]) == 1
+    b["parameters"].clear()
+    raw, position = _card_claims("AC", b, meta)
+    assert position == b["position"] and len(raw) == 2 and len(raw["H1"]["quotes"]) == 2
+
+
 def test_batch_reuses_one_point_for_several_groups(snap):
     a, x = read_product_definitions(snap, [Selector(role="own", value="A"),
                                             Selector(role="competitor", value="X")]).values()

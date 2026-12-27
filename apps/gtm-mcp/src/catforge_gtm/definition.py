@@ -12,6 +12,7 @@ from .semantic import Definition, Edition
 CORE = "本款价值主张"
 SUPPORT = "支撑与配套卖点"
 COOLING_ONLY = "本款登记为单冷空调，仅按制冷用途比较。"
+HEATING_COPY = re.compile("冷暖|冷[、和与/]?热|暖风|供暖|取暖|制热|暖房|升温供热|辅热|送暖")
 
 
 class Quote(Record):
@@ -159,7 +160,7 @@ def _groups(k: Knowledge, nodes, points):
 
 def _cooling_only(positions, originals, points, groups):
     """Do not promote family-level heating copy into a registered cooling-only SKU."""
-    heat = re.compile("冷暖|冷[、和与/]?热|暖风|供暖|取暖|制热|暖房|升温供热|辅热")
+    heat = HEATING_COPY
 
     def supported(m):
         return not heat.search(f"{m.label or ''} {m.value or ''}")
