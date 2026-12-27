@@ -183,8 +183,15 @@ def document(snap, q):
     x = _decisions(snap, x, names)
     b, s = x.price_volume_analysis, x.selling_point_analysis
     closest = max(r.direct for r in x.competitor_roles)
+    mine = x.products[0]
+    axes = sum(u.level == "维度" for u in mine.core)
     headline = ("直接覆盖最多的是" + _list(sorted(names[r.sku] for r in x.competitor_roles if r.direct == closest))
                 + f"，覆盖 {closest}/{s.unique} 项。" if closest else "本期缺少可直接确认的共同结果。")
+    if not s.unique:
+        headline = ("本款仅能比较价值方向，不能计算直接覆盖率。" if axes else
+                    "本版没有可计入分母的核心主张，只保留可核实的选品和成交观察。")
+    elif axes or mine.unresolved or s.unique == 1:
+        headline += f"分母仅含已拆出的 {s.unique} 项结果，不能代表整机替代程度。"
     peers = [subject(snap.catalog.products[p.sku], "competitor") for p in x.products[1:]]
     featured = [z for z in s.bundles if z.assessment == "高价值组合"]
     if featured:
