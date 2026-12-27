@@ -35,7 +35,7 @@ def _decisions(x, names, brief, facts, index):
             return names[keys[m[0]]] + (" " if suffix.isalnum() else "")
         return TOKEN.sub(name, value).replace("；", "。")
 
-    def emit(kind, title, judgment, action, refs, confidence):
+    def emit(kind, title, judgment, action, refs, confidence, quotes=()):
         evidence = []
         for key in dict.fromkeys(refs):
             proof = facts[key]
@@ -43,13 +43,13 @@ def _decisions(x, names, brief, facts, index):
             index[ref] = proof
             evidence.append(ref)
         return Decision(kind=kind, title=title, judgment=judgment, action=action,
-                        evidence=evidence, subjects=sorted({facts[k].sku for k in refs}), confidence=confidence)
+                        evidence=evidence, quotes=quotes, subjects=sorted({facts[k].sku for k in refs}), confidence=confidence)
 
     seen = set()
     if brief:
         for row in brief.rows:
             item = emit(row.kind, display(row.title), display(row.judgment), display(row.action),
-                        row.refs, "conditional")
+                        row.refs, "conditional", row.quotes)
             if row.kind == "对手":
                 seen.update(item.subjects)
             yield item
@@ -95,13 +95,34 @@ def analyze(snap, x, names):
                         instructions=brief.instructions if brief else None, review=brief.review if brief else None,
                         assessment=status, decisions=decisions, market=observations,
                         price_action=price, trading=detail)
+    if enriched:
+        groups = defaultdict(list)
+        for d in decisions:
+            groups[d.kind].append(d)
+        chosen = _topic(x.model_copy(update={"business": business}), groups)
+        if chosen:
+            # One focal decision drives the structured recommendations, brief and chapters.
+            primary = [r for r in decisions if r.kind == "行动" and _same_case(r, chosen)]
+            if primary:
+                decisions = primary + [r for r in decisions if r not in primary]
+                business = business.model_copy(update={"decisions": tuple(decisions)})
     risks = [d.judgment for d in decisions if d.kind == "风险"]
     risks.extend(names[o.sku] + " " + o.finding for o in observations if o.priority <= 2)
     alerts = [names[o.sku] + " " + o.escalation for o in observations if o.escalation]
     action_types = ("行动", "定位") if enriched else ("风险", "主推", "补强")
-    actions = [price, *(d.action for d in decisions if d.kind in action_types)]
+    actions = [price, *(_action_text(d) for d in decisions if d.kind in action_types)]
     return x.model_copy(update=dict(evidence_index=index, business=business, risks=tuple(risks),
                                     alerts=tuple(alerts or [detail]), recommendations=tuple(dict.fromkeys(actions))))
+
+
+def _same_case(action, topic):
+    return action.evidence == topic.evidence and action.quotes == topic.quotes
+
+
+def _action_text(d):
+    if d.kind != "行动" or d.judgment in d.action:
+        return d.action
+    return d.judgment.rstrip("，。") + "，" + d.action
 
 
 def _topic(x, groups):
@@ -114,7 +135,8 @@ def _topic(x, groups):
 
     def score(d):
         t = next(trades[s] for s in d.subjects if s in trades)
-        return (d.evidence[0] not in deep, t.sku not in product,
+        paired = any(_same_case(a, d) for a in groups["行动"])
+        return (not paired, d.evidence[0] not in deep, t.sku not in product,
                 not (t.gap and t.gap > 0 and not t.missing), d.evidence[0] not in lead,
                 -(t.current or 0), t.sku)
 
@@ -189,8 +211,12 @@ def _chapters(doc, x, names, groups):
         left = x.evidence_index[anchor]
         question = next((d.title for d in groups["需求"] if d.evidence[0] == anchor), "")
         body = (topic.title + " " + topic.judgment if topic else question) + " 本款承诺" + left.statement.rstrip("。") + "。"
+        if topic and topic.quotes:
+            peer = x.evidence_index[topic.evidence[1]].sku
+            paths.append(("本款", topic.quotes[0].text))
+            paths.append((names[peer], topic.quotes[1].text))
         for d in deep:
-            if d.evidence[0] == anchor:
+            if d.evidence[0] == anchor and not (topic and set(d.subjects) == set(topic.subjects) and topic.quotes):
                 paths.append((d.title, d.judgment))
         if topic and not paths:
             paths.append(("两款产品的选择条件", _comparison(x, names, topic)))
@@ -202,7 +228,7 @@ def _chapters(doc, x, names, groups):
                                   c.peer.display() + ("。" + c.own.boundary if c.own.boundary else "")))
         paths.append(("现款竞争重点" if topic else "建议核实的使用差异", focus.action))
         for d in groups["行动"]:
-            if d.evidence == focus.evidence:
+            if _same_case(d, focus):
                 paths.append(("产品投入条件", d.judgment))
     doc.section("第四章 核心卖点竞争力分析", body, ["G", "C"], ["竞争焦点", "方案差异与产品取舍"], paths)
 
@@ -229,7 +255,7 @@ def _chapters(doc, x, names, groups):
     actions = [("本期渠道", names[o.sku], o.response) for o in biz.market if o.priority <= 2]
     if not actions and rivals:
         actions.append(("本期渠道", names[rivals[0].sku], signals[rivals[0].sku].response))
-    actions.extend((d.title, "对照" + "、".join(names[s] for s in d.subjects if s != own), d.action)
+    actions.extend((d.title, "对照" + "、".join(names[s] for s in d.subjects if s != own) + "。" + d.judgment, d.action)
                    for d in groups["行动"])
     if groups["定位"]:
         actions.append(("本期商品页", groups["定位"][0].title, groups["定位"][0].action))
@@ -270,13 +296,13 @@ def document(snap, q):
         doc.add("传播取舍", groups["主推"][0].action, "G", confidence="conditional")
     watch = next((o for o in biz.market if o.sku != key.sku and o.priority <= 2), None)
     doc.add("观察预警", names[watch.sku] + " " + watch.finding if watch else x.alerts[0], "T", confidence="conditional")
-    immediate = groups["行动"] or groups["风险"]
+    topic = _topic(x, groups)
+    immediate = [d for d in groups["行动"] if topic and _same_case(d, topic)] or groups["风险"]
     if immediate:
-        doc.add("建议先做", immediate[0].action, "G", confidence="conditional")
+        doc.add("建议先做", _action_text(immediate[0]), "G", confidence="conditional")
     _chapters(doc, x, names, groups)
     if biz.method == "sku-business-v3":
-        topic = _topic(x, groups)
-        if not groups["定位"] or not topic or not any(d.evidence == topic.evidence for d in groups["行动"]):
+        if not groups["定位"] or not topic or not any(_same_case(d, topic) for d in groups["行动"]):
             doc.gap("当前专题缺少可相互核对的产品定位或投入建议。")
     if not biz.review:
         doc.gap("本组产品尚无匹配的专家复核结果，仅提供可核实的购买理由和成交观察。")

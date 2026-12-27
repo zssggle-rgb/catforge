@@ -90,8 +90,8 @@ def run(path, dest, model):
     notes = [*first, second, review(source, first, [second], ask), outside(source, client(dest / "scope", model))]
     item, rejected = compile_choices(source["identity"], source["claims"], notes, model, source.get("context"))
     if "context" in source:
-        from ops.sku_editor import integrate
-        item, result, omissions = integrate(item, source, notes, ask)
+        from ops.sku_panel import assess
+        item, result, omissions = assess(item, source, notes, ask)
         rejected.extend(omissions)
         (root / "editor.json").write_text(json.dumps(result, ensure_ascii=False))
     (root / "notes.json").write_text(json.dumps(notes, ensure_ascii=False))
