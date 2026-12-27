@@ -3,7 +3,7 @@ from collections import defaultdict
 import re
 
 from catforge_gtm.catalog import canonical_hash
-from catforge_gtm.sku_brief import Brief, Entry, UNSAFE_DEMO, validate_entry, validate_rows
+from catforge_gtm.sku_brief import Brief, Entry, UNSAFE_DEMO, compatible_modes, validate_entry, validate_rows
 from ops.sku_plan import ADVICE, ALIGN, PLAN, REVIEW, SCOPE
 
 
@@ -26,10 +26,7 @@ def wording(s):
 
 def compatible(a, b):
     """Explicitly exclusive modes veto a proposal even after human/model review."""
-    def modes(row):
-        return set(re.findall(r"仅(?:在|限)?([^，。；、\s]{1,10}模式)", " ".join([row[2], *row[3]])))
-    left, right = modes(a), modes(b)
-    return not (left and right and left.isdisjoint(right))
+    return compatible_modes(" ".join([a[2], *a[3]]), " ".join([b[2], *b[3]]))
 
 
 def compile_choices(identity, claims, notes, model, context=None):
@@ -64,7 +61,11 @@ def compile_choices(identity, claims, notes, model, context=None):
         if UNSAFE_DEMO.search(action):
             target = label(refs[0])
             action = f"核对“{target}”的说明书、检测报告和已有演示录像，确认触发条件、用户操作和效果边界。"
-        item = Entry(kind=kind, title=title, judgment=text, action=action, refs=unique(refs))
+        paired = kind == "体验" and all(r in related[refs[0]] for r in refs[1:])
+        if kind == "体验" and not paired:
+            title = "补充观察 · " + title
+        item = Entry(kind=kind, title=title, judgment=text, action=action, refs=unique(refs),
+                     paired_experience=paired)
         try:
             validate_entry(item, claims)
         except ValueError:
