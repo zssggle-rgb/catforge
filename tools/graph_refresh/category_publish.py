@@ -152,7 +152,7 @@ def apply(site, tx, key, gid):
             and read(config) == tx["policies"][key], "Joint pointer mismatch")
 
 
-def activate(site, config, plan, run, checked, app, links=None):
+def activate(site, config, plan, run, checked, app, links=None, *, admission=None):
     tx, policy, packages, expected = checked
     before = tx["before"]
     old = plan["registry"]
@@ -179,14 +179,27 @@ def activate(site, config, plan, run, checked, app, links=None):
                   previous=dict(before=os.readlink(root / "previous"), after=before["bundle"]),
                   links=dict(before={str(k): os.readlink(k) for k in links}, after={str(k): str(v) for k, v in links.items()}),
                   registries=dict(before=old, after=new))
+        if admission:
+            from . import admission_store
+            admission_store.verify(admission["rows"], expected)
+            journal = run / "admission.json"
+            release.atomic(journal, admission)
+            tx["admission"] = switch.pin(journal)
         release.atomic(transaction, tx)
+        switching = False
         try:
+            if admission:
+                admission_store.change(site, journal, tx["admission"]["sha256"])
+            switching = True
             apply(site, tx, "after", gid)
             tested = asyncio.run(switch.both(policy["endpoints"], expected))
             require(switch.registry() == new, "Concurrent reader release")
             release.atomic(run / "live.json", dict(checked=expected, readers=tested, registry=new))
             transaction.rename(run / "switched.json")
         except BaseException:
-            apply(site, tx, "before", gid)
+            if admission:
+                admission_store.change(site, journal, tx["admission"]["sha256"], reverse=True)
+            if switching:
+                apply(site, tx, "before", gid)
             transaction.rename(run / "restored.json")
             raise
