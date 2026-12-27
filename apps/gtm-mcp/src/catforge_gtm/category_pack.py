@@ -2,13 +2,14 @@
 import hashlib
 import json
 import os
+from copy import copy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
-from .catalog import Digest, Record, Text, canonical_hash, require
+from .catalog import Catalog, Digest, Product, Record, Text, Weekly, canonical_hash, require
 from .category_grounding import Route, build_routes
 from .decision_evidence import ValueSource, project_sources
 from .evidence_scope import bind as bind_scope
@@ -75,10 +76,49 @@ class CategoryPack:
     outcomes: dict[tuple[str, str], tuple[Outcome, ...]] = field(default_factory=dict)
     market_tracking: dict = field(default_factory=dict)
     board_digest: str | None = None
+    query_catalog: Catalog | None = None
 
     def check_current(self):
         for path, before in self.stamps.items():
             require(before == _stamp(path), "品类包已变更，需重新装载")
+
+
+class QueryMember(Record):
+    model: Text
+    brand: Text
+    own: StrictBool
+    in_pool: StrictBool
+    evidence: Digest
+    weekly: tuple[Weekly, ...]
+
+
+def _query_catalog(catalog, update, weeks):
+    """Extend only monitoring and product relations from the pinned, reviewed board."""
+    members = update.get("query_members", {})
+    if not members:
+        return catalog
+    grant = catalog.grant
+    require(grant.evidence and update.get("approval") and
+            not members.keys() & (grant.own | grant.competitors | catalog.products.keys()),
+            "补充查询授权缺失或身份重叠")
+    extended = copy(catalog)
+    extended.products = dict(catalog.products)
+    extended.retail = dict(catalog.retail)
+    extended.in_pool = dict(catalog.in_pool)
+    own, others = set(grant.own), set(grant.competitors)
+    for sku, raw in members.items():
+        row = QueryMember.model_validate(raw)
+        require((row.own or row.in_pool) and sku in update["tracking"]["main"]
+                and all(w.sku == sku and w.week in weeks for w in row.weekly)
+                and len({(w.week, w.channel) for w in row.weekly}) == len(row.weekly),
+                "补充查询名单、周次或记录不符")
+        (own if row.own else others).add(sku)
+        extended.products[sku] = Product(sku=sku, model=row.model, brand=row.brand, node=row.evidence,
+                                         source="sku_pool")
+        extended.in_pool[sku] = row.in_pool
+        extended.retail[sku] = row.weekly
+    extended.grant = grant.model_copy(update=dict(own=frozenset(own), competitors=frozenset(others)))
+    return extended
 
 
 def _read(path, digest, stamps, *, parse=True):
@@ -155,13 +195,16 @@ def bind(snapshot: Snapshot, path: Path, digest: str, *, review: FilePin | None 
     del markets, roles, basis
     peers = graph("peers", "category-purpose-peers-v3")
     market_tracking = {}
+    query_catalog = catalog
     if board:
         from .category_projection import checked_board
         update = _read(board.path, board.sha256, stamps)
-        checked_board(update, peers, digest, manifest.edition, allowed, grant.own)
+        query_catalog = _query_catalog(catalog, update, snapshot.weekly_edition.weeks)
+        access = query_catalog.grant
+        checked_board(update, peers, digest, manifest.edition, access.own | access.competitors, access.own)
         peers["published"] = update["tracking"]
         peers["board_digest"] = board.sha256
-    choices, rankings, broad, weeks = read_peers(catalog, cards, topics, peers, edition, market_tracking)
+    choices, rankings, broad, weeks = read_peers(query_catalog, cards, topics, peers, edition, market_tracking)
     del peers
     require(len(weeks) >= 4 and len(set(weeks)) == len(weeks), "主要跟踪观察窗口不完整")
     differences = read_differences(cards, graph("differences", "peer-contrast-v2"), routes)
@@ -179,7 +222,8 @@ def bind(snapshot: Snapshot, path: Path, digest: str, *, review: FilePin | None 
         version.append(check_digest)
     pack = CategoryPack(manifest.edition, digest, stamps, cards, broad, differences, topics, drivers, weeks,
                         routes, check_digest, evidence, contexts, bind_outcomes(root, cards, evidence),
-                        market_tracking, board.sha256 if board else None)
+                        market_tracking, board.sha256 if board else None,
+                        query_catalog if query_catalog is not catalog else None)
     result = replace(snapshot, version=canonical_hash(version),
                      category_pack=pack, catalog=catalog, knowledge=index, choices=choices,
                      rankings=rankings, market_bands=None)

@@ -3,7 +3,7 @@ import re
 
 from pydantic import Field, model_validator
 
-from .categories import CategoryInput, RoutingError, select
+from .categories import CategoryInput, RoutingError, query_access, select
 from .competition_brief import competition_delivery, preview
 from .identity import Selection, candidates, resolve, role_bound_models
 from .impact_report import ImpactRequest, explain_impact
@@ -152,6 +152,8 @@ def _relation_subject(snapshots, q):
 
 def dispatch(snapshots, request):
     question = _research_question(request)
+    if isinstance(request, CategoryImpact) and not request.focus and request.view != "dynamics":
+        snapshots = query_access(snapshots)
     if question == "CR-05":
         request = _relation_subject(snapshots, request)
     if question == "CR-06":

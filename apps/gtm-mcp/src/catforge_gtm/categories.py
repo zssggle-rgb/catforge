@@ -1,4 +1,5 @@
 """Category routing and evidence-bounded monitoring on an immutable collection."""
+from dataclasses import replace
 from decimal import Decimal
 from typing import Literal
 
@@ -77,11 +78,22 @@ class SubjectMatches(Record):
         return f"授权机型候选 {len(self.matches)} 条，仅供核对原文。"
 
 
+def query_access(snapshots):
+    """Use the approved supplementary roster only on monitor and CR-05 routes."""
+    result = dict(snapshots)
+    for code, snap in snapshots.items():
+        catalog = getattr(getattr(snap, "category_pack", None), "query_catalog", None)
+        if catalog is not None and catalog is not snap.catalog:
+            result[code] = replace(snap, catalog=catalog)
+    return result
+
+
 def expert_monitor(snapshots, query: ExpertMonitorRequest):
     """Return literal candidates including collisions, never a guessed SKU or sales facts."""
     if query.identity_prompt is None:
         return monitor(snapshots, query)
     text = normalized(query.identity_prompt)
+    snapshots = query_access(snapshots)
     matches, brands = [], set()
     for code, snap in snapshots.items():
         catalog = snap.catalog
@@ -220,6 +232,7 @@ def _aggregate(snap, info, channel):
 
 
 def monitor(snapshots, query: MonitorRequest):
+    snapshots = query_access(snapshots)
     code = query.category_code
     if code is None:
         return MonitorResult(categories=[_info(k, s) for k, s in snapshots.items()],
