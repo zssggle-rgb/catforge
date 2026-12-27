@@ -7,13 +7,13 @@ from pathlib import Path
 from catforge_gtm.catalog import canonical_hash, require
 from catforge_gtm.sku_brief import Bundle, UNSAFE_DEMO, product_context, validate_rows
 from catforge_gtm.sku_competition import Study
-from catforge_gtm.sku_desk import Desk, binding, validate_desk
-from ops.sku_desk import task
+from catforge_gtm.sku_desk import Desk, ImageEvidence, binding, validate_desk
+from ops.sku_desk import image_materials, task
 
 
-def merge(bundle, model, report, source, sent, chapters):
+def merge(bundle, model, report, source, sent, chapters, images=None):
     x = Study.model_validate(report["data"]["sku_report"])
-    require(sent == task(report, source), "送审输入已改变")
+    require(sent == task(report, source, images), "送审输入已改变")
     identity = source["identity"]
     require(x.business and x.business.identity == identity and x.business.review, "缺少原始业务分析")
     item = bundle.items[identity]
@@ -21,21 +21,22 @@ def merge(bundle, model, report, source, sent, chapters):
     validate_rows(item.rows, source["claims"])
     require(item.method == "choice-brief-v3", "仅支持带原句的复核版本")
     instructions = hashlib.sha256(Path(__file__).with_name("sku_desk.md").read_bytes()).hexdigest()
-    desk = Desk(binding=binding(x, identity), claims=canonical_hash(source["claims"]),
+    proofs = {k: ImageEvidence.model_validate(v) for k, v in (images or {}).items()}
+    desk = Desk(binding=binding(x, identity, proofs), images=proofs, claims=canonical_hash(source["claims"]),
                 model=model, instructions=instructions, chapters=chapters)
     # Full evidence and exact authorised quote checks run again when opening the package.
     validate_desk(desk, x, identity, source["claims"], UNSAFE_DEMO, prepared=True)
     return item.model_copy(update={"desk": desk})
 
 
-def bind(bundle_path, responses, tasks, reports, sources, target, model):
+def bind(bundle_path, responses, tasks, reports, sources, target, model, images=None):
     bundle = Bundle.model_validate_json(bundle_path.read_bytes())
     updated = dict(bundle.items)
     seen = set()
     for f in sorted(responses.glob("*.json")):
         try:
             args = [json.loads((d / f.name).read_bytes()) for d in (reports, sources, tasks, responses)]
-            item = merge(bundle, model, *args)
+            item = merge(bundle, model, *args, images=image_materials(images, f.stem))
             require(item.identity not in seen, "主品与对照组重复")
             seen.add(item.identity)
             updated[item.identity] = item
@@ -53,4 +54,5 @@ if __name__ == "__main__":
     for arg in ("bundle_path", "responses", "tasks", "reports", "sources", "target"):
         p.add_argument(arg, type=Path)
     p.add_argument("--model", required=True)
+    p.add_argument("--images", type=Path)
     print(bind(**vars(p.parse_args())))

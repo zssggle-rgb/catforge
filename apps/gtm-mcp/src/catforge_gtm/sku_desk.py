@@ -1,5 +1,6 @@
 """Validate a separate, channel-specific editorial review of the product and trading evidence."""
 import re
+from pydantic import Field
 from pydantic_core import to_jsonable_python
 from .catalog import Digest, Record, Text, canonical_hash, require
 
@@ -11,15 +12,28 @@ HEADINGS = (("主要竞品", "竞争角色与影响", "跟踪重点"), ("风险�
             ("经营问题", "成交表现", "量价判断"), ("时点与责任", "行动依据", "行动与触发条件"))
 
 
+class ImageEvidence(Record):
+    """A reviewed product image is separate from the historical graph and weekly sales."""
+    sku: Text
+    name: Text
+    mpc_id: int = Field(gt=0, strict=True)
+    image_id: int = Field(gt=0, strict=True)
+    period: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    sha256: Digest
+    observation: Text
+    limit: Text
+
+
 class Desk(Record):
     binding: Digest
     instructions: Digest
     claims: Digest
     model: Text
+    images: dict[Text, ImageEvidence] = Field(default_factory=dict)
     chapters: dict[Text, tuple[tuple[Text, Text, Text, tuple[Text, ...]], ...]]
 
 
-def binding(study, identity):
+def binding(study, identity, images=None):
     ledger = to_jsonable_python(study.price_volume_analysis)
     ledger["trades"].sort(key=lambda t: t["sku"])
     names = sorted((p.sku, p.name) for p in study.products)
@@ -27,7 +41,10 @@ def binding(study, identity):
     if scope:
         # The programme independently reads and displays these after the editorial review.
         scope.pop("growing_range", None)
-    return canonical_hash([identity, study.graph_version, study.board_version, names, ledger, scope])
+    parts = [identity, study.graph_version, study.board_version, names, ledger, scope]
+    if images:
+        parts.append(to_jsonable_python(images))
+    return canonical_hash(parts)
 
 
 def references(study, facts, prepared):
@@ -46,7 +63,7 @@ def references(study, facts, prepared):
 
 
 def validate_desk(desk, study, identity, facts, unsafe, *, prepared=False):
-    require(desk.binding == binding(study, identity), "成交、型号或比较范围已变化")
+    require(desk.binding == binding(study, identity, desk.images), "成交、型号或比较范围已变化")
     from .sku_brief import inputs
     require(desk.claims == canonical_hash(facts if prepared else inputs(facts)), "送审原句与当前证据不同")
     rows = desk.chapters
@@ -54,6 +71,15 @@ def validate_desk(desk, study, identity, facts, unsafe, *, prepared=False):
     require(tuple(r[0] for r in rows["0"]) == OPENING, "首屏决策缺项")
     keys = references(study, facts, prepared)
     peers = {k for k in keys if k.startswith("P") and k != "P0" and "." not in k}
+    products = {p.sku: p.name for p in study.products}
+    seen = set()
+    for ref, item in desk.images.items():
+        owner = ref.partition(".")[0]
+        require(ref == f"{owner}.I{item.image_id}" and owner.startswith("P")
+                and keys.get(owner) == item.sku and products.get(item.sku) == item.name
+                and item.image_id not in seen, "补充图片不属于本款或对手")
+        seen.add(item.image_id)
+        keys[ref] = item.sha256
     tracked = set()
     for chapter, group in rows.items():
         for title, verdict, decision, refs in group:
@@ -65,9 +91,9 @@ def validate_desk(desk, study, identity, facts, unsafe, *, prepared=False):
             if chapter == "1":
                 tracked.update(codes & peers)
             if chapter == "6":
-                own = {k for k in refs if k.startswith("P0.")
+                own = {k for k in refs if k in facts and k.startswith("P0.")
                        and (facts[k][0] if prepared else facts[k].prominence) != "仅比较"}
-                partners = {k.partition(".")[0] for k in refs if "." in k and k.partition(".")[0] in peers}
+                partners = {k.partition(".")[0] for k in refs if k in facts and k.partition(".")[0] in peers}
                 require(own and partners, "组合缺少本款或对手原句")
     require(tracked == peers, "跟踪对象未覆盖指定对手")
     return keys

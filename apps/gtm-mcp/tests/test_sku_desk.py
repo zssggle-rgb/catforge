@@ -161,3 +161,45 @@ def test_stronger_graph_label_and_summary_cannot_expand_a_passage():
     assert fixed.refs == item.refs and fixed.action == item.action
     other.features = proof.features
     assert "仅限原装" not in grounded_copy(item, {"P0.H1": other, "P1.H2": proof}).title
+
+
+def test_image_review_requires_same_file_product_and_binding(tmp_path):
+    import hashlib
+    import json
+    from catforge_gtm.sku_desk import ImageEvidence
+    from ops.sku_desk import image_materials
+    claims, _ = setup()
+    group = Obj(graph_version="g", board_version="b", context=None,
+                products=[Obj(sku=c, name=c) for c in "ABC"],
+                price_volume_analysis={"trades": [{"sku": c} for c in "ABC"]})
+    image = tmp_path / "23.jpg"
+    image.write_bytes(b"fixture")
+    item = ImageEvidence(sku="B", name="B", mpc_id=4, image_id=23, period="2026-10",
+                         sha256=hashlib.sha256(image.read_bytes()).hexdigest(), observation="额定容量",
+                         limit="仅本期图片")
+    raw = {"P1.I23": item.model_dump()}
+    (tmp_path / "one.json").write_text(json.dumps(raw))
+    assert image_materials(tmp_path, "one") == raw
+    assert image_materials(tmp_path, "other") == {}
+    image.write_bytes(b"new")
+    with pytest.raises(ValueError, match="原图摘要"):
+        image_materials(tmp_path, "one")
+    def line(title):
+        return (title, "同一配置", "核实容量", ("P0.H1", "P1.H1", "P1.I23", "P2.H2"))
+    chapters = {str(i): [line("容量")] for i in range(1, 9)}
+    chapters["0"] = [line(s) for s in OPENING]
+    key = "b"*64
+    def create(images):
+        return Desk(binding=binding(group, key, images), model="synthetic", instructions="c"*64,
+                    claims=canonical_hash(claims), chapters=chapters, images=images)
+    def check(desk):
+        return validate_desk(desk, group, key, claims, UNSAFE_DEMO, prepared=True)
+    current = create({"P1.I23": item})
+    assert check(current)["P1.I23"] == item.sha256
+    with pytest.raises(ValueError, match="补充图片"):
+        check(create({"P1.I23": item.model_copy(update={"sku": "C"})}))
+    with pytest.raises(ValueError, match="已变化"):
+        check(current.model_copy(update={"images": {}}))
+    chapters["6"] = [("容量", "同规格", "检查", ["P0.H1", "P1.I23"])]
+    with pytest.raises(ValueError, match="组合缺少"):
+        check(create({"P1.I23": item}))
