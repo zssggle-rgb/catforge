@@ -11,7 +11,7 @@ from .engine import digest
 from .sources import pg
 
 
-def roster(site, code, granted):
+def roster(site, code, granted, *, reassigned=()):
     """Include market-only rows. Pending approved admissions can precede the pool transaction."""
     cfg = configuration(code)
     pool, dim = (ident(cfg.tables[k]) for k in ("scope", "attributes"))
@@ -26,6 +26,16 @@ def roster(site, code, granted):
     ORDER BY s.model_code;
     ROLLBACK;"""
     values = [json.loads(x) for x in pg(site, sql).splitlines()]
+    # UNION retains both rows for a pending promotion. Check the exact pair and
+    # identical dimension evidence before accepting the signed new role.
+    moved = set(reassigned)
+    if moved:
+        for sku in moved:
+            pair = [(flag, attrs) for key, flag, attrs in values if key == sku]
+            require(sku in granted and granted[sku]["own"] is True and granted[sku]["in_pool"] is True
+                    and len(pair) == 2 and {flag for flag, _ in pair} == {False, True}
+                    and pair[0][1] == pair[1][1], "更正机型的原身份或配置不一致")
+        values = [row for row in values if row[0] not in moved or row[1] is True]
     attrs = {k: d for k, _, d in values}
     roles = {k: dict(own=own) for k, own, _ in values}
     require(len(attrs) == len(values) and all(attrs.values()) and granted.keys() <= attrs.keys()
@@ -56,7 +66,7 @@ def prices(rows, weeks):
     return dict(result)
 
 
-def inputs(site, plan, entry, anchor):
+def inputs(site, plan, entry, anchor, *, reassigned=()):
     from field_order import evidence_inputs
     from intake import read as checked
     from peer_board import Inputs
@@ -88,7 +98,7 @@ def inputs(site, plan, entry, anchor):
     allowed = set(grant["own"] + grant["competitors"])
     registered = {r["model_code"]: r for r in facts["roster"] if r["model_code"] in allowed}
     require(registered.keys() == allowed and graph["nodes"].keys() <= allowed, "确认授权名单不一致")
-    attrs, roles = roster(site, code, registered)
+    attrs, roles = roster(site, code, registered, reassigned=reassigned)
     current = prices(facts["nodes"], graph["tracking"]["weeks"][-4:])
     for k, row in graph["nodes"].items():
         p = current.get(k, {}).get("mean")
@@ -97,12 +107,12 @@ def inputs(site, plan, entry, anchor):
                   capacity=market["capacity_field"], prices=current, attributes=attrs, scope=roles), allowed
 
 
-def prepare(site, plan, entry, anchor, run):
+def prepare(site, plan, entry, anchor, run, *, reassigned=()):
     """Publish a restricted projection and retain the full product graph inside the factory."""
     from peer_board import Review, verify
     from run import fingerprint
 
-    data, allowed = inputs(site, plan, entry, anchor)
+    data, allowed = inputs(site, plan, entry, anchor, reassigned=reassigned)
     source = data["graph"]
     code = entry["category_code"]
     reviewer = Review(data)

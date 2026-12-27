@@ -114,7 +114,9 @@ def validate(site, policy, plan, run, targets):
         row.update(pack=switch.pin(out / "pack/manifest.json"), edition=read(out / "acceptance.json")["edition"])
         if row.get("board"):
             from .product_board import prepare
-            row["board"] = prepare(site, proposed, row, cfg, run)
+            evidence = Path(tx["after"]["checkpoint"][code]["input"])
+            moves = read(evidence / "audit.json")["changes"]["flags"]
+            row["board"] = prepare(site, proposed, row, cfg, run, reassigned=moves)
     tmp = run / "candidate.json"
     release.atomic(tmp, index)
     proposed.update(registry=switch.pin(tmp))
