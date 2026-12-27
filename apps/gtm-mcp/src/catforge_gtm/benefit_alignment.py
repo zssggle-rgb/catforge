@@ -1,9 +1,10 @@
 """Project each SKU once, before seeing the peer list. Keep the two directions distinct."""
 from collections import defaultdict
 from dataclasses import dataclass
+import re
 from typing import Literal
 
-from .benefit_rules import hit, vocabulary
+from .benefit_rules import DEPTH, MEASURES, assertions, hit, operations as _operations, qualifier, vocabulary
 from .catalog import Record, Text, canonical_hash
 from .evidence_scope import available
 
@@ -82,43 +83,87 @@ def _proof(sku, h, rank, statement, rows, basis, conditions=()):
                  passages=[r.value for r in rows], conditions=conditions)
 
 
-def _read(facet, statement, rows, rank):
-    context = statement + "，" + "，".join(x.label + "，" + x.value for x in rows)
-    if facet.context and not hit(facet.context, context):
-        return
-    found = [x for x in rows if hit(facet.result, x.value)]
-    if found:
-        basis = "原句"
-        # A condition may be in the adjacent passage of the same claim.
-        if facet.conditions or facet.context:
-            slots = {x.evidence_id.split("/")[0] for x in found}
-            found = [x for x in rows if x.evidence_id.split("/")[0] in slots]
-    elif hit(facet.result, statement):
-        basis = "图谱解释" if facet.clarify and rank != "仅比较" else "仅理由"
-        found = rows
-    elif facet.indirect and (found := [x for x in rows if hit(facet.indirect, x.value)]):
-        basis = "同向路径"
-    else:
-        return
-    text = "，".join(x.value for x in found)
-    if rank != "仅比较":
-        text += "，" + statement
-    return basis, found, tuple(k for k, pattern in facet.conditions if hit(pattern, text))
+def _contexts(h, rows):
+    """Only passages on the same source, point and question may supply a qualifier."""
+    paths = defaultdict(list)
+    for row in rows:
+        origin = row.evidence_id.rsplit("/", 1)[0]
+        parts = assertions(row.value)
+        for link in row.links:
+            if h in link.reasons:
+                paths[origin, link.standard, link.point].append((row, link.label, parts))
+    for group in paths.values():
+        for row, feature, parts in group:
+            for part in parts:
+                yield row, feature, part, group
 
 
-def _operations(text):
-    if not hit("洗|清洁|油污|甩油|油杯|油网|拆机", text):
+def _scope(facet, row, feature, part, group, explanation):
+    if facet.exclude and re.search(facet.exclude, part):
         return
-    for label, pattern in (
-        ("提示清洗", "提示清洗|提醒清洗|清洁提醒|自动提示清洁"),
-        ("手动触发", "一键.{0,10}(洗|清洁|甩离|启动)"),
-        ("自动触发", "自动启动.{0,5}(清洗|清洁)|无需启动清洁"),
-        ("机器执行", "自动清洁|自动清洗|自清洁|自旋洗|一键甩离"),
-        ("无需拆机", "免拆洗|无需拆机|免拆机"),
-        ("减少倾倒", "减少.{0,6}倾倒|减少倒油"),
-    ):
-        if hit(pattern, text):
-            yield label
+    basis = "原句"
+    # Bind the object to this assertion, not to every object named in the reason.
+    targets = [k for k, pattern in facet.targets if re.search(pattern, part)]
+    if not targets and feature:
+        targets = [k for k, pattern in facet.targets if hit(pattern, feature)
+                   or any(re.search(pattern, p) for p in explanation)]
+        if targets:
+            basis = "图谱解释"
+    if len(targets) > 1:
+        return
+    label = f"{targets[0]}·{facet.label}" if targets else facet.label
+    found = {row.evidence_id: row}
+
+    def supported(pattern):
+        nonlocal basis
+        if re.search(pattern, part):
+            return True
+        for other, _, parts in group:
+            if any(qualifier(pattern, p) for p in parts):
+                found[other.evidence_id] = other
+                return True
+        if facet.clarify and any(re.search(pattern, p) for p in explanation):
+            basis = "图谱解释"
+            return True
+        return False
+
+    if facet.context and not supported(facet.context):
+        return
+    conditions = tuple(k for k, pattern in facet.conditions if supported(pattern))
+    return label, basis, sorted(found.values(), key=lambda x: x.evidence_id), conditions
+
+
+def _read(facet, statements, contexts, rows, rank):
+    explanation = [p for p in statements if re.search(facet.result, p)]
+    clarification = () if rank == "仅比较" else explanation
+    direct = False
+    for row, feature, part, group in contexts:
+        if not re.search(facet.result, part):
+            continue
+        scope = _scope(facet, row, "" if rank == "仅比较" else feature, part, group, clarification)
+        if scope:
+            direct = True
+            yield scope
+    if direct:
+        return
+    if facet.indirect:
+        indirect = {r.evidence_id: r for r, _, part, _ in contexts if re.search(facet.indirect, part)}
+        if indirect:
+            yield facet.label, "同向路径", list(indirect.values()), ()
+            return
+    if explanation:
+        yield facet.label, "仅理由", rows, ()
+
+
+def _dimensions(category, driver, rows):
+    groups = defaultdict(list)
+    for row in rows:
+        measures = [name for name, pattern in DEPTH + MEASURES.get(category, ()) if hit(pattern, row.value)]
+        for name in measures or [None]:
+            groups[name].append(row)
+    for name, group in groups.items():
+        label = driver if not name or name == driver else f"{driver}（{name}）"
+        yield label, group, bool(name)
 
 
 def project(pack, sku, category):
@@ -132,32 +177,31 @@ def project(pack, sku, category):
         return ref
 
     for h, rank, statement, rows in _paths(pack, sku):
-        confirmed = False
+        confirmed = set()
+        contexts = list(_contexts(h, rows))
+        statements = assertions(statement)
         for rule in vocabulary(category):
-            match = _read(rule, statement, rows, rank)
-            if not match:
-                continue
-            basis, found, conditions = match
-            key = ("结果", rule.label)
-            ref = save(key, _proof(sku, h, rank, statement, found, basis, conditions))
-            if rank == "核心" and basis in ("原句", "图谱解释"):
-                core[key].append(ref)
-                confirmed = True
+            for label, basis, found, conditions in _read(rule, statements, contexts, rows, rank):
+                key = ("结果", label)
+                ref = save(key, _proof(sku, h, rank, statement, found, basis, conditions))
+                if rank == "核心" and basis in ("原句", "图谱解释"):
+                    core[key].append(ref)
+                    confirmed.update(r.evidence_id for r in found)
         # A common driver by itself never establishes equivalent performance.
         axes = {axis for x in rows for link in x.links if h in link.reasons for axis in link.axes}
         for axis in sorted(axes):
             if axis not in pack.drivers:
                 continue
-            key = ("维度", pack.drivers[axis])
             subset = [x for x in rows if any(h in link.reasons and axis in link.axes for link in x.links)]
-            ref = save(key, _proof(sku, h, rank, statement, subset, "图谱维度"))
-            if not confirmed and rank == "核心":
-                core[key].append(ref)
-        op_text = "，".join(x.value for x in rows)
-        if rank != "仅比较":
-            op_text += "，" + statement + "，" + "，".join(x.label for x in rows)
-        for action in _operations(op_text):
-            operations[action].add(save(None, _proof(sku, h, rank, statement, rows, "图谱解释")))
+            for label, found, measured in _dimensions(category, pack.drivers[axis], subset):
+                key = ("维度", label)
+                ref = save(key, _proof(sku, h, rank, statement, found, "图谱维度"))
+                separate = measured and any(r.evidence_id not in confirmed for r in found)
+                if rank == "核心" and (not confirmed or separate):
+                    core[key].append(ref)
+        for row in rows:
+            for action in _operations(row.value):
+                operations[action].add(save(None, _proof(sku, h, rank, statement, [row], "原句")))
     accepted = {evidence[k].reason for keys in core.values() for k in keys}
     missing = set((pack.cards[sku].get("evidence_scope") or {}).get("priority", ())) - accepted
     units = tuple(Unit(label=label, level=level, evidence=sorted(set(refs)),
@@ -172,6 +216,10 @@ DIRECT = frozenset(("主打", "具备"))
 
 
 def align(unit: Unit, other: Profile):
+    return _align(unit, other, (unit.conditions,))
+
+
+def _align(unit, other, scopes):
     refs = other.index.get((unit.level, unit.label), ())
     rows = {ref: other.evidence[ref] for ref in refs}
     direct = [p for p in rows.values() if p.basis in ("原句", "图谱解释")]
@@ -181,10 +229,11 @@ def align(unit: Unit, other: Profile):
     elif unit.level == "维度":
         state = "同维度"
     elif direct:
-        main = [p for p in direct if p.prominence == "核心"]
-        if not set(unit.conditions) <= set(conditions):
+        # A joint promise needs a joint proof. Independent promises can be met separately.
+        covered = [[p for p in direct if set(required) <= set(p.conditions)] for required in scopes]
+        if not all(covered):
             state = "部分"
-        elif main and set(unit.conditions) <= {c for p in main for c in p.conditions}:
+        elif all(any(p.prominence == "核心" for p in group) for group in covered):
             state = "主打"
         else:
             state = "具备"
@@ -197,10 +246,12 @@ def align(unit: Unit, other: Profile):
 
 def directional(unit, anchor, other, checks):
     """Never promote a reviewed partial, separate or unverified pair of passages."""
-    match = align(unit, other)
+    sources = [anchor.evidence[k] for k in unit.evidence]
+    scopes = {p.conditions for p in sources} or {unit.conditions}
+    match = _align(unit, other, scopes)
     if not checks or match.state not in DIRECT | {"部分"}:
         return match
-    sides = ([anchor.evidence[k] for k in unit.evidence], [other.evidence[k] for k in match.evidence])
+    sides = (sources, [other.evidence[k] for k in match.evidence])
     limits = set()
     for row in checks:
         if row.reasons:
