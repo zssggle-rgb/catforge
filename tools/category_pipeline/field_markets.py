@@ -44,6 +44,13 @@ def project(data, topics, votes):
     limits = purpose_use.restrictions(data)
     products = {s: trace(s, doc, data["comparison"]["products"][s], topics, votes, fixes.get(s, {}), limits.get(s))
                 for s, doc in sorted(docs.items())}
+    for sku, product in products.items():
+        params = data["comparison"]["products"][sku]["parameters"]
+        blocked = field_config.incompatible(data["scope"]["category_code"], params, topics)
+        if blocked and data["audit"].get("cooling_only_contract") == 1:
+            product["incompatible"] = blocked
+            for key in blocked:
+                product["links"].pop(key, None)
     field_config.attach(data, products, topics)
     full = docs.keys() == data["values"]["sources"].keys()
     by_market = defaultdict(set)

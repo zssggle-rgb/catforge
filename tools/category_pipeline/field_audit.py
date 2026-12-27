@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 from decimal import Decimal
 from itertools import combinations
 
-from field_config import matches, rules
+from field_config import incompatible, matches, rules
 from intake_check import require
 from run import fingerprint
 
@@ -147,6 +147,13 @@ def _supports(policy, title, link, params, doc):
     return set(expected)
 
 
+def _capabilities(graph, product, params):
+    blocked = incompatible(graph["scope"]["category_code"], params, graph["topics"])
+    require(product.get("incompatible", {}) == blocked and not blocked.keys() & product["links"].keys(),
+            "用途与登记功能冲突或排除依据缺失")
+    return blocked.keys()
+
+
 def check_published(graph, nodes, docs):
     """Recheck source passages and peer parameters for a read-only deployed pack."""
     from field_config import RULES
@@ -156,6 +163,7 @@ def check_published(graph, nodes, docs):
     pairs, leads, members = 0, 0, set()
     for sku, product in graph["products"].items():
         require(product["source_sha256"] == docs[sku]["source_sha256"], "配置复核资料版本不符")
+        _capabilities(graph, product, nodes[sku]["parameters"])
         for q, link in product["links"].items():
             keys = _supports(policy, graph["topics"][q]["name"], link, nodes[sku]["parameters"], docs[sku])
             require(keys <= set(link["config"]), "配置引用未进入竞品输入")
@@ -179,6 +187,8 @@ def _evidence(graph, data, counts):
     for sku, doc in data["docs"].items():
         product = products[sku]
         original = data["comparison"]["products"][sku]
+        blocked = (_capabilities(graph, product, original["parameters"])
+                   if audit.get("cooling_only_contract") == 1 else set())
         require(product["source_sha256"] == doc["source_sha256"] == original["source_sha256"], "画像版本变化")
         whole = doc["groups"]["reasons"]["value"]["whole"]
         if "originals" in data:
@@ -220,6 +230,8 @@ def _evidence(graph, data, counts):
                 expected = "lead"
             require(link["level"] == expected, "配置或弱证据被提升")
         for key, topic in topics.items():
+            if key in blocked:
+                continue
             link = product["links"].get(key, {})
             expected = {f for f, value in topic["signals"]
                         if f in original["parameters"] and original["parameters"][f]["raw"] == value}
@@ -250,7 +262,7 @@ def _evidence(graph, data, counts):
                 if row["role"] == "核心":
                     counts["pending_core"] += 1
             counts["reasons"] += 1
-            allowed = set(choices or ()) - excluded.get((sku, hid), set()) if valid else set()
+            allowed = set(choices or ()) - excluded.get((sku, hid), set()) - blocked if valid else set()
             require(actual[hid] == allowed, "同款另一条利益漏接或用途越界")
         require(product["pending"] == unresolved and fixes.keys() <= whole.keys()
                 and product.get("recoveries", {}) == fixes, "待核、回查或原始理由丢失")

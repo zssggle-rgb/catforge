@@ -65,6 +65,8 @@ RULES = {
 def enable(data):
     """Keep historical sealed replays unmodified until explicitly projecting the new edition."""
     code = data["scope"]["category_code"]
+    if code == "AC":
+        data["audit"] = dict(data["audit"], cooling_only_contract=1)
     if code in RULES:
         data["audit"] = dict(data["audit"], config_contract=fingerprint(RULES[code]))
 
@@ -95,6 +97,17 @@ def matches(rule, title, value, text):
         "{number}", value[:-2]).replace("{tubes}", value[:2])
     return bool(re.search(pattern, text, re.I) and not re.search(
         r"(?:不支持|没有|不具备|未配备|不带|无|非|不含|对比|相比|告别|传统).{0,6}(?:" + pattern + ")", text, re.I))
+
+
+def incompatible(code, params, topics):
+    """An explicit cooling-only registration rules out positive heating claims."""
+    mode = params.get("P.temperature", {})
+    if code != "AC" or mode.get("raw") != "单冷":
+        return {}
+    return {k: dict(parameter="P.temperature", raw=mode["raw"], evidence_id=mode.get("evidence_id"))
+            for k, topic in topics.items()
+            if re.search("冷暖|制热|供暖|暖意从足部", topic["name"])
+            or any(f == "P.temperature" and v == "冷暖" for f, v in topic["signals"])}
 
 
 def attach(data, products, topics):

@@ -5,6 +5,7 @@ import re
 
 from intake import require
 from peer_board import Review, ratio
+import peer_configuration
 
 
 @dataclass(frozen=True)
@@ -293,6 +294,32 @@ def _better_budget(a, prior, challenger):
                 and (a.form == challenger.form or _same_heater(a, challenger)) and a.use == challenger.use)
 
 
+def _configurations(review, main, decisions, audit, outside):
+    for k, rows in sorted(main.items()):
+        before = [r["sku"] for r in rows[:3]]
+        changes = peer_configuration.changes(review, k, before, decisions.get(k, {}).get("peer"), outside)
+        if changes:
+            front = rows[:3]
+            for i, case in changes.items():
+                j = case["selected"]
+                if j != before[i]:
+                    front[i] = _replacement(review, k, Match(j, 0, ()), outside)
+            rows = main[k] = _resort(review, k, rows, front)
+            require(len(rows) <= 10, "配置复核后经营对手超限")
+            record = audit.setdefault(k, dict(before=before, reasons=[], shortlist=[]))
+            record.update(after=[r["sku"] for r in rows[:3]],
+                          configurations={str(i+1): case for i, case in changes.items()})
+
+
+def _evidence_notes(review, main, audit, outside):
+    for k, rows in main.items():
+        changes = audit.get(k, {}).get("configurations", {})
+        for i, row in enumerate(rows[:3]):
+            note = peer_configuration.explain(review, k, row["sku"], changes.get(str(i+1)), outside)
+            if note:
+                rows[i] = dict(row, comparison_note="。".join(filter(None, [row.get("comparison_note"), note])))
+
+
 def _annotate(review, main):
     for k, rows in main.items():
         a = review.products[k]
@@ -407,6 +434,7 @@ def _review(review, extra, board, allowed, decisions, overrides):
         after = [r["sku"] for r in main[k][:3]]
         audit[k] = dict(before=before, after=after, reasons=[issues[i] for i in slots],
                         shortlist=[p.sku for p in choices[:5]])
+    _configurations(review, main, decisions, audit, outside)
     # Publish only counterparts actually needed by the approved boards. Complete
     # their own three choices from the same universe, keeping the closure bounded.
     active = {r["sku"] for k in allowed for r in main[k][:3]} & outside
@@ -454,6 +482,7 @@ def _review(review, extra, board, allowed, decisions, overrides):
         evidence[k] = dict(identity=extra[k][0], source_row=extra[k][1],
                            attributes=review.data["attributes"][k], passages=review.data["passages"][k])
     _annotate(review, main)
+    _evidence_notes(review, main, audit, outside)
     inverse = {k: [] for k in main}
     for sku, rows in sorted(main.items()):
         for row in rows:
