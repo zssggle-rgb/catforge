@@ -13,18 +13,21 @@ from catforge_gtm.public_contract import Competition
 from catforge_gtm.public_experts import _prepare, finish
 from catforge_gtm.public_legacy import IMPACT
 from catforge_gtm.release import load_collection
-from catforge_gtm.sku_brief import inputs, materials
+from catforge_gtm.sku_brief import inputs, materials, product_context
 from catforge_gtm.sku_competition import Study, study
 from ops.verify_sku_reports import check
 
 
-def prepare(snapshot, query):
+def prepare(snapshot, query, *, enriched=False):
     require(query.view == "sku_report" and query.category_code == snapshot.scope.category_code,
             "指定品类的单款报告查询")
     group = study(snapshot, query.own, query.peer_skus, query.channel, top_n=query.top_n)
     key, evidence = materials(snapshot, group.products)
     require(evidence, "无可用于专家分析的厂家依据")
-    return dict(identity=key, category_code=snapshot.scope.category_code, claims=inputs(evidence))
+    data = dict(identity=key, category_code=snapshot.scope.category_code, claims=inputs(evidence))
+    if enriched:
+        data["context"] = product_context(group)
+    return data
 
 
 async def replay_one(snapshot, query):
@@ -55,7 +58,7 @@ async def batch(snapshot, queries, target, mode):
         require(q.view == "sku_report" and q.category_code == snapshot.scope.category_code, "请求范围不符")
         path = target / f"{i:02}.json"
         if mode == "prepare":
-            data = prepare(snapshot, q)
+            data = prepare(snapshot, q, enriched=True)
         else:
             text, data = await replay_one(snapshot, q)
             path.with_suffix(".md").write_text(text + "\n")

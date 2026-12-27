@@ -53,9 +53,32 @@ def check(snapshot, report):
     require(units == {v.label for v in selling.values} == {u for b in selling.bundles for u in b.labels}
             and len(units) == selling.unique
             and abs(sum(b.credit for b in selling.bundles) - len(units)) < Decimal("0.000001"), "重复核算")
+    if report.context:
+        authorised = {p.sku for p in report.products}
+        require(set(report.context.specifications) == authorised, "参数范围不符")
+        for sku, specs in report.context.specifications.items():
+            sources = {(r.field, r.evidence_id, r.value.strip(), r.boundary or "")
+                       for r in snapshot.category_pack.decision_sources.get(sku, ()) if r.kind == "parameter"}
+            require(all((r.field, r.source, r.value, r.boundary) in sources for r in specs), "参数错款或越界")
+        for c in report.context.contrasts:
+            values = report.context.specifications
+            require(c.own in values[own.sku] and c.sku in authorised - {own.sku} and c.peer in values[c.sku]
+                    and c.own.unit == c.peer.unit and c.own.field == c.peer.field
+                    and c.own.boundary == c.peer.boundary, "参数口径不一致")
+        for alt in report.context.alternatives:
+            require(alt.sku in snapshot.catalog.grant.competitors - authorised, "榜外观察越界")
+            actual = sorted((r for r in snapshot.catalog.retail[alt.sku]
+                             if r.channel == book.channel and r.week in book.weeks), key=lambda r: r.week)
+            require(tuple(r.week for r in actual) == book.weeks and
+                    tuple(r.quantity for r in actual[4:]) == alt.weekly and
+                    sum(alt.weekly) == alt.current and sum(r.quantity for r in actual[:4]) == alt.previous and
+                    (sum(r.amount for r in actual[4:]) / alt.current).quantize(Decimal(".01"), ROUND_HALF_UP)
+                    == alt.price, "榜外成交复算不一致")
     if report.business:
         biz = report.business
         require({o.sku for o in biz.market} == {p.sku for p in peers}, "跟踪对象不符")
+        if biz.rivals:
+            require({r.sku for r in biz.rivals} == {p.sku for p in peers}, "角色范围不符")
         for d in biz.decisions:
             require(d.evidence and {proof[k].sku for k in d.evidence} == set(d.subjects)
                     and set(d.subjects) <= {p.sku for p in report.products}, "结论引文越界")

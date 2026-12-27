@@ -4,10 +4,11 @@ from collections import Counter, defaultdict
 
 from .catalog import canonical_hash
 from .public_contract import Scope
-from .public_report import Document, subject
-from .sku_brief import Business, Decision, TOKEN, materials, read_brief
+from .public_report import Document, price, qty, subject
+from .sku_brief import Business, Decision, TOKEN, materials, product_context, read_brief
 from .sku_competition import study
 from .sku_market import market
+from .sku_trading import roles, standing
 
 VALUE = ("主推", "守住", "加分", "门槛", "激活", "补强")
 
@@ -80,71 +81,158 @@ def _assessment(decisions, observations, count):
 
 def analyze(snap, x, names):
     key, facts = materials(snap, x.products)
-    brief = read_brief(key, facts)
+    brief = read_brief(key, facts, product_context(x))
     index = dict(x.evidence_index)
     decisions = list(_decisions(x, names, brief, facts, index))
     observations, price, detail = market(x.price_volume_analysis)
     status = _assessment(decisions, observations, len(x.competitor_roles))
-    business = Business(identity=key, model=brief.model if brief else None,
+    enriched = brief and brief.method == "choice-brief-v3"
+    if enriched:
+        for kind in ("定位", "专题", "行动"):
+            status[kind] = "有依据" if any(d.kind == kind for d in decisions) else "缺依据"
+    business = Business(method="sku-business-v3" if enriched else "sku-business-v2",
+                        rivals=tuple(roles(x, observations, decisions)), identity=key, model=brief.model if brief else None,
                         instructions=brief.instructions if brief else None, review=brief.review if brief else None,
                         assessment=status, decisions=decisions, market=observations,
                         price_action=price, trading=detail)
     risks = [d.judgment for d in decisions if d.kind == "风险"]
     risks.extend(names[o.sku] + " " + o.finding for o in observations if o.priority <= 2)
     alerts = [names[o.sku] + " " + o.escalation for o in observations if o.escalation]
-    actions = [price, *(d.action for d in decisions if d.kind in ("风险", "主推", "补强"))]
+    action_types = ("行动", "定位") if enriched else ("风险", "主推", "补强")
+    actions = [price, *(d.action for d in decisions if d.kind in action_types)]
     return x.model_copy(update=dict(evidence_index=index, business=business, risks=tuple(risks),
                                     alerts=tuple(alerts or [detail]), recommendations=tuple(dict.fromkeys(actions))))
 
 
-def _chapters(doc, x, names, groups):
+def _topic(x, groups):
+    """Choose among reviewed product disputes. Refresh against the requested channel at read time."""
     biz = x.business
+    trades = {t.sku: t for t in x.price_volume_analysis.trades[1:]}
+    product = {r.sku for r in biz.rivals if r.product == "核心产品对手"}
+    deep = {d.evidence[0] for d in groups["体验"]}
+    lead = {d.evidence[0] for d in groups["主推"]}
+
+    def score(d):
+        t = next(trades[s] for s in d.subjects if s in trades)
+        return (d.evidence[0] not in deep, t.sku not in product,
+                not (t.gap and t.gap > 0 and not t.missing), d.evidence[0] not in lead,
+                -(t.current or 0), t.sku)
+
+    return min(groups["专题"], key=score, default=None)
+
+
+def _comparison(x, names, d):
     own = x.products[0].sku
-    roles = {s: d for d in groups["对手"] for s in d.subjects if s != own}
+    claims = [x.evidence_index[k] for k in d.evidence]
+    left = next((p for p in claims if p.sku == own), None)
+    if not left:
+        return d.judgment
+    right = [names[p.sku] + "强调" + p.statement.rstrip("。") for p in claims if p.sku != own]
+    return "。".join([left.statement.rstrip("。"), *dict.fromkeys(right)]) + "。"
+
+
+def _chapters(doc, x, names, groups):
+    biz, book = x.business, x.price_volume_analysis
+    own = x.products[0].sku
+    cards = {s: d for d in groups["对手"] for s in d.subjects if s != own}
+    links = {r.sku: r for r in x.competitor_roles}
+    signals = {o.sku: o for o in biz.market}
+    rivals = biz.rivals
     rows = []
-    for o in biz.market:
-        role = roles.get(o.sku)
-        rows.append((names[o.sku], o.role, role.judgment if role else o.finding, role.action if role else o.response))
-    doc.section("一、竞争态势与跟踪对象", "本期产品对照依据各款公开承诺。按成交变化确定跟踪顺序，产品路线另作比较。",
-                ["G", "T"], ["对手", "成交观察", "为什么值得研究", "研究什么"], rows)
+    for r in rivals:
+        card = cards.get(r.sku)
+        basis = "、".join(links[r.sku].shared[:2])
+        rows.append((names[r.sku], r.product + " · " + r.commercial,
+                     card.judgment if card else "共同主打" + basis if basis else signals[r.sku].finding,
+                     card.action if card else signals[r.sku].response))
+    main = next((r for r in rivals if r.product == "核心产品对手"), None)
+    opening = "产品重点对照" + names[main.sku] + "。" if main else ""
+    if main:
+        common = links[main.sku].shared
+        if common:
+            opening += "双方都主打" + "、".join(common[:2]) + "。"
+    if rivals:
+        opening += names[rivals[0].sku] + " " + rivals[0].comparison
+    doc.section("第一章 竞争态势与跟踪对象", opening, ["G", "T", "C"],
+                ["主要竞品", "竞争角色", "对本款的主要影响", "重点研究方向"], rows)
 
-    def section(title, preface, kinds, headings):
-        entries = [d for k in kinds for d in groups[k]]
-        rows = [(("【" + d.kind + "】" if len(kinds) > 1 else "") + d.title, d.judgment, d.action)
-                for d in entries]
-        doc.section(title, preface if rows else "本组材料不足以判断这一问题。", ["G"], headings, rows)
+    risk = [(d.title, d.judgment, d.action) for d in groups["风险"]]
+    risk.extend((names[o.sku] + " · " + o.role, o.finding, o.response)
+                for o in biz.market if o.priority <= 2)
+    if x.context:
+        for p in x.context.alternatives:
+            shared = "，共同主打" + "、".join(p.shared_topics[:2]) if p.shared_topics else ""
+            rest = p.current - max(p.weekly)
+            risk.append(("补充观察 · " + p.name, "、".join(p.reasons) + shared + "。均价" + price(p.price)
+                         + "，销量由" + qty(p.previous) + "变为" + qty(p.current) + "。",
+                         "最高一周以外合计" + qty(rest) + "。"
+                         + ("核对宣传承诺的适用条件及实际安装要求。" if shared else "先查供货和活动是否集中在单周。")))
+    doc.section("第二章 产品对比与重点风险", groups["定位"][0].action if groups["定位"] else biz.price_action,
+                ["G", "T", "C"], ["风险与观察对象", "对购买选择的影响", "应对措施"], risk)
 
-    critical = [(names[o.sku] + " · " + o.role, o.finding, o.response)
-                for o in biz.market if o.priority in (0, 1)]
-    product_risks = [(d.title, d.judgment, d.action) for d in groups["风险"]]
-    doc.section("二、产品对比与重点风险", "哪些购买理由容易被对手替代？" if product_risks else
-                "本次仅列有据可查的成交压力。", ["G", "T"],
-                ["竞争风险", "对选择的影响", "优先应对"], product_risks + critical)
-    section("三、核心用户需求与购买依据", "选购时，哪些问题需要给出更具体的回答？", ["需求"],
-            ["选购问题", "各家如何回应", "我品应当怎么讲"])
-    if groups["体验"]:
-        first = groups["体验"][0]
-        anchor = next(x.evidence_index[r] for r in first.evidence if x.evidence_index[r].sku == own)
-        doc.section("四、使用过程与维护负担", "我品强调" + anchor.statement.rstrip("。") + "。"
-                    + "建议这样对比双方的实际使用体验。" + first.action,
-                    ["G"], ["对手与方案", "对手承诺解决什么问题"],
-                    [(d.title, d.judgment) for d in groups["体验"]])
-    else:
-        doc.section("四、使用过程与维护负担", "现有资料不足以复原双方的操作差异。", ["G"])
-    section("五、用户价值与卖点称重", "首屏先讲什么，哪些价值需要守住，哪些值得进一步投入？", VALUE,
-            ["传播或产品优先级", "竞争依据", "落实方式"])
-    section("六、组合优势与卖点协同", "哪些技术和效果应该合在一起讲，才能回应同一个购买顾虑？", ["组合"],
-            ["购买理由", "为什么要放在一起", "建议演示"])
-    doc.section("七、量价对比与竞争变化", biz.trading + biz.price_action, ["T"],
-                ["竞品", "本期表现", "经营判断"],
-                [(names[o.sku], o.finding, o.response) for o in biz.market])
-    actions = [("渠道", names[o.sku], o.escalation) for o in biz.market if o.escalation]
-    for kind, team in (("主推", "营销"), ("风险", "产品"), ("补强", "产品与研发")):
-        actions += [(team, d.title, d.action) for d in groups[kind]]
-    if not actions:
-        actions = [("渠道", names[o.sku], o.response) for o in biz.market[:1]]
-    doc.section("八、观察预警与行动建议", "近期先做什么，哪些变化出现后再调整策略？", ["G", "T"],
-                ["建议负责人", "关注事项", "行动或触发条件"], actions)
+    needs = [(d.title, x.evidence_index[d.evidence[0]].statement, d.judgment, d.action)
+             for d in groups["需求"] if x.evidence_index[d.evidence[0]].sku == own]
+    pitches = list(dict.fromkeys(d.title for k in ("主推", "守住", "加分") for d in groups[k]))
+    doc.section("第三章 核心用户需求与购买依据",
+                "本款的主要购买理由是" + "、".join(pitches) + "。" if pitches else "本款与各家公开的选购承诺见第一章。",
+                ["G"], ["用户选购问题", "本款回应", "对手如何回应", "应讲清的差异"], needs)
+
+    topic = _topic(x, groups)
+    deep = groups["体验"]
+    focus = topic or next(iter(deep), None)
+    body, paths = "本组尚缺同一场景下的双边承诺。", []
+    if focus:
+        anchor = focus.evidence[0]
+        left = x.evidence_index[anchor]
+        question = next((d.title for d in groups["需求"] if d.evidence[0] == anchor), "")
+        body = (topic.title + " " + topic.judgment if topic else question) + " 本款承诺" + left.statement.rstrip("。") + "。"
+        for d in deep:
+            if d.evidence[0] == anchor:
+                paths.append((d.title, d.judgment))
+        if topic and not paths:
+            paths.append(("两款产品的选择条件", _comparison(x, names, topic)))
+        if x.context:
+            subjects = {s for d in [focus, *deep] if d.evidence[0] == anchor for s in d.subjects}
+            for c in x.context.contrasts:
+                if c.sku in subjects and c.own.label in (body + question + "".join(left.passages)):
+                    paths.append((c.own.label, "本款 " + c.own.display() + "，" + names[c.sku] + " " +
+                                  c.peer.display() + ("。" + c.own.boundary if c.own.boundary else "")))
+        paths.append(("现款竞争重点" if topic else "建议核实的使用差异", focus.action))
+        for d in groups["行动"]:
+            if d.evidence == focus.evidence:
+                paths.append(("产品投入条件", d.judgment))
+    doc.section("第四章 核心卖点竞争力分析", body, ["G", "C"], ["竞争焦点", "方案差异与产品取舍"], paths)
+
+    sections = {"主推": "5.1 优先投入", "守住": "5.1 重点防守", "加分": "5.1 场景加分",
+                "门槛": "5.2 门槛卖点", "激活": "5.3 待激活卖点", "补强": "5.4 竞品优势与补强顺序"}
+    values = []
+    for kind, title in sections.items():
+        for d in groups[kind]:
+            rationale = _comparison(x, names, d) if kind in ("主推", "守住", "加分") else d.judgment
+            values.append((title, d.title, rationale, d.action))
+    if pitches:
+        values.append(("5.5 详情页首屏", "购买理由顺序", "、".join(pitches[:3]),
+                       groups["主推"][0].action if groups["主推"] else "突出对应的实际使用场景。"))
+    doc.section("第五章 用户价值分析与卖点称重", groups["定位"][0].judgment if groups["定位"] else
+                "本款优先突出" + pitches[0] + "。" if pitches else "暂无足够依据确定传播优先级。",
+                ["G"], ["投入顺序", "卖点", "竞争依据", "业务建议"], values)
+    bundles = [(d.title, _comparison(x, names, d), d.judgment, d.action) for d in groups["组合"]]
+    doc.section("第六章 组合优势与卖点协同", "围绕“" + bundles[0][0] + "”优先说明连续使用时的便利。"
+                if bundles else "现有承诺适合按单项功能比较，暂不主张组合领先。",
+                ["G"], ["使用场景与组合", "双方承诺", "对手的替代方案", "建议展示方式"], bundles)
+    doc.section("第七章 量价对比与竞争变化", standing(book) + biz.trading + biz.price_action, ["T"],
+                ["主要竞品", "成交与价差变化", "竞争判断及销售额情景"],
+                [(names[r.sku], r.comparison, r.implication) for r in rivals])
+    actions = [("本期渠道", names[o.sku], o.response) for o in biz.market if o.priority <= 2]
+    if not actions and rivals:
+        actions.append(("本期渠道", names[rivals[0].sku], signals[rivals[0].sku].response))
+    actions.extend((d.title, "对照" + "、".join(names[s] for s in d.subjects if s != own), d.action)
+                   for d in groups["行动"])
+    if groups["定位"]:
+        actions.append(("本期商品页", groups["定位"][0].title, groups["定位"][0].action))
+    actions.extend(("持续观察", names[o.sku], o.escalation) for o in biz.market if o.escalation)
+    doc.section("第八章 观察预警与行动建议", biz.price_action, ["G", "T"],
+                ["处理顺序", "对象与条件", "行动与预警"], actions)
 
 
 def document(snap, q):
@@ -158,14 +246,20 @@ def document(snap, q):
     scope = Scope(category_code=q.category_code, channels=[q.channel], previous=(b.weeks[0], b.weeks[3]),
                   current=(b.weeks[4], b.weeks[-1]), last_week=b.weeks[-1], signal=b.weeks[-3:])
     peers = [subject(snap.catalog.products[p.sku], "competitor") for p in x.products[1:]]
-    key = biz.market[0]
+    key = next(o for o in biz.market if o.sku == biz.rivals[0].sku)
     summary = (names[key.sku] + " " + key.finding if key.priority < 9 else "") + biz.price_action
-    if groups["主推"]:
+    focal = next((r for r in biz.rivals if r.product == "核心产品对手"), None)
+    if focal and focal.sku != key.sku:
+        summary = "产品重点对照" + names[focal.sku] + "。" + summary
+    if groups["定位"]:
+        summary = groups["定位"][0].judgment + " " + summary
+    elif groups["主推"]:
         lead = groups["主推"][0]
         summary = "主推“" + lead.title + "”。" + lead.judgment + summary
-    doc = Document(f"{x.products[0].name} 竞品洞察分析 · {q.channel}", summary, scope,
+    doc = Document(f"{x.products[0].name} 竞品分析报告 · {q.channel}", summary, scope,
                    dict(related_competitors=peers, related_competitors_count=len(peers)), dict(sku_report=x))
     doc.cite("G", "所选产品的购买理由、厂家承诺与对照依据", [biz.identity, biz.review, biz.decisions, x.evidence_index])
+    doc.cite("C", "授权参数及补充观察机型", [x.context, biz.rivals])
     doc.cite("T", "同渠道成交与固定样本", [snap.weekly_edition.version, b])
     if groups["风险"]:
         doc.add("重点风险", groups["风险"][0].judgment, "G", confidence="conditional")
@@ -173,9 +267,14 @@ def document(snap, q):
         doc.add("传播取舍", groups["主推"][0].action, "G", confidence="conditional")
     watch = next((o for o in biz.market if o.sku != key.sku and o.priority <= 2), None)
     doc.add("观察预警", names[watch.sku] + " " + watch.finding if watch else x.alerts[0], "T", confidence="conditional")
-    if groups["风险"]:
-        doc.add("建议先做", groups["风险"][0].action, "G", confidence="conditional")
+    immediate = groups["行动"] or groups["风险"]
+    if immediate:
+        doc.add("建议先做", immediate[0].action, "G", confidence="conditional")
     _chapters(doc, x, names, groups)
+    if biz.method == "sku-business-v3":
+        topic = _topic(x, groups)
+        if not groups["定位"] or not topic or not any(d.evidence == topic.evidence for d in groups["行动"]):
+            doc.gap("当前专题缺少可相互核对的产品定位或投入建议。")
     if not biz.review:
         doc.gap("本组产品尚无匹配的专家复核结果，仅提供可核实的购买理由和成交观察。")
     elif biz.assessment["跟踪对象"] != "有依据":

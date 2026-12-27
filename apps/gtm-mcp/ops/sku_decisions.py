@@ -24,6 +24,14 @@ def wording(s):
     return s.replace("只讲", "单讲")
 
 
+def compatible(a, b):
+    """Explicitly exclusive modes veto a proposal even after human/model review."""
+    def modes(row):
+        return set(re.findall(r"仅(?:在|限)?([^，。；、\s]{1,10}模式)", " ".join([row[2], *row[3]])))
+    left, right = modes(a), modes(b)
+    return not (left and right and left.isdisjoint(right))
+
+
 def compile_choices(identity, claims, notes, model):
     plan, matches, advice, repeated, review, outside = notes
     claims = {k:v for k,v in claims.items() if k not in outside}
@@ -64,6 +72,9 @@ def compile_choices(identity, claims, notes, model):
             return
         rows.append(item)
 
+    blocked = review.get("不同对象", {})
+    same = review.get("同一结果", {})
+    known = set(review.get("本款已具备", []))
     for k, topic in plan.get("逐项", {}).items():
         if k not in own or not isinstance(topic, list) or len(topic) != 5 or not isinstance(topic[2], list):
             continue
@@ -73,7 +84,7 @@ def compile_choices(identity, claims, notes, model):
         checks[k] = (wording(q), wording(name) or label(k), wording(trial), wording(suggestion))
         # Independent recall. An unmatched passage is usable for a separate question, not as an equivalent.
         checked = evidence(matches.get("对照", {}).get(k, []))
-        related[k] = unique(r for r in evidence(proposed) if r in checked)
+        related[k] = unique(r for r in evidence(proposed) if r in checked and r not in blocked.get(k, ()))
 
     priorities = [plan.get(k) for k in ("主推", "守住", "深挖", "加分")]
     alternate = repeated.get("主推")
@@ -82,15 +93,19 @@ def compile_choices(identity, claims, notes, model):
     if (chosen in candidates and chosen in core and chosen in checks and related[chosen]
             and not set(related.get(priorities[0], [])).intersection(related.get(alternate, []))):
         priorities.insert(0, chosen)
-    order = unique(k for k in priorities + core if k in checks and related[k])
+    additional = sorted(k for k in review.get("关键辅助", []) if k in checks and k not in core)
+    order = unique(k for k in priorities + core + additional if k in checks and related[k])
     focus = [k for k in order if k in core]
     lead = focus[0] if focus else None
     guard = focus[1] if len(focus) > 1 else None
-    deep = plan.get("深挖")
-    if deep not in order:
-        deep = guard or lead
+    deep = next((k for k in (review.get("专题"), plan.get("深挖"), lead) if k in focus), None)
     extra = plan.get("加分")
-    additions = unique(r for r in evidence(plan.get("补强", [])) if r not in exclude)
+    def already_offered(r):
+        return r in known or any(fact(k) == fact(r) or
+               set(claims[k][3]).intersection(claims[r][3]) and label(k) == label(r)
+               for k in claims if side(k) == "P0")
+
+    additions = unique(r for r in evidence(plan.get("补强", [])) if r not in exclude and not already_offered(r))
     opportunities = {row[0]: row[1:] for row in matches.get("新意", [])
                      if isinstance(row, list) and len(row) == 3 and row[0] in claims and side(row[0]) in peers
                      and row[0] not in exclude}
@@ -137,7 +152,7 @@ def compile_choices(identity, claims, notes, model):
     for k in impact[:3]:
         groups = by_peer(k)
         first = min(groups, key=lambda p: (p in used, not set(groups[p]).intersection(additions),
-                                           -len(groups[p])))
+                                           not any(claims[r][0] == "核心" for r in groups[p]), p))
         used.add(first)
         rr = sorted(groups[first], key=lambda r: claims[r][0] != "核心")[:2]
         alternatives = "、".join(label(r) for r in rr)
@@ -154,7 +169,7 @@ def compile_choices(identity, claims, notes, model):
         common_refs = {r for row in matches.get("共同", []) if len(row) == 3 and row[1] == deep
                        for r in evidence(row[2])}
         for r in evidence(matches.get("对照", {}).get(deep, [])):
-            if side(r) not in visible and (r in additions or r in common_refs):
+            if side(r) not in visible and r not in blocked.get(deep, ()) and (r in additions or r in common_refs):
                 visible[side(r)].append(r)
         for peer, rr in visible.items():
             refs = rr[:2]
@@ -162,41 +177,37 @@ def compile_choices(identity, claims, notes, model):
                  "。".join(fact(r) for r in refs) + "。", checks[deep][2], [deep, *refs])
 
     for kind, k in (("主推", lead), ("守住", guard), ("加分", extra)):
-        if k not in checks or kind == "加分" and k in (lead, guard):
+        if k not in order or kind == "加分" and k in (lead, guard):
             continue
         pitch, refs = priority(k), [k, *related[k][:2]]
         if kind == "主推" and chosen in candidates and chosen in core and (chosen == lead or
                 set(related.get(chosen, ())).intersection(related[lead])):
             pitch = wording(review.get("主张")) or pitch
-            refs += [chosen, *focus]
+            refs += [chosen]
         emit(kind, label(k), f"{fact(k)}。", pitch, refs)
     for k in focus:
         for row in matches.get("共同", ()):
             if not isinstance(row, list) or len(row) != 3 or row[1] != k:
                 continue
-            rr = unique(r for r in evidence(row[2]) if r in related[k])
+            rr = unique(r for r in evidence(row[2]) if r in related[k] and
+                        ("同一结果" not in review or r in same.get(k, [])) and compatible(claims[k], claims[r]))
             if len({side(r) for r in rr}) < 2:
                 continue
             # Do not accept the model's possibly stronger joint result; expose the comparison axis.
-            selected = [lst[0] for lst in by_peer(k).values() if lst[0] in rr]
+            selected = list({side(r): r for r in reversed(rr)}.values())
             if len(selected) < 2:
                 continue
-            if k in (guard, lead) and len(focus) > 2 and any(
-                    r[1] not in (lead, guard) and r[1] in focus and
-                    len({side(t) for t in evidence(r[2]) if t in related[r[1]]}) >= 2
-                    for r in matches.get("共同", ()) if len(r) == 3):
-                continue
-            emit("门槛", label(k), "、".join(side(r) for r in selected) + "也在回应这一选购顾虑。"
+            emit("门槛", wording(row[0]) or label(k), "、".join(side(r) for r in selected) + "也在回应这一选购顾虑。"
                  + "例如" + side(selected[0]) + "强调" + fact(selected[0]) + "。",
                  checks[k][3] or priority(k), [k, *selected])
             break
 
-    for k in unique([lead, deep]):
-        if k not in checks:
+    for k in unique(review.get("激活", [lead, deep])):
+        if k not in checks or not related[k]:
             continue
         phrases = tradeoffs.get(k, [])
         question = (wording(phrases[1]) if len(phrases) == 2 else "") or checks[k][0]
-        emit("激活", label(k), "导购可以先问“" + question + "”", checks[k][2], [k])
+        emit("激活", label(k), question, checks[k][2], [k, *related[k][:1]])
 
     for r in additions:
         next_step = wording(advice.get("借鉴", {}).get(r))
@@ -215,16 +226,28 @@ def compile_choices(identity, claims, notes, model):
         if frozenset((a, b)) in paired:
             continue
         paired.add(frozenset((a, b)))
-        shared = set(related[a]) & set(related[b])
+        if not compatible(claims[a], claims[b]) or fact(a) == fact(b):
+            continue
         title = label(a) + "与" + label(b)
-        if shared:
-            r = sorted(shared)[0]
-            emit("组合", title, f"{side(r)}也以{label(r)}回应这两项顾虑。建议放在同一场景中比较。",
-                 wording(action), [a, b, r])
+        proofs = review.get("组合对照", {}).get(str(i), [])
+        if "组合对照" not in review:
+            proofs = [[r, r] for r in sorted(set(related[a]) & set(related[b]))]
+        seen = set()
+        for pair_refs in proofs:
+            if not isinstance(pair_refs, list) or len(pair_refs) != 2:
+                continue
+            r, s = pair_refs
+            if r not in related[a] or s not in related[b] or side(r) != side(s) or side(r) in seen:
+                continue
+            if not all(compatible(claims[x], claims[y]) for x, y in ((r, s), (a, r), (b, s))):
+                continue
+            seen.add(side(r))
+            alternative = "、".join(unique([label(r), label(s)]))
+            emit("组合", title, f"{side(r)}也通过{alternative}回应这两项顾虑。", wording(action), [a, b, r, s])
     # A single buying reason can already connect a mechanism and its outcome.
     # Keep it intact rather than pairing unrelated features merely to fill the chapter.
     presented = {k for row in rows if row.kind == "组合" for k in row.refs}
-    for k in unique([lead, deep, guard]):
+    for k in ([] if "组合对照" in review else unique([lead, deep, guard])):
         if k not in checks or k in presented or len(claims[k][3]) < 2:
             continue
         if sum(r.kind == "组合" for r in rows) >= 2:
