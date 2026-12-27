@@ -1,4 +1,4 @@
-"""Product substitution trial, independent of graph admission and price monitoring."""
+"""Product substitution by use, independent of graph admission and price monitoring."""
 from collections import defaultdict
 from dataclasses import dataclass
 from math import isfinite, log

@@ -1,4 +1,4 @@
-"""Translate confirmed product attributes to comparable buying uses for the trial."""
+"""Translate confirmed product attributes to comparable buying uses."""
 from dataclasses import dataclass
 import re
 
