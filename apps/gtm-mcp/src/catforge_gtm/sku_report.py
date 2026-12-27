@@ -227,7 +227,7 @@ def _chapters(doc, x, names, groups):
              for d in groups["需求"] if x.evidence_index[d.evidence[0]].sku == own]
     pitches = list(dict.fromkeys(d.title for k in ("主推", "守住", "加分") for d in groups[k]))
     if not needs:
-        for p in x.products:
+        for p in sorted(x.products, key=lambda product: (product.sku != own, product.sku)):
             facts = x.context.specifications.get(p.sku, ()) if x.context else ()
             known = [f.label + " " + f.display() for f in facts if "上市" not in f.label][:5]
             if known:
