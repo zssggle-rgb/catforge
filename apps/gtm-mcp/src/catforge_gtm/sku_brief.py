@@ -92,6 +92,18 @@ def validate_rows(rows, claims):
             peer, = sides - {"P0"}
             require(peer not in seen, "重复机型")
             seen.add(peer)
+    reviewed = {r.refs for r in rows if r.kind == "专题"}
+    featured = {r.refs[0] for r in rows if r.kind == "主推"}
+    for row in rows:
+        if row.kind in EDITORIAL:
+            require(len(row.refs) == 2 and row.refs[0].startswith("P0."), "审阅依据不完整")
+            require(any(r.kind in {"需求", "风险", "体验", "对手"} and r.refs[0] == row.refs[0] and
+                        row.refs[1] in (r.refs[1:2] if r.kind == "对手" else r.refs[1:]) for r in rows),
+                    "审阅未绑定已核对的双边依据")
+            if row.kind == "行动":
+                require(row.refs in reviewed, "行动缺少对应专题")
+            if row.kind == "定位":
+                require(row.refs[0] in featured, "定位与主推不一致")
     return seen
 
 

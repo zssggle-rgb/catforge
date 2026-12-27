@@ -50,6 +50,18 @@ def comparison(book, peer, status):
             conclusion.append(f"剔除双方{book.peak_week}后，{'对方' if rest > 0 else '本款'}仍领先{qty(abs(rest))}。")
         else:
             conclusion.append(f"剔除双方{book.peak_week}后销量持平。")
+    # A rival's surge can fall in a different week. Remove that same week on
+    # both sides and never compare two independently trimmed periods.
+    if peer.current and len(peer.weekly_units) == len(own.weekly_units) == len(book.weeks) == 8:
+        recent = peer.weekly_units[-4:]
+        if None not in recent and max(recent)*2 > peer.current:
+            offset = recent.index(max(recent)) + 4
+            week = book.weeks[offset]
+            if week != book.peak_week and own.weekly_units[offset] is not None:
+                their_rest = peer.current - max(recent)
+                our_rest = own.current - own.weekly_units[offset]
+                conclusion.append(f"对方过半销量集中于{week}。双方同时剔除该周，"
+                                  f"对方售出{qty(their_rest)}，本款售出{qty(our_rest)}。")
     if peer.latest is not None and own.latest is not None and peer.latest != own.latest:
         conclusion.append(f"末周{'对方' if peer.latest > own.latest else '本款'}多售{qty(abs(peer.latest-own.latest))}。")
     if peer.pressure == "watch" and weakening(peer) and weakening(own):

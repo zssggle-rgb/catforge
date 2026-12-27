@@ -240,3 +240,51 @@ def test_nonpromoted_reverse_evidence_blocks_new_development():
     assert any(r.kind == "补强" for r in compile_sample(claims, notes).rows)
     brief, _ = compile_choices("a"*64, claims, notes, "mock", {"P1": {"本款已回应": pairs}})
     assert not any(r.kind == "补强" for r in brief.rows)
+
+
+def test_different_rival_peak_must_be_removed_on_both_sides():
+    book = ledger(trade("B", 140, 105, weekly_units=[20]*4+[100, 10, 20, 10]))
+    x = Obj(price_volume_analysis=book, competitor_roles=[role("B", 2)])
+    row, = roles(x, market(book)[0])
+    assert "26W05" in row.implication and "对方售出40 台，本款售出80 台" in row.implication
+    missing = ledger(trade("B", 140, 105, weekly_units=[20]*4+[100, None, 20, 10]))
+    x.price_volume_analysis = missing
+    row, = roles(x, market(missing)[0])
+    assert "26W05" not in row.implication
+
+
+def test_factory_build_and_read_rejects_orphan_investment(tmp_path, monkeypatch):
+    import json
+    from ops import sku_plan
+    from ops.sku_editor import EDITOR
+    from catforge_gtm.sku_brief import validate_rows
+    claims, notes = plan()
+    prepared = tmp_path / "inputs"
+    prepared.mkdir()
+    data = dict(identity="a"*64, category_code="OTHER", claims=claims, context={"P0": {"参数": []}})
+    (prepared / "00.json").write_text(json.dumps(data))
+    def client(cache, model):
+        cache.mkdir(exist_ok=True)
+        def ask(task, payload):
+            assert model == "synthetic" and "category_code" not in payload
+            if task == sku_plan.PLAN:
+                assert payload == claims
+                return notes[0]
+            if task == sku_plan.ALIGN:
+                return notes[1]
+            if task == sku_plan.ADVICE:
+                return notes[2]
+            if task == sku_plan.REVIEW:
+                return notes[4]
+            if task == sku_plan.SCOPE:
+                return {"其他商品": {}}
+            assert task == EDITOR
+            return {"结论": [["行动", "计划", "需要额外操作", "升级控制", "P0.H1", "P1.H1", "自动干燥", "自动干燥"]]}
+        return ask
+    monkeypatch.setattr(sku_plan, "client", client)
+    bundle = sku_plan.compile_directory(prepared, tmp_path/"out", "synthetic", 1)
+    item = Bundle.model_validate_json(bundle.read_bytes()).items["a"*64]
+    assert item.method == "choice-brief-v3" and not any(r.kind == "行动" for r in item.rows)
+    injected = Entry(kind="行动", title="计划", judgment="需要额外操作", action="升级控制", refs=["P0.H1", "P1.H1"])
+    with pytest.raises(ValueError, match="行动缺少对应专题"):
+        validate_rows([*item.rows, injected], claims)
