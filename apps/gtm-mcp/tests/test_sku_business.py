@@ -14,7 +14,9 @@ from ops.sku_decisions import compile_choices
 from ops.sku_plan import outside, suggest, review
 from ops.sku_business_batch import generate, prepare, replay_one
 from test_category_pack import CODE
-from test_sku_competition import bound  # noqa: F401
+import test_sku_competition
+
+bound = test_sku_competition.bound
 
 
 def query():
@@ -150,3 +152,49 @@ def test_change_one_market_input_changes_decision(bound, gap, previous_gap, pric
                                         gap=gap, previous_gap=previous_gap, pressure="no_sustained_signal"))
     assert observe(own, peer, (peer,)).role == expected
     assert market(book)[0][0].role == "连续竞争压力"
+
+
+def test_v3_mcp_client_and_factory_agree_on_review_and_version(bound, tmp_path, monkeypatch):
+    from catforge_gtm.public_api import public_application
+    from catforge_gtm.public_legacy import IMPACT
+    from ops.sku_editor import integrate
+    from test_public_api import ask, session
+
+    q = query()
+    key, _, path = make_pack(bound, tmp_path, monkeypatch)
+    base = Bundle.model_validate_json(path.read_bytes()).items[key]
+    prepared = prepare(bound, q, enriched=True)
+    a, b = base.rows[0].refs
+
+    def editor(_, data):
+        pair = [a, b, "柜门齐平", "柜门齐平"]
+        return {"结论": [["定位", "装修", "P1也承诺柜门齐平", "展示柜体净深", *pair],
+                       ["专题", "安装后能否齐平", "双方均有平嵌承诺", "列出安装条件", *pair],
+                       ["行动", "产品评审", "若旧柜限制开门", "评估铰链行程", *pair]]}
+
+    updated, _, rejected = integrate(base, prepared, [{}], editor)
+    assert not rejected
+
+    def bind(item):
+        path.write_text(Bundle(items={key: item}).model_dump_json())
+        monkeypatch.setenv("CATFORGE_SKU_BRIEFS_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+
+    async def run():
+        bind(updated)
+        _, offline = await replay_one(bound, q)
+        app = public_application({CODE: bound}, "fixture")
+        async with app.router.lifespan_context(app):
+            async with session(app, "1.3") as (client, _, _):
+                params = dict(own="A", view="sku_report", channel="电商", category_code=CODE)
+                brief = await ask(client, IMPACT, **params)
+                full = await ask(client, IMPACT, **params, analysis_id=brief["analysis_id"],
+                                 version=brief["version"], detail="full")
+                assert full["data"]["sku_report"] == offline["data"]["sku_report"]
+                assert full["data"]["sku_report"]["business"]["method"] == "sku-business-v3"
+                assert full["report"]["sections"] == offline["report"]["sections"]
+                bind(updated.model_copy(update={"binding": "0"*64}))
+                partial = await ask(client, IMPACT, **params, detail="full")
+                assert partial["status"] == "partial" and partial["analysis_id"] != full["analysis_id"]
+                assert partial["data"]["sku_report"]["business"]["review"] is None
+
+    asyncio.run(run())
