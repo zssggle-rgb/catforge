@@ -90,7 +90,7 @@ def configuration(category):
     return Config(catalog, facts, model, tables)
 
 
-def export_sql(cfg, weeks):
+def export_sql(cfg, weeks, *, models=()):
     """Use psql -XqAt -v ON_ERROR_STOP=1. No credentials, paths or mutable SQL in the extract."""
     require(weeks and len(set(weeks)) == len(weeks), "Missing or duplicate week")
     labels = sorted(weeks)
@@ -98,6 +98,8 @@ def export_sql(cfg, weeks):
     tables = {k: ident(cfg.tables[k]) for k in ACTIVE}
     fields = {k: ", ".join(ident(f) for f in cfg.catalog["sources"][k]["fields"]) for k in ACTIVE}
     pool = f"SELECT {fields['scope']} FROM {tables['scope']} WHERE {roster_filter(cfg)}"
+    if models:
+        pool += " AND model_code IN (" + ",".join(map(literal, sorted(models))) + ")"
     where = f"model_code IN (SELECT model_code FROM ({pool}) roster)"
     weekly = (f"SELECT * FROM {tables['retail']} WHERE {where} AND "
               f"(dt_year::int, dt_week::int) IN ({periods})")

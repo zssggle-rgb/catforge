@@ -110,13 +110,27 @@ def inputs(site, plan, entry, anchor, *, reassigned=()):
 def prepare(site, plan, entry, anchor, run, *, reassigned=()):
     """Publish a restricted projection and retain the full product graph inside the factory."""
     from peer_board import Review, verify
+    from weekly_inputs import pinned
+    from .board_decisions import apply_selections, query_members
     from run import fingerprint
 
     data, allowed = inputs(site, plan, entry, anchor, reassigned=reassigned)
     source = data["graph"]
     code = entry["category_code"]
+    pin = anchor.get("board_review")
+    decisions = pinned(pin) if pin else {}
+    members = {}
+    if pin:
+        require(decisions.get("schema") == "board-decisions-v1" and decisions.get("review_status") == "approved"
+                and decisions["reference"] and all(decisions[key] == source["scope"][key]
+                for key in ("category_code", "project_id")), "竞品审核依据或范围不符")
+        src = plan["categories"][code]["release"]
+        members, nodes = query_members(site, code, decisions["monitor"], allowed, data, src, run)
+        data["prices"].update(prices(nodes, source["tracking"]["weeks"][-4:]))
     reviewer = Review(data)
     board, first = reviewer.publish(allowed)
+    reviewed = apply_selections(reviewer, board, decisions.get("selections", {}), allowed)
+    allowed.update(members)
     verify(board, source, allowed)
     after = reviewer.audit(board["main"])
     directory = run / "product-boards" / code
@@ -125,8 +139,10 @@ def prepare(site, plan, entry, anchor, run, *, reassigned=()):
                   pack=entry["pack"]["sha256"], program=(Path(__file__).resolve().parents[2] /
                   "SOURCE_COMMIT").read_text().strip(), attributes=fingerprint(data["attributes"]),
                   roles=fingerprint(data["scope"]), tracking=board)
+    if pin:
+        record.update(approval=pin["sha256"], query_members=members)
     release.atomic(directory / "board.json", record)
-    release.atomic(directory / "verification.json", dict(before=first, after=after))
+    release.atomic(directory / "verification.json", dict(before=first, after=after, reviewed=reviewed))
     keys = sorted(allowed)
     scoped = dict(weeks=board["weeks"], main={k: board["main"][k] for k in keys},
                   tracked_by={k: [j for j in board["tracked_by"][k] if j in allowed] for k in keys})
@@ -164,6 +180,8 @@ def validate(entry, state=None):
         require(folder.resolve() == folder and folder.is_relative_to(state), "竞品来源目录错误")
         full = checked(folder / "board.json", current["factory"])
         require(full["pack"] == entry["pack"]["sha256"] and full["scope"] == current["scope"]
+                and full.get("approval") == current.get("approval")
+                and full.get("query_members") == current.get("query_members")
                 and all(full["tracking"]["main"][k] == rows for k, rows in tracking["main"].items()),
                 "正式投影与机型池竞品不符")
         verify(full["tracking"], graph, set(tracking["main"]))
@@ -176,4 +194,12 @@ def daily_check(ref, categories, state):
     entries = pinned(ref)["entries"]
     require({e["category_code"] for e in entries if e.get("board")} == set(categories),
             "竞品榜缺失品类")
-    return dict(registry=ref, categories={e["category_code"]: validate(e, state) for e in entries})
+    results = {}
+    for entry in entries:
+        code = entry["category_code"]
+        results[code] = validate(entry, state)
+        anchor = categories[code].get("board_review")
+        if anchor:
+            pinned(anchor)
+            require(pinned(entry["board"]).get("approval") == anchor["sha256"], "竞品审核批准版本已变化")
+    return dict(registry=ref, categories=results)
