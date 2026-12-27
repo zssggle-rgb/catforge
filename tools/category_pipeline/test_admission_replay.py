@@ -1,11 +1,19 @@
 """Truncated model responses must not silently remove any SKU evidence."""
 import unittest
 
+from field_order import allowance
 from need_review import _flags
 from value_induction import _align
 
 
 class AdmissionReplayTests(unittest.TestCase):
+    def test_pilot_and_full_share_the_current_population_ceiling(self):
+        self.assertEqual(allowance(41, 32, 416, 0), 22)
+        self.assertEqual(allowance(41, 416, 416, 7), 34)
+        for args in ((42, 416, 416, 0), (41, 417, 416, 0), (41, 416, 416, 41)):
+            with self.assertRaises(ValueError):
+                allowance(*args)
+
     def test_alignment_renumbers_both_subsets(self):
         def request(_, instruction, data):
             if len(data["rows"]) > 1:

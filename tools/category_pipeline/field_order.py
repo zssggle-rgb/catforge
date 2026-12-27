@@ -92,13 +92,24 @@ def approved(cfg, order, workspace):
     return files, sum(v for k, v in rp["usage"]["calls"].items() if not k.endswith("_reused"))
 
 
+def budget_ceiling(count):
+    return 20 + (count + 19) // 20
+
+
+def allowance(budget, selected, population, used):
+    # The signed total is shared by pilot and full. The pilot itself remains
+    # bounded by its sample size and every pilot call counts toward the total.
+    require(0 < selected <= population and 1 <= budget <= budget_ceiling(population)
+            and 0 <= used < budget, "预算或范围越界")
+    return min(budget, budget_ceiling(selected)) - used
+
+
 def execute(plan, checksum, agent, workspace):
     cfg = read(plan, checksum)
     run = identifier(cfg["run_id"])
     require(cfg["program_sha256"] == program_hash() and cfg["action"] == ACTION, "动作或版本不符")
     # A plan must still explicitly fund the additional source reviews.
-    require(1 <= cfg["budget"] <= 20 + (len(cfg["skus"]) + 19) // 20
-            and 1 <= cfg["workers"] <= 6, "预算或并发越界")
+    require(1 <= cfg["workers"] <= 6, "并发越界")
     data = inputs(cfg, workspace)
     full = data["docs"].keys() == data["values"]["sources"].keys()
     pipeline = fingerprint([cfg[k] for k in ("program_sha256", "evidence_plan_sha256",
@@ -106,13 +117,14 @@ def execute(plan, checksum, agent, workspace):
     order = dict(action=ACTION, run_id=run, stage="full" if full else "pilot",
                  pipeline=pipeline, plan_sha256=checksum, count=len(data["docs"]))
     seed, used = approved(cfg, order, workspace)
+    limit = allowance(cfg["budget"], len(data["docs"]), len(data["values"]["sources"]), used)
     out = plan.parent / "purposes" / run
     folder = plan.parent / "orders" / run
     with isolated(folder), isolated(out):
         request = submit(agent, workspace, folder, run, "order", order, task=TASK)
         require(read(request) == order, "登记不一致")
         chain_order._register(out, order)
-        ask = comparison_order.bounded(data["model"], out / "calls", cfg["budget"] - used, cfg.get("prior"))
+        ask = comparison_order.bounded(data["model"], out / "calls", limit, cfg.get("prior"))
         if seed:
             data["accepted"] = seed["audit"]
         graph = field_links.generate(data, ask, cfg["workers"])
@@ -132,8 +144,7 @@ def execute(plan, checksum, agent, workspace):
             files[name] = digest(target)
         usage = claim_order.usage(out / "calls")
         fresh = sum(v for k, v in usage["calls"].items() if not k.endswith("_reused"))
-        require(program_hash() == cfg["program_sha256"] and used + fresh
-                <= cfg["budget"], "程序变化或调用越界")
+        require(program_hash() == cfg["program_sha256"] and fresh <= limit, "程序变化或调用越界")
         rp = dict(order=order, scope=data["scope"], status="candidate", skus=sorted(data["docs"]),
                   brands=sorted({x["identity"]["brand"] for x in data["docs"].values()}),
                   files=files, counts=counts, usage=usage, pilot_calls=used)

@@ -122,7 +122,19 @@ class Job:
             cfg.update(budget=module.budget_ceiling(size), workers=old["workers"])
         elif i == 5:
             bind("evidence_plan", 4, "evidence_manifest_sha256")
-            cfg.update(budget=old["budget"], workers=old["workers"])
+            cfg.update(budget=module.budget_ceiling(len(keys)), workers=old["workers"])
+            archive = self.root / "resume"
+            if (archive / "p5").exists():
+                for phase in ("p5", "f5"):
+                    prior = read(archive / phase / "plan.json")
+                    require(prior["evidence_manifest_sha256"] == cfg["evidence_manifest_sha256"]
+                            and prior["evidence_plan_sha256"] == cfg["evidence_plan_sha256"],
+                            "Mismatched purpose review source")
+                    calls = archive / phase / "purposes" / identifier(prior["run_id"]) / "calls"
+                    files = list(calls.glob("*.json"))
+                    cfg["budget"] -= sum(not read(p).get("reused") for p in files)
+                    if phase == stage:
+                        cfg["prior"] = {p.stem: ref(p) for p in files if "answer" in read(p)}
         elif i == 6:
             bind("field_plan", 5, "field_manifest_sha256")
             cfg.update(facets=old["facets"], tracking=old["tracking"])
