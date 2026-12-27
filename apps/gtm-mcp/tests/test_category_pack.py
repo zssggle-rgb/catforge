@@ -117,6 +117,7 @@ def _pack(tmp_path, snap, monkeypatch, *, bad_scope=False, foreign=False, anchor
     main["A"] = [dict(sku=k, rank=i, same=False, joint=[], covered=[], other=["T"], backup=[], close=["W3", "W4"],
                       current=True, persistent=True, unknown=[]) for i, k in enumerate(("peer-0", "X"), 1)]
     main["X"] = [{**main["A"][0], "sku": "B"}]
+    main["A"][1]["comparison_note"] = "同容量，门型不同"
     nodes = {k: dict(model=p["identity"]["model"], segment="seg") for k, p in profiles.items()}
     graphs["peers"].update(schema="category-purpose-peers-v3", peers=peers, nodes=nodes, confidence="候选",
                           tracking=dict(main=main, weeks=["W1", "W2", "W3", "W4"]))
@@ -319,6 +320,10 @@ def test_conditional_explanations_and_requested_rank(tmp_path, monkeypatch):
     assert doc.sections[0].table.rows[0][-1] == "柜门齐平"
     pair = enrich(snap, Pair(own="A", competitor="X"), Document("比较", "条件", Scope(category_code=CODE)))
     assert "第2位" in pair.summary and "依据不足" in pair.findings[-1].text
+    from catforge_gtm.category_reports import _tracking
+    tracking = snap.category_pack.cards["A"]["tracking"]["X"]
+    text = _tracking(snap.category_pack, dict(tracking, same_segment=None))
+    assert "同容量，门型不同" in text and "跨细分市场" not in text
     with pytest.raises(RoutingError):
         dispatch(snapshots, CategoryImpact(competitor="X", own_skus=["X"], compact=True,
                                            prompt="反查", plan=True))

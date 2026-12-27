@@ -66,6 +66,8 @@ def _tracking(pack, row):
         reason += "。" + "、".join(row["limits"])
     if row.get("comparison_note"):
         reason += "。" + row["comparison_note"]
+    if row["same_segment"] is None:
+        return reason + "。"
     return ("同一细分市场" if row["same_segment"] else "跨细分市场") + "，" + reason + "。"
 
 

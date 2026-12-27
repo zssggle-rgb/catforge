@@ -336,9 +336,9 @@ def read_peers(catalog, cards, topics, graph, edition, market_tracking=None):
                 continue
             tracking = {key: row[key] for key in (
                 "rank", "same", "joint", "covered", "other", "backup", "close", "current", "persistent", "unknown")}
-            tracking["same_segment"] = bool(card and peer in cards and card["segment"]
-                                             and card["segment"] == cards[peer]["segment"])
-            for field in ("selection", "limits", "use", "review_status", "evidence", "adjacent"):
+            classified = card and peer in cards and card["segment"] and cards[peer]["segment"]
+            tracking["same_segment"] = card["segment"] == cards[peer]["segment"] if classified else None
+            for field in ("selection", "limits", "use", "review_status", "evidence", "adjacent", "comparison_note"):
                 if field in row:
                     tracking[field] = row[field]
             selected[peer] = tracking
@@ -349,6 +349,8 @@ def read_peers(catalog, cards, topics, graph, edition, market_tracking=None):
                 ref += "/" + graph["board_digest"]
             if row.get("limits"):
                 explanation += "、".join(row["limits"]) + "。"
+            if row.get("comparison_note"):
+                explanation += row["comparison_note"] + "。"
             rankings.pairs[sku, peer] = Pair(outcome="认定", rank=row["rank"],
                                              evidence=Evidence(evidence_id=ref, explanation=explanation))
             edges[sku, peer] = Alternative(anchor=sku, peer=peer, types=("主要跟踪",),
