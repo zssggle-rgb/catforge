@@ -68,11 +68,12 @@ def ratio(a, b):
 def thresholds(period, trades):
     if not period.revenue or not period.average_cny or not period.units:
         return
-    cuts = {t.gap: t.sku for t in trades if t.gap and t.gap > 0}
-    for cut in sorted({Decimal(50), Decimal(100), *cuts}):
+    cuts = sorted((t.gap, t.sku) for t in trades if t.gap and t.gap > 0 and not t.missing)
+    preset = {Decimal(50), Decimal(100)} - {gap for gap, _ in cuts}
+    for cut, sku in sorted(cuts + [(n, None) for n in preset]):
         price = period.average_cny - cut
         if price > 0:
-            yield Scenario(cut=cut, price=price, comparison_sku=cuts.get(cut),
+            yield Scenario(cut=cut, price=price, comparison_sku=sku,
                            minimum_units=int((period.revenue / price).to_integral_value(rounding=ROUND_CEILING)))
 
 

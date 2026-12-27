@@ -8,6 +8,7 @@ from .catalog import Record, Text, require
 from .category_reports import _basis, _rank
 from .competition_metrics import Ledger, ledger, ratio
 from .sku_brief import Business
+from .sku_evidence import Context, context
 
 
 class Role(Record):
@@ -79,6 +80,7 @@ class Study(Record):
     selling_point_analysis: Selling
     price_volume_analysis: Ledger
     evidence_index: dict[Text, Proof]
+    context: Context | None = None
     business: Business | None = None
     risks: tuple[Text, ...] = ()
     alerts: tuple[Text, ...] = ()
@@ -207,6 +209,7 @@ def study(snap, own, peers, channel, *, top_n=5):
     refs = {key for p in items for u in (*p.core, *p.operations) for key in u.evidence}
     refs.update(key for role in roles for m in (*role.forward, *role.reverse) for key in m.evidence)
     return Study(graph_version=pack.edition, board_version=pack.board_digest,
+                 context=context(snap, items, book),
                  selection="指定" if peers else "自动", products=items, competitor_roles=roles,
                  price_volume_analysis=book, selling_point_analysis=_selling(profiles[0], profiles[1:], roles, book),
                  evidence_index={k: proof for p in profiles for k, proof in p.evidence.items() if k in refs})

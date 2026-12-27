@@ -1,6 +1,7 @@
 """Translate the selected channel's ledger into bounded commercial decisions."""
 from .catalog import Record, Text
 from .competition_metrics import Ledger, Trade
+from .sku_trading import weakening
 
 
 class Observation(Record):
@@ -30,7 +31,10 @@ def observe(own: Trade, peer: Trade, others: tuple[Trade, ...]):
         return Observation(sku=peer.sku, role=role, finding=message, response=next_step, escalation=trigger,
                            priority=priority, complete=not own.missing and not peer.missing)
 
-    if peer.pressure == "watch":
+    if peer.pressure == "watch" and weakening(peer) and weakening(own):
+        return view("双方回落", "末周双方销量都在下降，相对差距变化尚不能说明对方在增量。",
+                    "对比同期供货和活动结束时间，观察对手恢复销售后价差是否仍在扩大。", 6)
+    if peer.pressure == "watch" and not (own.missing or peer.missing):
         return view("连续竞争压力", "近期双方的销量差和相对价格连续向对手有利的方向变化。",
                     "逐周对齐到手价、库存和活动时间，区分常规销售和短期促销。", 0,
                     "若同权益下对方仍拉开销量优势或继续追近，启动重点渠道专项复盘。")
@@ -83,7 +87,7 @@ def observe(own: Trade, peer: Trade, others: tuple[Trade, ...]):
 def market(book: Ledger):
     own, *peers = book.trades
     observations = sorted((observe(own, p, tuple(peers)) for p in peers), key=lambda o: (o.priority, o.sku))
-    if any(p.pressure == "watch" for p in peers):
+    if any(o.priority == 0 for o in observations):
         decision = "先核对连续承压的渠道和实际到手价，再决定是否做小范围价格试验。"
     elif own.missing or own.price is None or not any(p.gap is not None and not p.missing for p in peers):
         decision = "缺少完整的同渠道成交对照，暂缓跟价判断。"
