@@ -13,10 +13,10 @@ from .catalog import Digest, Record, Text, canonical_hash, require
 from .sku_market import Observation
 from .sku_trading import Rival
 
-Kind = Literal["对手", "风险", "需求", "体验", "主推", "守住", "加分", "门槛", "激活", "补强", "组合", "专题", "行动", "定位"]
+Kind = Literal["对手", "风险", "需求", "体验", "主推", "守住", "加分", "门槛", "激活", "补强", "组合", "专题", "行动", "定位", "取舍"]
 TOKEN = re.compile(r"P\d+")
-PRODUCT = {"对手", "风险", "需求", "体验", "门槛", "补强", "专题", "行动", "定位"}
-EDITORIAL = {"定位", "专题", "行动"}
+PRODUCT = {"对手", "风险", "需求", "体验", "门槛", "补强", "专题", "行动", "定位", "取舍"}
+EDITORIAL = {"定位", "专题", "行动", "取舍"}
 UNSAFE_DEMO = re.compile(r"关窗|密闭|封闭厨房|堵住|封堵|泄[漏露]|明火|干烧|烟雾发生|有毒|易燃|短接|短路|点燃|断开保护|开机即自动|释放燃气|模拟漏气|遮挡风口|拆除保护|徒手触碰|故意过载")
 
 
@@ -144,6 +144,10 @@ def validate_topic(row, topics):
 def validate_review(entry, pairs, agenda, seen):
     a, b = entry.refs
     require(b in pairs.get(a, ()), "未经双读确认的配对")
+    if entry.kind == "取舍":
+        require(entry.refs not in seen, "重复反例")
+        seen.add(entry.refs)
+        return
     require(entry.kind != "定位" or a == agenda["主推"], "定位与主推不一致")
     require(a in agenda.values(), "未选中的主题")
     key = (entry.kind, a)
@@ -176,7 +180,10 @@ def validate_entry(entry, claims):
         require(len(sides) == 2 and not UNSAFE_DEMO.search(text), "专题须逐款且安全")
         require(not re.search(r"\d|销量|售价|均价|支付意愿|转单|独有|全面领先|实测|缺失|均无|未配备|[A-Z]\d",
                               TOKEN.sub("", text)), "业务审阅不得外推或复述数字")
-        require(any(k.startswith("P0.") and claims[k][0] == "核心" for k in refs), "缺少核心依据")
+        if entry.kind == "取舍":
+            require(claims[entry.refs[0]][0] != "仅比较", "仅比较不得形成选购主张")
+        else:
+            require(any(k.startswith("P0.") and claims[k][0] == "核心" for k in refs), "缺少核心依据")
         _validate_quotes(entry, claims)
     else:
         require(not entry.quotes, "基础行不得附加审阅引文")

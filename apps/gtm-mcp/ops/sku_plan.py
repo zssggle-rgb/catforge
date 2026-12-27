@@ -88,11 +88,17 @@ def run(path, dest, model):
     raw = model_claims(source)
     second = client(root / "repeat", model)(PLAN, raw)
     notes = [*first, second, review(source, first, [second], ask), outside(source, client(dest / "scope", model))]
+    if "context" in source:
+        from ops.sku_challenge import adjudicate
+        notes = adjudicate(source["claims"], notes, ask)
     item, rejected = compile_choices(source["identity"], source["claims"], notes, model, source.get("context"))
     if "context" in source:
         from ops.sku_panel import assess
         item, result, omissions = assess(item, source, notes, ask)
-        rejected.extend(omissions)
+        from ops.sku_challenge import challenges
+        item, conclusions, skipped = challenges(item, source, notes, ask)
+        (root / "challenges.json").write_text(json.dumps(conclusions, ensure_ascii=False))
+        rejected.extend([*omissions, *skipped])
         (root / "editor.json").write_text(json.dumps(result, ensure_ascii=False))
     (root / "notes.json").write_text(json.dumps(notes, ensure_ascii=False))
     (root / "result.json").write_text(item.model_dump_json())

@@ -278,7 +278,8 @@ def test_factory_build_and_read_rejects_orphan_investment(tmp_path, monkeypatch)
                 return notes[4]
             if task == sku_plan.SCOPE:
                 return {"其他商品": {}}
-            assert task == PANEL
+            from ops.sku_challenge import COMPARE, RECHECK
+            assert task in (PANEL, COMPARE, RECHECK)
             return {"结论": [["行动", "计划", "需要额外操作", "升级控制", "P0.H1", "P1.H1", "自动干燥", "自动干燥"]]}
         return ask
     monkeypatch.setattr(sku_plan, "client", client)

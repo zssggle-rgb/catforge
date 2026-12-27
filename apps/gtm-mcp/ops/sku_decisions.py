@@ -167,7 +167,7 @@ def compile_choices(identity, claims, notes, model, context=None):
     for k in order:
         rr = sorted([lst[0] for lst in by_peer(k).values()], key=lambda r: r not in additions)[:2]
         q, _, _, suggestion = checks[k]
-        emit("需求", q, compare(rr), suggestion or priority(k), [k, *rr])
+        emit("需求", q, compare(rr), suggestion or priority(k), [k, *rr, *related[k]])
 
     if deep:
         visible = by_peer(deep)
