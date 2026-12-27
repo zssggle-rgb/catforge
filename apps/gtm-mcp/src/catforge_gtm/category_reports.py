@@ -64,6 +64,8 @@ def _tracking(pack, row):
         reason += "。按" + row["use"] + "选入产品对标，不代表成交压力"
     if row.get("limits"):
         reason += "。" + "、".join(row["limits"])
+    if row.get("comparison_note"):
+        reason += "。" + row["comparison_note"]
     return ("同一细分市场" if row["same_segment"] else "跨细分市场") + "，" + reason + "。"
 
 

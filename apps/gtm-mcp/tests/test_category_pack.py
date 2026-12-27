@@ -23,6 +23,27 @@ from test_public_api import ask, session
 CODE = "REFRIGERATOR"
 
 
+def test_comparison_authorization_is_separate_from_catalog_and_monitoring():
+    from catforge_gtm.catalog import Catalog, Product, canonical_hash
+    from catforge_gtm.category_pack import _query_catalog
+
+    base = Catalog(Grant(own={"a"}, evidence=True), {"a": Product(sku="a", model="a", node="N")})
+    members = {"b": dict(model="M", brand="B", own=False, in_pool=False, evidence="0"*64, weekly=[])}
+    board = dict(tracking=dict(main=dict(b=[])), scope={"category_code": "TV"},
+                 comparison_members=members, comparison_approval="1"*64, comparison_evidence="2"*64)
+    with pytest.raises(ValueError):
+        _query_catalog(base, board, [])
+    board["comparison_digest"] = canonical_hash([board["scope"], "1"*64, "2"*64, members])
+    extended = _query_catalog(base, board, [])
+    assert "b" not in base.products and "b" in extended.grant.competitors
+    assert extended.products["b"].source == "market_comparison" and not extended.in_pool["b"]
+    with pytest.raises(ValueError):
+        _query_catalog(base, dict(board, query_members=members, approval="3"*64), [])
+    members["b"]["model"] = "tampered"
+    with pytest.raises(ValueError):
+        _query_catalog(base, board, [])
+
+
 def test_reviewed_parameter_keeps_image_origin_without_relabeling_other_fields():
     fields = {"a": dict(field="capacity", raw="5.00", evidence_id="model_point_comparison_image:81:capacity"),
               "b": dict(field="type", raw="x", evidence_id="dim:A:type")}
