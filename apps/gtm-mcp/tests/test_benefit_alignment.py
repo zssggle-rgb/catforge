@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from catforge_gtm.benefit_alignment import align, project
+from catforge_gtm.benefit_alignment import align, directional, project
 from catforge_gtm.decision_evidence import Connection, ValueSource
 
 
@@ -63,3 +63,12 @@ def test_new_category_and_dimension_only_fallback():
     a = profile("自定义说法", category="new")
     assert a.core[0].level == "维度"
     assert align(a.core[0], a).state == "同维度"
+
+
+@pytest.mark.parametrize("grade,state", [("D", "主打"), ("P", "部分"), ("U", "未证实"), ("S", "未证实")])
+def test_directional_review_caps_positive_match(grade, state):
+    a = profile("免拆洗")
+    b = profile("免拆洗", sku="Y")
+    check = SimpleNamespace(reasons=("H1", "H1"), match=grade)
+    assert directional(a.core[0], a, b, [check]).state == state
+    assert directional(b.core[0], b, a, []).state == "主打"

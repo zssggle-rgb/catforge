@@ -1,10 +1,16 @@
+import asyncio
+
 import pytest
 
 from catforge_gtm.category_pack import configured
+from catforge_gtm.public_api import public_application
+from catforge_gtm.public_contract import Competition
+from catforge_gtm.public_legacy import IMPACT
 from catforge_gtm.sku_competition import select, study
 from test_categories import samples
 from test_category_pack import CODE, _pack
 from test_product_diagnosis import with_history
+from test_public_api import ask, session
 
 
 @pytest.fixture
@@ -50,3 +56,30 @@ def test_missing_is_neither_zero_nor_negative_signal(bound):
     assert x.price_volume_analysis.peer_units is None
     assert x.selling_point_analysis.values[0].covered_pct is None
     assert x.price_volume_analysis.samples[0].count == 2
+
+
+def test_http_brief_full_locked_replay_and_rejection(bound):
+    async def run():
+        app = public_application({CODE: bound}, "fixture")
+        async with app.router.lifespan_context(app):
+            async with session(app, "1.3") as (client, _, _):
+                params = dict(own="A", view="sku_report", channel="电商", category_code=CODE)
+                brief = await ask(client, IMPACT, **params)
+                assert "sku_report" not in brief["data"]
+                locked = dict(analysis_id=brief["analysis_id"], version=brief["version"])
+                full = await ask(client, IMPACT, **params, **locked, detail="full")
+                assert full["analysis_id"] == brief["analysis_id"]
+                assert len(full["report"]["sections"]) == 8
+                report = full["data"]["sku_report"]
+                assert report["selection"] == "自动" and report["alerts"]
+                assert report["competitor_roles"][0]["direct"] == 1
+                assert (await ask(client, IMPACT, **params, **locked, peer_skus=["X"]))["status"] == "stale_analysis"
+                assert (await ask(client, IMPACT, **params, peer_skus=["peer-0"]))["status"] == "unavailable"
+    asyncio.run(run())
+
+
+def test_contract_requires_single_channel_and_distinct_peers():
+    for args in (dict(view="sku_report"), dict(peer_skus=["X"]),
+                 dict(view="sku_report", channel="电商", peer_skus=["X", "X"])):
+        with pytest.raises(ValueError):
+            Competition(own="A", **args)

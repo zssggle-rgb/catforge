@@ -123,7 +123,6 @@ def _operations(text):
 
 def project(pack, sku, category):
     evidence, index, core, operations = {}, defaultdict(list), defaultdict(list), defaultdict(set)
-    covered = set()
 
     def save(key, proof):
         ref = canonical_hash(proof.model_dump(mode="json"))[:20]
@@ -133,7 +132,6 @@ def project(pack, sku, category):
         return ref
 
     for h, rank, statement, rows in _paths(pack, sku):
-        covered.add(h)
         confirmed = False
         for rule in vocabulary(category):
             match = _read(rule, statement, rows, rank)
@@ -160,7 +158,8 @@ def project(pack, sku, category):
             op_text += "，" + statement + "，" + "，".join(x.label for x in rows)
         for action in _operations(op_text):
             operations[action].add(save(None, _proof(sku, h, rank, statement, rows, "图谱解释")))
-    missing = set((pack.cards[sku].get("evidence_scope") or {}).get("priority", ())) - covered
+    accepted = {evidence[k].reason for keys in core.values() for k in keys}
+    missing = set((pack.cards[sku].get("evidence_scope") or {}).get("priority", ())) - accepted
     units = tuple(Unit(label=label, level=level, evidence=sorted(set(refs)),
                        conditions=sorted({c for ref in refs for c in evidence[ref].conditions}))
                   for (level, label), refs in sorted(core.items()))
@@ -194,3 +193,26 @@ def align(unit: Unit, other: Profile):
     else:
         state = "仅理由"
     return Match(label=unit.label, state=state, evidence=refs, conditions=conditions)
+
+
+def directional(unit, anchor, other, checks):
+    """Never promote a reviewed partial, separate or unverified pair of passages."""
+    match = align(unit, other)
+    if not checks or match.state not in DIRECT | {"部分"}:
+        return match
+    sides = ([anchor.evidence[k] for k in unit.evidence], [other.evidence[k] for k in match.evidence])
+    limits = set()
+    for row in checks:
+        if row.reasons:
+            applies = all(any(p.reason == reason for p in group)
+                          for group, reason in zip(sides, row.reasons, strict=True))
+        else:
+            applies = all(any(ref.split("/")[-1] in p.quotes for ref in refs for p in group)
+                          for group, refs in zip(sides, (row.left, row.right), strict=True))
+        if applies:
+            limits.add(row.match)
+    if limits & {"S", "U"}:
+        return match.model_copy(update={"state": "未证实", "evidence": (), "conditions": ()})
+    if "P" in limits:
+        return match.model_copy(update={"state": "部分"})
+    return match

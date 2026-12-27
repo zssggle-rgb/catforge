@@ -6,6 +6,7 @@ from .catalog import Record, Text
 from .categories import CategoryInfo, ChannelWeek
 from .public_contract import Subject
 from .public_monitor import Cell
+from .sku_competition import Study as SkuStudy
 
 
 class MonitoredRow(Subject):
@@ -87,6 +88,7 @@ class Signal(Record):
 
 
 class CompetitionData(Record):
+    sku_report: SkuStudy | None = None
     related_own: tuple[Subject, ...] | None = None
     related_own_count: int | None = None
     related_competitors: tuple[Subject, ...] | None = None

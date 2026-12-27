@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 from decimal import Decimal
 from typing import Literal
 
-from .benefit_alignment import DIRECT, Match, Operation, Proof, Unit, align, project
+from .benefit_alignment import DIRECT, Match, Operation, Proof, Unit, align, directional, project
 from .catalog import Record, Text, require
 from .category_reports import _basis, _rank
 from .competition_metrics import Ledger, ledger, ratio
@@ -50,6 +50,7 @@ class Value(Record):
 
 class Bundle(Record):
     reason: Text
+    assessment: Text
     labels: tuple[Text, ...]
     independent: tuple[Text, ...]
     shared: tuple[Text, ...]
@@ -77,6 +78,9 @@ class Study(Record):
     selling_point_analysis: Selling
     price_volume_analysis: Ledger
     evidence_index: dict[Text, Proof]
+    risks: tuple[Text, ...] = ()
+    alerts: tuple[Text, ...] = ()
+    recommendations: tuple[Text, ...] = ()
 
 
 def select(snap, own, peers, top_n):
@@ -102,8 +106,8 @@ def _item(snap, profile):
 
 
 def _role(pack, left, right, a, b, book, trade):
-    forward = tuple(align(u, b) for u in left.core)
-    reverse = tuple(align(u, a) for u in right.core)
+    forward = tuple(directional(u, a, b, pack.outcomes.get((a.sku, b.sku))) for u in left.core)
+    reverse = tuple(directional(u, b, a, pack.outcomes.get((b.sku, a.sku))) for u in right.core)
     first, back = _rank(pack, a.sku, b.sku) or {}, _rank(pack, b.sku, a.sku) or {}
     lead, other = set(left.lead), set(right.lead)
     shared, distinct = lead & other, other - lead
@@ -169,11 +173,16 @@ def _selling(a, peers, roles, book):
     counts = Counter(x for group in claims.values() for x in group)
     bundles = []
     for h, group in sorted(claims.items()):
-        bundles.append(Bundle(reason=h, labels=sorted(group),
+        matched = sorted(r.sku for r in roles if group <= {m.label for m in r.forward if m.state in DIRECT})
+        condition = any(v.label in group and v.classification == "条件覆盖差异" for v in values)
+        assessment = ("高价值组合" if len(group) > 1 and condition and not matched
+                      and all(v.direct or v.partial == len(peers) for v in values if v.label in group)
+                      and all(any(m.state in DIRECT for m in r.forward if m.label in group) for r in roles)
+                      else "同组对照" if matched else "未见完整对应")
+        bundles.append(Bundle(reason=h, assessment=assessment, labels=sorted(group),
                               independent=sorted(x for x in group if counts[x] == 1),
                               shared=sorted(x for x in group if counts[x] > 1),
-                              matched_by=sorted(r.sku for r in roles if group <= {
-                                  m.label for m in r.forward if m.state in DIRECT}),
+                              matched_by=matched,
                               credit=sum(Decimal(1) / counts[x] for x in sorted(group))))
     # Non-core benefits can still be shared; never add them to the denominator.
     extra = sorted({label for level, label in a.index if level == "结果" and label not in counts

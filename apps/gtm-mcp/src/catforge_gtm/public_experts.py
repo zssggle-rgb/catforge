@@ -25,7 +25,7 @@ METHOD = "gtm-public-1.3.0"
 DATA = {IMPACT: CompetitionData, SINGLE: SingleData, PAIR: PairData, MONITOR: MonitorData}
 VIEWS = {"business_performance", "diagnosis", "competitive_comparison", "dynamics"}
 REGISTRY = {
-    IMPACT: (Competition, "按我品正查、按竞品反查。dynamics 核对连续压力，不能据此认定转单。"),
+    IMPACT: (Competition, "按我品正查、按竞品反查。sku_report 按我品和单一渠道出竞品报告，可给 peer_skus。dynamics 核对连续压力。"),
     SINGLE: (Single, "查看我品总览、分渠道量价 business_performance 或经营诊断 diagnosis。"),
     PAIR: (Pair, "双品总览或 competitive_comparison 比较共同关注点、成交价差和份额。"),
     MONITOR: (Monitor, "空参列品类。指定品类后可查机型和分渠道周成交，weeks 取 1 至 52。"),
@@ -111,6 +111,17 @@ def _analysis(snap, q):
         raise RoutingError("该品类没有此成交渠道。")
     args = q.model_dump(exclude={"category_code", "detail", "analysis_id", "ai", "follow_up"})
     if isinstance(q, Competition):
+        args.pop("peer_skus")
+        if q.view == "sku_report":
+            from .sku_competition import select
+            from .sku_report import document
+            if not snap.category_pack or not snap.weekly_edition or len(snap.weekly_edition.weeks) < 8:
+                return _notice(q, "unsupported_view", "单款竞品报告需要同版品类图与八周日历。")
+            allowed = grant.competitors & snap.category_pack.cards.keys()
+            if (q.own not in snap.category_pack.cards or not set(q.peer_skus or ()) <= allowed
+                    or not select(snap, q.own, q.peer_skus, q.top_n)):
+                return _notice(q, "unavailable", "当前授权和榜单范围内缺少可比画像，请核对我品和竞品编码。")
+            return document(snap, q)
         if snap.category_pack and q.view != "dynamics":
             from .category_reports import relations as category_relations
             return category_relations(snap, q)
@@ -171,6 +182,8 @@ def _prepare(snapshots, tool, query, token):
     payload = doc.payload(weekly, getattr(q, "displayed_summary", None), monitor=tool == MONITOR)
     payload.update(version=version, subjects=subjects, view=getattr(q, "view", "monitor"))
     args = q.model_dump(mode="json", exclude={"version", "detail", "analysis_id", "follow_up", "ai"})
+    if getattr(q, "peer_skus", None) is None:
+        args.pop("peer_skus", None)
     # Bind the full evidence and the ordered questions, before projecting either detail level.
     digest = canonical_hash([METHOD, tool, args, to_jsonable_python(payload)])
     if q.detail == "brief":
