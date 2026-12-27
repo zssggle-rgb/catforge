@@ -9,6 +9,25 @@ from .engine import digest, write
 from .sources import read
 
 
+class MemberIdentity(unittest.IsolatedAsyncioTestCase):
+    async def test_brand_display_case_only(self):
+        expected = dict(version="v", weeks=["26W51"], edition="E")
+        identity = dict(brand_name="VIDDA", model_name="A1", own=True, in_pool=True)
+        product = dict(sku="A", brand="Vidda", model="A1", in_pool=True, own=True, role="own")
+        for public in (True, False):
+            rows = dict(matches=1, products=[product])
+            listed = (dict(data=rows, version="v", scope=dict(last_week="26W51")) if public
+                      else dict(rows, categories=[dict(version="v")]))
+            result = (dict(version="v", status="ok", subjects=[dict(sku="A")],
+                           provenance=dict(evidence=[dict(id="CG", label="E")])) if public
+                      else dict(version="v", record=dict(category=dict(expected, sku="A"))))
+            await expert_probe.member(AsyncMock(side_effect=[listed, result]), "TV", expected, "A", identity, public)
+            for change in [dict(brand_name="VIDDA PRO"), dict(model_name="A2"), dict(own=False), dict(in_pool=False)]:
+                with self.assertRaises(ValueError):
+                    await expert_probe.member(AsyncMock(return_value=listed), "TV", expected, "A",
+                                              dict(identity, **change), public)
+
+
 class WeeklyExperts(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

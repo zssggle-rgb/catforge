@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from tools.metric_graph.sources import require
+from .admission import norm
 from .sources import read
 
 
@@ -59,8 +60,9 @@ async def member(call, code, item, sku, identity, public):
     listed = await call("query_monitored_products", category_code=code, product=sku)
     rows = listed["data"] if public else listed
     role = "own" if identity["own"] else "competitor"
-    require(rows["matches"] == 1 and rows["products"] and all(
-            p["sku"] == sku and p["brand"] == identity["brand_name"] and p["model"] == identity["model_name"]
+    brand = norm(identity["brand_name"])
+    require(brand and rows["matches"] == 1 and rows["products"] and all(
+            p["sku"] == sku and norm(p["brand"]) == brand and p["model"] == identity["model_name"]
             and p["in_pool"] is identity["in_pool"]
             and (p["role"] == role if public else p["own"] is identity["own"]) for p in rows["products"]),
             "Reader did not return the new identity or role")
