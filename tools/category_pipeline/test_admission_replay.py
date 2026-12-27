@@ -1,0 +1,37 @@
+"""Truncated model responses must not silently remove any SKU evidence."""
+import unittest
+
+from need_review import _flags
+from value_induction import _align
+
+
+class AdmissionReplayTests(unittest.TestCase):
+    def test_alignment_renumbers_both_subsets(self):
+        def request(_, instruction, data):
+            if len(data["rows"]) > 1:
+                raise ValueError("did not finish")
+            return {"groups": {data["rows"]["1"]: [1]}}
+        page = [("one", "A"), ("two", "B"), ("three", "C")]
+        result = _align((page, [], []), request)
+        self.assertEqual([(item[0], next(iter(r["groups"]))) for item, r in result], [(x, x[1]) for x in page])
+
+    def test_screen_uses_original_relation_keys(self):
+        def request(_, instruction, data):
+            if len(data) > 1:
+                raise ValueError("did not finish")
+            return {"flags": [[1, 1, "家庭", "无引文"]]}
+        batch = [(k, ["买家"], {"audiences": ["家庭"]}) for k in ["left", "right"]]
+        self.assertEqual(set(_flags(batch, request)), {(k, "audiences", "家庭") for k, *_ in batch})
+
+    def test_single_failure_and_other_validation_errors_stay_blocking(self):
+        def request(*args):
+            raise ValueError("did not finish")
+        with self.assertRaises(ValueError):
+            _align(([("one", "one")], [], []), request)
+        with self.assertRaises(ValueError):
+            _flags([("one", ["buyer"], {})], request)
+        with self.assertRaisesRegex(ValueError, "bad identity"):
+            _align(([("a", 1), ("b", 2)], [], []), lambda *x: self.fail_request())
+
+    def fail_request(self):
+        raise ValueError("bad identity")
