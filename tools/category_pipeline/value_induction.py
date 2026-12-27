@@ -80,10 +80,29 @@ def _evidence(data):
     return questions, contexts
 
 
+def _examples(page, proposals, seed):
+    """Keep all approved labels and all rows. Shortlist only unapproved examples."""
+    approved = set(seed)
+    draft = [text for text in proposals if text not in approved]
+    if sum(map(len, draft)) <= 5000:
+        return draft
+
+    def grams(text):
+        return set(zip(text, text[1:]))
+
+    terms = {text: grams(text) for text in draft}
+    chosen = set()
+    for _, row in page:
+        words = grams(str(row))
+        scored = [(len(words & tokens), text) for text, tokens in terms.items()]
+        chosen.update(text for score, text in sorted(scored, reverse=True)[:4] if score)
+    return sorted(chosen)
+
+
 def _align(job, ask):
     page, proposals, seed = job
     try:
-        result = ask("value_align", ALIGN, dict(proposals=proposals, accepted=seed,
+        result = ask("value_align", ALIGN, dict(proposals=_examples(page, proposals, seed), accepted=seed,
                                                 rows=indexed([x[1] for x in page])))
     except ValueError as exc:
         if len(page) < 2 or not (isinstance(exc, JSONDecodeError) or "did not finish" in str(exc)):

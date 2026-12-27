@@ -3,10 +3,15 @@ import unittest
 
 from field_order import allowance
 from need_review import _flags
-from value_induction import _align
+from value_induction import _align, _examples
 
 
 class AdmissionReplayTests(unittest.TestCase):
+    def test_only_draft_examples_are_shortlisted(self):
+        drafts = ["其他提案" + str(i) for i in range(1000)] + ["快速洗净衣物", "已签收"]
+        page = [("a", ["快速洗净", ["快速洗净衣物"]])]
+        self.assertEqual(_examples(page, drafts, ["已签收"]), ["快速洗净衣物"])
+
     def test_pilot_and_full_share_the_current_population_ceiling(self):
         self.assertEqual(allowance(41, 32, 416, 0), 22)
         self.assertEqual(allowance(41, 416, 416, 7), 34)

@@ -116,6 +116,9 @@ class Job:
             market = dict(old["config"]["market"], periods=read(metrics)["weeks"])
             cfg.update(facts=str(facts), facts_sha256=digest(facts), metrics=str(metrics),
                        metrics_sha256=digest(metrics), config=dict(old["config"], market=market))
+            cache = self.root / "resume" / (stage + ".json")
+            if cache.exists():
+                cfg["resume_calls"] = read(cache)
         elif i == 4:
             bind("baseline", 3, "manifest_sha256")
             size = len(read(self.manifest("f3").with_name("values.json"))["drivers"])
