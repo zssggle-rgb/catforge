@@ -130,6 +130,18 @@ class Job:
             bind("baseline", 3, "manifest_sha256")
             size = len(read(self.manifest("f3").with_name("values.json"))["drivers"])
             cfg.update(budget=module.budget_ceiling(size), workers=old["workers"])
+            archived = self.root / "resume" / "p4.json"
+            if archived.exists():
+                pin = read(archived)
+                path = Path(pin["path"])
+                prior = read(path, pin["sha256"])
+                require(all(prior[k] == cfg[k] for k in ("baseline_sha256", "manifest_sha256")),
+                        "Mismatched comparison source")
+                calls = path.parent / "comparison" / identifier(prior["run_id"]) / "calls"
+                files = list(calls.glob("*.json"))
+                cfg["budget"] -= sum(not read(p).get("reused") for p in files)
+                if prefix == "p":
+                    cfg["prior"] = {p.stem: ref(p) for p in files if "answer" in read(p)}
         elif i == 5:
             bind("evidence_plan", 4, "evidence_manifest_sha256")
             cfg.update(budget=module.budget_ceiling(len(keys)), workers=old["workers"])
