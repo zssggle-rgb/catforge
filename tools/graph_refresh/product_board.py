@@ -127,10 +127,12 @@ def prepare(site, plan, entry, anchor, run, *, reassigned=()):
         src = plan["categories"][code]["release"]
         members, nodes = query_members(site, code, decisions["monitor"], allowed, data, src, run)
         data["prices"].update(prices(nodes, source["tracking"]["weeks"][-4:]))
+        # Signed market-only members can be both subjects and candidates.
+        # Do not extend the grant to unapproved factory-only products.
+        allowed = allowed.union(members)
     reviewer = Review(data)
     board, first = reviewer.publish(allowed)
     reviewed = apply_selections(reviewer, board, decisions.get("selections", {}), allowed)
-    allowed.update(members)
     verify(board, source, allowed)
     after = reviewer.audit(board["main"])
     directory = run / "product-boards" / code

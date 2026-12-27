@@ -73,3 +73,19 @@ class BoardTest(TestCase):
                 bad["weeks"] = []
             with self.subTest(change=change), self.assertRaises(ValueError):
                 verify(bad, data["graph"], allowed)
+
+    def test_authorised_market_model_can_win_a_place_in_both_directions(self):
+        data = fixture()
+        data["scope"]["z"] = dict(own=False)
+        data["attributes"]["z"] = dict(brand_name="other", model_name="z", size=65)
+        data["prices"]["z"] = dict(mean=101)
+        for k in "bcdf":
+            data["graph"]["nodes"][k]["price"] = "300"
+        review = Review(data)
+        grant = set(data["scope"])
+        board, _ = review.publish(grant)
+        self.assertIn("e", board["tracked_by"]["z"])
+        self.assertIn("z", board["tracked_by"]["e"])
+        edge = next(r for r in board["main"]["e"] if r["sku"] == "z")
+        self.assertIn("缺画像节点", edge["limits"])
+        verify(board, data["graph"], grant)
