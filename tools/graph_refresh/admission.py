@@ -96,7 +96,10 @@ def conflicts(code, attrs, material, titles, capacity):
                         yield "组合筒容量待核"
                 if re.search("分室|抽屉|冷藏室|冷冻室|变温室|冷藏区|冷冻区|制冰|单筒|小筒|多容积|可选|增容|出水|热水量", clause):
                     continue
-                if (i == 1 or re.search("总容积|总容量|有效容积|洗涤容量", clause)) and capacity not in values:
+                total = re.search("总容积|总容量|有效容积|洗涤容量", clause) or (
+                    code in ("FREEZER", "REFRIGERATOR") and "大容量" in clause
+                    and not re.search(r"接水|约\s*\d|近\s*\d", clause))
+                if (i == 1 or total) and capacity not in values:
                     yield "主规格与厂家资料待核"
     mentions = [title_numbers(code, t) for t in titles]
     if sum(bool(v and capacity not in v) for v in mentions) * 2 > len(titles):
