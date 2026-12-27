@@ -22,10 +22,11 @@ class Support(TypedDict):
 
 
 # A rule selects a field to check under an existing purpose. It cannot create a new link or vote.
+WASH_AND_DRY = r"洗(?:涤)?(?:和|与|及|、|加|\+)?烘|烘干"
 RULES = {
     "WASHER": (
-        Rule("洗烘|烘干", "drying", "有", "洗烘|烘干"),
-        Rule("洗烘|烘干", "drying_type", "热泵|冷凝|直排", "{value}"),
+        Rule(WASH_AND_DRY, "drying", "有", WASH_AND_DRY),
+        Rule(WASH_AND_DRY, "drying_type", "热泵|冷凝|直排", "{value}"),
         Rule("智能|投放", "smart", "智能添加|WIFI和智能添加", "自动投放|智能投放|智能添加"),
         Rule("智能|语音|手机", "smart", "WIFI智能控制|WIFI和智能添加", "Wi-?Fi|手机控制|APP控制"),
     ),

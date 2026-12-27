@@ -98,6 +98,16 @@ class ConfigChecks(TestCase):
         catalogue(docs, products, data, ask, decisions=decisions)
         self.assertEqual(decisions[0]["status"], "needs_review")
 
+    def test_coordinated_washing_and_drying_still_require_registered_and_text_evidence(self):
+        drying, technology = field_config.RULES["WASHER"][:2]
+        for title in ("把洗和烘一次完成", "洗与烘一体", "洗涤、烘一键完成"):
+            self.assertTrue(field_config.matches(drying, title, "有", "快速洗烘一体程序"))
+            self.assertTrue(field_config.matches(technology, title, "冷凝", "冷凝烘干"))
+            self.assertFalse(field_config.matches(drying, title, "无", "快速洗烘一体程序"))
+            self.assertFalse(field_config.matches(drying, title, "有", "不支持洗和烘"))
+            self.assertFalse(field_config.matches(technology, title, "冷凝", "热泵低温烘干"))
+        self.assertFalse(field_config.matches(drying, "洗得干净护衣护形", "有", "快速洗烘一体程序"))
+
     def test_all_five_category_rules_and_refresh_rate_precision(self):
         for code, title, key, value, text in [
             ("WASHER", "洗烘一步到位", "drying_type", "热泵", "热泵低温烘干"),
