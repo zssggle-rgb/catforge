@@ -105,6 +105,34 @@ def publish(site, policy, config, plan, guard, batch, run, targets, journal, lin
                               links, admission=journal)
 
 
+def verify_configurations(policy, ref):
+    """Run even when the current price batch has no eligible admissions."""
+    import field_audit
+    import field_config
+    from intake import read as checked
+    from recompute_evidence import Frozen
+
+    results = {}
+    entries = checked(Path(ref["path"]), ref["sha256"])["entries"]
+    for row in entries:
+        code = row["category_code"]
+        if code not in field_config.RULES:
+            continue
+        source = policy["categories"][code]["graph"]
+        frozen = Frozen(Path(source["path"]), source["sha256"])
+        path = Path(row["pack"]["path"])
+        manifest = checked(path, row["pack"]["sha256"])
+        fields, peers = [checked(path.with_name(name), manifest["files"][name])
+                         for name in ("purposes.json", "peers.json")]
+        require(frozen.scope == fields["scope"] == peers["scope"] and fields["scope"]["category_code"] == code,
+                "Installed purposes and peer sources disagree")
+        results[code] = dict(field_audit.check_published(fields, peers["nodes"], frozen.originals()),
+                             edition=row["edition"], pack=row["pack"]["sha256"])
+    require(results.keys() == field_config.RULES.keys() & policy["categories"].keys(),
+            "Missing category in daily configuration audit")
+    return dict(registry=ref, categories=results)
+
+
 def daily(site, config, routine, stamp):
     policy = read(config)
     authorize(site, policy)
@@ -112,6 +140,7 @@ def daily(site, config, routine, stamp):
     require(routine.parent == state and routine.resolve() == routine, "Invalid routine path")
     batch = state / (routine.name + "-admission")
     batch.mkdir()
+    write(batch / "configuration-review.json", verify_configurations(policy, registry()))
     day = stamp.date() - timedelta(days=1)
     through, = {current(Path(site["graph"]) / c)["summary"]["weeks"][-1] for c in site["markets"]}
     listings = read(routine / "checker-input.json")

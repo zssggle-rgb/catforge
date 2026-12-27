@@ -7,6 +7,7 @@ import claim_order
 import comparison_order
 import evidence_scope
 import field_audit
+import field_config
 import field_links
 import field_markets
 import field_verify
@@ -21,7 +22,7 @@ CHECKS = ("coverage", "counterexamples", "overlap", "evidence", "review")
 
 
 def program_hash():
-    modules = ("field_order", "field_markets", "field_purposes", "field_audit",
+    modules = ("field_order", "field_markets", "field_purposes", "field_audit", "field_config",
                "evidence_scope", "check_evidence_scope", "role_evidence", "role_evidence_check", "purpose_use")
     return fingerprint([comparison_order.program_hash(), {
         k: digest(Path(__file__).with_name(k + ".py")) for k in modules}])
@@ -52,6 +53,7 @@ def inputs(cfg, workspace):
                       values["scope"]["dictionary_sha256"])
     return dict(scope=values["scope"], values=values, markets=markets, pin=pin, model=model,
                 use_fields=dictionary["fields"],
+                category_vocabulary=field_config.vocabulary(values["scope"]["category_code"], comp["products"]),
                 **evidence_inputs(docs, comp, source["config"]["market"]))
 
 

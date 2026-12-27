@@ -3,6 +3,7 @@ from collections import defaultdict
 from decimal import Decimal
 from itertools import combinations
 
+import field_config
 from field_purposes import catalogue, classify, trace
 from intake import require
 import purpose_use
@@ -43,6 +44,7 @@ def project(data, topics, votes):
     limits = purpose_use.restrictions(data)
     products = {s: trace(s, doc, data["comparison"]["products"][s], topics, votes, fixes.get(s, {}), limits.get(s))
                 for s, doc in sorted(docs.items())}
+    field_config.attach(data, products, topics)
     full = docs.keys() == data["values"]["sources"].keys()
     by_market = defaultdict(set)
     for s, m in members.items():
@@ -78,10 +80,15 @@ def generate(data, ask, workers):
     docs, comp = data["docs"], data["comparison"]
     require(data["scope"] == comp["scope"] == data["values"]["scope"] == data["markets"]["scope"],
             "跨品类或版本")
-    topics = seed.get("topics") or catalogue(docs, comp["products"], data["values"], ask)
+    decisions = list(seed.get("config_decisions", []))
+    topics = seed.get("topics") or catalogue(docs, comp["products"], data["values"], ask,
+                                            data.get("category_vocabulary", ()), decisions)
     votes = classify(docs, topics, seed.get("votes", {}), ask, workers)
     data["audit"] = dict(topics=topics, votes=votes, fingerprint=fingerprint(votes),
                          recoveries=dict(seed.get("recoveries", {})))
+    field_config.enable(data)
+    if field_config.rules(data):
+        data["audit"]["config_decisions"] = decisions
     purpose_use.attach(data, ask, workers)
     return project(data, topics, votes)
 

@@ -6,6 +6,7 @@ import chain_check
 import chain_inputs
 import chain_stages
 import expert_pack
+import field_config
 import recompute_evidence as replay
 import snapshot_sources
 import weekly_replay as compute
@@ -65,6 +66,7 @@ def previous(plan, frozen, active, path, manifest):
         ref = plan["anchor"]["uses"]
         replay.apply_use_audit(data, (ref["path"], ref["sha256"], ref["original"]),
                                Path(base["facts"]).parents[1] / "field-dictionary.json")
+    field_config.enable(data)
     actual = {name: read(path / (name + ".json"), manifest["files"][name + ".json"])
               for name in ("markets", "purposes", "peers")}
     require(actual["markets"]["periods"]["history"] == active["periods"]["weeks"]

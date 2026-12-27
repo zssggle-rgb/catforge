@@ -2,6 +2,7 @@
 from pathlib import Path
 
 import chain_stages
+import field_config
 import recompute_evidence as replay
 import snapshot_sources
 import weekly_accept
@@ -34,6 +35,7 @@ def compare(plan, target, commit):
         use = selected["uses"]
         replay.apply_use_audit(data, (use["path"], use["sha256"], use["original"]),
                                Path(frozen.plan("chain")["facts"]).parents[1] / "field-dictionary.json")
+    field_config.enable(data)
     target.mkdir(parents=True)
     write_state(target / "plan.json", plan)
     stats = dict(groups=len(rows), quarantined=0)

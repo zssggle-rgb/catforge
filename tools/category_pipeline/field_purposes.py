@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import TypedDict
 
 from evidence_scope import permitted_topics
+from field_config import vocabulary
 from field_audit import review_boundaries
 from intake import require
 from run import fingerprint
@@ -40,18 +41,19 @@ def reasons(doc):
     return doc["groups"]["reasons"]["value"]["whole"]
 
 
-def catalogue(docs, products, values, ask):
+def catalogue(docs, products, values, ask, extra=(), decisions=None):
     params = sorted({(k, item["raw"]) for s in docs for k, item in products[s]["parameters"].items()
                      if isinstance(item["raw"], str) and 0 < len(item["raw"]) <= 30
                      and item["raw"].strip().lower() not in {"-", "无", "否", "不支持", "unknown", "no", "false", "0"}
                      and not item["raw"].replace(".", "").isnumeric()})
     examples = sorted({h["text"] for doc in docs.values() for h in reasons(doc).values()
                        if h["role"] == "核心"}, key=fingerprint)
+    params = sorted(set(params) | set(extra) | vocabulary(values["scope"]["category_code"], products))
     signals = {"P" + str(i): list(pair) for i, pair in enumerate(params, 1)}
     data = dict(category=values["scope"]["category_code"], examples=examples[:300], parameters=signals)
     draft = ask("field_discovery", DISCOVER, data)
     require(isinstance(draft, dict) and draft.get("purposes"), "初始目录无效")
-    answer = review_boundaries(draft, data, ask)
+    answer = review_boundaries(draft, data, ask, decisions)
     topics: dict[str, Purpose] = {}
     rows = answer.get("purposes") if isinstance(answer, dict) else None
     for row in rows if isinstance(rows, list) else []:
