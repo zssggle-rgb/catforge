@@ -309,3 +309,20 @@ def test_only_one_priced_period_does_not_reorder_noncomparable_rivals():
         assert "暂缓" in decision
         return [r.sku for r in roles(group, observations)]
     assert positions(80, 130) == positions(130, 80)
+
+
+def test_supplemental_brand_requires_two_lower_prices_and_same_segment():
+    from catforge_gtm.sku_evidence import context
+    snap, products, book = evidence_sample()
+    assert not context(snap, products, book).growing_range
+    snap.category_pack.cards["F"]["segment"] = "1"
+    assert not context(snap, products, book).growing_range
+    for row in snap.catalog.retail["F"]:
+        row.amount = row.quantity * 95
+    snap.category_pack.decision_sources["C"] = [Obj(kind="claim", links=["path"], evidence_id="k",
+                                                        value="一次可运行30分钟")]
+    pair = context(snap, products, book).growing_range
+    assert [o.trade.sku for o in pair] == ["F", "C"]
+    assert pair[1].passages == (("k", "一次可运行30分钟"),)
+    snap.catalog.products["F"].brand = "第二品牌"
+    assert not context(snap, products, book).growing_range

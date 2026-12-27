@@ -23,8 +23,11 @@ def binding(study, identity):
     ledger = to_jsonable_python(study.price_volume_analysis)
     ledger["trades"].sort(key=lambda t: t["sku"])
     names = sorted((p.sku, p.name) for p in study.products)
-    return canonical_hash([identity, study.graph_version, study.board_version, names, ledger,
-                           to_jsonable_python(study.context)])
+    scope = to_jsonable_python(study.context)
+    if scope:
+        # The programme independently reads and displays these after the editorial review.
+        scope.pop("growing_range", None)
+    return canonical_hash([identity, study.graph_version, study.board_version, names, ledger, scope])
 
 
 def references(study, facts, prepared):

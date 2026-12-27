@@ -65,7 +65,11 @@ def check(snapshot, report):
             require(c.own in values[own.sku] and c.sku in authorised - {own.sku} and c.peer in values[c.sku]
                     and c.own.unit == c.peer.unit and c.own.field == c.peer.field
                     and c.own.boundary == c.peer.boundary, "参数口径不一致")
-        for alt in report.context.alternatives:
+        for offer in report.context.growing_range:
+            allowed = {(r.evidence_id, r.value) for r in snapshot.category_pack.decision_sources[offer.trade.sku]
+                       if r.kind == "claim" and r.links}
+            require(set(offer.passages) <= allowed, "组外引文错款")
+        for alt in (*report.context.alternatives, *(o.trade for o in report.context.growing_range)):
             require(alt.sku in snapshot.catalog.grant.competitors - authorised, "榜外观察越界")
             actual = sorted((r for r in snapshot.catalog.retail[alt.sku]
                              if r.channel == book.channel and r.week in book.weeks), key=lambda r: r.week)

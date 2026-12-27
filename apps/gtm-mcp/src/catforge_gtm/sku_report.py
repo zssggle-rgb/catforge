@@ -314,6 +314,29 @@ def _chapters(doc, x, names, groups):
                 ["处理顺序", "对象与条件", "行动与预警"], actions)
 
 
+def _range_comparison(doc, x):
+    # Generated from the authorised ledger after the editorial stage. No derived numbers from a model.
+    if not x.context or not x.context.growing_range:
+        return
+    near, lower = x.context.growing_range
+    own = x.price_volume_analysis.trades[0]
+    section = doc.sections[6]
+    if not section.table or len(section.table.columns) != 3:
+        return
+    rows = list(section.table.rows)
+    for offer in (near, lower):
+        t = offer.trade
+        claim = "厂家标注“" + "”“".join(v for _, v in offer.passages) + "”。" if offer.passages else ""
+        values = (f"本期均价{price(t.price)}，比本款低{price(own.price - t.price)}。"
+                  f"销量从{qty(t.previous)}增至{qty(t.current)}。" + claim)
+        action = ("优先核对这款的到手总价和常用模式。满足相同使用条件时，先解释多花这笔钱能减少哪些操作。"
+                  if offer is near else "观察预算较低的家庭在哪些使用条件下仍愿意升级，不把另一档的成交价当作本款目标。")
+        rows.append(("组外增长 · " + t.name, values, action))
+    refs = tuple(dict.fromkeys([*section.evidence_refs, "C", "T"]))
+    doc.sections[6] = section.model_copy(update=dict(evidence_refs=refs,
+                                                     table=section.table.model_copy(update={"rows": tuple(rows)})))
+
+
 def document(snap, q):
     raw = study(snap, q.own, q.peer_skus, q.channel, top_n=q.top_n)
     names = _names(snap, raw.products)
@@ -378,4 +401,5 @@ def document(snap, q):
         doc.ask("首屏先演示什么？", groups["主推"][0].action, "G")
     if biz.desk:
         apply_desk(doc, x, biz.desk, biz.desk_references)
+    _range_comparison(doc, x)
     return doc

@@ -40,7 +40,13 @@ class Alternative(Record):
     evidence: Text
 
 
+class Offer(Record):
+    trade: Alternative
+    passages: tuple[tuple[Text, Text], ...]
+
+
 class Context(Record):
+    growing_range: tuple[Offer, ...] = ()
     specifications: dict[Text, tuple[Specification, ...]]
     contrasts: tuple[Contrast, ...]
     alternatives: tuple[Alternative, ...]
@@ -127,7 +133,36 @@ def _lead_codes(card):
             and (priority is None or priority.intersection(field.get("reasons", ())))}
 
 
-def adjacent(snap, products, book):
+def _range(snap, offers):
+    """Find a cheaper brand competing at two price points with sustained period growth."""
+    groups = defaultdict(list)
+    for offer in offers:
+        brand = snap.catalog.products[offer.sku].brand
+        if brand and offer.previous > 0 and offer.current > offer.previous:
+            groups[brand].append(offer)
+    pairs = []
+    for brand, group in groups.items():
+        if len({t.price for t in group}) < 2:
+            continue
+        near = max(group, key=lambda t: (t.price, t.current, t.sku))
+        lower = max((t for t in group if t.price < near.price),
+                    key=lambda t: (t.current-t.previous, t.current, t.sku))
+        pairs.append((near, lower))
+    if not pairs:
+        return ()
+    pair = max(pairs, key=lambda pair: (pair[0].price, sum(t.current-t.previous for t in pair), pair[0].sku))
+    rows = []
+    for t in pair:
+        sources = snap.category_pack.decision_sources.get(t.sku, ())
+        proofs = [(s.evidence_id, s.value) for s in sources if s.kind == "claim" and s.links
+                  and re.search(r"\d+(?:[.]\d+)?\s*(?:分钟|小时|升|厘米|毫米|公斤|千克|[Ll]|[mM]{2}|[kK][gG])", s.value)
+                  and len(s.value) <= 95 and not re.search(r"[<>|\r\n]|绝对|保证安全", s.value)]
+        rows.append(Offer(trade=t.model_copy(update={"reasons": ("同品牌低价增长",)}),
+                          passages=tuple(dict.fromkeys(proofs))[:4]))
+    return tuple(rows)
+
+
+def adjacent(snap, products, book, *, growing=None):
     """Observe offers outside the selection without redefining the comparison group."""
     pack = snap.category_pack
     own = products[0]
@@ -179,6 +214,9 @@ def adjacent(snap, products, book):
                 [(v.week, str(v.quantity), str(v.amount)) for v in rows]]))
         for direction, score in reasons.items():
             ranking[direction] = min(ranking.get(direction, (score, sku)), (score, sku))
+    if growing is not None and current.price:
+        growing.extend(_range(snap, (t for t in picks.values() if t.price < current.price
+                                     and "同档销量增长" in t.reasons)))
     selected = defaultdict(list)
     for direction in sorted(ranking):
         selected[ranking[direction][1]].append(direction)
@@ -187,5 +225,7 @@ def adjacent(snap, products, book):
 
 def context(snap, products, book):
     values = {p.sku: specs(snap, p.sku) for p in products}
+    growing = []
+    others = adjacent(snap, products, book, growing=growing)
     return Context(specifications=values, contrasts=tuple(contrasts(products, values)),
-                   alternatives=adjacent(snap, products, book))
+                   alternatives=others, growing_range=growing)
