@@ -108,6 +108,13 @@ def _qualify(a, b, scale, left, right):
             return None
         if scale > 1.35:
             notes.append("同安装形态，比较风压和预算，登记风量需核同档工况")
+    elif a.category == "ELECTRIC_WATER_HEATER":
+        if a.use != b.use or scale > 1.4:
+            return None
+        if a.form != b.form:
+            if not _same_heater(a, b):
+                return None
+            notes.append("同容量储水式，比较洗浴需求，加热管数不同")
     elif a.category == "TV":
         if a.form != b.form or a.use != b.use or scale > 1.2:
             return None
@@ -150,6 +157,11 @@ def _match(review, k, j, outside):
         score += .52 if "洗烘" in a.form else .12
     if a.category == "REFRIGERATOR" and a.form != b.form:
         score += .12
+    if a.category == "ELECTRIC_WATER_HEATER":
+        texts = [_intro(review.data, sku) for sku in (k, j)]
+        for pattern in ("养肤|净肤|亲肤", "免维护|无镁棒|免换镁棒", "扁桶|超薄", "双胆"):
+            if all(re.search(pattern, text) for text in texts):
+                score -= .06
     score += .095 * (j in outside) + .14 * (not review.data["passages"].get(j))
     score -= .03 * min(3, len(a.features & b.features)) + .045 * min(3, near)
     score -= .045 * min(2, len(review.lead[k] & review.lead[j]))
@@ -263,6 +275,11 @@ def _support(review, k, options, outside):
     return len(choices), len(nearby)
 
 
+def _same_heater(a, b):
+    return (a.category == b.category == "ELECTRIC_WATER_HEATER" and a.scale == b.scale
+            and a.use == b.use == "储水加热" and {a.form, b.form} <= {"单管加热", "双管加热", "三管加热"})
+
+
 def _better_budget(a, prior, challenger):
     """Review large gaps only when the replacement improves price without changing the purchase."""
     before, after = ratio(a.price, prior.price), ratio(a.price, challenger.price)
@@ -273,7 +290,7 @@ def _better_budget(a, prior, challenger):
     tolerance = 1.25 if before and before >= 1.8 else 1.16
     return bool(before and after and before >= 1.5 and after < before / improvement and scale
                 and scale <= max(tolerance, prior_scale or 1)
-                and a.form == challenger.form and a.use == challenger.use)
+                and (a.form == challenger.form or _same_heater(a, challenger)) and a.use == challenger.use)
 
 
 def _annotate(review, main):

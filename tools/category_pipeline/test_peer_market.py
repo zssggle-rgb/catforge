@@ -22,6 +22,16 @@ class ProductAlternativesTest(TestCase):
         self.assertFalse(_better_budget(a, expensive, replace(a, price=None)))
         self.assertFalse(_better_budget(a, expensive, replace(a, form="移动")))
 
+    def test_heater_budget_comparison_recognizes_same_storage_task(self):
+        a = replace(Review(fixture()).products["a"], category="ELECTRIC_WATER_HEATER",
+                    use="储水加热", form="三管加热", scale=80)
+        old = replace(a, form="双管加热", price=a.price / 1.83)
+        challenger = replace(a, form="双管加热")
+        self.assertTrue(_better_budget(a, old, challenger))
+        self.assertIn("加热管数不同", _qualify(a, challenger, 1, {}, {})[0])
+        self.assertIsNone(_qualify(a, replace(challenger, scale=60), 4/3, {}, {}))
+        self.assertFalse(_better_budget(a, old, replace(challenger, use="即热")))
+
     def test_reselect_without_price_monitoring_and_replay_signed_votes(self):
         data = fixture()
         allowed = set(data["scope"])
