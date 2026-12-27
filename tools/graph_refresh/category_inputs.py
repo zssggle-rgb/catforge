@@ -75,4 +75,6 @@ def prepare(job, frozen, name, engine, audit):
     require(proof["category_code"] == frozen.scope["category_code"]
             and stamp(checked(job / "input")) == proof["checksums"], "Mixed category input")
     parent = seed(job, frozen)
-    return profile_order(job, read(job / "scope.json"), name, engine, previous=parent)
+    products = read(job / "scope.json")
+    excluded = set(frozen.snapshot["coverage"]["market_only"]) - products.keys()
+    return profile_order(job, products, name, engine, previous=parent, market_only=excluded)

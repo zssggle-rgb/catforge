@@ -133,7 +133,7 @@ def rebuild(site, home, target, code, products):
     return receipt
 
 
-def profile_order(target, products, run_id, engine, *, previous=None):
+def profile_order(target, products, run_id, engine, *, previous=None, market_only=()):
     """Bind a verified fact subset to the existing compact-v2 executor. No service grant."""
     from inventory import product_inputs
     from sku_checkpoint import program_hash
@@ -150,7 +150,9 @@ def profile_order(target, products, run_id, engine, *, previous=None):
     for v in nodes:
         groups[v["kind"]].append(v["data"])
     roster, _, brands = product_inputs(groups)
-    require(roster.keys() == receipt["products"].keys(), "Wrong candidate roster")
+    # Retain signed sales-only facts without manufacturing a profile for them.
+    require(roster.keys() == receipt["products"].keys() | set(market_only)
+            and not set(market_only).intersection(products), "Wrong candidate roster")
     write(work / "inventory.json", dict(snapshot=manifest["batch_key"], products=roster, brand_roster=brands))
     mk = hash_of(manifest)
     brain = "local-review-" + mk[:24]
