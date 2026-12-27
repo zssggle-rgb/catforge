@@ -7,6 +7,7 @@ from .benefit_alignment import DIRECT, Match, Operation, Proof, Unit, align, dir
 from .catalog import Record, Text, require
 from .category_reports import _basis, _rank
 from .competition_metrics import Ledger, ledger, ratio
+from .sku_brief import Business
 
 
 class Role(Record):
@@ -78,6 +79,7 @@ class Study(Record):
     selling_point_analysis: Selling
     price_volume_analysis: Ledger
     evidence_index: dict[Text, Proof]
+    business: Business | None = None
     risks: tuple[Text, ...] = ()
     alerts: tuple[Text, ...] = ()
     recommendations: tuple[Text, ...] = ()

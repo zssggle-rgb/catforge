@@ -1,5 +1,30 @@
 # GTM MCP 独立服务发布
 
+## 单款竞品业务报告
+
+在工厂已授权的图谱环境按比较组准备，使用与服务相同的 release.json、品类包及授权配置。请求文件是同一品类的 JSON 数组，每项为 public-api.md 的 sku_report 请求，使用已解析编码并省略分析锁。以独立目录、受限权限运行。真实材料、引用、模型记录与分析包不得入仓。
+
+```sh
+cd apps/gtm-mcp
+umask 077
+export PYTHONPATH="$PWD/src:$PWD:$PWD/../../tools/sku_profiles"
+python -m ops.sku_business_batch generate "$release" "$queries" "$work" --model "$model" --jobs 3
+```
+
+generate 使用现有工厂模型客户端和已配置凭据。每组两次独立选择，另行核对跨款对应、建议和范围。按单款检查配套商品，原文必须匹配，范围结果按输入复用。模型收到产品代号、购买理由、卖点与审阅所需厂家引文，不发送销量、均价或客户标识。程序限制主次、双边证据、对应机型及操作建议。手动复核主要差异与反例后才能另行发布。
+
+中断时可复用已完成的 prepare 输出和模型缓存。分步运行允许逐阶段验收。
+
+```sh
+python -m ops.sku_business_batch prepare "$release" "$queries" "$inputs"
+python -m ops.sku_plan "$inputs" "$analysis" "$model"
+export CATFORGE_SKU_BRIEFS="$analysis/bundle.json"
+export CATFORGE_SKU_BRIEFS_SHA256="$(sha256sum "$CATFORGE_SKU_BRIEFS" | cut -d' ' -f1)"
+python -m ops.sku_business_batch replay "$release" "$queries" "$reports"
+```
+
+准备及回放要求输出目录尚不存在。回放走真实 1.3 简报和展开流程，逐条复核原句、量价与重复执行。授权白名单、图版、购买理由或选品变更后重新准备。成交周更新但产品依据未变时可复用产品判断。只有服务端受控文件和固定摘要同时匹配才启用。未配置时不调用模型，不把基础对照标为完整专家报告。工厂生成不会切换服务或修改图谱。回退时恢复上版包和摘要。
+
 该服务与样例工作台、图谱发布程序分别安装。单个进程绑定一个服务身份和一组独立核验的品类，每个品类各有只读授权清单。客户端只能进一步缩小范围。服务始终只监听 127.0.0.1。跨机接入可使用受控的本地端口转发，凭据通过已有的私密通道管理，不写入 Git、命令参数或回执。
 
 ## 独立开发令牌

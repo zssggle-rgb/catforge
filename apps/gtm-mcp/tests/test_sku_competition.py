@@ -65,13 +65,15 @@ def test_http_brief_full_locked_replay_and_rejection(bound):
             async with session(app, "1.3") as (client, _, _):
                 params = dict(own="A", view="sku_report", channel="电商", category_code=CODE)
                 brief = await ask(client, IMPACT, **params)
-                assert "不能代表整机替代程度" in brief["summary"]
+                assert "价格" in brief["summary"] and "覆盖" not in brief["summary"]
                 assert "sku_report" not in brief["data"]
                 locked = dict(analysis_id=brief["analysis_id"], version=brief["version"])
                 full = await ask(client, IMPACT, **params, **locked, detail="full")
                 assert full["analysis_id"] == brief["analysis_id"]
                 assert len(full["report"]["sections"]) == 8
                 report = full["data"]["sku_report"]
+                assert report["business"]["method"] == "sku-business-v2"
+                assert report["business"]["review"] is None and full["status"] == "partial"
                 assert report["selection"] == "自动" and report["alerts"]
                 assert report["competitor_roles"][0]["direct"] == 1
                 assert (await ask(client, IMPACT, **params, **locked, peer_skus=["X"]))["status"] == "stale_analysis"

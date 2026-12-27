@@ -53,6 +53,12 @@ def check(snapshot, report):
     require(units == {v.label for v in selling.values} == {u for b in selling.bundles for u in b.labels}
             and len(units) == selling.unique
             and abs(sum(b.credit for b in selling.bundles) - len(units)) < Decimal("0.000001"), "重复核算")
+    if report.business:
+        biz = report.business
+        require({o.sku for o in biz.market} == {p.sku for p in peers}, "跟踪对象不符")
+        for d in biz.decisions:
+            require(d.evidence and {proof[k].sku for k in d.evidence} == set(d.subjects)
+                    and set(d.subjects) <= {p.sku for p in report.products}, "结论引文越界")
     return len(proof)
 
 

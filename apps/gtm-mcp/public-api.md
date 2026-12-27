@@ -29,13 +29,15 @@
 
 | 页面 | 全文读取路径 | 使用范围 |
 | --- | --- | --- |
-| 产品对比 | report.findings、data.sku_report.competitor_roles、risks、alerts、recommendations | 正反向名次、主次角色及判断依据，区分编辑选择与原榜 |
-| 用户价值 | data.sku_report.products[].core、operations、competitor_roles[].forward 和 reverse | 按两侧各自 core 顺序读表，维度、部分、仅理由、未证实均不进入直接分子 |
-| 卖点称重 | data.sku_report.selling_point_analysis.values 和 bundles | 销量覆盖、共享归属、完整对应机型及样本内组合判断，不能加总为购买偏好 |
-| 量价对比 | data.sku_report.price_volume_analysis | 前后四周、连续三周信号、固定样本、峰值剔除与保销额演算。差价按我品减竞品 |
+| 产品对比 | report.findings、data.sku_report.business.decisions、risks、alerts、recommendations | 按 kind 取对手、风险。business.market 另给成交角色与跟踪条件。competitor_roles 保留原榜依据 |
+| 用户价值 | data.sku_report.business.decisions | 需求、体验、主推、守住、加分、门槛、激活、补强。每项读取 title、judgment、action、subjects |
+| 卖点称重 | data.sku_report.business.decisions | 主推、守住、加分和组合。只给传播与验证次序，原 selling_point_analysis 供审计 |
+| 量价对比 | data.sku_report.business.market、price_action、trading | 以 sku 关联 price_volume_analysis.trades。complete 只代表跨期成交记录完整性，周度压力可单独判读 |
 | 追溯 | data.sku_report.evidence_index、graph_version、board_version，外层 version、provenance.weekly_version、gaps | 用各项 evidence 中的键定位本款购买理由、问题、卖点和原句。证据仅供内部比较 |
 
 简报读取 `summary`、`report.findings` 和 `data.related_competitors`。全文保留结构化数据及八节文字。必须保留 `partial` 与具体缺口。无单项直接依据时不能从未覆盖推导产品缺失，单看主题重合或样本均价不能断言替代、性能胜负或偏好。
+
+`data.sku_report.business.method=sku-business-v2`。产品结论按 decisions[].evidence 逐项展开同级 evidence_index。assessment 分问题记录可用范围，缺依据时不填充卖点。基础研究仍保留 sku-competition-v1。未绑定专家成果或摘要失配时仅提供有依据的对照和成交，显式 partial。参见[工厂运行与只读绑定](ops/README.md#单款竞品业务报告)。
 
 ## 读报告
 

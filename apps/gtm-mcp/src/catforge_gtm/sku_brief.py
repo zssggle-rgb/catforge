@@ -1,0 +1,131 @@
+"""Bind expert readings to the exact authorised product extracts. No model calls on the server."""
+import hashlib
+import os
+import re
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
+
+from .benefit_alignment import Proof, _paths, _proof
+from .catalog import Digest, Record, Text, canonical_hash, require
+from .sku_market import Observation
+
+Kind = Literal["对手", "风险", "需求", "体验", "主推", "守住", "加分", "门槛", "激活", "补强", "组合"]
+TOKEN = re.compile(r"P\d+")
+PRODUCT = {"对手", "风险", "需求", "体验", "门槛", "补强"}
+UNSAFE_DEMO = re.compile(r"关窗|密闭|封闭厨房|堵住|封堵|泄[漏露]|明火|干烧|烟雾发生|有毒|易燃|短接|短路|点燃|断开保护|开机即自动")
+
+
+class Entry(Record):
+    kind: Kind
+    title: Text
+    judgment: Text
+    action: Text
+    refs: tuple[Text, ...] = Field(min_length=1)
+
+
+class Brief(Record):
+    method: Literal["choice-brief-v2"] = "choice-brief-v2"
+    identity: Digest
+    model: Text
+    instructions: Digest
+    review: Digest
+    rows: tuple[Entry, ...] = Field(min_length=1)
+
+
+def materials(snap, products):
+    """Peer order is immaterial. No prices, ranks, account, internal SKU or customer IDs in model input."""
+    own, *others = products
+    mapping = {}
+    for i, p in enumerate([own, *sorted(others, key=lambda item: item.sku)]):
+        for h, rank, statement, rows in _paths(snap.category_pack, p.sku):
+            mapping[f"P{i}.{h}"] = _proof(p.sku, h, rank, statement, rows, "原句")
+    evidence = {key: proof.model_dump(mode="json") for key, proof in mapping.items()}
+    identity = canonical_hash(["choice-brief-v2", snap.scope.project_id, snap.scope.source_id,
+                               snap.scope.instance, snap.scope.category_code, snap.category_pack.edition,
+                               own.sku, sorted(p.sku for p in others), evidence])
+    return identity, mapping
+
+
+def inputs(mapping: dict[str, Proof]):
+    return {k: [p.prominence, list(p.features), p.statement, list(dict.fromkeys(p.passages))]
+            for k, p in mapping.items()}
+
+
+def validate_entry(entry, claims):
+    refs = set(entry.refs)
+    require(refs <= claims.keys(), "引文不存在")
+    sides = {ref.split(".")[0] for ref in refs}
+    text = "".join((entry.title, entry.judgment, entry.action))
+    require(not UNSAFE_DEMO.search(entry.action), "演示需改为核对现有测试证据")
+    require(not re.search(r"[\n\r|<>]|P\d+[.]H|用户愿意付|独家|唯一一家|竞品均无|我品没有|我品不具备", text), "越界表述")
+    require(set(TOKEN.findall(text)) <= sides, "点名机型缺该款引文")
+    if entry.kind in PRODUCT:
+        require(sides - {"P0"} and ("P0" in sides or entry.kind == "补强"), "缺少双边引文")
+    else:
+        require("P0" in sides, "缺少我品引文")
+    if entry.kind == "对手":
+        require(len(sides) == 2, "一条角色只对一款")
+    if entry.kind in ("主推", "守住", "组合", "加分", "激活"):
+        require(any(k.startswith("P0.") and claims[k][0] != "仅比较" for k in refs), "仅比较不可主推")
+    if entry.kind == "门槛":
+        require(len(sides) >= 3, "单个对手不能代表门槛")
+    return sides
+
+
+def validate_rows(rows, claims):
+    seen = set()
+    for e in rows:
+        sides = validate_entry(e, claims)
+        if e.kind == "对手":
+            peer, = sides - {"P0"}
+            require(peer not in seen, "重复机型")
+            seen.add(peer)
+    return seen
+
+
+def read_brief(key, mapping):
+    # Only an operator-pinned local release can supply prose. No file path comes from the query.
+    filename = os.environ.get("CATFORGE_SKU_BRIEFS")
+    sha = os.environ.get("CATFORGE_SKU_BRIEFS_SHA256")
+    if not filename or not sha:
+        return None
+    try:
+        raw = Path(filename).read_bytes()
+        require(hashlib.sha256(raw).hexdigest() == sha, "简报版本不匹配")
+        bundle = Bundle.model_validate_json(raw)
+        item = bundle.items.get(key)
+        if item and item.identity == key:
+            validate_rows(item.rows, inputs(mapping))
+            return item
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+class Bundle(Record):
+    items: dict[Digest, Brief]
+
+
+class Decision(Record):
+    kind: Kind
+    title: Text
+    judgment: Text
+    action: Text
+    subjects: tuple[Text, ...]
+    evidence: tuple[Text, ...] = Field(min_length=1)
+    confidence: Literal["conditional", "coverage"]
+
+
+class Business(Record):
+    method: Literal["sku-business-v2"] = "sku-business-v2"
+    identity: Digest
+    model: Text | None
+    instructions: Digest | None
+    review: Digest | None
+    assessment: dict[Text, Literal["有依据", "局部", "缺依据"]]
+    decisions: tuple[Decision, ...]
+    market: tuple[Observation, ...]
+    price_action: Text
+    trading: Text
