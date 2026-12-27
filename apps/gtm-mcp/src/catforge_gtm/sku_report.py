@@ -210,6 +210,11 @@ def _chapters(doc, x, names, groups):
                 ["主要竞品", "竞争角色", "对本款的主要影响", "重点研究方向"], rows)
 
     risk = [(d.title, d.judgment, d.action) for d in groups["范围"] + groups["风险"]]
+    limits = groups["条件核对"]
+    if limits:
+        risk.extend(("选购前核对 · " + d.title, d.judgment,
+                     "先按完整型号核实登记规格和原厂配置。下列内容不作为标配或加价依据。" + d.action)
+                    for d in limits[:3])
     risk.extend((names[o.sku] + " · " + o.role, o.finding, o.response)
                 for o in biz.market if o.priority <= 2)
     if x.context:
@@ -226,6 +231,8 @@ def _chapters(doc, x, names, groups):
     needs = [(d.title, x.evidence_index[d.evidence[0]].statement, d.judgment, d.action)
              for d in groups["需求"] if x.evidence_index[d.evidence[0]].sku == own]
     pitches = list(dict.fromkeys(d.title for k in ("主推", "守住", "加分") for d in groups[k]))
+    needs.extend((d.title, "本款宣传涉及" + "、".join(x.evidence_index[d.evidence[0]].features),
+                  d.judgment, d.action) for d in limits)
     if not needs:
         for p in sorted(x.products, key=lambda product: (product.sku != own, product.sku)):
             facts = x.context.specifications.get(p.sku, ()) if x.context else ()
@@ -244,7 +251,10 @@ def _chapters(doc, x, names, groups):
     if not focus and needs:
         body = "先确认实际交付范围。仅凭登记配置，不足以认定某项体验值得额外付费。"
         paths.extend((d.title, d.action) for d in groups["范围"])
-        paths.extend((n[0], n[1]) for n in needs[:3])
+        paths.extend((case.title, case.judgment + " " + case.action) for case in groups["取舍"][:2])
+        paths.extend((d.title, d.judgment + " " + d.action) for d in limits[:2])
+        if not paths:
+            paths.extend((n[0], n[1]) for n in needs[:3])
     if focus:
         anchor = focus.evidence[0]
         left = x.evidence_index[anchor]
@@ -293,8 +303,15 @@ def _chapters(doc, x, names, groups):
                 "本款优先突出" + pitches[0] + "。" if pitches else "暂无足够依据确定传播优先级。",
                 ["G"], ["投入顺序", "卖点", "竞争依据", "业务建议"], values)
     bundles = [(d.title, _comparison(x, names, d), d.judgment, d.action) for d in groups["组合"]]
+    verified = bool(bundles)
+    if not bundles:
+        for d in limits:
+            p = x.evidence_index[d.evidence[0]]
+            if len(p.features) > 1:
+                bundles.append((d.title, "、".join(p.features), d.judgment,
+                                "分别核实各项条件能否在同一配置下同时满足。" + d.action))
     doc.section("第六章 组合优势与卖点协同", "围绕“" + bundles[0][0] + "”优先说明连续使用时的便利。"
-                if bundles else "现有承诺适合按单项功能比较，暂不主张组合领先。",
+                if verified else "现有承诺适合按单项功能比较，暂不主张组合领先。",
                 ["G"], ["使用场景与组合", "双方承诺", "对手的替代方案", "建议展示方式"], bundles)
     doc.section("第七章 量价对比与竞争变化", standing(book) + biz.trading + biz.price_action, ["T"],
                 ["主要竞品", "成交与价差变化", "竞争判断及销售额情景"],
@@ -305,6 +322,9 @@ def _chapters(doc, x, names, groups):
         actions.append(("本期渠道", "核对成交记录", "先查本款与主要竞品的上报周次和在售情况，补齐两期成交后再评估价差。"))
     elif not actions and rivals:
         actions.append(("本期渠道", names[rivals[0].sku], signals[rivals[0].sku].response))
+    if limits:
+        actions.append(("核对版本", "登记参数与宣传适用范围",
+                        "先核对原始规格表、说明书和商品主图。不同规格、套装或使用模式分开判断。"))
     actions.extend((d.title, "对照" + "、".join(names[s] for s in d.subjects if s != own) + "。" + d.judgment, d.action)
                    for d in groups["行动"])
     if groups["定位"]:

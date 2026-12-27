@@ -14,9 +14,9 @@ from .sku_desk import Desk
 from .sku_market import Observation
 from .sku_trading import Rival
 
-Kind = Literal["对手", "风险", "需求", "体验", "主推", "守住", "加分", "门槛", "激活", "补强", "组合", "专题", "行动", "定位", "取舍", "范围"]
+Kind = Literal["对手", "风险", "需求", "体验", "主推", "守住", "加分", "门槛", "激活", "补强", "组合", "专题", "行动", "定位", "取舍", "范围", "条件核对"]
 TOKEN = re.compile(r"P\d+")
-PRODUCT = {"对手", "风险", "需求", "体验", "门槛", "补强", "专题", "行动", "定位", "取舍"}
+PRODUCT = {"对手", "风险", "需求", "体验", "门槛", "补强", "专题", "行动", "定位", "取舍", "条件核对"}
 EDITORIAL = {"定位", "专题", "行动", "取舍"}
 UNSAFE_DEMO = re.compile(r"关窗|密闭|封闭厨房|堵住|封堵|泄[漏露]|明火|干烧|烟雾发生|有毒|易燃|短接|短路|点燃|断开保护|开机即自动|释放燃气|模拟漏气|遮挡风口|拆除保护|徒手触碰|故意过载")
 
@@ -173,6 +173,9 @@ def validate_entry(entry, claims):
         require(sides - {"P0"} and ("P0" in sides or entry.kind == "补强"), "缺少双边引文")
     else:
         require("P0" in sides, "缺少我品引文")
+    if entry.kind == "条件核对":
+        require(entry.refs[0].startswith("P0.") and claims[entry.refs[0]][0] == "仅比较",
+                "条件核对须绑定仅供对照的本款材料")
     if entry.kind == "对手":
         require(len(sides) == 2, "一条角色只对一款")
     if entry.kind in ("主推", "守住", "组合", "加分", "激活"):

@@ -81,6 +81,23 @@ def compile_choices(identity, claims, notes, model, context=None):
     for profile in (context or {}).values():
         known.update(peer for peer, own_ref, _ in profile.get("本款已回应", ())
                      if own_ref in claims and peer in claims)
+    # A comparison-only point can guide due diligence, never a recommendation or a bundle claim.
+    if context is not None and not core:
+        for a, row in plan.get("逐项", {}).items():
+            if (a not in claims or side(a) != "P0" or a in exclude or claims[a][0] != "仅比较"
+                    or not isinstance(row, list) or len(row) != 5 or not isinstance(row[2], list)):
+                continue
+            candidates = evidence(matches.get("对照", {}).get(a, []))
+            distinct = {}
+            for b in evidence(row[2]):
+                if b in candidates and b not in blocked.get(a, ()) and b not in exclude and compatible(claims[a], claims[b]):
+                    distinct.setdefault(side(b), b)
+            if not distinct:
+                continue
+            rivals = list(distinct.values())[:3]
+            detail = "。".join(side(b) + "提到" + fact(b) for b in rivals)
+            emit("条件核对", wording(row[0]), "本款资料列出" + label(a) + "。" + detail + "。",
+                 wording(row[3]), [a, *rivals])
     for k, topic in plan.get("逐项", {}).items():
         if k not in own or not isinstance(topic, list) or len(topic) != 5 or not isinstance(topic[2], list):
             continue

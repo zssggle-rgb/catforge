@@ -118,3 +118,13 @@ def test_comparison_does_not_transfer_another_rivals_capability():
     assert "未说明" not in scoped_copy(topic, facts).judgment
     guess = topic.model_copy(update=dict(judgment="两项功能可以一起用"))
     assert "一起用" not in scoped_copy(guess, facts).judgment
+
+
+def test_comparison_only_prompts_do_not_become_promotional_evidence():
+    claims, notes = setup()
+    for key in ("P0.H1", "P0.H2"):
+        claims[key][0] = "仅比较"
+    notes[4]["不同对象"] = {"P0.H1": ["P1.H1", "P2.H1"]}
+    brief, _ = compile_choices("c"*64, claims, notes, "test", {})
+    assert [r.refs[0] for r in brief.rows if r.kind == "条件核对"] == ["P0.H2"]
+    assert not any(r.kind in {"主推", "组合", "定位", "门槛"} for r in brief.rows)
