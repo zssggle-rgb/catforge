@@ -25,7 +25,8 @@ ALIGN = ROLE + SCOPE + """
 proposals 是互相独立的初稿，常把细节捆在一起。请重新归纳，不能继承这种写法。
 accepted 是已确认目录，原词可用时原样复用。rows 每行是[共同标准,本款比较目标示例]。
 提取购买这些产品最值得比较的共同结果，保留真实独特结果。只返回 JSON {"groups":{"消费者目标":[行号]}}。
-列出支撑每个结果的行号。该分组仅供初步比较，不代表每行所涉全部产品都具备这些价值。"""
+列出支撑每个结果的行号。每组只列输入中存在的行号，每个行号在组内仅写一次，不复述行内原文。
+该分组仅供初步比较，不代表每行所涉全部产品都具备这些价值。"""
 CHECK = ROLE + SCOPE + """
 独立归类。values 是共同结果编号表，rows 每行是[本款比较目标,本款直接利益]。
 逐行只根据这两个信息给出最合适的价值编号。先看比较目标，再核直接利益。若目录中没有这个目的，
@@ -91,7 +92,8 @@ def _defaults(groups, seed, ask, workers):
         if isinstance(values, list):
             proposals.update(v.strip() for v in values if _name(v))
     rows = [(axis, [items[0][0], [r[3] for r in items[:3]]]) for axis, items in groups.items()]
-    pages = list(pack(rows, 210, 45000))
+    # Bound the alignment response as well as the prompt for large cross-brand catalogues.
+    pages = list(pack(rows, 90, 20000))
     jobs = [("value_align", ALIGN, dict(proposals=sorted(proposals), accepted=seed,
                                         rows=indexed([x[1] for x in page])))
             for page in pages]
