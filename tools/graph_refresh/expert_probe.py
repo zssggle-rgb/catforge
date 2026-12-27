@@ -8,11 +8,16 @@ from .sources import read
 
 
 def expectation(base, entry, preferred=None):
-    from catforge_gtm.category_pack import bind
+    from catforge_gtm.category_pack import FilePin, bind
     pack = entry["pack"]
     path = Path(pack["path"])
-    snap = bind(base, path, pack["sha256"])
-    tracking = read(path.with_name("peers.json"))["tracking"]
+    board = FilePin.model_validate(entry["board"]) if entry.get("board") else None
+    snap = bind(base, path, pack["sha256"], board=board)
+    tracking = read(board.path if board else path.with_name("peers.json"))["tracking"]
+    if board:
+        expected = {(s, r["sku"]): r["rank"] for s, rows in tracking["main"].items() for r in rows}
+        require(expected == {key: pair.rank for key, pair in snap.rankings.pairs.items()}
+                and expected.keys() == snap.choices.edges.keys(), "竞品正反向读回不一致")
     weeks = tracking["weeks"]
     grant = snap.catalog.grant
     require(snap.category_pack.edition == entry["edition"] and list(snap.category_pack.weeks) == weeks,

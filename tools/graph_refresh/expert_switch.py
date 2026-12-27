@@ -36,9 +36,9 @@ def registry():
     return refs[0]
 
 
-def install_candidate(site, original, packages, run):
+def install_candidate(site, original, packages, run, *, boards=None):
     from expert_pack import verify
-    require(pin(Path(original["path"])) == original and packages, "Missing registry or package")
+    require(pin(Path(original["path"])) == original and (packages or boards), "Missing registry or package")
     result = read(original["path"])
     rows = {r["category_code"]: r for r in result["entries"]}
     require(rows.keys() == site["markets"].keys() and len(rows) == len(result["entries"])
@@ -61,6 +61,12 @@ def install_candidate(site, original, packages, run):
             install(source, folder, gid)
         verify(folder, checksum)
         entry.update(pack=pin(folder / "manifest.json"), edition=claim["edition"])
+    for code, ref in (boards or {}).items():
+        from .product_board import validate
+        rows[code]["board"] = ref
+        validate(rows[code])
+    require(all(not row.get("board") or code not in packages or code in (boards or {})
+                for code, row in rows.items()), "重建品类必须同时重建竞品榜")
     destination = app / "acceptance" / ("weekly-" + run.name + ".json")
     require(not destination.exists() and not destination.is_symlink(), "Registry name collision")
     atomic(destination, result, gid)

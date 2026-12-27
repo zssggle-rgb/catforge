@@ -112,6 +112,9 @@ def validate(site, policy, plan, run, targets):
         row, = (v for v in index["entries"] if v["category_code"] == code)
         out, sha = packages[code]
         row.update(pack=switch.pin(out / "pack/manifest.json"), edition=read(out / "acceptance.json")["edition"])
+        if row.get("board"):
+            from .product_board import prepare
+            row["board"] = prepare(site, proposed, row, cfg, run)
     tmp = run / "candidate.json"
     release.atomic(tmp, index)
     proposed.update(registry=switch.pin(tmp))
@@ -168,7 +171,9 @@ def activate(site, config, plan, run, checked, app, links=None, *, admission=Non
                 and dict(release.layout(site), checkpoint=read(state / "checkpoint.json")) == before
                 and digest(config) == (run / "policy.sha256").read_text().strip()
                 and prior_policy["endpoints"] == policy["endpoints"], "Unsettled publication or changed sources")
-        new = switch.install_candidate(site, old, packages, run)
+        boards = {r["category_code"]: r["board"] for r in read(run / "candidate.json")["entries"]
+                  if r.get("board") and r["category_code"] in packages}
+        new = switch.install_candidate(site, old, packages, run, boards=boards)
         install(site, tx, run, app)
         body = (f"[Service]\nEnvironment={switch.KEY}={new['path']}\n"
                 f"Environment={switch.KEY}_SHA256={new['sha256']}\n")

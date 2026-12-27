@@ -145,7 +145,18 @@ def execute(site, policy, batch, mode):
             require(shutil.disk_usage(state).free > site["reserve_bytes"], "No space for expert staging")
             changed[code] = compute(plan, run / code, commit)
         gc.collect()
-    ref = install_candidate(site, old, changed, run) if changed else old
+    ref = old
+    if changed:
+        from .product_board import prepare
+        entries = {r["category_code"]: r for r in read(old["path"])["entries"]}
+        boards = {}
+        for code, (folder, checksum) in changed.items():
+            if entries[code].get("board"):
+                path = folder / "pack/manifest.json"
+                require(digest(path) == checksum, "周更竞品包版本不一致")
+                entry = dict(entries[code], pack=pin(path), edition=read(path)["edition"])
+                boards[code] = prepare(site, base, entry, selected[code], run)
+        ref = install_candidate(site, old, changed, run, boards=boards)
     expected = preflight(base, ref, selected)
     write(run / "verification.json", dict(before=old, registry=ref, expected=expected,
           scope=policy["scope"], reference=policy["reference"], commit=commit, updated=sorted(changed)))

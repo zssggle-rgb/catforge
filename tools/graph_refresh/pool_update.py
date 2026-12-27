@@ -150,6 +150,8 @@ def daily(site, config, routine, stamp):
     batch = state / (routine.name + "-admission")
     batch.mkdir()
     write(batch / "configuration-review.json", verify_configurations(policy, registry()))
+    from .product_board import daily_check
+    write(batch / "board-review.json", daily_check(registry(), policy["categories"], state))
     day = stamp.date() - timedelta(days=1)
     through, = {current(Path(site["graph"]) / c)["summary"]["weeks"][-1] for c in site["markets"]}
     listings = read(routine / "checker-input.json")
