@@ -7,6 +7,7 @@ from .catalog import Record, Text, canonical_hash, require
 from .competitor_dynamics import _pressure
 from .public_report import change
 from .retail import compare_series, monday, series
+from .sku_evidence import complete_rows, specs
 
 
 class Trade(Record):
@@ -78,26 +79,28 @@ def thresholds(period, trades):
 
 
 def _samples(snapshot, sku, channel, weeks):
-    cards = snapshot.category_pack.cards
-    styles = {s: v.value for s, rows in snapshot.category_pack.decision_sources.items()
-              for v in rows if v.field == "product_style"}
-    segment = cards[sku]["segment"]
+    pack = snapshot.category_pack
+    cards = pack.cards
+    grant = snapshot.catalog.grant
+    allowed = (grant.own | grant.competitors) & cards.keys()
+    segment = cards[sku].get("segment")
     groups = []
     if segment:
-        groups.append((cards[sku]["market"], [s for s, c in cards.items() if c["segment"] == segment]))
-    if sku in styles:
-        groups.append(("同款式 · " + styles[sku], [s for s in cards if styles.get(s) == styles[sku]]))
-    grant = snapshot.catalog.grant
+        groups.append((cards[sku]["market"], {s for s in allowed if cards[s].get("segment") == segment}))
+
+    def style(s):
+        return next((v.value for v in specs(snapshot, s) if v.field == "product_style"), None)
+
+    own_style = style(sku)
+    if own_style:
+        groups.append(("同款式 · " + own_style, {s for s in allowed if style(s) == own_style}))
     for label, members in groups:
         sample = {}
-        for s in sorted(set(members) & (grant.own | grant.competitors)):
-            rows = [r for r in snapshot.catalog.retail.get(s, ()) if r.channel == channel and r.week in weeks]
-            if len(rows) != 8 or {r.week for r in rows} != set(weeks):
-                continue
-            if all(r.quantity is not None and r.amount is not None for r in rows):
-                sample[s] = (sum(r.quantity for r in rows if r.week in weeks[:4]),
-                             sum(r.quantity for r in rows if r.week in weeks[4:]),
-                             sum(r.quantity for r in rows if r.week == weeks[-1]))
+        for s in sorted(members):
+            rows = complete_rows(snapshot, s, channel, weeks)
+            if rows:
+                sample[s] = (sum(r.quantity for r in rows[:4]), sum(r.quantity for r in rows[4:]),
+                             rows[-1].quantity)
         if sku in sample and len(sample) > 1:
             totals = [sum(v) for v in zip(*sample.values())]
             yield Cohort(label=label, count=len(sample), previous=totals[0], current=totals[1],
@@ -106,11 +109,19 @@ def _samples(snapshot, sku, channel, weeks):
 
 
 def ledger(snapshot, skus, channel):
+    grant = snapshot.catalog.grant
+    require(grant.evidence and skus and skus[0] in grant.own and set(skus[1:]) <= grant.competitors
+            and len(set(skus)) == len(skus), "成交对照名单未授权、角色错误或重复")
+    products = snapshot.catalog.products
+    require(all(s in snapshot.category_pack.cards and s in products and products[s].sku == s for s in skus),
+            "周成交名单与机型不符")
     require(snapshot.weekly_edition and len(snapshot.weekly_edition.weeks) >= 8, "缺少八周日历")
     weeks = snapshot.weekly_edition.weeks[-8:]
     require(all((monday(b) - monday(a)).days == 7 for a, b in zip(weeks, weeks[1:])), "周历不连续")
     own = skus[0]
     records = {s: series(snapshot, s, channel, include_totals=False) for s in skus}
+    require(all(r.sku == s for s, record in records.items() for r in record.observations),
+            "周成交记录与机型不符")
     points = {s: x.channels.get(channel, ()) for s, x in records.items()}
     trends = {s: _trend(rows, monday(weeks[-1])) for s, rows in points.items()}
     current = trends[own].recent.current
@@ -150,4 +161,4 @@ def ledger(snapshot, skus, channel):
                   samples=tuple(_samples(snapshot, own, channel, weeks)), peer_units=total,
                   peak_week=peak.week if peak else None, peak_pct=ratio(peak.units, current.units) if peak else None,
                   largest_brand=brand, brand_units=units, brand_pct=ratio(units, total),
-                  scenarios=tuple(thresholds(current, trades[1:])))
+                  scenarios=() if trades[0].missing else tuple(thresholds(current, trades[1:])))

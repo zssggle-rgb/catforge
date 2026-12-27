@@ -1,10 +1,12 @@
 """Read only authorised, non-disputed product parameters and adjacent offers."""
 from collections import defaultdict
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 import re
 
+from .business_watch import WATCH_BAND
 from .catalog import Record, Text, canonical_hash, known
 from .evidence_scope import available, scope_for
+from .retail import mean
 
 
 class Specification(Record):
@@ -44,14 +46,37 @@ class Context(Record):
     alternatives: tuple[Alternative, ...]
 
 
+def eligible_card(snap, sku):
+    grant = snap.catalog.grant
+    if not grant.evidence or (sku not in grant.own and sku not in grant.competitors):
+        return False
+    card = snap.category_pack.cards.get(sku)
+    product = snap.catalog.products.get(sku)
+    if not card or not product or getattr(product, "sku", sku) != sku or not available(card):
+        return False
+    rule = scope_for(card)
+    return not rule or rule["sku"] == sku
+
+
+def complete_rows(snap, sku, channel, weeks):
+    """The same eight reported channel weeks for fixed samples and extra observations."""
+    if len(weeks) != 8 or len(set(weeks)) != 8 or not eligible_card(snap, sku):
+        return ()
+    by_week = {}
+    for row in snap.catalog.retail.get(sku, ()):
+        if row.channel != channel or row.week not in weeks:
+            continue
+        if row.sku != sku or row.week in by_week or row.quantity is None or row.amount is None:
+            return ()
+        by_week[row.week] = row
+    return tuple(by_week[w] for w in weeks) if len(by_week) == 8 else ()
+
+
 def specs(snap, sku):
     pack = snap.category_pack
-    grant = snap.catalog.grant
-    if not grant.evidence or sku not in grant.own | grant.competitors or not available(pack.cards[sku]):
+    if not eligible_card(snap, sku):
         return ()
     rule = scope_for(pack.cards[sku])
-    if rule and rule["sku"] != sku:
-        return ()
     parameters = getattr(getattr(snap, "knowledge", None), "parameters", {})
     by_field = defaultdict(dict)
     # project_sources has already removed held fields (scope.fields contains blocked path IDs).
@@ -88,48 +113,63 @@ def contrasts(products, values):
             yield Contrast(sku=p.sku, own=a, peer=b, difference=delta)
 
 
+def concentrated_growth(previous, weekly):
+    """Compare per-week volume after removing a week contributing over half the total."""
+    recent = sum(weekly)
+    peak = max(weekly)
+    return recent > previous and peak * 2 > recent and (recent - peak) * 4 <= previous * 3
+
+
+def _lead_codes(card):
+    rule = scope_for(card)
+    priority = set(rule["priority"]) - set(rule["holds"]) if rule else None
+    return {k for k, field in card["fields"].items() if field["level"] == "lead"
+            and (priority is None or priority.intersection(field.get("reasons", ())))}
+
+
 def adjacent(snap, products, book):
-    """Authorised segment plus shared positioning within the observed budget range. Do not change the report roster."""
+    """Observe offers outside the selection without redefining the comparison group."""
     pack = snap.category_pack
     own = products[0]
-    segment = pack.cards[own.sku].get("segment")
-    if not segment or not snap.catalog.grant.evidence:
-        return ()
     current = book.trades[0]
+    grant = snap.catalog.grant
+    if (own.sku not in grant.own or not eligible_card(snap, own.sku)
+            or current.sku != own.sku or current.missing or current.current is None):
+        return ()
+    segment = pack.cards[own.sku].get("segment")
+    if not segment:
+        return ()
+    leads = {k for k in _lead_codes(pack.cards[own.sku]) if pack.topics.get(k) in own.lead}
     excluded = {p.sku for p in products}
-    budget = [t.price for t in book.trades if t.price and not t.missing]
     picks = {}
     ranking = {}
-    for sku in sorted((snap.catalog.grant.competitors & pack.cards.keys()) - excluded):
+    for sku in sorted((grant.competitors & pack.cards.keys()) - excluded - grant.own):
         card = pack.cards[sku]
         same_segment = card.get("segment") == segment
-        if not card.get("segment") or not available(card):
+        if not card.get("segment"):
             continue
-        rows = sorted((r for r in snap.catalog.retail.get(sku, ())
-                       if r.channel == book.channel and r.week in book.weeks), key=lambda r: r.week)
-        if tuple(r.week for r in rows) != tuple(book.weeks) or any(
-                r.sku != sku or r.quantity is None or r.amount is None for r in rows):
+        rows = complete_rows(snap, sku, book.channel, book.weeks)
+        if not rows:
             continue
         units = tuple(r.quantity for r in rows)
         previous, recent = sum(units[:4]), sum(units[4:])
-        if recent <= 0:
+        price = mean(recent, sum(r.amount for r in rows[4:]))
+        if not price or price <= 0:
             continue
-        price = (sum(r.amount for r in rows[4:]) / recent).quantize(Decimal("0.01"), ROUND_HALF_UP)
-        if price <= 0:
-            continue
-        common = tuple(sorted(set(own.lead) & {pack.topics[k] for k, v in card["fields"].items()
-                                               if v["level"] == "lead" and k in pack.topics}))
+        common = tuple(sorted({pack.topics[k] for k in leads & _lead_codes(card)}))
         reasons = {}
-        if not same_segment and not (common and budget and min(budget) <= price <= max(budget)):
-            continue
-        if current.price is not None and current.price > 0 and not current.missing:
+        if current.price and current.price > 0:
+            distance = abs(current.price - price)
             if price < current.price and common:
                 reasons["同卖点低价"] = (-len(common), price, -recent)
-            if current.current is not None and recent > current.current:
-                key = "销量领先机型中价差最小" if same_segment else "其他规格同预算替代"
-                reasons[key] = (abs(current.price - price), -recent)
+            if not same_segment and common and distance <= current.price * WATCH_BAND:
+                reasons["其他规格同预算替代"] = (distance, -len(common), -recent)
+            if same_segment and recent > current.current:
+                reasons["销量领先机型中价差最小"] = (distance, -recent)
         if same_segment and recent > previous:
-            reasons["同档销量增长"] = (previous - recent, -recent)
+            concentrated = concentrated_growth(previous, units[4:])
+            key = "同档单周集中放量待核" if concentrated else "同档销量增长"
+            reasons[key] = (previous - recent, -recent)
         if not reasons:
             continue
         p = snap.catalog.products[sku]
