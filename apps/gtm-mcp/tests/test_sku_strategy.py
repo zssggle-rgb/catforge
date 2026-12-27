@@ -288,3 +288,13 @@ def test_factory_build_and_read_rejects_orphan_investment(tmp_path, monkeypatch)
     injected = Entry(kind="行动", title="计划", judgment="需要额外操作", action="升级控制", refs=["P0.H1", "P1.H1"])
     with pytest.raises(ValueError, match="行动缺少对应专题"):
         validate_rows([*item.rows, injected], claims)
+
+
+def test_price_alternative_survives_stronger_scale_and_product_rivals():
+    peers = [trade("B", 1200, 80), trade("C", 64, 101), trade("D", 25, 119)]
+    group = Obj(price_volume_analysis=ledger(*peers), competitor_roles=[role(t.sku, 2 if t.sku == "D" else 1)
+                                                                     for t in peers])
+    rows = list(roles(group, market(group.price_volume_analysis)[0]))
+    assert rows[0].sku == "B" and "规模对手" in rows[0].signals
+    assert [r.sku for r in rows if "成交价最接近" in r.signals] == ["C"]
+    assert [r.sku for r in rows if r.product == "核心产品对手"] == ["D"]

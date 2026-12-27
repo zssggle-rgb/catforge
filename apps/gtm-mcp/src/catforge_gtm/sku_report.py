@@ -142,7 +142,7 @@ def _chapters(doc, x, names, groups):
     for r in rivals:
         card = cards.get(r.sku)
         basis = "、".join(links[r.sku].shared[:2])
-        rows.append((names[r.sku], r.product + " · " + r.commercial,
+        rows.append((names[r.sku], " · ".join((r.product, r.commercial, *r.signals)),
                      card.judgment if card else "共同主打" + basis if basis else signals[r.sku].finding,
                      card.action if card else signals[r.sku].response))
     main = next((r for r in rivals if r.product == "核心产品对手"), None)
@@ -153,6 +153,9 @@ def _chapters(doc, x, names, groups):
             opening += "双方都主打" + "、".join(common[:2]) + "。"
     if rivals:
         opening += names[rivals[0].sku] + " " + rivals[0].comparison
+        same_budget = next((r for r in rivals if "成交价最接近" in r.signals), None)
+        if same_budget and same_budget != rivals[0]:
+            opening += "本组与本款均价最接近的是" + names[same_budget.sku] + "。" + same_budget.comparison
     doc.section("第一章 竞争态势与跟踪对象", opening, ["G", "T", "C"],
                 ["主要竞品", "竞争角色", "对本款的主要影响", "重点研究方向"], rows)
 

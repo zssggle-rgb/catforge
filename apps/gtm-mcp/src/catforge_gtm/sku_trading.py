@@ -9,6 +9,7 @@ from .public_report import price, qty
 class Rival(Record):
     sku: Text
     product: Text
+    signals: tuple[Text, ...] = ()
     commercial: Text
     grounds: tuple[Text, ...]
     comparison: Text
@@ -120,6 +121,7 @@ def roles(study, market, decisions=()):
     leading = [p for p in comparable if own.current is not None and p.current > own.current]
     nearest = min(leading, key=lambda t: (abs(t.gap), -t.current, t.sku), default=None)
     scale = max((p.current for p in leading), default=None)
+    closest = min((abs(t.gap) for t in comparable), default=None)
     # When all higher-volume rivals are dearer, price distance alone does not
     # determine exposure. Keep the nearest comparison but study scale first.
     front = nearest
@@ -177,6 +179,15 @@ def roles(study, market, decisions=()):
             commercial = "短期波动"
         else:
             commercial = m.role
+        signals = []
+        if t in comparable and abs(t.gap) == closest:
+            signals.append("成交价最接近")
+            reasons.append("在所选且成交完整的机型中均价最接近")
+        if t in leading and t.current == scale:
+            signals.append("规模对手")
+        if m.role in ("价格防御", "增长跟踪", "双方回落", "连续竞争压力"):
+            signals.append(m.role)
         yield Rival(sku=t.sku, product=product, commercial=commercial,
+                    signals=tuple(v for v in signals if v != commercial),
                     grounds=tuple(reasons), comparison=movement(book, t),
                     implication=comparison(book, t, m))
