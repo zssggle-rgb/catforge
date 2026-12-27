@@ -80,6 +80,19 @@ def _evidence(data):
     return questions, contexts
 
 
+def _align(job, ask):
+    page, proposals, seed = job
+    try:
+        result = ask("value_align", ALIGN, dict(proposals=proposals, accepted=seed,
+                                                rows=indexed([x[1] for x in page])))
+    except ValueError as exc:
+        if len(page) < 2 or not (isinstance(exc, JSONDecodeError) or "did not finish" in str(exc)):
+            raise
+        mid = len(page) // 2
+        return [entry for part in (page[:mid], page[mid:]) for entry in _align((part, proposals, seed), ask)]
+    return [(page, result)]
+
+
 def _defaults(groups, seed, ask, workers):
     # Alternate independent cross-brand examples within each standard. No first-brand seed.
     draft = []
@@ -93,12 +106,11 @@ def _defaults(groups, seed, ask, workers):
             proposals.update(v.strip() for v in values if _name(v))
     rows = [(axis, [items[0][0], [r[3] for r in items[:3]]]) for axis, items in groups.items()]
     # Bound the alignment response as well as the prompt for large cross-brand catalogues.
-    pages = list(pack(rows, 90, 20000))
-    jobs = [("value_align", ALIGN, dict(proposals=sorted(proposals), accepted=seed,
-                                        rows=indexed([x[1] for x in page])))
-            for page in pages]
+    pages = list(pack(rows, 45, 12000))
+    jobs = [(page, sorted(proposals), seed) for page in pages]
     mapping = {axis: set() for axis in groups}
-    for page, answer in zip(pages, parallel(_read, jobs, ask, workers)):
+    results = parallel(_align, jobs, ask, workers)
+    for page, answer in (item for batch in results for item in batch):
         bins = answer.get("groups")
         if not isinstance(bins, dict):
             continue
