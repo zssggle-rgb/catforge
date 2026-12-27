@@ -8,6 +8,7 @@ from tools.metric_graph.sources import require
 
 
 SCHEDULE = {"routine": "*-*-* 01:00:00"}
+ROUTINE_TIMEOUT = "[Service]\nTimeoutStartSec=6h\n"
 
 
 def render(site, program, config):
@@ -44,6 +45,7 @@ ExecStart=/usr/bin/logger -p daemon.err -t catforge-refresh -- Refresh %i failed
 ExecStart=/usr/bin/touch {site['state']}/%i.failed
 """}
     for name, schedule in SCHEDULE.items():
+        units[f"catforge-refresh@{name}.service.d/98-admission.conf"] = ROUTINE_TIMEOUT
         units[f"catforge-refresh-{name}.timer"] = f"""[Unit]
 Description=Schedule CatForge {name}
 
@@ -62,4 +64,5 @@ WantedBy=timers.target
 if __name__ == "__main__":
     config, program, out = map(Path, sys.argv[1:])
     for name, body in render(read(config), program, config).items():
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
         (out / name).write_text(body)

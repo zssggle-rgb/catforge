@@ -7,8 +7,9 @@ from unittest.mock import patch
 from . import admission as rule
 from . import admission_source as sources
 from . import admission_store as store
-from . import pool_update
-from .engine import write
+from . import category_worker, pool_update
+from .engine import digest, write
+from .sources import read
 
 
 class AdmissionTests(unittest.TestCase):
@@ -118,3 +119,35 @@ class AdmissionTests(unittest.TestCase):
                     "plan_for", return_value=({}, {"new": 1})), self.assertRaises(ValueError):
                 pool_update.publish({}, {}, None, {}, {}, None, None, {}, {})
             switch.assert_not_called()
+
+    def test_retry_does_not_suppress_content_review_or_exceed_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp)
+            plan = job / "deployment.json"
+            report = job / "candidates/day/report.json"
+            write(plan, dict(run_id="day", pipeline={}, scope=[dict(sku="A"), dict(sku="B")]))
+            good = report.parent / "A"
+            (good / "calls").mkdir(parents=True)
+            write(good / "receipt.json", {})
+            order = dict(run_id="day")
+            bad = report.parent / "B"
+            bad.mkdir()
+
+            def generate(reason, count):
+                write(bad / "bundle.json", dict(state="review", reason=reason, blocked="compact"))
+                sha = digest(bad / "bundle.json")
+                write(bad / "receipt.json", dict(order=order, sha256=sha, metrics=dict(issued=count)))
+                write(report, dict(order=order, finished=True, results={
+                    "A": dict(state="partial"), "B": dict(state="review", sha256=sha)}))
+                return category_worker.retry_incomplete(job, plan, report)
+
+            with self.assertRaises(ValueError):
+                generate("容量冲突", 3)
+            with self.assertRaises(ValueError):
+                generate("未收到完整 JSON", 6)
+            self.assertTrue(generate("未收到完整 JSON", 4))
+            self.assertTrue((job / "incomplete/day/B/bundle.json").is_file())
+            self.assertFalse(bad.exists())
+            self.assertTrue((good / "receipt.json").is_file())
+            self.assertEqual(read(plan)["pipeline"]["limit"], 6)
+            self.assertEqual(read(plan)["reuse_from"], "day")
