@@ -107,6 +107,9 @@ class Job:
                 cfg["model_dir"] = str(self.home / "runtime/claim-model")
             else:
                 cfg.update(claims_manifest=str(self.manifest("f1")), claims_sha256=digest(self.manifest("f1")))
+                cache = self.root / "resume" / (stage + ".json")
+                if cache.exists():
+                    cfg["resume_calls"] = read(cache)
         elif i == 3:
             bind("needs", 2, "report_sha256")
             metrics, facts = self.root / "metrics.json", self.root / "input/facts/manifest.json"

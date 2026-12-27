@@ -1,5 +1,6 @@
 """Audit each proposed relationship. A second, narrow pass can veto one wrong link."""
 from collections import defaultdict
+from json import JSONDecodeError
 
 from claim_induction import indexed, pack, parallel
 from intake_check import require
@@ -46,7 +47,13 @@ CONFIRM = """独立审查，判断一条定性归类是否应撤回。每行[原
 
 def _flags(batch, ask):
     body = indexed([row + [[sorted(dims.get(d, ())) for d in AXES]] for _, row, dims in batch])
-    answer = ask("check_links", SCREEN, body)
+    try:
+        answer = ask("check_links", SCREEN, body)
+    except ValueError as exc:
+        if len(batch) < 2 or not (isinstance(exc, JSONDecodeError) or "did not finish" in str(exc)):
+            raise
+        mid = len(batch) // 2
+        return {**_flags(batch[:mid], ask), **_flags(batch[mid:], ask)}
     require(isinstance(answer, dict) and isinstance(answer.get("flags"), list), "独立复核响应缺失")
     issues = {}
     for f in answer["flags"]:
@@ -92,7 +99,7 @@ def check(scope, labels, audience, fields, supported, origins, rejected, ask, wo
                 labels[key]["audiences"].discard(name)
     rows = ((k, evidence[k], {d: sorted(names) for d, names in dims.items()})
             for k, dims in sorted(labels.items()))
-    results = parallel(_flags, list(pack(rows, 140, 30000)), ask, workers)
+    results = parallel(_flags, list(pack(rows, 60, 16000)), ask, workers)
     flags = {k: v for group in results for k, v in group.items()}
     votes = parallel(_confirm, list(pack(sorted(flags.items()), 80, 15000)), ask, workers)
     answers = {k: v for group in votes for k, v in group.items()}
