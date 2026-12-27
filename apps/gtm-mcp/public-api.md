@@ -13,9 +13,29 @@
 | 工具 | 1.3 输入 | 业务成果 |
 | --- | --- | --- |
 | query_monitored_products | 空参列品类。指定 category_code 后可用 product、channel、offset、limit、weeks、end_week | 角色与入池、周销量、销额、均价与环比。weeks 为 1 到 52，end_week 为 YYWww。默认简报最新周，直接全文为全部发布周。翻页沿用原筛选和 version，换页重取分析号。 |
-| analyze_new_competitor_impact | own 或 competitor 二选一。view 取 auto、choices、rankings、both 或 dynamics。own_skus 仅收窄反查，top_n 默认 10，含并列。dynamics 需要 competitor，可选 channel | CR-05 方向和榜单，CR-07 同渠道末三周连续压力与分母。 |
+| analyze_new_competitor_impact | own 或 competitor 二选一。view 取 auto、choices、rankings、both、dynamics 或 sku_report。own_skus 仅收窄反查，top_n 默认 10，含并列。dynamics 需要 competitor，可选 channel。sku_report 要求 own、channel | CR-05 方向和榜单，CR-07 同渠道压力，[CR-06 单款竞品报告](#单款竞品报告)。 |
 | analyze_key_product_performance | own、可选 channel，view 取 overview、business_performance 或 diagnosis。总览与诊断允许 sibling | BA-05 分渠道多周期量价，BA-06 优先核查渠道、份额与变化拆解。 |
 | compare_products | own 和 competitor、可选 channel，view 取 overview 或 competitive_comparison | CR-06 同题产品回应与同周期成交，区分当期观察和八周固定样本。 |
+
+## 单款竞品报告
+
+在工具声明包含 `sku_report` 的 1.3 环境使用 `analyze_new_competitor_impact`。示例编码需换成当前授权编码。
+
+```json
+{"view":"sku_report","category_code":"RANGE_HOOD","own":"A","peer_skus":["X","Y"],"channel":"专业电商","detail":"full"}
+```
+
+指定 1 至 10 款不同竞品，或省略 `peer_skus` 使用正向榜中名次不超过 `top_n` 且具备完整分析授权和画像的竞品。指定比较不补位、不改原榜。只接受一个成交渠道，使用发布日历末八个连续周。仅监测机型不会取得分析权限。变更机型、顺序、榜单范围或渠道均需重取简报。
+
+| 页面 | 全文读取路径 | 使用范围 |
+| --- | --- | --- |
+| 产品对比 | report.findings、data.sku_report.competitor_roles、risks、alerts、recommendations | 正反向名次、主次角色及判断依据，区分编辑选择与原榜 |
+| 用户价值 | data.sku_report.products[].core、operations、competitor_roles[].forward 和 reverse | 按两侧各自 core 顺序读表，维度、部分、仅理由、未证实均不进入直接分子 |
+| 卖点称重 | data.sku_report.selling_point_analysis.values 和 bundles | 销量覆盖、共享归属、完整对应机型及样本内组合判断，不能加总为购买偏好 |
+| 量价对比 | data.sku_report.price_volume_analysis | 前后四周、连续三周信号、固定样本、峰值剔除与保销额演算。差价按我品减竞品 |
+| 追溯 | data.sku_report.evidence_index、graph_version、board_version，外层 version、provenance.weekly_version、gaps | 用各项 evidence 中的键定位本款购买理由、问题、卖点和原句。证据仅供内部比较 |
+
+简报读取 `summary`、`report.findings` 和 `data.related_competitors`。全文保留结构化数据及八节文字。必须保留 `partial` 与具体缺口。无单项直接依据时不能从未覆盖推导产品缺失，单看主题重合或样本均价不能断言替代、性能胜负或偏好。
 
 ## 读报告
 
@@ -23,7 +43,7 @@
 2. 首次默认为 detail=brief。正文从 content 的 text 读取，页面按 structuredContent 的 summary、report.findings、report.next_checks、gaps、follow_ups 渲染。图表取 data，金额单位元，pct 为百分数。可空指标缺报为 null，实报零保留零。周环比只用相邻完整周，前周零销量不算增幅。
 3. 展开时用原工具和参数，追加 detail=full、version、analysis_id。report.sections 可含 table.columns 和 table.rows。evidence_refs 对应 provenance.evidence 的 id。数据版、方法、身份、条件、授权或题组变动导致 stale_analysis 时重取简报。不要拼接新旧结果。
 4. 三项分析在有可答内容时附三组问题和答案。直接展示或以原条件和 version 加 `"follow_up":{"analysis_id":"原分析号","key":"Q1"}` 重查 reply。自由提问用 `"ai":true` 和 question 代替 key，复用客户端采样和依据检查，无支持时返回 fallback。displayed_summary 用于避免重复，续问需保持一致。普通简报和全文由程序确定，不依赖 OpenClaw。
-5. ok、partial 分别表示可答、部分可答。unavailable 表示范围内未匹配，unsupported_view 表示缺少相应品类能力或授权。其他品类保留原有能力，新增专家视图只开放冰箱。非法参数用 MCP isError。选款、版本过期均不返回分析。调价、迭代和内部计划不在本期范围。
+5. ok、partial 分别表示可答、部分可答。unavailable 表示范围内未匹配，unsupported_view 表示缺少相应品类能力或授权。非法参数用 MCP isError。选款、版本过期均不返回分析。单款竞品报告的降价情景仅演算维持销额所需的销量。
 
 ## 调用示例
 
