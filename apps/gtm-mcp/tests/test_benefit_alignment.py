@@ -48,6 +48,7 @@ def test_operations_are_not_added_to_result_count():
     a = profile("一键启动内部自动清洁，无需拆机，自动提示清洗")
     assert {x.label for x in a.operations} == {"手动触发", "机器执行", "无需拆机", "提示清洗"}
     assert {u.label for u in a.core} == {"内部日常免拆洗", "自动清洗"}
+    assert [x.label for x in profile("无需拆机即可日常保养", restricted=True).operations] == ["无需拆机"]
 
 
 def test_conditions_and_outcomes_have_distinct_denominators():

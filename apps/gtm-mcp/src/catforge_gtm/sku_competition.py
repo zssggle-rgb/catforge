@@ -176,7 +176,7 @@ def _selling(a, peers, roles, book):
         matched = sorted(r.sku for r in roles if group <= {m.label for m in r.forward if m.state in DIRECT})
         condition = any(v.label in group and v.classification == "条件覆盖差异" for v in values)
         assessment = ("高价值组合" if len(group) > 1 and condition and not matched
-                      and all(v.direct or v.partial == len(peers) for v in values if v.label in group)
+                      and all(v.direct or v.partial for v in values if v.label in group)
                       and all(any(m.state in DIRECT for m in r.forward if m.label in group) for r in roles)
                       else "同组对照" if matched else "未见完整对应")
         bundles.append(Bundle(reason=h, assessment=assessment, labels=sorted(group),

@@ -107,7 +107,7 @@ def _read(facet, statement, rows, rank):
 
 
 def _operations(text):
-    if not hit("洗|清洁|油污|甩油|油杯|油网", text):
+    if not hit("洗|清洁|油污|甩油|油杯|油网|拆机", text):
         return
     for label, pattern in (
         ("提示清洗", "提示清洗|提醒清洗|清洁提醒|自动提示清洁"),

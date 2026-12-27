@@ -58,14 +58,18 @@ def check(snapshot, report):
 
 def replay(snapshot):
     """Select channel by most complete weeks, then name. No ranking on quality of output."""
+    weeks = snapshot.weekly_edition.weeks[-8:]
+    roster = snapshot.catalog.grant.own | snapshot.catalog.grant.competitors
+    channels = Counter(r.channel for sku in roster for r in snapshot.catalog.retail.get(sku, ())
+                       if r.week in weeks and r.quantity is not None and r.amount is not None)
     for sku in sorted(snapshot.catalog.grant.own):
-        weeks = snapshot.weekly_edition.weeks[-8:]
         counts = Counter(r.channel for r in snapshot.catalog.retail.get(sku, ())
                          if r.week in weeks and r.quantity is not None and r.amount is not None)
-        if not counts:
+        if not channels:
             yield dict(sku=sku, status="no_channel")
             continue
-        ch = min(counts, key=lambda key: (-counts[key], key))
+        pool = counts or channels
+        ch = min(pool, key=lambda key: (-pool[key], key))
         code = snapshot.scope.category_code
         query = Competition(own=sku, category_code=code, channel=ch, view="sku_report", detail="full")
         def run():
@@ -83,6 +87,8 @@ def replay(snapshot):
         proofs = check(snapshot, x)
         require((status, payload, digest) == run(), "相同输入重复执行结果不同")
         yield dict(sku=sku, channel=ch, status=status, count=len(x.competitor_roles), claims=proofs,
+                   own_weeks=counts[ch], version=snapshot.version, graph=x.graph_version,
+                   board=x.board_version, weekly=snapshot.weekly_edition.version,
                    exact=x.selling_point_analysis.unique,
                    axes=sum(u.level == "维度" for u in x.products[0].core),
                    unresolved=x.products[0].unresolved, missing=any(t.missing for t in x.price_volume_analysis.trades),

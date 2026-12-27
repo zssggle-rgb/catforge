@@ -72,7 +72,9 @@ def _decisions(snap, x, names):
     else:
         actions.append("先核对同渠道同权益成交和缺货记录。单凭本期价差不启动跟价。")
     if counter:
-        actions.append(counter.detail + "核对两款导购推荐、链接权益及合计成交，防止单款促销只带来内部挪量。")
+        actions.append(f"同市场的{counter.model}从 {qty(counter.previous.units)} 到 {qty(counter.current.units)}，"
+                       f"两款合计从 {qty(mine.previous + counter.previous.units)} 到 {qty(mine.current + counter.current.units)}。"
+                       "核对导购推荐、链接权益及合计成交，反向变动不能证明内部分流。")
     for t in others:
         if t.gap and t.gap > 0 and t.previous_gap is not None and t.previous_gap < 0:
             actions.append(f"对{names[t.sku]}的价差由低 {price(-t.previous_gap)} 转为高 {price(t.gap)}。"
@@ -81,6 +83,11 @@ def _decisions(snap, x, names):
         if v.classification == "条件覆盖差异":
             u = next(u for u in x.products[0].core if u.label == v.label)
             actions.append(f"分别测试{_list(u.conditions)}，记录“{u.label}”的实际表现及用户需要完成的步骤。")
+        if v.classification == "主打差异":
+            others_with_result = [names[r.sku] for r in x.competitor_roles
+                                  if any(m.label == v.label and m.state in DIRECT for m in r.forward)]
+            actions.append(f"针对“{v.label}”，与{_list(others_with_result)}按相同条件对测。"
+                           "对方已有依据，先核实效果差距，再决定是否突出宣传。")
     if selling.common:
         actions.append(f"把{_list(selling.common)}放入基础对比表，不作独有宣传。")
     return x.model_copy(update=dict(risks=tuple(risks), alerts=tuple(alerts), recommendations=tuple(actions)))
@@ -142,7 +149,7 @@ def _selling(doc, x, names):
     doc.section("六、组合优势与重复贡献",
                 f"{s.supports} 次结果支撑去重后为 {s.unique} 项。每项只记一次，由多个理由支撑时均分。"
                 "同款竞品须逐项直接覆盖才算完整对应。高价值组合要求每个对手都直接覆盖其中一项，"
-                "但有适用条件差异且未见整组对应，反映样本内竞争差异。计数不表示消费者偏好或效果等同。", ["G"],
+                "每项至少有一种可对照路径，有条件差异且未见整组对应，反映样本内竞争差异。计数不表示消费者偏好。", ["G"],
                 ("我品购买理由", "独立支撑", "与其他理由共享", "去重份数", "整组有对应的竞品"), rows)
 
 
@@ -179,6 +186,9 @@ def document(snap, q):
     headline = ("直接覆盖最多的是" + _list(sorted(names[r.sku] for r in x.competitor_roles if r.direct == closest))
                 + f"，覆盖 {closest}/{s.unique} 项。" if closest else "本期缺少可直接确认的共同结果。")
     peers = [subject(snap.catalog.products[p.sku], "competitor") for p in x.products[1:]]
+    featured = [z for z in s.bundles if z.assessment == "高价值组合"]
+    if featured:
+        headline += "优先对比" + "、".join("“" + " + ".join(z.labels) + "”" for z in featured) + "。"
     doc = Document(f"{names[q.own]} 单款竞品分析 · {q.channel}", headline + x.recommendations[0],
                    Scope(category_code=q.category_code, channels=[q.channel], previous=(b.weeks[0], b.weeks[3]),
                          current=(b.weeks[4], b.weeks[-1]), last_week=b.weeks[-1], signal=b.weeks[-3:]),

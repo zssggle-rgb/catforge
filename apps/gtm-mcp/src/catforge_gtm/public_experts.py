@@ -155,7 +155,7 @@ def _analysis(snap, q):
 
 
 def _prepare(snapshots, tool, query, token):
-    if tool == MONITOR or (tool == IMPACT and query.view != "dynamics"):
+    if tool == MONITOR or (tool == IMPACT and query.view not in ("dynamics", "sku_report")):
         snapshots = query_access(snapshots)
     follow = getattr(query, "follow_up", None)
     original = query.analysis_id or (follow.analysis_id if follow else None)

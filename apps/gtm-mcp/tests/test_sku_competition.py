@@ -83,3 +83,13 @@ def test_contract_requires_single_channel_and_distinct_peers():
                  dict(view="sku_report", channel="电商", peer_skus=["X", "X"])):
         with pytest.raises(ValueError):
             Competition(own="A", **args)
+
+
+def test_offline_recount_including_missing_history(bound):
+    from ops.verify_sku_reports import replay
+    bound.catalog.retail.pop("A")
+    results = {row["sku"]: row for row in replay(bound)}
+    assert results["A"]["status"] == "partial"
+    assert results["A"]["own_weeks"] == 0
+    assert results["A"]["missing"]
+    assert results["A"]["claims"] > 0
