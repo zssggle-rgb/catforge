@@ -50,13 +50,17 @@ def _read(job, ask, depth=0):
         stage, instruction, data = job
         rows = list(data["rows"].items())
         if len(rows) < 2 or depth >= 3:
+            if isinstance(exc, JSONDecodeError) and stage == "value_check":
+                # No valid verdict: keep the original question explicitly unchecked.
+                return {"choices": {}}
             raise
         # A split must retain the outer IDs, including distinct rows with identical text.
         key = {"value_draft": "values", "value_outcomes": "goals", "value_check": "choices"}[stage]
         result = [] if key == "values" else {}
         for part in (rows[:len(rows) // 2], rows[len(rows) // 2:]):
             body = dict(data, rows=indexed([value for _, value in part]))
-            response = _read((stage, instruction, body), ask, depth + 1).get(key)
+            prompt = instruction + "\n只返回本次输入的结果。各项只列一次，不复述原文，不补充其他示例。"
+            response = _read((stage, prompt, body), ask, depth + 1).get(key)
             require(isinstance(response, type(result)), "拆批回复结构不符")
             if key == "values":
                 result.extend(response)
