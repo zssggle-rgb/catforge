@@ -9,6 +9,7 @@ import pytest
 from catforge_gtm.catalog import Grant
 from catforge_gtm.categories import RoutingError
 from catforge_gtm.category_pack import LAYERS, configured
+from catforge_gtm.category_projection import _materials
 from catforge_gtm.category_reports import _directions, _pair_context, enrich
 from catforge_gtm.expert_dispatch import CategoryImpact, CategoryPair, CategoryProfile, dispatch
 from catforge_gtm.public_contract import Pair, Scope, Single
@@ -20,6 +21,19 @@ from test_categories import samples
 from test_public_api import ask, session
 
 CODE = "REFRIGERATOR"
+
+
+def test_reviewed_parameter_keeps_image_origin_without_relabeling_other_fields():
+    fields = {"a": dict(field="capacity", raw="5.00", evidence_id="model_point_comparison_image:81:capacity"),
+              "b": dict(field="type", raw="x", evidence_id="dim:A:type")}
+    basis = dict(sources={}, audiences={}, parameters=fields)
+    checked, other = _materials(basis, "public.dim")
+    assert (checked.source, checked.raw_row_id, checked.value) == ("model_point_comparison_image", "81", "5.00")
+    assert (other.source, other.raw_row_id) == ("public.dim", None)
+    for invalid in ("0:capacity", "81:type", "81", "x:capacity"):
+        fields["a"]["evidence_id"] = "model_point_comparison_image:" + invalid
+        with pytest.raises(ValueError):
+            list(_materials(basis, "public.dim"))
 
 
 def _file(path, data):

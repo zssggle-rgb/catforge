@@ -16,7 +16,13 @@ def _materials(b, parameter_source):
                        label=row.get("title"), value=row.get("description"))
     for item in b["parameters"].values():
         require(parameter_source, "参数字典未绑定来源")
-        yield Material(kind="parameter", evidence_id=item["evidence_id"], source=parameter_source,
+        evidence = item["evidence_id"]
+        source, row = parameter_source, None
+        if evidence.startswith("model_point_comparison_image:"):
+            source, row, field = evidence.split(":")
+            require(row.isascii() and row.isdigit() and int(row) > 0 and field == item["field"],
+                    "商详图片与配置字段不符")
+        yield Material(kind="parameter", evidence_id=evidence, source=source, raw_row_id=row,
                        label=item["field"], value=item["raw"])
 
 
