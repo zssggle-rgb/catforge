@@ -2,6 +2,7 @@ from types import SimpleNamespace as Obj
 
 import pytest
 
+from catforge_gtm.catalog import canonical_hash
 from catforge_gtm.sku_brief import UNSAFE_DEMO
 from catforge_gtm.sku_desk import OPENING, Desk, binding, validate_desk
 from ops.sku_challenge import adjudicate, challenges
@@ -58,7 +59,8 @@ def test_review_binds_prices_scope_order_and_references():
     chapters = {str(i): [make("存放要求")] for i in range(1, 9)}
     chapters["0"] = [make(t) for t in OPENING]
     key = "b"*64
-    review = Desk(binding=binding(group, key), model="synthetic", instructions="f"*64, chapters=chapters)
+    review = Desk(binding=binding(group, key), model="synthetic", instructions="f"*64,
+                  claims=canonical_hash(claims), chapters=chapters)
     verify = lambda r: validate_desk(r, group, key, claims, UNSAFE_DEMO, prepared=True)
     group.products[1:] = reversed(group.products[1:])
     group.price_volume_analysis["trades"].reverse()
@@ -67,6 +69,22 @@ def test_review_binds_prices_scope_order_and_references():
         invalid = {**chapters, "6": [["干燥", "条件", action, refs]]}
         with pytest.raises(ValueError):
             verify(Desk(**{**review.model_dump(), "chapters": invalid}))
+    with pytest.raises(ValueError, match="原句"):
+        verify(review.model_copy(update={"claims": "0"*64}))
     group.price_volume_analysis["trades"][0]["price"] = "29"
     with pytest.raises(ValueError, match="成交"):
         verify(review)
+
+
+def test_export_retains_findings_and_escapes_html():
+    from ops.export_sku_html import render
+    section = dict(title="决策", body="<script>", table={"columns": ["单项"], "rows": [["甲&乙"]]})
+    report = dict(title="竞品分析", findings=[dict(title="定位", text="改善使用体验")], sections=[section]*8)
+    raw = dict(report=report, scope=dict(current=["26W47", "26W50"], previous=["26W43", "26W46"]),
+               summary="核心判断", view="sku_report", gaps=["缺报"])
+    html = render(raw)
+    assert "缺报" in html and "改善使用体验" in html and "2026 年第 47 周" in html
+    assert "<script>" not in html and html.count("甲&amp;乙") == 8
+    report["sections"].pop()
+    with pytest.raises(ValueError):
+        render(raw)

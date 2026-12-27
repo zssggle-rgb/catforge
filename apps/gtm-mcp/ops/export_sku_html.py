@@ -1,0 +1,80 @@
+"""Render the exact full MCP report, without consulting either the graph or an expert reference."""
+import argparse
+from html import escape
+import json
+from pathlib import Path
+import re
+
+STYLE = """
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:22px}
+body{background:#f1f5f5;color:#192e37;font:16px/1.85 -apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;margin:0}
+header{background:#10333c;color:#fff;border-top:7px solid #21b5a3}
+header div,main{max-width:1230px;margin:auto;padding:36px 42px}
+h1{font-size:clamp(26px,3.1vw,39px);letter-spacing:.02em;line-height:1.45;margin:8px 0 16px}
+small{font-size:14px;color:#b8e8e3}nav{display:flex;flex-wrap:wrap;gap:6px 24px;margin:0 0 24px}
+nav a{color:#126c69;text-decoration:none;border-bottom:1px solid #a6cfca;font-size:14px}
+section{background:white;padding:28px 34px;border:1px solid #dee8e8;margin-bottom:24px;border-radius:8px}
+h2{line-height:1.45;font-size:24px;color:#0c4c52;margin:0 0 20px}p{margin:0 0 14px;overflow-wrap:anywhere}
+.lead{font-weight:520;color:#183938;padding:14px 20px;border-left:4px solid #118681;background:#edf7f5;margin:0 0 24px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px 32px}
+.grid strong{color:#116f6a;display:block;margin-bottom:4px}table{width:100%;border-collapse:collapse;table-layout:fixed}
+th,td{text-align:left;padding:15px 14px;vertical-align:top;overflow-wrap:anywhere;line-height:1.8}
+th{color:#43666d;background:#ebf0f1;font-size:14px}td{border-bottom:1px solid #dde6e6}
+th:first-child,td:first-child{width:19%;color:#144e51;font-weight:600}tr:nth-child(even){background:#fafcfc}
+footer{font-size:14px;color:#557477;margin-top:18px}footer a{color:#126c69}
+@media(max-width:760px){header div,main{padding:22px 14px}.grid{display:block}section{padding:20px 16px}
+h2{font-size:21px}table,tbody,tr,td{display:block;width:100%}th{display:none}td,td:first-child{width:auto;padding:4px 0;border:0}
+tr{padding:14px 0;border-top:1px solid #cbdede}td:before{content:attr(data-label);display:block;font-size:13px;color:#5b7b7a}}
+@media print{header,body,section{background:white;color:black}header div,main,section{padding:6px}small{color:#315354}
+header,section{border:0}nav,footer a{display:none}section{break-before:page}section:first-of-type{break-before:auto}
+tr,.lead{break-inside:avoid}h2{break-after:avoid}body{font-size:11pt}td,th{padding:8px}}
+"""
+
+
+def period(bounds):
+    def label(value):
+        return re.sub(r"^(\d{2})W(\d+)$", r"20\1 年第 \2 周", value)
+    return " 至 ".join(map(label, bounds))
+
+
+def table(data):
+    columns = data["columns"]
+    head = "".join(f"<th scope=col>{escape(k)}</th>" for k in columns)
+    body = ""
+    for row in data["rows"]:
+        cells = "".join(f'<td data-label="{escape(k)}">{escape(v)}</td>'
+                        for k, v in zip(columns, row, strict=True))
+        body += "<tr>" + cells + "</tr>"
+    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+
+
+def render(raw):
+    report, scope = raw["report"], raw["scope"]
+    if raw["view"] != "sku_report" or len(report["sections"]) != 8:
+        raise ValueError("需要完整的单款竞品报告")
+    title = escape(report["title"])
+    intro = "".join(f"<p><strong>{escape(f['title'])}</strong>{escape(f['text'])}</p>"
+                    for f in report["findings"])
+    contents = ""
+    nav = ""
+    for n, section in enumerate(report["sections"], 1):
+        heading = escape(section["title"])
+        nav += f'<a href="#s{n}">{heading}</a>'
+        rows = table(section["table"]) if section.get("table") else ""
+        contents += f'<section id="s{n}"><h2>{heading}</h2><p class="lead">{escape(section["body"])}</p>{rows}</section>'
+    notes = "".join(f"<p>{escape(t)}</p>" for t in raw.get("gaps", []))
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{STYLE}</style></head>
+<body id="top"><header><div><small>产品管理　 /　 竞品洞察</small><h1>{title}</h1>
+<small>本期　{escape(period(scope["current"]))}　　上期　{escape(period(scope["previous"]))}</small></div></header>
+<main><nav>{nav}</nav><section><h2>核心竞争判断</h2><p class="lead">{escape(raw["summary"])}</p>
+<div class="grid">{intro}</div></section>{contents}<footer>{notes}<a href="#top">返回目录 ↑</a></footer></main></body></html>"""
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("source", type=Path)
+    parser.add_argument("target", type=Path)
+    args = parser.parse_args()
+    with args.target.open("x", encoding="utf-8") as output:
+        output.write(render(json.loads(args.source.read_bytes())))

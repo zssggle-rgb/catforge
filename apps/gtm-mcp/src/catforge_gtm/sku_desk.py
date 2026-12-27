@@ -14,6 +14,7 @@ HEADINGS = (("主要竞品", "竞争角色与影响", "跟踪重点"), ("风险�
 class Desk(Record):
     binding: Digest
     instructions: Digest
+    claims: Digest
     model: Text
     chapters: dict[Text, tuple[tuple[Text, Text, Text, tuple[Text, ...]], ...]]
 
@@ -43,6 +44,8 @@ def references(study, facts, prepared):
 
 def validate_desk(desk, study, identity, facts, unsafe, *, prepared=False):
     require(desk.binding == binding(study, identity), "成交、型号或比较范围已变化")
+    from .sku_brief import inputs
+    require(desk.claims == canonical_hash(facts if prepared else inputs(facts)), "送审原句与当前证据不同")
     rows = desk.chapters
     require(set(rows) == set("012345678") and all(rows.values()), "业务审阅章节不全")
     require(tuple(r[0] for r in rows["0"]) == OPENING, "首屏决策缺项")

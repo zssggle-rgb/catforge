@@ -21,7 +21,8 @@ def merge(bundle, model, report, source, sent, chapters):
     validate_rows(item.rows, source["claims"])
     require(item.method == "choice-brief-v3", "仅支持带原句的复核版本")
     instructions = hashlib.sha256(Path(__file__).with_name("sku_desk.md").read_bytes()).hexdigest()
-    desk = Desk(binding=binding(x, identity), model=model, instructions=instructions, chapters=chapters)
+    desk = Desk(binding=binding(x, identity), claims=canonical_hash(source["claims"]),
+                model=model, instructions=instructions, chapters=chapters)
     # Full evidence and exact authorised quote checks run again when opening the package.
     validate_desk(desk, x, identity, source["claims"], UNSAFE_DEMO, prepared=True)
     return item.model_copy(update={"desk": desk})
