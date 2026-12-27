@@ -110,6 +110,7 @@ def inputs(site, plan, entry, anchor, *, reassigned=()):
 def prepare(site, plan, entry, anchor, run, *, reassigned=()):
     """Publish a restricted projection and retain the full product graph inside the factory."""
     from peer_board import Review, verify
+    from peer_budget import apply_budget
     from weekly_inputs import pinned
     from .board_decisions import apply_selections, query_members
     from run import fingerprint
@@ -133,6 +134,7 @@ def prepare(site, plan, entry, anchor, run, *, reassigned=()):
     reviewer = Review(data)
     board, first = reviewer.publish(allowed)
     reviewed = apply_selections(reviewer, board, decisions.get("selections", {}), allowed)
+    budget = apply_budget(reviewer, board, allowed, decisions.get("selections", {}))
     verify(board, source, allowed)
     after = reviewer.audit(board["main"])
     directory = run / "product-boards" / code
@@ -144,7 +146,8 @@ def prepare(site, plan, entry, anchor, run, *, reassigned=()):
     if pin:
         record.update(approval=pin["sha256"], query_members=members)
     release.atomic(directory / "board.json", record)
-    release.atomic(directory / "verification.json", dict(before=first, after=after, reviewed=reviewed))
+    release.atomic(directory / "verification.json",
+                   dict(before=first, after=after, reviewed=reviewed, budget=budget))
     keys = sorted(allowed)
     scoped = dict(weeks=board["weeks"], main={k: board["main"][k] for k in keys},
                   tracked_by={k: [j for j in board["tracked_by"][k] if j in allowed] for k in keys})
