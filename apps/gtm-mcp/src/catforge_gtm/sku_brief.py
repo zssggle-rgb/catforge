@@ -14,7 +14,7 @@ from .sku_desk import Desk
 from .sku_market import Observation
 from .sku_trading import Rival
 
-Kind = Literal["对手", "风险", "需求", "体验", "主推", "守住", "加分", "门槛", "激活", "补强", "组合", "专题", "行动", "定位", "取舍"]
+Kind = Literal["对手", "风险", "需求", "体验", "主推", "守住", "加分", "门槛", "激活", "补强", "组合", "专题", "行动", "定位", "取舍", "范围"]
 TOKEN = re.compile(r"P\d+")
 PRODUCT = {"对手", "风险", "需求", "体验", "门槛", "补强", "专题", "行动", "定位", "取舍"}
 EDITORIAL = {"定位", "专题", "行动", "取舍"}
@@ -166,6 +166,9 @@ def validate_entry(entry, claims):
     require(not UNSAFE_DEMO.search(entry.action), "演示需改为核对现有测试证据")
     require(not re.search(r"[\n\r|<>]|P\d+[.]H|用户愿意付|独家|唯一一家|竞品均无|我品没有|我品不具备", text), "越界表述")
     require(set(TOKEN.findall(text)) <= sides, "点名机型缺该款引文")
+    if entry.kind == "范围":
+        require(len(refs) == 1 and not entry.quotes, "范围提示须绑定一条冲突来源")
+        return sides
     if entry.kind in PRODUCT:
         require(sides - {"P0"} and ("P0" in sides or entry.kind == "补强"), "缺少双边引文")
     else:

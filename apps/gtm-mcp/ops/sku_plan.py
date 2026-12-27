@@ -100,10 +100,35 @@ def run(path, dest, model):
         (root / "challenges.json").write_text(json.dumps(conclusions, ensure_ascii=False))
         rejected.extend([*omissions, *skipped])
         (root / "editor.json").write_text(json.dumps(result, ensure_ascii=False))
+        item = quarantine(item, source)
     (root / "notes.json").write_text(json.dumps(notes, ensure_ascii=False))
     (root / "result.json").write_text(item.model_dump_json())
     print(path.stem, len(item.rows), rejected, flush=True)
     return item
+
+
+def quarantine(item, source):
+    from catforge_gtm.catalog import canonical_hash
+    from catforge_gtm.sku_brief import Entry, comparison_pairs, review_agenda, validate_rows, EDITORIAL
+    from catforge_gtm.sku_scope_guard import conflict_scope
+
+    blocked, flags = conflict_scope(source["claims"], source.get("context"))
+    if not blocked:
+        return item
+    rows = [r for r in item.rows if not blocked.intersection(r.refs)]
+    pairs = comparison_pairs(rows)
+    agenda = review_agenda(rows)
+    rows = [r for r in rows if r.kind not in EDITORIAL or
+            (r.refs[1] in pairs.get(r.refs[0], ()) and
+             (r.kind == "取舍" or r.refs[0] in agenda.values()))]
+    for owner, issues in flags.items():
+        for feature, key in issues:
+            rows.append(Entry(kind="范围", title=owner + " · 交付范围",
+                              judgment=f"登记规格未包含{feature}，宣传材料涉及该功能。两者可能对应不同配置。",
+                              action="先核对完整型号、销售清单及安装图。配套部件未确认随售前，不计入单机卖点或价差。",
+                              refs=[key]))
+    validate_rows(rows, source["claims"])
+    return item.model_copy(update=dict(rows=tuple(rows), review=canonical_hash([item.review, sorted(blocked)])))
 
 
 def compile_directory(source, target, model, jobs):

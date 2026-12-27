@@ -8,7 +8,8 @@ from .public_report import Document, price, qty, subject
 from .sku_brief import Business, Decision, TOKEN, materials, product_context, read_brief
 from .sku_competition import study
 from .sku_desk import apply_desk, validate_desk
-from .sku_brief import UNSAFE_DEMO
+from .sku_brief import UNSAFE_DEMO, inputs
+from .sku_scope_guard import conflict_scope, scoped_copy
 from .sku_market import market
 from .sku_trading import roles, standing
 
@@ -48,8 +49,12 @@ def _decisions(x, names, brief, facts, index):
                         evidence=evidence, quotes=quotes, subjects=sorted({facts[k].sku for k in refs}), confidence=confidence)
 
     seen = set()
+    blocked, _ = conflict_scope(inputs(facts), product_context(x))
     if brief:
         for row in brief.rows:
+            if row.kind != "范围" and blocked.intersection(row.refs):
+                continue
+            row = scoped_copy(row, facts)
             item = emit(row.kind, display(row.title), display(row.judgment), display(row.action),
                         row.refs, "conditional", row.quotes)
             if row.kind == "对手":
@@ -58,7 +63,7 @@ def _decisions(x, names, brief, facts, index):
     # Where no reading is bound, show a genuine two-sided comparison, never inferred equivalence.
     first = {}
     for k, p in facts.items():
-        if p.prominence == "核心":
+        if p.prominence == "核心" and k not in blocked:
             first.setdefault(p.sku, k)
     if own.sku in first:
         left = first[own.sku]
@@ -97,7 +102,7 @@ def analyze(snap, x, names):
                         instructions=brief.instructions if brief else None, review=brief.review if brief else None,
                         assessment=status, decisions=decisions, market=observations,
                         price_action=price, trading=detail)
-    if enriched and brief.desk:
+    if enriched and brief.desk and not any(d.kind == "范围" for d in decisions):
         for proof in facts.values():
             index[canonical_hash(proof.model_dump(mode="json"))[:20]] = proof
         # Recompute the channel-dependent sections on a new ledger. Do not reuse a stale review.
@@ -118,7 +123,8 @@ def analyze(snap, x, names):
             if primary:
                 decisions = primary + [r for r in decisions if r not in primary]
                 business = business.model_copy(update={"decisions": tuple(decisions)})
-    risks = [d.judgment for d in decisions if d.kind == "风险"]
+    risks = [d.title + "。" + d.judgment for d in decisions if d.kind == "范围"]
+    risks += [d.judgment for d in decisions if d.kind == "风险"]
     risks.extend(names[o.sku] + " " + o.finding for o in observations if o.priority <= 2)
     alerts = [names[o.sku] + " " + o.escalation for o in observations if o.escalation]
     action_types = ("行动", "定位") if enriched else ("风险", "主推", "补强")
@@ -203,7 +209,7 @@ def _chapters(doc, x, names, groups):
     doc.section("第一章 竞争态势与跟踪对象", opening, ["G", "T", "C"],
                 ["主要竞品", "竞争角色", "对本款的主要影响", "重点研究方向"], rows)
 
-    risk = [(d.title, d.judgment, d.action) for d in groups["风险"]]
+    risk = [(d.title, d.judgment, d.action) for d in groups["范围"] + groups["风险"]]
     risk.extend((names[o.sku] + " · " + o.role, o.finding, o.response)
                 for o in biz.market if o.priority <= 2)
     if x.context:
@@ -220,14 +226,25 @@ def _chapters(doc, x, names, groups):
     needs = [(d.title, x.evidence_index[d.evidence[0]].statement, d.judgment, d.action)
              for d in groups["需求"] if x.evidence_index[d.evidence[0]].sku == own]
     pitches = list(dict.fromkeys(d.title for k in ("主推", "守住", "加分") for d in groups[k]))
+    if not needs:
+        for p in x.products:
+            facts = x.context.specifications.get(p.sku, ()) if x.context else ()
+            known = [f.label + " " + f.display() for f in facts if "上市" not in f.label][:5]
+            if known:
+                needs.append((names[p.sku], "、".join(known), "按登记配置比较",
+                              "按具体型号核对交付内容，不推断实际效果。"))
     doc.section("第三章 核心用户需求与购买依据",
-                "本款的主要购买理由是" + "、".join(pitches) + "。" if pitches else "本款与各家公开的选购承诺见第一章。",
+                "本款的主要购买理由是" + "、".join(pitches) + "。" if pitches else "本组先比较已登记的配置，不据此指定本款主推功能。",
                 ["G"], ["用户选购问题", "本款回应", "对手如何回应", "应讲清的差异"], needs)
 
     topic = _topic(x, groups)
     deep = groups["体验"]
     focus = topic or next(iter(deep), None)
     body, paths = "本组尚缺同一场景下的双边承诺。", []
+    if not focus and needs:
+        body = "先确认实际交付范围。仅凭登记配置，不足以认定某项体验值得额外付费。"
+        paths.extend((d.title, d.action) for d in groups["范围"])
+        paths.extend((n[0], n[1]) for n in needs[:3])
     if focus:
         anchor = focus.evidence[0]
         left = x.evidence_index[anchor]
@@ -282,7 +299,8 @@ def _chapters(doc, x, names, groups):
     doc.section("第七章 量价对比与竞争变化", standing(book) + biz.trading + biz.price_action, ["T"],
                 ["主要竞品", "成交与价差变化", "竞争判断及销售额情景"],
                 [(names[r.sku], r.comparison, r.implication) for r in rivals])
-    actions = [("本期渠道", names[o.sku], o.response) for o in biz.market if o.priority <= 2]
+    actions = [("先核交付范围", d.title, d.action) for d in groups["范围"]]
+    actions.extend(("本期渠道", names[o.sku], o.response) for o in biz.market if o.priority <= 2)
     if not any(s.complete for s in biz.market):
         actions.append(("本期渠道", "核对成交记录", "先查本款与主要竞品的上报周次和在售情况，补齐两期成交后再评估价差。"))
     elif not actions and rivals:
@@ -325,6 +343,10 @@ def document(snap, q):
     doc.cite("G", "所选产品的购买理由、厂家承诺与对照依据", [biz.identity, biz.review, biz.decisions, x.evidence_index])
     doc.cite("C", "授权参数及补充观察机型", [x.context, biz.rivals])
     doc.cite("T", "同渠道成交与固定样本", [snap.weekly_edition.version, b])
+    if groups["范围"]:
+        doc.gap("部分销售配置与登记规格不一致，涉及的功能不作选购推荐。")
+        row = groups["范围"][0]
+        doc.add("交付范围", row.title + "。" + row.judgment + row.action, "G", "C", confidence="conditional")
     if groups["风险"]:
         doc.add("重点风险", groups["风险"][0].judgment, "G", confidence="conditional")
     if groups["主推"]:

@@ -88,3 +88,33 @@ def test_export_retains_findings_and_escapes_html():
     report["sections"].pop()
     with pytest.raises(ValueError):
         render(raw)
+
+
+def test_configuration_conflict_disables_only_dependent_arguments():
+    from ops.sku_plan import quarantine
+    from catforge_gtm.sku_scope_guard import conflict_scope
+    claims, notes = setup()
+    brief, _ = compile_choices("a"*64, claims, notes, "test")
+    settings = {"P0": {"参数": [["是否自动干燥", "无", "单机"]]}}
+    source = {"claims": claims, "context": settings}
+    disputed, _ = conflict_scope(claims, settings)
+    assert disputed == {"P0.H1"}
+    clean = quarantine(brief, source)
+    assert clean.rows[-1].kind == "范围"
+    assert all("P0.H1" not in r.refs for r in clean.rows[:-1])
+    assert any("P0.H2" in r.refs for r in clean.rows)
+    settings["P0"]["参数"][0][1] = "有"
+    assert quarantine(brief, source) is brief
+
+
+def test_comparison_does_not_transfer_another_rivals_capability():
+    from catforge_gtm.sku_scope_guard import scoped_copy
+    from catforge_gtm.sku_brief import Entry
+    row = Entry(kind="组合", title="清洁", judgment="P1未说明自然风干", action="核对模式",
+                refs=("P0.H1", "P0.H2", "P1.H1", "P1.H2"))
+    facts = {k: Obj(features=["独立清洗"], statement="自动清洗") for k in row.refs}
+    assert "自然风干" not in scoped_copy(row, facts).judgment
+    topic = row.model_copy(update=dict(kind="专题", refs=("P0.H1", "P1.H1")))
+    assert "未说明" not in scoped_copy(topic, facts).judgment
+    guess = topic.model_copy(update=dict(judgment="两项功能可以一起用"))
+    assert "一起用" not in scoped_copy(guess, facts).judgment
