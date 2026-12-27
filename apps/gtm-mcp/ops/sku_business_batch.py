@@ -42,10 +42,10 @@ def _check_binding(snapshot, query, raw, report, expected):
                 and all(d.confidence == "coverage" for d in biz.decisions), "无包回放未降级")
         return
     item = expected.resolve(key, facts, product_context(report))
-    require(biz.desk == item.desk, "业务审阅与指定成交版本不符")
     require(biz.method == item.method.replace("choice-brief-", "sku-business-")
             and (biz.model, biz.review, biz.instructions) == (item.model, item.review, item.instructions),
             "指定专家包身份不符或被静默降级")
+    require(biz.desk == item.desk, "业务审阅与指定成交版本不符")
     # A channel may reorder actions, but it must preserve each selected pair and the exact quotations.
     wanted = Counter((r.kind, tuple(facts[k] for k in r.refs), r.quotes)
                      for r in item.rows if r.kind in EDITORIAL)

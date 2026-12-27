@@ -217,7 +217,9 @@ def roles(study, market, decisions=()):
 
     def rank(t):
         r = links[t.sku]
-        return (t not in complete, t.sku in limited, t is not front, t is not nearest,
+        if t not in complete:
+            return (True, not (r in subst and fit(r) == best), t.sku)
+        return (False, t.sku in limited, t is not front, t is not nearest,
                 t not in leading or t.current != scale,
                 not (r in subst and fit(r) == best), t.gap is None or t.gap <= 0,
                 -(t.current or Decimal(0)), t.sku)

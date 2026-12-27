@@ -283,7 +283,9 @@ def _chapters(doc, x, names, groups):
                 ["主要竞品", "成交与价差变化", "竞争判断及销售额情景"],
                 [(names[r.sku], r.comparison, r.implication) for r in rivals])
     actions = [("本期渠道", names[o.sku], o.response) for o in biz.market if o.priority <= 2]
-    if not actions and rivals:
+    if not any(s.complete for s in biz.market):
+        actions.append(("本期渠道", "核对成交记录", "先查本款与主要竞品的上报周次和在售情况，补齐两期成交后再评估价差。"))
+    elif not actions and rivals:
         actions.append(("本期渠道", names[rivals[0].sku], signals[rivals[0].sku].response))
     actions.extend((d.title, "对照" + "、".join(names[s] for s in d.subjects if s != own) + "。" + d.judgment, d.action)
                    for d in groups["行动"])

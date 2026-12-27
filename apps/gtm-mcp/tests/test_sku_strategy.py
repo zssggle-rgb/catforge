@@ -299,3 +299,13 @@ def test_price_alternative_survives_stronger_scale_and_product_rivals():
     assert rows[0].sku == "B" and "规模对手" in rows[0].signals
     assert [r.sku for r in rows if "成交价最接近" in r.signals] == ["C"]
     assert [r.sku for r in rows if r.product == "核心产品对手"] == ["D"]
+
+def test_only_one_priced_period_does_not_reorder_noncomparable_rivals():
+    def positions(a, b):
+        trades = [trade(k, 100, p, missing=["26W01"], previous=None, previous_price=None,
+                        previous_gap=None) for k, p in (("B", a), ("C", b))]
+        group = Obj(price_volume_analysis=ledger(*trades), competitor_roles=[role(t.sku, 1) for t in trades])
+        observations, decision, _ = market(group.price_volume_analysis)
+        assert "暂缓" in decision
+        return [r.sku for r in roles(group, observations)]
+    assert positions(80, 130) == positions(130, 80)
