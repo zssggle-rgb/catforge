@@ -40,12 +40,30 @@ def _name(text):
             and text.strip() not in ("其他", "待核", "未知", "不确定", "无归属", "null"))
 
 
-def _read(job, ask):
+def _read(job, ask, depth=0):
     try:
         result = ask(*job)
         return result if isinstance(result, dict) else {}
-    except JSONDecodeError:
-        return {}
+    except ValueError as exc:
+        if not isinstance(exc, JSONDecodeError) and "did not finish" not in str(exc):
+            raise
+        stage, instruction, data = job
+        rows = list(data["rows"].items())
+        if len(rows) < 2 or depth >= 3:
+            raise
+        # A split must retain the outer IDs, including distinct rows with identical text.
+        key = {"value_draft": "values", "value_outcomes": "goals", "value_check": "choices"}[stage]
+        result = [] if key == "values" else {}
+        for part in (rows[:len(rows) // 2], rows[len(rows) // 2:]):
+            body = dict(data, rows=indexed([value for _, value in part]))
+            response = _read((stage, instruction, body), ask, depth + 1).get(key)
+            require(isinstance(response, type(result)), "拆批回复结构不符")
+            if key == "values":
+                result.extend(response)
+            else:
+                result.update({orig: response[str(i)] for i, (orig, _) in enumerate(part, 1)
+                               if str(i) in response})
+        return {key: result}
 
 
 def _evidence(data):
@@ -101,9 +119,12 @@ def _examples(page, proposals, seed):
 
 def _align(job, ask):
     page, proposals, seed = job
+    instruction = ALIGN
+    if len(page) == 1:
+        instruction += "\n只有第1行。仅输出该行的目标，编号数组只能为[1]，不得重复编号或生成其他行。"
     try:
-        result = ask("value_align", ALIGN, dict(proposals=_examples(page, proposals, seed), accepted=seed,
-                                                rows=indexed([x[1] for x in page])))
+        result = ask("value_align", instruction, dict(proposals=_examples(page, proposals, seed), accepted=seed,
+                                                       rows=indexed([x[1] for x in page])))
     except ValueError as exc:
         if len(page) < 2 or not (isinstance(exc, JSONDecodeError) or "did not finish" in str(exc)):
             raise

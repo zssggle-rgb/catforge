@@ -3,10 +3,24 @@ import unittest
 
 from field_order import allowance
 from need_review import _flags
-from value_induction import _align, _examples
+from value_induction import _align, _examples, _read
 
 
 class AdmissionReplayTests(unittest.TestCase):
+    def test_cutoff_preserves_original_rows_in_each_value_stage(self):
+        def request(stage, instruction, data):
+            if len(data["rows"]) > 1:
+                raise ValueError("did not finish")
+            name = data["rows"]["1"]
+            return {"values": [name], "goals": {"1": name}, "choices": {"1": [name]}}
+
+        rows = {"1": "甲", "2": "乙", "3": "甲"}
+        for stage, key, want in [("draft", "values", list(rows.values())), ("outcomes", "goals", rows),
+                                 ("check", "choices", {k: [v] for k, v in rows.items()})]:
+            self.assertEqual(_read(("value_" + stage, "", dict(rows=rows)), request), {key: want})
+        with self.assertRaisesRegex(ValueError, "bad identity"):
+            _read(("value_check", "", dict(rows=rows)), lambda *args: self.fail_request())
+
     def test_only_draft_examples_are_shortlisted(self):
         drafts = ["其他提案" + str(i) for i in range(1000)] + ["快速洗净衣物", "已签收"]
         page = [("a", ["快速洗净", ["快速洗净衣物"]])]
