@@ -10,6 +10,7 @@ from pydantic import Field
 from .benefit_alignment import Proof, _paths, _proof
 from .benefit_rules import DENIAL, HYGIENE
 from .catalog import Digest, Record, Text, canonical_hash, require
+from .sku_desk import Desk
 from .sku_market import Observation
 from .sku_trading import Rival
 
@@ -39,6 +40,7 @@ class Entry(Record):
 
 
 class Brief(Record):
+    desk: Desk | None = None
     binding: Digest | None = None
     method: Literal["choice-brief-v2", "choice-brief-v3"] = "choice-brief-v2"
     identity: Digest
@@ -254,7 +256,7 @@ class Bundle(Record):
         if item.method == "choice-brief-v3":
             require(context and item.binding == canonical_hash(context), "产品比较依据已变更")
         else:
-            require(not item.binding and not any(e.kind in EDITORIAL for e in item.rows), "旧版不得引入新审阅")
+            require(not item.desk and not item.binding and not any(e.kind in EDITORIAL for e in item.rows), "旧版不得引入新审阅")
         validate_rows(item.rows, inputs(mapping))
         return item
 
@@ -299,6 +301,8 @@ class Decision(Record):
 
 
 class Business(Record):
+    desk: Desk | None = None
+    desk_references: dict[Text, Text] | None = None
     rivals: tuple[Rival, ...] = ()
     method: Literal["sku-business-v2", "sku-business-v3"] = "sku-business-v2"
     identity: Digest

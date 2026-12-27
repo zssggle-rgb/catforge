@@ -1,0 +1,88 @@
+"""Validate a separate, channel-specific editorial review of the product and trading evidence."""
+import re
+from pydantic_core import to_jsonable_python
+from .catalog import Digest, Record, Text, canonical_hash, require
+
+
+OPENING = ("核心判断", "重点风险", "传播取舍", "观察预警", "建议先做")
+HEADINGS = (("主要竞品", "竞争角色与影响", "跟踪重点"), ("风险或预警", "对购买选择的影响", "应对措施"),
+            ("选购问题", "本款与竞品的回应", "如何取舍"), ("竞争焦点", "双方差异及适用条件", "产品取舍"),
+            ("投入顺序", "用户价值与竞争依据", "建议"), ("使用场景", "组合价值与竞品回应", "成立条件"),
+            ("经营问题", "成交表现", "量价判断"), ("时点与责任", "行动依据", "行动与触发条件"))
+
+
+class Desk(Record):
+    binding: Digest
+    instructions: Digest
+    model: Text
+    chapters: dict[Text, tuple[tuple[Text, Text, Text, tuple[Text, ...]], ...]]
+
+
+def binding(study, identity):
+    ledger = to_jsonable_python(study.price_volume_analysis)
+    ledger["trades"].sort(key=lambda t: t["sku"])
+    names = sorted((p.sku, p.name) for p in study.products)
+    return canonical_hash([identity, study.graph_version, study.board_version, names, ledger,
+                           to_jsonable_python(study.context)])
+
+
+def references(study, facts):
+    product, *rivals = study.products
+    keys = {f"P{i}": p.sku for i, p in enumerate([product, *sorted(rivals, key=lambda v: v.sku)])}
+    if study.context:
+        keys.update({f"X{i+1}": a.sku for i, a in enumerate(study.context.alternatives)})
+    for ref, proof in facts.items():
+        require(keys.get(ref.partition(".")[0]) == proof.sku, "引文与审阅机型不符")
+        keys[ref] = canonical_hash(to_jsonable_python(proof))[:20]
+    return keys
+
+
+def validate_desk(desk, study, identity, facts, unsafe):
+    require(desk.binding == binding(study, identity), "成交、型号或比较范围已变化")
+    rows = desk.chapters
+    require(set(rows) == set("012345678") and all(rows.values()), "业务审阅章节不全")
+    require(tuple(r[0] for r in rows["0"]) == OPENING, "首屏决策缺项")
+    keys = references(study, facts)
+    peers = {k for k in keys if k.startswith("P") and k != "P0" and "." not in k}
+    tracked = set()
+    for chapter, group in rows.items():
+        for title, verdict, decision, refs in group:
+            text = title + verdict + decision
+            require(refs and set(refs) <= keys.keys(), "审阅引用错款或越界")
+            require(not re.search(r"[\n\r<>|]|\bP\d+\.H\d+|用户愿意付|转单率|竞品均无|保证安全", text)
+                    and not unsafe.search(decision), "审阅含越界表述或风险操作")
+            codes = {ref.partition(".")[0] for ref in refs}
+            if chapter == "1":
+                tracked.update(codes & peers)
+            if chapter == "6":
+                own = {k for k in refs if k.startswith("P0.") and facts[k].prominence != "仅比较"}
+                partners = {k.partition(".")[0] for k in refs if "." in k and k.partition(".")[0] in peers}
+                require(own and partners, "组合缺少本款或对手原句")
+    require(tracked == peers, "跟踪对象未覆盖指定对手")
+    return keys
+
+
+def apply_desk(doc, x, desk, keys):
+    """The original machine analyses remain available separately, including explicit data gaps."""
+    chapters = desk.chapters
+    sources = ("G", "T", "C", doc.cite("D", "逐条业务判断及其产品、原句与成交依据", [desk, keys]))
+    def prose(line):
+        return line[1].rstrip("。") + "。" + line[2]
+    doc.summary = prose(chapters["0"][0])
+    doc.findings.clear()
+    doc.questions.clear()
+    for row in chapters["0"][1:]:
+        doc.add(row[0], prose(row), *sources, confidence="conditional")
+    titles = [s.title for s in doc.sections]
+    doc.sections.clear()
+    for i, (title, columns) in enumerate(zip(titles, HEADINGS, strict=True), 1):
+        group = chapters[str(i)]
+        # Put the leading decision in the section opening without repeating it in the table.
+        first = group[0]
+        doc.section(title, first[0] + "　" + prose(first), sources, columns, [line[:3] for line in group[1:]])
+    doc.ask("本期要不要跟价？", prose(chapters["7"][0]), *sources)
+    doc.ask("应当跟踪哪些变化？", prose(chapters["0"][3]), *sources)
+    doc.ask("首屏先演示什么？", prose(chapters["0"][2]), *sources)
+    doc.details["sku_report"] = x.model_copy(update={
+        "risks": tuple(prose(r) for r in chapters["2"]), "alerts": (prose(chapters["0"][3]),),
+        "recommendations": tuple(prose(r) for r in chapters["8"])})

@@ -7,6 +7,8 @@ from .public_contract import Scope
 from .public_report import Document, price, qty, subject
 from .sku_brief import Business, Decision, TOKEN, materials, product_context, read_brief
 from .sku_competition import study
+from .sku_desk import apply_desk, validate_desk
+from .sku_brief import UNSAFE_DEMO
 from .sku_market import market
 from .sku_trading import roles, standing
 
@@ -33,7 +35,7 @@ def _decisions(x, names, brief, facts, index):
                 return "我品"
             suffix = value[m.end():m.end()+1]
             return names[keys[m[0]]] + (" " if suffix.isalnum() else "")
-        return TOKEN.sub(name, value).replace("；", "。")
+        return TOKEN.sub(name, value).replace("；", "。").replace("我品", "本款")
 
     def emit(kind, title, judgment, action, refs, confidence, quotes=()):
         evidence = []
@@ -95,6 +97,16 @@ def analyze(snap, x, names):
                         instructions=brief.instructions if brief else None, review=brief.review if brief else None,
                         assessment=status, decisions=decisions, market=observations,
                         price_action=price, trading=detail)
+    if enriched and brief.desk:
+        for proof in facts.values():
+            index[canonical_hash(proof.model_dump(mode="json"))[:20]] = proof
+        # Recompute the channel-dependent sections on a new ledger. Do not reuse a stale review.
+        try:
+            refs = validate_desk(brief.desk, x, key, facts, UNSAFE_DEMO)
+        except ValueError:
+            refs = None
+        if refs:
+            business = business.model_copy(update=dict(desk=brief.desk, desk_references=refs))
     if enriched:
         groups = defaultdict(list)
         for d in decisions:
@@ -150,13 +162,16 @@ def _comparison(x, names, d):
     if not left:
         return d.judgment
     right = [names[p.sku] + "强调" + p.statement.rstrip("。") for p in claims if p.sku != own]
-    return "。".join([left.statement.rstrip("。"), *dict.fromkeys(right)]) + "。"
+    lefts = [p.statement.rstrip("。") for p in claims if p.sku == own]
+    return "。".join([*dict.fromkeys(lefts), *dict.fromkeys(right)]) + "。"
 
 
 def _chapters(doc, x, names, groups):
     biz, book = x.business, x.price_volume_analysis
     own = x.products[0].sku
     cards = {s: d for d in groups["对手"] for s in d.subjects if s != own}
+    cases = {x.evidence_index[d.evidence[1]].sku: d for d in groups["取舍"]}
+    trades = {t.sku: t for t in book.trades}
     links = {r.sku: r for r in x.competitor_roles}
     signals = {o.sku: o for o in biz.market}
     rivals = biz.rivals
@@ -164,9 +179,16 @@ def _chapters(doc, x, names, groups):
     for r in rivals:
         card = cards.get(r.sku)
         basis = "、".join(links[r.sku].shared[:2])
+        case = cases.get(r.sku)
+        t = trades[r.sku]
+        terms = ""
+        if t.gap is not None and t.current is not None:
+            gap = ("比本款便宜" if t.gap > 0 else "比本款贵") + price(abs(t.gap)) if t.gap else "与本款同价"
+            terms = f"本期售出{qty(t.current)}，{gap}。"
         rows.append((names[r.sku], " · ".join((r.product, r.commercial, *r.signals)),
-                     card.judgment if card else "共同主打" + basis if basis else signals[r.sku].finding,
-                     card.action if card else signals[r.sku].response))
+                     terms + (case.judgment if case else card.judgment if card else
+                              "共同主打" + basis if basis else signals[r.sku].finding),
+                     case.action if case else card.action if card else signals[r.sku].response))
     main = next((r for r in rivals if r.product == "核心产品对手"), None)
     opening = "产品重点对照" + names[main.sku] + "。" if main else ""
     if main:
@@ -211,10 +233,6 @@ def _chapters(doc, x, names, groups):
         left = x.evidence_index[anchor]
         question = next((d.title for d in groups["需求"] if d.evidence[0] == anchor), "")
         body = (topic.title + " " + topic.judgment if topic else question) + " 本款承诺" + left.statement.rstrip("。") + "。"
-        if topic and topic.quotes:
-            peer = x.evidence_index[topic.evidence[1]].sku
-            paths.append(("本款", topic.quotes[0].text))
-            paths.append((names[peer], topic.quotes[1].text))
         for d in deep:
             if d.evidence[0] == anchor and not (topic and set(d.subjects) == set(topic.subjects) and topic.quotes):
                 paths.append((d.title, d.judgment))
@@ -227,10 +245,22 @@ def _chapters(doc, x, names, groups):
                     paths.append((c.own.label, "本款 " + c.own.display() + "，" + names[c.sku] + " " +
                                   c.peer.display() + ("。" + c.own.boundary if c.own.boundary else "")))
         paths.append(("现款竞争重点" if topic else "建议核实的使用差异", focus.action))
-        for d in groups["行动"]:
-            if _same_case(d, focus):
-                paths.append(("产品投入条件", d.judgment))
-    doc.section("第四章 核心卖点竞争力分析", body, ["G", "C"], ["竞争焦点", "方案差异与产品取舍"], paths)
+    if topic:
+        for other in [topic, *(d for d in groups["专题"] if d != topic)]:
+            peer = x.evidence_index[other.evidence[1]].sku
+            if other != topic:
+                paths.append((other.title, other.judgment))
+                paths.append(("现款取舍", other.action))
+            gap = trades[peer].gap
+            if other.quotes:
+                statement = "" if gap is None else "本款和对手均价相同。" if not gap else (
+                    "本款比对手贵" if gap > 0 else "本款比对手便宜") + price(abs(gap)) + "。"
+                paths.append((names[peer] + " · 选择条件", statement + "双方宣传的适用范围分别为“"
+                              + other.quotes[0].text + "”和“" + other.quotes[1].text + "”。"))
+            for d in groups["行动"]:
+                if _same_case(d, other):
+                    paths.append(("下一代产品取舍", _action_text(d)))
+    doc.section("第四章 核心卖点竞争力分析", body, ["G", "C", "T"], ["竞争焦点", "方案差异与产品取舍"], paths)
 
     sections = {"主推": "5.1 优先投入", "守住": "5.1 重点防守", "加分": "5.1 场景加分",
                 "门槛": "5.2 门槛卖点", "激活": "5.3 待激活卖点", "补强": "5.4 竞品优势与补强顺序"}
@@ -285,6 +315,9 @@ def document(snap, q):
     elif groups["主推"]:
         lead = groups["主推"][0]
         summary = "主推“" + lead.title + "”。" + lead.judgment + summary
+    own_trade = b.trades[0]
+    if own_trade.price is not None and own_trade.current is not None:
+        summary = f"本期均价{price(own_trade.price)}，售出{qty(own_trade.current)}。" + summary
     doc = Document(f"{x.products[0].name} 竞品分析报告 · {q.channel}", summary, scope,
                    dict(related_competitors=peers, related_competitors_count=len(peers)), dict(sku_report=x))
     doc.cite("G", "所选产品的购买理由、厂家承诺与对照依据", [biz.identity, biz.review, biz.decisions, x.evidence_index])
@@ -319,4 +352,6 @@ def document(snap, q):
     doc.ask("应当跟踪哪些变化？", " ".join(x.alerts[:2]), "T")
     if groups["主推"]:
         doc.ask("首屏先演示什么？", groups["主推"][0].action, "G")
+    if biz.desk:
+        apply_desk(doc, x, biz.desk, biz.desk_references)
     return doc
