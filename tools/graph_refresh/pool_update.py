@@ -68,12 +68,14 @@ def order(site, policy, plan, batch, run, code, additions, prices, decisions):
     weeks = pinned(plan["categories"][code]["metric"])["weeks"]
     folder = batch / "captures" / code
     folder.mkdir(parents=True)
-    snapshot(site, configuration(code), weeks[-1], folder, first=weeks[0], additions=additions)
+    moved = {r["model_code"] for r in additions if r["model_code"] not in decisions}
+    snapshot(site, configuration(code), weeks[-1], folder, first=weeks[0], additions=additions, reassigned=moved)
     write(folder / "add.json", additions)
     work = batch / "ledger" / code
-    rows, report = category_metrics.prepare(site, folder, work, pinned(plan["checkpoint"])[code], prices=prices)
+    rows, report = category_metrics.prepare(site, folder, work, pinned(plan["checkpoint"])[code],
+                                            prices=prices, reassigned=moved)
     keys = {r["model_code"] for r in additions}
-    require(set(report["added"]) == keys, "Admitted roster differs from shadow pool")
+    require(set(report["added"]) == keys - moved, "Admitted roster differs from shadow pool")
     dest = batch / "orders" / code
     products = {k: v for k, v in rows.items() if k not in original.snapshot["coverage"]["market_only"]}
     control = category_inputs.freeze(site, original, dest, products, {k: rows[k] for k in keys})

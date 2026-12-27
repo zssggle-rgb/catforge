@@ -118,7 +118,7 @@ def profile_sql(cfg, *, include_dates=False):
     return material.replace('"slot4_tag"', fields + ',"slot4_tag"')
 
 
-def snapshot(site, cfg, through, folder, *, first=None, additions=()):
+def snapshot(site, cfg, through, folder, *, first=None, additions=(), reassigned=()):
     material = profile_sql(cfg)
     labels = calendar_weeks(first, through) if first else year_to_date(through)
     sql = [export_sql(cfg, labels), material, inventory_sql(cfg, through)]
@@ -127,7 +127,13 @@ def snapshot(site, cfg, through, folder, *, first=None, additions=()):
         table = ident(cfg.tables["scope"])
         require(all(r["category_code"] == cfg.category and r["project_id"] == cfg.project
                     and r["in_pool"] is True and type(r["own"]) is bool for r in additions), "Invalid pool overlay")
-        virtual = (f"(SELECT * FROM {table} UNION ALL SELECT * FROM json_populate_recordset("
+        require(set(reassigned) <= {r["model_code"] for r in additions if r["own"]}, "Unknown promotion")
+        omit = ""
+        if reassigned:
+            codes = ",".join(literal(k) for k in sorted(reassigned))
+            omit = (f" WHERE NOT (project_id={literal(cfg.project)} AND category_code={literal(cfg.category)} "
+                    f"AND model_code IN ({codes}))")
+        virtual = (f"(SELECT * FROM {table}{omit} UNION ALL SELECT * FROM json_populate_recordset("
                    f"NULL::{table},{literal(canonical(additions))}::json)) AS candidate_scope")
         query = query.replace("FROM " + table, "FROM " + virtual)
     data = pg(site, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n" + query + "\nROLLBACK;")

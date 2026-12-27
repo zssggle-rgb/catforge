@@ -7,14 +7,15 @@ import shutil
 
 from tools.fact_graph.review import canonical, hash_of
 from tools.metric_graph.evidence import Evidence
-from tools.metric_graph.sources import configuration, identities, read_extract, require
+from tools.metric_graph.sources import configuration, eligible_peer, identities, read_extract, require
 from tools.metric_graph.release import current
 from . import engine
 from .candidates import profiles
 from .sources import fingerprints, lines, read
 
 
-def membership(old, eligible, roster, gaps):
+def membership(old, eligible, roster, gaps, reassigned=()):
+    require(set(reassigned) <= old.keys(), "Unknown prior member")
     require(eligible.keys().isdisjoint(gaps) and eligible.keys() | gaps.keys() == roster.keys()
             and old.keys() <= eligible.keys(), "Removed product or unresolved roster")
     for sku, entry in eligible.items():
@@ -24,7 +25,11 @@ def membership(old, eligible, roster, gaps):
                 and entry["model"] == actual["model_name"] and entry["profile"]["sku"] == sku
                 and all(entry[k] is actual[k] for k in ("own", "in_pool")), "Unverified pool entry")
         if sku in old:
-            require(all(actual[k] == old[sku][k] for k in ("brand_name", "model_name", "own", "in_pool")),
+            prior = old[sku]
+            if sku in reassigned:
+                require(prior["own"] is False and prior["in_pool"] is True, "Not a monitored competitor")
+                prior = dict(prior, own=True)
+            require(all(actual[k] == prior[k] for k in ("brand_name", "model_name", "own", "in_pool")),
                     "Changed product role or model")
     return {k: sorted(s for s, v in eligible.items() if (k == "own") == v["own"])
             for k in ("own", "competitors")}
@@ -61,7 +66,17 @@ def relink(ev, products):
     ev.pool["summary"]["catalog_graph"] = hash_of(supplement)
 
 
-def prepare(site, capture, folder, checkpoint, *, prices=()):
+def reclassify(ev, roster):
+    # Preserve the original evidence. Only non-own products may be named as peers.
+    domain = ev.domain
+    directions = domain["ranks"] + domain.get("reverse_evidence", [])
+    domain["ranks"] = [r for r in directions if eligible_peer(roster[r["peer"]])]
+    domain["reverse_evidence"] = [r for r in directions if eligible_peer(roster[r["anchor"]])
+                                  and roster[r["peer"]]["own"] is True]
+    ev.pool["summary"].update(included_pairs=len(domain["ranks"]), reverse_pairs=len(domain["reverse_evidence"]))
+
+
+def prepare(site, capture, folder, checkpoint, *, prices=(), reassigned=()):
     code = folder.name
     cfg = configuration(code)
     source = Path(checkpoint["input"])
@@ -76,7 +91,9 @@ def prepare(site, capture, folder, checkpoint, *, prices=()):
     full = lines(capture / "inventory")
     products, gaps = profiles(cfg, raw, material, full)
     prior = identities(old)
-    grant = membership(prior, products, identities(raw), gaps)
+    grant = membership(prior, products, identities(raw), gaps, reassigned)
+    if reassigned:
+        reclassify(ev, identities(raw))
     before = read(engine.bundle(site, code) / "release.json")["grant"]
     require(all(set(before[k]) == {s for s, v in prior.items() if v["own"] == (k == "own")}
                 for k in grant), "Old grant not equal to certified scope")
@@ -102,9 +119,9 @@ def prepare(site, capture, folder, checkpoint, *, prices=()):
     engine.write(folder / "pool.ev", replace(ev, inventory=inv, daily=daily).payload())
     engine.write(folder / "semantic.json", fingerprints(raw.roster, material))
     report = dict(previous=active["event"], category=code, through=frozen.weeks[-1], grant=grant,
-                  added=added, excluded=gaps, update=True, source=raw.digest)
+                  added=added, reassigned=sorted(reassigned), excluded=gaps, update=True, source=raw.digest)
     engine.write(folder / "report.json", report)
-    engine.build(site, folder, additions=added)
+    engine.build(site, folder, additions=added, reassigned=reassigned)
     return products, report
 
 
