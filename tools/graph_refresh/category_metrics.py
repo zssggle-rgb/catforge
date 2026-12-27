@@ -61,7 +61,7 @@ def relink(ev, products):
     ev.pool["summary"]["catalog_graph"] = hash_of(supplement)
 
 
-def prepare(site, capture, folder, checkpoint):
+def prepare(site, capture, folder, checkpoint, *, prices=()):
     code = folder.name
     cfg = configuration(code)
     source = Path(checkpoint["input"])
@@ -92,7 +92,14 @@ def prepare(site, capture, folder, checkpoint):
     ev.pool.update(profiles={k: r["profile"] for k, r in products.items()})
     ev.pool["summary"].update(eligible=len(products), excluded=dict(Counter(gaps.values())),
                               source_roster=len(full), origin_sha256=frozen.digest, inventory_sha256=hash_of(inv))
-    engine.write(folder / "pool.ev", replace(ev, inventory=inv).payload())
+    daily = list(ev.daily)
+    if prices:
+        incoming = [row for row in prices if row["model_code"] in added
+                    and row["category"] in cfg.facts["category"]["price_labels"]]
+        require(set(added) == {row["model_code"] for row in incoming}, "Missing price for admitted product")
+        daily.extend(incoming)
+        daily.sort(key=lambda row: (row["source"], row["day"], row["id"]))
+    engine.write(folder / "pool.ev", replace(ev, inventory=inv, daily=daily).payload())
     engine.write(folder / "semantic.json", fingerprints(raw.roster, material))
     report = dict(previous=active["event"], category=code, through=frozen.weeks[-1], grant=grant,
                   added=added, excluded=gaps, update=True, source=raw.digest)

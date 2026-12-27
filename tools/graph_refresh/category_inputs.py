@@ -24,7 +24,9 @@ def freeze(site, frozen, target, products, changes):
     rows = {k: {field: row[field] for field in ("brand", "model", "own", "in_pool")}
             for k, row in sorted(products.items())}
     for sku, doc in old.items():
-        require(all(rows[sku][k] == doc["identity"][k] for k in ("model", "brand")), "Identity change")
+        require(rows[sku]["model"] == doc["identity"]["model"]
+                and rows[sku]["brand"].casefold() == doc["identity"]["brand"].casefold(), "Identity change")
+        rows[sku]["brand"] = doc["identity"]["brand"]
     write(target / "scope.json", rows)
     write(target / "facts-check.json", dict(audit, input=audit["control"],
           products={k: hash_of(row) for k, row in rows.items()}, changed=sorted(changes)))
