@@ -1,7 +1,7 @@
 """Identify traceable competitors without promoting ambiguous or supplier-only evidence."""
 from collections import defaultdict
 from dataclasses import asdict, dataclass
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 import re
 import unicodedata
@@ -60,6 +60,18 @@ def numbers(code, text):
     return {Decimal(n) for n in re.findall(pattern, text)}
 
 
+def title_numbers(code, title):
+    text = norm(title)
+    if code == "WASHER":
+        # A multiple-drum total can be advertised as e.g. "2+10KG".
+        # Shoe washers in multi-machine bundles have their own weight rating.
+        if "洗鞋机" in text and ("件套" in text or "+" in text):
+            return set()
+        text = re.sub(r"(\d+(?:\.\d+)?)\s*(?:KG|公斤)?\s*\+\s*(\d+(?:\.\d+)?)\s*(?:KG|公斤)",
+                      lambda m: str(Decimal(m[1]) + Decimal(m[2])) + "KG", text)
+    return numbers(code, text)
+
+
 def conflicts(code, attrs, material, titles, capacity):
     # A compartment or optional size does not replace the registered total.
     main = " ".join(norm(material.get("slot1_" + k)) for k in ("title", "desc"))
@@ -86,7 +98,7 @@ def conflicts(code, attrs, material, titles, capacity):
                     continue
                 if (i == 1 or re.search("总容积|总容量|有效容积|洗涤容量", clause)) and capacity not in values:
                     yield "主规格与厂家资料待核"
-    mentions = [numbers(code, t) for t in titles]
+    mentions = [title_numbers(code, t) for t in titles]
     if sum(bool(v and capacity not in v) for v in mentions) * 2 > len(titles):
         yield "过半报价标题另标规格"
 
