@@ -46,6 +46,16 @@ def pool_result(result):
 
 def start(deployment, until=None, request=None, resume_review=None):
     settings = read(deployment)
+    if settings.get("action") == "build_product_board":
+        if until or resume_review:
+            raise ValueError("品类竞品须使用独立任务单")
+        import sys
+        root = Path(__file__).resolve().parents[2]
+        sys.path.extend([str(root), str(root / "tools/sku_profiles"), str(root / "tools/category_research")])
+        from peer_bootstrap import start as build_board
+        receipt = build_board(deployment, request, settings)
+        print(json.dumps(receipt, ensure_ascii=False))
+        return receipt
     if settings.get("action") in ("publish_purchase_graph", "build_sku_profiles", "intake_sku_profiles",
                                    "induce_common_claims"):
         raise ValueError("发布须使用已登记摘要和 OpenClaw 任务单")

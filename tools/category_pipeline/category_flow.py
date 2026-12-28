@@ -181,7 +181,8 @@ class Job:
                         cfg["prior"] = {p.stem: ref(p) for p in files if "answer" in read(p)}
         elif i == 6:
             bind("field_plan", 5, "field_manifest_sha256")
-            cfg.update(facets=old["facets"], tracking=old["tracking"])
+            # Category publication calculates once after joining the official market and grants.
+            cfg.update(facets=old["facets"], tracking=old["tracking"], board_in_refresh=True)
         elif i == 7:
             bind("peer_plan", 6, "peer_manifest_sha256")
             if number == "7":

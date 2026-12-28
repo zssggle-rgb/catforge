@@ -7,7 +7,9 @@ from category_flow import prior_responses
 from claim_order import requester, usage
 from comparison_order import bounded
 from peer_program import calculate
-from run import write_state
+from run import write_state, digest
+from intake import read
+from start import start
 from test_peer_board import fixture
 
 
@@ -23,6 +25,32 @@ def dishwasher():
 
 
 class UnifiedTests(unittest.TestCase):
+    def test_first_category_order_requires_bound_input(self):
+        data = dishwasher()
+        scope = data["purposes"]["scope"] = data["graph"]["scope"]
+        for k, a in data["attributes"].items():
+            a.update(data["scope"][k])
+        data["weekly"] = []
+        data.pop("prices")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            src, deploy, req = (work / s for s in ("input.json", "deploy.json", "order.json"))
+            write_state(src, data)
+            write_state(deploy, dict(action="build_product_board", workspace="output",
+                        run_id="initial", research_scope=scope,
+                        product_inputs=dict(path=src.name, sha256=digest(src))))
+            write_state(req, dict(action="build_product_board", run_id="initial",
+                        category_code=scope["category_code"], deployment_sha256=digest(deploy)))
+            with patch("model_api.deepseek", side_effect=AssertionError):
+                receipt = start(deploy, request=req)
+                self.assertEqual(receipt, start(deploy, request=req))
+            candidate = read(Path(receipt["path"]), receipt["sha256"])
+            self.assertEqual(len(candidate["tracking"]["main"]), 6)
+            self.assertEqual(candidate["verification"]["quality"]["model_calls"], 0)
+            src.write_text("{}")
+            with self.assertRaises(ValueError):
+                start(deploy, request=req)
+
     def test_new_category_without_model(self):
         data = dishwasher()
         with patch("model_api.deepseek", side_effect=AssertionError):
