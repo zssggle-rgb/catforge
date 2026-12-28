@@ -58,6 +58,8 @@ class UnifiedTests(unittest.TestCase):
         self.assertEqual(result.verification["quality"]["subjects"], 6)
         self.assertTrue(all(len(rows) >= 3 for rows in result.board["main"].values()))
         self.assertEqual(result.board, calculate(data, set(data["scope"])).board)
+        data["graph"]["tracking"]["policy"]["scale_gap"] = None
+        self.assertEqual(calculate(data, set(data["scope"])).verification["quality"]["subjects"], 6)
         data["comparison_rules"]["category_code"] = "TV"
         with self.assertRaises(ValueError):
             calculate(data, set(data["scope"]))

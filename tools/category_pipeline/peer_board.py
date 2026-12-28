@@ -66,6 +66,8 @@ class Review:
         self.policy = self.graph["tracking"]["policy"]
         self.products = {k: product(data, k) for k in sorted(data["scope"])}
         self.rule = resolve(self.code, data.get("comparison_rules"))
+        self.scale_limit = (1 + self.policy["scale_gap"] if self.policy["scale_gap"] is not None
+                            else self.rule["scale"])
         self.focus = {"P." + key for key in self.rule["focus"].split()}
         self.proof, self.lead, self.facets, self.fields = {}, {}, {}, {}
         for k in self.products:
@@ -113,7 +115,7 @@ class Review:
         if not bj or not (aj <= bj and ac <= bc and bf <= af and bd <= ad):
             return []
         if (bf or not (ap and bp and az and bz) or bp > min(ap, 1 + self.policy["price_gap"])
-                or bz > min(az, 1 + self.policy["scale_gap"]) or len(bw) < max(2, len(aw))):
+                or bz > min(az, self.scale_limit) or len(bw) < max(2, len(aw))):
             return []
         b = self.products[new]
         if b.uncertain or any(x in b.form for x in ("待核", "未知")):
@@ -156,7 +158,7 @@ class Review:
                 continue
             joint, _, form, _, price, size, weeks = self.compare(k, j)
             if (not form and price and price <= 1 + self.policy["price_gap"] and len(weeks) >= 2
-                    and size and size <= 1 + self.policy["scale_gap"]):
+                    and size and size <= self.scale_limit):
                 possible.append(j)
                 if joint - covered:
                     flags.add("核心利益")

@@ -8,6 +8,28 @@ from .test_material_update import product
 
 
 class CategoryTests(unittest.TestCase):
+    def test_model_usage_counts_retry_and_unchanged_separately(self):
+        from types import SimpleNamespace
+        from .category_worker import model_usage, write
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root / "facts-check.json", dict(changed=["A"]))
+            for rel, sku, n in (("candidates/new", "A", 2), ("incomplete/old", "A", 1),
+                                ("candidates/new", "B", 0), ("candidates/new", "C", 1)):
+                folder = root / rel / sku
+                folder.mkdir(parents=True)
+                write(folder / "receipt.json", dict(metrics=dict(issued=n, reused=5-n,
+                      metered=n, usage=dict(total_tokens=100*n))))
+            write(root / "p1", dict(usage=dict(calls=dict(read=2, read_reused=4, read_failed=1),
+                                               tokens=dict(total_tokens=42))))
+            write(root / "f6", dict(model_calls=0))
+            flow = SimpleNamespace(name="new", root=root, manifest=lambda key: root / key)
+            report = model_usage(flow, ["p1", "f6"])
+            self.assertEqual(report["unchanged_issued"], ["C"])
+            self.assertEqual(report["profiles"]["A"]["reported_tokens"], 300)
+            self.assertEqual(report["profiles"]["B"]["reused"], 5)
+            self.assertEqual(report["stages"], {"p1": dict(issued=3, reused=4, reported_tokens=42)})
+
     def test_explicit_brand_promotion_and_grant_partition(self):
         prior = dict(own=["A"], competitors=["B", "C", "D", "E"])
         report = dict(grant=dict(own=["A", "B", "C", "D", "N"], competitors=["E"]),

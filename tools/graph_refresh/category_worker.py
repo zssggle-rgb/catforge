@@ -1,5 +1,6 @@
 """Factory uid only. Run the same SKU and category orders, with no deployment access."""
 import os
+from collections import Counter
 from pathlib import Path
 import shlex
 import shutil
@@ -53,6 +54,30 @@ def retry_incomplete(job, plan, report):
     return True
 
 
+def model_usage(flow, stages):
+    """Meter direct inference separately from cached replies and deterministic checks."""
+    changed = set(read(flow.root / "facts-check.json")["changed"])
+    profiles = {}
+    for parent in [flow.root / "candidates" / flow.name, *sorted((flow.root / "incomplete").glob("*/"))]:
+        for path in sorted(parent.glob("*/receipt.json")):
+            sku = path.parent.name
+            stats = read(path)["metrics"]
+            row = profiles.setdefault(sku, Counter())
+            row.update(issued=stats["issued"], reused=stats["reused"], metered=stats["metered"],
+                       reported_tokens=stats["usage"].get("total_tokens", 0))
+    category = {}
+    for stage in stages:
+        usage = read(flow.manifest(stage)).get("usage")
+        if not usage:
+            continue
+        calls = usage["calls"]
+        reused = sum(n for key, n in calls.items() if key.endswith("_reused"))
+        category[stage] = dict(issued=sum(calls.values()) - reused, reused=reused,
+                               reported_tokens=usage["tokens"].get("total_tokens", 0))
+    return dict(run_id=flow.name, category_code=flow.root.name, profiles=profiles, stages=category,
+                unchanged_issued=sorted(k for k, r in profiles.items() if k not in changed and r["issued"]))
+
+
 def execute(home, job, key, commit):
     from category_flow import Job, STAGES
     from recompute_evidence import Frozen
@@ -94,6 +119,7 @@ def execute(home, job, key, commit):
     flow = Job.load(job, home, commit)
     for stage in STAGES:
         flow.run(stage, workspace, agent)
+    write(job / "model-usage.json", model_usage(flow, STAGES))
 
 
 if __name__ == "__main__":
