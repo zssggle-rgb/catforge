@@ -7,10 +7,9 @@ from peer_countercheck import countercheck
 from peer_substitutes import Product, rank_products, _distance
 from peer_tracking import _proofs
 from peer_use import buying_use
+from peer_rules import RULES, resolve
 from run import fingerprint
 
-
-from peer_rules import RULES, resolve
 
 ADJACENT = {k: r["adjacent"] for k, r in RULES.items() if "adjacent" in r}
 
@@ -95,7 +94,8 @@ class Review:
         forms = {form} & different
         if a.use != b.use:
             forms.add("用途")
-        if (self.code in {"WASHER", "TV", "REFRIGERATOR", "FREEZER", "AC"} and a.form and b.form
+        if ((self.code in {"WASHER", "TV", "REFRIGERATOR", "FREEZER", "AC"} or self.code not in RULES)
+                and a.form and b.form
                 and a.form != b.form and not any(x in a.form + b.form for x in ("未知", "待核"))):
             forms.add("形态")
         fields = self.fields[k] | {q for q, v in self.nodes.get(k, {}).get("conditions", {}).items() if v}

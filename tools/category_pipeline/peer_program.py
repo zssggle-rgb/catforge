@@ -19,14 +19,20 @@ class Result:
 
 def inspect(rv, board, allowed, after):
     """Check the actual visible trio after overrides and market substitutions."""
+    from tools.metric_graph.sources import _key
+    brands = {s: _key(rv.nodes.get(s, {}).get("brand") or rv.data["attributes"][s]["brand_name"])
+              for s in allowed}
     flags, counts = {}, Counter()
     for k in sorted(allowed):
         a = rv.products[k]
         top = [r["sku"] for r in board["main"][k][:3]]
-        require(all(not rv.excluded(k, j) for j in top), "前三存在同款、同品牌或本品互选 " + k)
+        require(brands[k] and all(brands[k] != brands[j] and not (a.own and rv.products[j].own)
+                                  for j in top), "前三存在同品牌或本品互选 " + k)
         issues, alternatives = [], {}
-        if frozenset.intersection(*(rv.products[j].brands for j in top)):
+        if len({brands[j] for j in top}) == 1:
             issues.append("单一品牌")
+        if any(a.brands & rv.products[j].brands for j in top):
+            issues.append("登记品牌与子品牌有交集")
         for j in top:
             b = rv.products[j]
             price, size = ratio(a.price, b.price), ratio(a.scale, b.scale)

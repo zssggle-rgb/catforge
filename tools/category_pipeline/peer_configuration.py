@@ -10,7 +10,9 @@ from peer_rules import RULES
 
 
 def rule(rv):
-    return getattr(rv, "rule", None) or RULES[rv.code]
+    if rv.data.get("comparison_rules"):
+        return rv.rule
+    return RULES[rv.code]
 
 
 def field_label(rv, name):

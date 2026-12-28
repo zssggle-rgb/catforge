@@ -149,6 +149,8 @@ def daily(site, config, routine, stamp):
     require(routine.parent == state and routine.resolve() == routine, "Invalid routine path")
     batch = state / (routine.name + "-admission")
     batch.mkdir()
+    from .boards import build
+    build(site, config, initial=True, publish=True)
     write(batch / "configuration-review.json", verify_configurations(policy, registry()))
     from .product_board import daily_check
     write(batch / "board-review.json", daily_check(registry(), policy["categories"], state))

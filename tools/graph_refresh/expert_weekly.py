@@ -32,10 +32,16 @@ def launch(site_file, policy_file, batch, mode="update"):
 
 
 def plan_for(site, batch, original):
+    require(batch.is_absolute() and batch.parent == Path(site["state"]) and not batch.is_symlink(),
+            "Missing review batch")
+    base, guard = active_plan(site, original)
+    return dict(base, result=pin(batch / "result.json"), reports=pin(batch / "reports.json")), guard
+
+
+def active_plan(site, original):
     from .release import layout
     state = Path(site["state"])
-    require(batch.is_absolute() and batch.parent == state and not batch.is_symlink()
-            and not (state / "transaction.json").exists() and not (state / "expert-transaction.json").exists()
+    require(not (state / "transaction.json").exists() and not (state / "expert-transaction.json").exists()
             and not (state / "category-transaction.json").exists(),
             "Unsettled facts or missing review batch")
     live = layout(site)
@@ -46,8 +52,7 @@ def plan_for(site, batch, original):
         root = Path(site["graph"]) / code
         bundle = Path(live["bundle"]) / ("" if code == site["primary"] else code)
         files[code] = dict(metric=pin((root / "verified.json").resolve()), release=pin(bundle / "release.json"))
-    return dict(registry=original, checkpoint=pin(checkpoint), result=pin(batch / "result.json"),
-                reports=pin(batch / "reports.json"), categories=files), dict(
+    return dict(registry=original, checkpoint=pin(checkpoint), categories=files), dict(
                     bundle=live["bundle"], checkpoint=digest(checkpoint))
 
 
