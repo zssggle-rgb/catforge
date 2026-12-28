@@ -22,8 +22,11 @@ def merge(bundle, model, report, source, sent, chapters, images=None):
     require(item.method == "choice-brief-v3", "仅支持带原句的复核版本")
     instructions = hashlib.sha256(Path(__file__).with_name("sku_desk.md").read_bytes()).hexdigest()
     proofs = {k: ImageEvidence.model_validate(v) for k, v in (images or {}).items()}
+    chapters = dict(chapters)
+    summaries = chapters.pop("summaries", None)
+    require(summaries, "新审阅须分别提供八章小结和全部明细")
     desk = Desk(binding=binding(x, identity, proofs), images=proofs, claims=canonical_hash(source["claims"]),
-                model=model, instructions=instructions, chapters=chapters)
+                model=model, instructions=instructions, chapters=chapters, summaries=summaries)
     # Full evidence and exact authorised quote checks run again when opening the package.
     validate_desk(desk, x, identity, source["claims"], UNSAFE_DEMO, prepared=True)
     return item.model_copy(update={"desk": desk})

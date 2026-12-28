@@ -76,6 +76,69 @@ def test_review_binds_prices_scope_order_and_references():
         verify(review)
 
 
+def test_chapter_summaries_are_independent_and_reference_their_own_rows():
+    from catforge_gtm.public_report import Document
+    from catforge_gtm.sku_desk import ChapterSummary, apply_desk
+    from ops.export_sku_html import render
+
+    claims, _ = setup()
+    group = Obj(graph_version="g", board_version="b", context=None,
+                products=[Obj(sku=c, name=c) for c in "ABC"],
+                price_volume_analysis={"trades": [{"sku": c} for c in "ABC"]},
+                model_copy=lambda **kwargs: None)
+    def make(title):
+        return (title, "两款都有干燥", "确认适用条件", ("P0.H1", "P1.H1", "P2.H1"))
+    chapters = {str(i): [make(f"首项{i}"), make(f"次项{i}")] for i in range(1, 9)}
+    chapters["0"] = [make(t) for t in OPENING]
+    key = "b"*64
+    summaries = {str(i): ChapterSummary(text=f"第{i}组干燥条件不同", rows=[1, 2]) for i in range(1, 9)}
+    review = Desk(binding=binding(group, key), model="synthetic", instructions="f"*64,
+                  claims=canonical_hash(claims), chapters=chapters, summaries=summaries)
+    keys = validate_desk(review, group, key, claims, UNSAFE_DEMO, prepared=True)
+    doc = Document("标题", "摘要", None)
+    for i in range(8):
+        doc.section(str(i), "原文", ("G",))
+    apply_desk(doc, group, review, keys)
+    for i, section in enumerate(doc.sections, 1):
+        assert section.body == summaries[str(i)].text
+        assert section.table.rows == tuple(r[:3] for r in chapters[str(i)])
+    raw = dict(report=dict(title=doc.title, findings=[], sections=[s.model_dump(mode="json") for s in doc.sections]),
+               scope=dict(current=[], previous=[]), summary=doc.summary, view="sku_report")
+    html = render(raw)
+    for i in range(1, 9):
+        assert html.count(f"首项{i}") == html.count(f"次项{i}") == 1
+        assert html.index(summaries[str(i)].text) < html.index(f"首项{i}") < html.index(f"次项{i}")
+    for bad in (dict(rows=[1]), dict(rows=[1, 1]), dict(rows=[1, 3]), dict(text="两款都有干燥"),
+                dict(text="首项1　两款都有干燥。确认适用条件"), dict(text="遮挡风口"), dict(text=summaries["2"].text)):
+        modified = {**summaries, "1": summaries["1"].model_copy(update=bad)}
+        with pytest.raises(ValueError):
+            validate_desk(review.model_copy(update={"summaries": modified}), group, key, claims,
+                          UNSAFE_DEMO, prepared=True)
+    with pytest.raises(ValueError):
+        validate_desk(review.model_copy(update={"summaries": {"1": summaries["1"]}}),
+                      group, key, claims, UNSAFE_DEMO, prepared=True)
+
+
+def test_legacy_table_recovers_first_row_and_keeps_appended_comparisons():
+    from catforge_gtm.public_contract import Section
+    from ops.export_sku_html import section_content
+    group = [["对手甲", "相同", "条件一", []], ["对手乙", "不同", "条件二", []]]
+    grid = dict(columns=["名称", "差距", "条件"], rows=[group[1][:3], ["补充", "差距", "条件"]])
+    item = dict(body="对手甲　相同。条件一", table=grid)
+    html = section_content(item, group, 1)
+    assert html.index("对手甲") < html.index("对手乙") < html.index("补充")
+    assert "lead" not in html and len(grid["rows"]) == 2
+    assert "lead" in section_content(dict(item, body="独立小结"), group, 1)
+    assert "lead" in section_content(item, list(reversed(group)), 1)
+    single = section_content(dict(item, table=None), group[:1], 1)
+    assert single.count("对手甲") == 1 and "<table>" in single and "lead" not in single
+    section = Section(title="对比", body="", table=grid, evidence_refs=["G"])
+    assert "lead" not in section_content(section.model_dump(mode="json"), None, 1)
+    for empty in (None, dict(columns=["空"], rows=[]), dict(columns=["空"], rows=[[" "]])):
+        with pytest.raises(ValueError):
+            Section(title="对比", body="", table=empty, evidence_refs=["G"])
+
+
 def test_export_retains_findings_and_escapes_html():
     from ops.export_sku_html import render
     section = dict(title="决策", body="<script>", table={"columns": ["单项"], "rows": [["甲&乙"]]})

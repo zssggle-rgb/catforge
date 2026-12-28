@@ -24,6 +24,11 @@ class ImageEvidence(Record):
     limit: Text
 
 
+class ChapterSummary(Record):
+    text: Text
+    rows: tuple[int, ...] = Field(min_length=1)
+
+
 class Desk(Record):
     binding: Digest
     instructions: Digest
@@ -31,6 +36,7 @@ class Desk(Record):
     model: Text
     images: dict[Text, ImageEvidence] = Field(default_factory=dict)
     chapters: dict[Text, tuple[tuple[Text, Text, Text, tuple[Text, ...]], ...]]
+    summaries: dict[Text, ChapterSummary] = Field(default_factory=dict)
 
 
 def binding(study, identity, images=None):
@@ -69,6 +75,18 @@ def validate_desk(desk, study, identity, facts, unsafe, *, prepared=False):
     rows = desk.chapters
     require(set(rows) == set("012345678") and all(rows.values()), "业务审阅章节不全")
     require(tuple(r[0] for r in rows["0"]) == OPENING, "首屏决策缺项")
+    if desk.summaries:
+        require(set(desk.summaries) == set(rows) - {"0"}, "八章小结不全")
+        require(len({s.text.strip() for s in desk.summaries.values()}) == 8, "章节小结重复")
+        for chapter, summary in desk.summaries.items():
+            group = rows[chapter]
+            cited = set(summary.rows)
+            require(len(cited) == len(summary.rows) and len(cited) >= min(2, len(group))
+                    and min(cited) >= 1 and max(cited) <= len(group), "小结须引用本章有效明细")
+            require(not any(summary.text.strip() in (a, b, c, a + "　" + b.rstrip("。") + "。" + c)
+                            for a, b, c, _ in group), "小结不能照搬单行明细")
+            require(not re.search(r"[\n\r<>|]|\bP\d+\.H\d+|用户愿意付|转单率|竞品均无|保证安全", summary.text)
+                    and not unsafe.search(summary.text), "章节小结含越界表述")
     keys = references(study, facts, prepared)
     peers = {k for k in keys if k.startswith("P") and k != "P0" and "." not in k}
     products = {p.sku: p.name for p in study.products}
@@ -116,9 +134,9 @@ def apply_desk(doc, x, desk, keys):
     doc.sections.clear()
     for i, (title, columns) in enumerate(zip(titles, HEADINGS, strict=True), 1):
         group = chapters[str(i)]
-        # Put the leading decision in the section opening without repeating it in the table.
-        first = group[0]
-        doc.section(title, first[0] + "　" + prose(first), sources, columns, [line[:3] for line in group[1:]])
+        # Keep every comparison in its table, including the first and only row.
+        overview = desk.summaries.get(str(i))
+        doc.section(title, overview.text if overview else "", sources, columns, [line[:3] for line in group])
     doc.ask("本期要不要跟价？", prose(chapters["7"][0]), *sources)
     doc.ask("应当跟踪哪些变化？", prose(chapters["0"][3]), *sources)
     doc.ask("首屏先演示什么？", prose(chapters["0"][2]), *sources)

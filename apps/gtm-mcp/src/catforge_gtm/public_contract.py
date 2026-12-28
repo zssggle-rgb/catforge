@@ -131,8 +131,14 @@ class Table(Record):
 
 class Section(Grounded):
     title: Text
-    body: Text
+    body: Text | Literal[""]
     table: Table | None = None
+
+    @model_validator(mode="after")
+    def require_content(self):
+        require(self.body or (self.table and any(cell.strip() for r in self.table.rows for cell in r)),
+                "章节须有正文或表格内容")
+        return self
 
 
 class Question(Grounded):
@@ -202,7 +208,9 @@ class Result(Record, Generic[Payload]):
                 lines.append("成交对比　" + "–".join(self.scope.previous) + " → " + "–".join(self.scope.current))
             lines.extend(f"**{f.title}**　{f.text}" for f in self.report.findings if f.text not in self.summary)
             for s in self.report.sections or ():
-                lines.extend(("### " + s.title, s.body))
+                lines.append("### " + s.title)
+                if s.body:
+                    lines.append(s.body)
                 if s.table:
                     def row(values):
                         return "| " + " | ".join(x.replace("|", r"\|").replace("\n", " ") for x in values) + " |"

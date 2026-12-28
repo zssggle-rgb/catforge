@@ -48,6 +48,24 @@ def table(data):
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
+def section_content(section, chapter, number):
+    body, grid = section["body"], section.get("table")
+    if body and chapter:
+        # Older replies moved the first row into body. Recover it only when the
+        # complete original row and the remaining table agree with the reply.
+        first, *rest = [list(r[:3]) for r in chapter]
+        old_body = first[0] + "　" + first[1].rstrip("。") + "。" + first[2]
+        if body == old_body:
+            if not grid and not rest:
+                from catforge_gtm.sku_desk import HEADINGS
+                body, grid = "", dict(columns=HEADINGS[number - 1], rows=[first])
+            elif grid and rest and grid["rows"][:len(rest)] == rest:
+                # Additional comparisons may have been appended after review.
+                body, grid = "", dict(grid, rows=[first, *grid["rows"]])
+    intro = f'<p class="lead">{escape(body)}</p>' if body else ""
+    return intro + (table(grid) if grid else "")
+
+
 def render(raw):
     report, scope = raw["report"], raw["scope"]
     if raw["view"] != "sku_report" or len(report["sections"]) != 8:
@@ -57,11 +75,13 @@ def render(raw):
                     for f in report["findings"])
     contents = ""
     nav = ""
+    business = raw.get("data", {}).get("sku_report", {}).get("business") or {}
+    chapters = (business.get("desk") or {}).get("chapters", {})
     for n, section in enumerate(report["sections"], 1):
         heading = escape(section["title"])
         nav += f'<a href="#s{n}">{heading}</a>'
-        rows = table(section["table"]) if section.get("table") else ""
-        contents += f'<section id="s{n}"><h2>{heading}</h2><p class="lead">{escape(section["body"])}</p>{rows}</section>'
+        content = section_content(section, chapters.get(str(n)), n)
+        contents += f'<section id="s{n}"><h2>{heading}</h2>{content}</section>'
     notes = "".join(f"<p>{escape(t)}</p>" for t in raw.get("gaps", []))
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{STYLE}</style></head>
