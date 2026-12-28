@@ -60,6 +60,14 @@ def _tracking(pack, row):
     window = "近四周" if row["current"] else "历史窗口"
     if row["close"]:
         reason += f"。{window}有{len(row['close'])}周在同渠道成交价接近"
+    if row.get("selection") == "补位":
+        reason += "。按" + row["use"] + "选入产品对标，不代表成交压力"
+    if row.get("limits"):
+        reason += "。" + "、".join(row["limits"])
+    if row.get("comparison_note"):
+        reason += "。" + row["comparison_note"]
+    if row["same_segment"] is None:
+        return reason + "。"
     return ("同一细分市场" if row["same_segment"] else "跨细分市场") + "，" + reason + "。"
 
 
@@ -69,7 +77,17 @@ def _basis(pack, a, b):
 
 
 def _rank(pack, a, b):
-    return pack.cards.get(a, {}).get("tracking", {}).get(b)
+    return pack.cards.get(a, {}).get("tracking", getattr(pack, "market_tracking", {}).get(a, {})).get(b)
+
+
+def _published_order(pack, grant, q, key, primary):
+    """Keep own-brand impact separate from a competitor's full, authorised product board."""
+    if q.own or q.own_skus or q.view == "choices" or not getattr(pack, "board_digest", None):
+        return primary
+    rows = pack.cards.get(key, {}).get("tracking", pack.market_tracking.get(key, {}))
+    granted = grant.own | grant.competitors
+    return [sku for sku in sorted(rows, key=lambda k: rows[k]["rank"])
+            if sku in granted and rows[sku]["rank"] <= q.top_n]
 
 
 def _directions(pack, a, b):
@@ -274,6 +292,7 @@ def relations(snap, q, *, private=False):
             raise PermissionError
         pool = set(q.own_skus)
     primary, incoming, extra, order, details = _related(snap, q, key, pool)
+    primary = _published_order(pack, catalog.grant, q, key, primary)
     product = catalog.products[key]
     role = "competitor" if q.own else "own"
     field = "related_competitors" if q.own else "related_own"
@@ -287,7 +306,8 @@ def relations(snap, q, *, private=False):
         for sku in primary:
             row = _rank(pack, key, sku)
             sections.append((f"第{row['rank']}位 · {name(catalog.products[sku])}", _tracking(pack, row)))
-        sections.append(("反向跟踪", f"有{len(incoming)}款将本款列为主要跟踪。{labels(incoming)}。"))
+        group = "竞品" if q.own else "我品"
+        sections.append(("反向跟踪", f"有{len(incoming)}款{group}将本款列为主要跟踪。{labels(incoming)}。"))
     if q.view in ("both", "choices"):
         sections.append(("广义关联", f"双向去重有{len(details['choices'])}款相关，其中{len(extra)}款仅有广义关联。"
                          + ("例如" + labels(extra[:3]) + "。" if extra else "")))
@@ -298,15 +318,17 @@ def relations(snap, q, *, private=False):
     headline = f"{name(product)} · {period} "
     if q.view == "choices":
         headline += f"广义关联共{len(details['choices'])}款。"
-    elif card:
+    elif card or key in getattr(pack, "market_tracking", {}):
         headline += f"授权范围内主要跟踪{len(primary)}款。"
     else:
         headline += "本款缺少跟踪画像。"
     evidence = _source(snap, key)
+    if getattr(pack, "board_digest", None):
+        evidence["board_sha256"] = pack.board_digest
     evidence.update(relations=details, primary=primary, incoming=incoming, broad_only=extra,
                     tracking={k: _rank(pack, key, k) for k in primary},
                     reverse={k: _rank(pack, k, key) for k in incoming},
-                    models={k: name(catalog.products[k]) for k in order})
+                    models={k: name(catalog.products[k]) for k in dict.fromkeys(order + primary)})
     if private:
         refs = ("/category",)
         # The resolver can change the lookup direction after checking the grant.

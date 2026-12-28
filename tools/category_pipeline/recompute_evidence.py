@@ -158,12 +158,7 @@ def membership(frozen, out):
     require(peers == frozen.load("peers"), "原竞品无法复现")
     del old, peers
     print("original fields and ranks reproduced", len(keys), len(roster), len(weekly), flush=True)
-    if "use_fields" not in data:
-        data.update(field_order.evidence_inputs(docs, comp, market))
-    for s, rows in audit["recoveries"].items():
-        whole = data["docs"][s]["groups"]["reasons"]["value"]["whole"]
-        audit["recoveries"][s] = {h: r for h, r in rows.items() if whole[h]["role"] == "核心"
-                                  and r["ref"] in whole[h]["sources"]}
+    project_evidence(data, market)
     if out.use_audit:
         apply_use_audit(data, out.use_audit, dictionary)
     fields = field_markets.project(data, audit["topics"], audit["votes"])
@@ -171,20 +166,39 @@ def membership(frozen, out):
     require(not out.use_audit or pin == out.use_audit[2], "用途图与预验收图不符")
     ranking.update(purposes=fields, docs=data["docs"], comparison=data["comparison"], pin=pin)
     peers = peer_links.generate(ranking, None, 1)
-    peer_pin = out.save("peers", peers, peer_verify.verify(peers, ranking))
+    out.save("peers", peers, peer_verify.verify(peers, ranking))
+    return grounding(frozen, out, ranking, docs, peers, values, comp,
+                     market_pin=frozen.assets["chain"]["files"]["markets"])
+
+
+def project_evidence(data, market):
+    if "use_fields" not in data:
+        data.update(field_order.evidence_inputs(data["docs"], data["comparison"], market))
+    recoveries = {}
+    for s, rows in data["audit"]["recoveries"].items():
+        whole = data["docs"][s]["groups"]["reasons"]["value"]["whole"]
+        recoveries[s] = {h: r for h, r in rows.items() if whole[h]["role"] == "核心"
+                         and r["ref"] in whole[h]["sources"]}
+    data["audit"] = dict(data["audit"], recoveries=recoveries)
+
+
+def grounding(frozen, out, ranking, docs, peers, values, comp, *, market_pin):
+    """Rebind the frozen business decisions to the supplied, checked ranking."""
+    keys, scope = ranking["skus"], ranking["scope"]
+    market, fields = ranking["config"]["market"], ranking["purposes"]
     votes, measures, axes = (frozen.load("grounding", k) for k in ("votes", "measures", "benefits"))
     needs = frozen.load("needs")
-    refs = dict(peers=peer_pin, purposes=pin, values=frozen.assets["chain"]["files"]["values"],
-                markets=frozen.assets["chain"]["files"]["markets"],
+    refs = dict(peers=out.files["peers"], purposes=out.files["purposes"],
+                values=frozen.assets["chain"]["files"]["values"], markets=market_pin,
                 comparison=frozen.assets["comparison"]["sha256"], needs=frozen.assets["needs"]["files"]["graph"],
                 catalogue=fingerprint([votes, axes, measures]))
-    ground = dict(skus=keys, scope=scope, docs=data["docs"], nodes=peers["nodes"],
+    ground = dict(skus=keys, scope=scope, docs=ranking["docs"], nodes=peers["nodes"],
                   main=peers["tracking"]["main"], drivers=values["drivers"], topics=fields["topics"],
                   comparison=comp, purposes=fields, market=market, source=refs, measures=measures,
-                  local=value_facets.local_benefits(values, needs, data["docs"], keys))
+                  local=value_facets.local_benefits(values, needs, ranking["docs"], keys))
     graph = role_evidence.generate(ground, votes, axes)
     out.save("grounding", graph, role_evidence_check.verify(graph, ground, votes, axes))
-    ground.update(graph=graph, members=markets["members"])
+    ground.update(graph=graph, members=ranking["markets"]["members"])
     return ground, ranking, docs
 
 
@@ -226,10 +240,10 @@ def offline(*args):
     raise RuntimeError("封存对照禁止新增模型判读")
 
 
-def competitive_facts(frozen, out, data, ranking, blocked):
+def competitive_facts(frozen, out, data, ranking, blocked, *, metrics=None):
     keys = data["skus"]
     periods = ranking["markets"]["periods"]
-    pin = dict(graph=out.files["grounding"], metrics=frozen.plan("chain")["metrics_sha256"],
+    pin = dict(graph=out.files["grounding"], metrics=metrics or frozen.plan("chain")["metrics_sha256"],
                markets=data["source"]["markets"], periods=periods["recent"], channels=periods["channels"])
     data.update(cells=reason_comparison.calendar(ranking["weekly"], periods, keys), pin=pin)
     comparison, votes, counts = reason_order.build(data, keys, offline, 0, baseline=inherited(frozen, data, blocked))
@@ -274,16 +288,29 @@ def market_roles(frozen, out, data, ranking, facts, blocked):
 
 def recompute(frozen, out):
     data, ranking, originals = membership(frozen, out)
+    downstream(frozen, out, data, ranking, originals)
+
+
+def downstream(frozen, out, data, ranking, originals, *, metrics=None, choice_votes=None):
     keys, pin = data["skus"], out.files["grounding"]
     raw = dict(data, docs=originals)
     blocked = unsafe_refs(raw)
-    facts = competitive_facts(frozen, out, data, ranking, blocked)
+    facts = competitive_facts(frozen, out, data, ranking, blocked, metrics=metrics)
     diff, upstream = market_roles(frozen, out, data, ranking, facts, blocked)
     pins = dict(diff=out.files["differences"], profiles=frozen.assets["intake"]["sha256"], grounding=pin,
                 upstream=upstream, periods=data["pin"]["periods"], channels=data["pin"]["channels"])
     bd = dict(facts=facts, scope=data["scope"], nodes=data["nodes"], ground=data["graph"],
               diff=diff, docs=originals, pins=pins)
     basis = driver_basis.generate(bd, keys)
+    if choice_votes is not None:
+        import choice_links
+
+        needs = frozen.load("needs")
+        options = choice_links.candidates(basis, originals, needs)
+        retained = {k: choice_votes[k] for k in sorted(options.keys() & choice_votes.keys())}
+        bd.update(needs=needs, choice_reviews=retained,
+                  pins=dict(pins, reviews=fingerprint(retained), needs=frozen.assets["needs"]["files"]["graph"]))
+        basis = driver_basis.generate(bd, keys)
     out.save("basis", basis, driver_basis_check.verify(basis, bd, keys))
     spec = frozen.plan("emerging")
     require(not spec.get("previous"), "前期跟踪图未绑定，不能替代原时间序列")

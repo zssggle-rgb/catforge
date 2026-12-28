@@ -41,6 +41,16 @@ def year_to_date(through):
     return [week(year, i) for i in range(1, end + 1)]
 
 
+def calendar_weeks(first, through):
+    """Inclusive ISO sequence. December 28 is always in the final ISO week."""
+    start, lo = parse_week(first)
+    end, hi = parse_week(through)
+    require(first <= through, "Reversed week window")
+    return [week(y, w) for y in range(start, end + 1)
+            for w in range(lo if y == start else 1,
+                           (hi if y == end else date(y, 12, 28).isocalendar().week) + 1)]
+
+
 def roster_filter(cfg):
     return (f"project_id={literal(cfg.project)} AND category_code={literal(cfg.category)} "
             "AND (own IS TRUE OR in_pool IS TRUE)")
@@ -80,7 +90,7 @@ def configuration(category):
     return Config(catalog, facts, model, tables)
 
 
-def export_sql(cfg, weeks):
+def export_sql(cfg, weeks, *, models=()):
     """Use psql -XqAt -v ON_ERROR_STOP=1. No credentials, paths or mutable SQL in the extract."""
     require(weeks and len(set(weeks)) == len(weeks), "Missing or duplicate week")
     labels = sorted(weeks)
@@ -88,6 +98,8 @@ def export_sql(cfg, weeks):
     tables = {k: ident(cfg.tables[k]) for k in ACTIVE}
     fields = {k: ", ".join(ident(f) for f in cfg.catalog["sources"][k]["fields"]) for k in ACTIVE}
     pool = f"SELECT {fields['scope']} FROM {tables['scope']} WHERE {roster_filter(cfg)}"
+    if models:
+        pool += " AND model_code IN (" + ",".join(map(literal, sorted(models))) + ")"
     where = f"model_code IN (SELECT model_code FROM ({pool}) roster)"
     weekly = (f"SELECT * FROM {tables['retail']} WHERE {where} AND "
               f"(dt_year::int, dt_week::int) IN ({periods})")

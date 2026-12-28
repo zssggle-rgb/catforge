@@ -7,7 +7,7 @@ from pydantic_core import to_jsonable_python
 
 from .brief import Answer, Brief, Evidence, Finding, Presentation, Provenance
 from .catalog import Text, canonical_hash
-from .categories import MONITOR, RoutingError
+from .categories import MONITOR, RoutingError, query_access
 from .follow_up import personalize
 from .identity import candidates
 from .impact_report import ImpactRequest, explain_impact
@@ -144,6 +144,8 @@ def _analysis(snap, q):
 
 
 def _prepare(snapshots, tool, query, token):
+    if tool == MONITOR or (tool == IMPACT and query.view != "dynamics"):
+        snapshots = query_access(snapshots)
     follow = getattr(query, "follow_up", None)
     original = query.analysis_id or (follow.analysis_id if follow else None)
     if original and not query.version:

@@ -51,6 +51,7 @@ class Release(Record):
     supplemental_own: frozenset[Text] = frozenset()
     supplemental_pool_own: frozenset[Text] = frozenset()
     supplemental_competitors: frozenset[Text] = frozenset()
+    expert_members: frozenset[Text] = frozenset()
     category_releases: dict[Text, Digest] = {}
     facts: Path
     facts_verify: Path
@@ -64,6 +65,11 @@ class Release(Record):
 
     @model_validator(mode="after")
     def capabilities(self):
+        if self.expert_members:
+            require(self.mode == "choices" and self.own_choices_sha256 and self.metric_weekly_sha256
+                    and self.grant.evidence and self.expert_members <= self.grant.own | self.grant.competitors
+                    and self.expert_members.isdisjoint(self.supplemental_competitors | self.supplemental_own
+                                                       | self.supplemental_pool_own), "专家新增清单与原清单冲突")
         if self.own_choices_sha256:
             require(self.mode == "choices" and self.metric_weekly_sha256 and self.grant.evidence,
                     "补充选购图需要选购权限及正式周表")
@@ -221,9 +227,9 @@ def load_release(file: Path) -> Snapshot:
         raw = checked(root / "metric-weekly.json", release.metric_weekly_sha256)
         metrics = MetricWeekly.model_validate_json(raw)
     extras = metrics.supplemental(release.supplemental_own, release.supplemental_competitors,
-                                  release.supplemental_pool_own) if metrics else {}
+                                  release.supplemental_pool_own, release.expert_members) if metrics else {}
     catalog = read_facts(root / release.facts, scope, release.grant, supplemental=extras,
-                         supplemental_competitors=release.supplemental_competitors)
+                         supplemental_competitors=release.supplemental_competitors | release.expert_members)
     if metrics:
         metrics.bind(catalog, scope)
     observations = None

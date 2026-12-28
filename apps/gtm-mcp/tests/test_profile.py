@@ -43,6 +43,43 @@ def snap(tmp_path, bundle):
     return s
 
 
+def test_cooling_only_restricts_family_copy_without_changing_sources(snap):
+    from catforge_gtm.definition import _project
+    from catforge_gtm.knowledge import read_products
+    data = read_products(snap, [Selector(role="own", value="A")])
+    data = data.model_copy(update={"scope": data.scope.model_copy(update={"category_code": "AC"})})
+    k = data.products["A"]
+    raw = Material(kind="positioning", evidence_id="multi", value="速冷暖", source="sample")
+    mode = Material(kind="parameter", evidence_id="mode", source="sample", label="temperature", value="单冷")
+    unconfirmed = k.model_copy(update={"materials": k.materials + (raw,)})
+    assert raw in _project(data, unconfirmed).positioning
+    single = k.model_copy(update={"materials": unconfirmed.materials + (mode,)})
+    d = _project(data, single)
+    assert raw not in d.positioning and raw in single.materials
+    assert "单冷" in d.gaps[0] and "mode" in d.gaps[0] and d.points and d.groups
+    conflict = single.model_copy(update={"materials": single.materials + (mode.model_copy(
+        update={"value": "冷暖", "evidence_id": "other"}),)})
+    assert raw in _project(data, conflict).positioning
+    pt = next(p for p in single.definitions if p.kind == "sku_parsed_selling_point")
+    pt.attributes["name"] = "低温制热"
+    result = _project(data, single)
+    assert not result.groups and not result.points
+
+
+def test_category_card_projects_only_compatible_claims_and_passages():
+    from catforge_gtm.category_projection import _card_claims
+    b = dict(parameters={"P.temperature": dict(raw="单冷")}, position=dict(text="冬季送暖"),
+             passages={"a": dict(text="快速制冷"), "b": dict(text="垂直暖风")},
+             reasons={"H1": dict(text="快速降温"), "H2": dict(text="低温制热")})
+    meta = dict(reasons={h: dict(factors=[], refs=["a", "b"]) for h in b["reasons"]})
+    reasons, position = _card_claims("AC", b, meta)
+    assert position is None and list(reasons) == ["H1"]
+    assert reasons["H1"]["refs"] == ["a"] and len(reasons["H1"]["quotes"]) == 1
+    b["parameters"].clear()
+    raw, position = _card_claims("AC", b, meta)
+    assert position == b["position"] and len(raw) == 2 and len(raw["H1"]["quotes"]) == 2
+
+
 def test_batch_reuses_one_point_for_several_groups(snap):
     a, x = read_product_definitions(snap, [Selector(role="own", value="A"),
                                             Selector(role="competitor", value="X")]).values()

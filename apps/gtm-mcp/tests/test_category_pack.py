@@ -9,6 +9,7 @@ import pytest
 from catforge_gtm.catalog import Grant
 from catforge_gtm.categories import RoutingError
 from catforge_gtm.category_pack import LAYERS, configured
+from catforge_gtm.category_projection import _materials
 from catforge_gtm.category_reports import _directions, _pair_context, enrich
 from catforge_gtm.expert_dispatch import CategoryImpact, CategoryPair, CategoryProfile, dispatch
 from catforge_gtm.public_contract import Pair, Scope, Single
@@ -20,6 +21,40 @@ from test_categories import samples
 from test_public_api import ask, session
 
 CODE = "REFRIGERATOR"
+
+
+def test_comparison_authorization_is_separate_from_catalog_and_monitoring():
+    from catforge_gtm.catalog import Catalog, Product, canonical_hash
+    from catforge_gtm.category_pack import _query_catalog
+
+    base = Catalog(Grant(own={"a"}, evidence=True), {"a": Product(sku="a", model="a", node="N")})
+    members = {"b": dict(model="M", brand="B", own=False, in_pool=False, evidence="0"*64, weekly=[])}
+    board = dict(tracking=dict(main=dict(b=[])), scope={"category_code": "TV"},
+                 comparison_members=members, comparison_approval="1"*64, comparison_evidence="2"*64)
+    with pytest.raises(ValueError):
+        _query_catalog(base, board, [])
+    board["comparison_digest"] = canonical_hash([board["scope"], "1"*64, "2"*64, members])
+    extended = _query_catalog(base, board, [])
+    assert "b" not in base.products and "b" in extended.grant.competitors
+    assert extended.products["b"].source == "market_comparison" and not extended.in_pool["b"]
+    with pytest.raises(ValueError):
+        _query_catalog(base, dict(board, query_members=members, approval="3"*64), [])
+    members["b"]["model"] = "tampered"
+    with pytest.raises(ValueError):
+        _query_catalog(base, board, [])
+
+
+def test_reviewed_parameter_keeps_image_origin_without_relabeling_other_fields():
+    fields = {"a": dict(field="capacity", raw="5.00", evidence_id="model_point_comparison_image:81:capacity"),
+              "b": dict(field="type", raw="x", evidence_id="dim:A:type")}
+    basis = dict(sources={}, audiences={}, parameters=fields)
+    checked, other = _materials(basis, "public.dim")
+    assert (checked.source, checked.raw_row_id, checked.value) == ("model_point_comparison_image", "81", "5.00")
+    assert (other.source, other.raw_row_id) == ("public.dim", None)
+    for invalid in ("0:capacity", "81:type", "81", "x:capacity"):
+        fields["a"]["evidence_id"] = "model_point_comparison_image:" + invalid
+        with pytest.raises(ValueError):
+            list(_materials(basis, "public.dim"))
 
 
 def _file(path, data):
@@ -82,6 +117,7 @@ def _pack(tmp_path, snap, monkeypatch, *, bad_scope=False, foreign=False, anchor
     main["A"] = [dict(sku=k, rank=i, same=False, joint=[], covered=[], other=["T"], backup=[], close=["W3", "W4"],
                       current=True, persistent=True, unknown=[]) for i, k in enumerate(("peer-0", "X"), 1)]
     main["X"] = [{**main["A"][0], "sku": "B"}]
+    main["A"][1]["comparison_note"] = "同容量，门型不同"
     nodes = {k: dict(model=p["identity"]["model"], segment="seg") for k, p in profiles.items()}
     graphs["peers"].update(schema="category-purpose-peers-v3", peers=peers, nodes=nodes, confidence="候选",
                           tracking=dict(main=main, weeks=["W1", "W2", "W3", "W4"]))
@@ -284,6 +320,10 @@ def test_conditional_explanations_and_requested_rank(tmp_path, monkeypatch):
     assert doc.sections[0].table.rows[0][-1] == "柜门齐平"
     pair = enrich(snap, Pair(own="A", competitor="X"), Document("比较", "条件", Scope(category_code=CODE)))
     assert "第2位" in pair.summary and "依据不足" in pair.findings[-1].text
+    from catforge_gtm.category_reports import _tracking
+    tracking = snap.category_pack.cards["A"]["tracking"]["X"]
+    text = _tracking(snap.category_pack, dict(tracking, same_segment=None))
+    assert "同容量，门型不同" in text and "跨细分市场" not in text
     with pytest.raises(RoutingError):
         dispatch(snapshots, CategoryImpact(competitor="X", own_skus=["X"], compact=True,
                                            prompt="反查", plan=True))

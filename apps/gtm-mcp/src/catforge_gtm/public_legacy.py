@@ -6,7 +6,7 @@ from pydantic import Field, TypeAdapter
 
 from .brief import Options
 from .catalog import Query, Record, Text, require
-from .categories import MONITOR, MonitorFields, MonitorResult, RoutingError, monitor, select
+from .categories import MONITOR, MonitorFields, MonitorResult, RoutingError, monitor, query_access, select
 from .impact_report import ChoiceReport, ImpactRequest, RankingReport, explain_impact
 from .products import PairInput, PairRequest, PerformanceRequest, ProductReport, ProductRequest, compare, performance
 
@@ -41,7 +41,7 @@ class CategoryPair(PairInput, Category):
 
 def legacy(snapshots):
     def run(query, base, execute):
-        snap = select(snapshots, query)
+        snap = select(query_access(snapshots) if base is ImpactRequest else snapshots, query)
         original = base.model_validate(query.model_dump(exclude={"category_code"}))
         if base is PerformanceRequest:
             # The newer single-product workflow can resolve aliases. 1.2 required an exact match.

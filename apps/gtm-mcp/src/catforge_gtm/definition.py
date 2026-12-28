@@ -11,6 +11,8 @@ from .semantic import Definition, Edition
 
 CORE = "本款价值主张"
 SUPPORT = "支撑与配套卖点"
+COOLING_ONLY = "本款登记为单冷空调，仅按制冷用途比较。"
+HEATING_COPY = re.compile("冷暖|冷[、和与/]?热|暖风|供暖|取暖|制热|暖房|升温供热|辅热|送暖")
 
 
 class Quote(Record):
@@ -156,6 +158,27 @@ def _groups(k: Knowledge, nodes, points):
                       benefit=benefit, point_codes=codes)
 
 
+def _cooling_only(positions, originals, points, groups):
+    """Do not promote family-level heating copy into a registered cooling-only SKU."""
+    heat = HEATING_COPY
+
+    def supported(m):
+        return not heat.search(f"{m.label or ''} {m.value or ''}")
+
+    positions = tuple(m for m in positions if supported(m))
+    originals = tuple(m for m in originals if supported(m))
+    allowed = {m.evidence_id for m in (*positions, *originals)}
+    kept = {}
+    for code, point in points.items():
+        if heat.search(" ".join((point.name, point.statement or "", point.interpretation or ""))):
+            continue
+        quotes = tuple(q for q in point.quotes if q.evidence_id in allowed and not heat.search(q.excerpt))
+        if quotes:
+            kept[code] = point.model_copy(update={"quotes": quotes})
+    groups = tuple(g for g in groups if not heat.search(g.benefit) and set(g.point_codes) <= kept.keys())
+    return positions, originals, kept, groups
+
+
 def _project(data: ReadResult, k: Knowledge) -> ProductDefinition:
     require("evidence_hidden" not in k.gaps, "无产品证据权限")
     positions = tuple(m for m in k.materials if m.kind == "positioning" and known(m.value) is not None)
@@ -166,6 +189,11 @@ def _project(data: ReadResult, k: Knowledge) -> ProductDefinition:
     gaps = []
     points = _points(k, point_nodes, gaps)
     groups = tuple(_groups(k, group_nodes, point_nodes))
+    if data.scope.category_code == "AC":
+        modes = [m for m in k.materials if m.kind == "parameter" and m.label == "temperature" and known(m.value)]
+        if modes and all(m.value == "单冷" for m in modes):
+            positions, originals, points, groups = _cooling_only(positions, originals, points, groups)
+            gaps.insert(0, COOLING_ONLY + "登记依据为 " + modes[0].evidence_id + "。")
     linked = {code for group in groups for code in group.point_codes}
     ungrouped = tuple(code for code in points if code not in linked)
     if not positions:
@@ -174,7 +202,8 @@ def _project(data: ReadResult, k: Knowledge) -> ProductDefinition:
         gaps.append("当前资料未标明核心价值主张，保留已有内容，不推定主次。")
     if ungrouped and groups:
         gaps.append(f"另有 {len(ungrouped)} 项卖点未归入价值主张。")
-    gaps = sorted(set(gaps), key=lambda line: (not line.startswith("厂家写"), line))
+    gaps = sorted(set(gaps), key=lambda line: (not line.startswith(COOLING_ONLY),
+                                               not line.startswith("厂家写"), line))
     status = "unavailable" if not (points or positions or originals) else "partial" if gaps else "ok"
     return ProductDefinition(version=data.version, scope=data.scope, product=k.identity,
                              editions={d: e for d, e in data.editions.items() if d in ("parsed", "battlefield")},
