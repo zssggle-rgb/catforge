@@ -29,6 +29,9 @@ class Case(BaseModel):
     facts: dict[str, str]
     signals: dict[str, str]
     source_hash: str
+    graph_version: str
+    board_version: str | None
+    product_ids: dict[str, str]
     passages: dict[str, str] = Field(default_factory=dict)
     passage_ids: dict[str, str] = Field(default_factory=dict)
 
@@ -177,6 +180,8 @@ def build(raw, label="", supplement=None, archive=None):
         facts[k] = f"{v.observation}（{v.limit}）"
         sources[k] = v.sha256
     case = Case(code=code, label=label, subject=subject, scope=scope, version=raw["version"],
+                graph_version=s.graph_version, board_version=s.board_version,
+                product_ids={v: k for k, v in ids.items()},
                 analysis=raw["analysis_id"], ledger=ledger, names=names, sales=sales, complete=complete,
                 facts=facts, sources=sources, signals=signals,
                 source_hash=digest([code, s.graph_version, s.board_version, scope, ledger, names, facts, sources]))

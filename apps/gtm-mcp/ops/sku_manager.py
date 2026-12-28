@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from catforge_gtm.catalog import Selector
 from ops.export_sku_html import STYLE, period, report_filename
+from ops.sku_competition_graph import project
 from ops.sku_decision import check, digest, read
 from ops.sku_decision_report import to_html
 from ops.sku_manager_input import build, catalogue, commercial, resolve
@@ -89,6 +90,10 @@ def publish(case, work, target, *, limit=DEFAULT_REVISIONS, backend=None, feedba
                    revisions=sum(x["digest"] != y["digest"] for x, y in zip(history, history[1:])),
                    model="codex-local-session" if backend is None else "injected",
                    status="reviewed", sha256=hashlib.sha256(html.encode()).hexdigest())
+    receipt.update(graph_version=case.graph_version, board_version=case.board_version, product_ids=case.product_ids)
+    receipt["report_sha256"] = digest(report.model_dump())
+    profile = project(candidate, receipt, case.names, case.sources, case.ledger)
+    receipt["profile_sha256"] = digest(profile.model_dump())
     if feedback is not None:
         receipt["feedback"] = digest(feedback)
         receipt["original_decision"] = feedback["decision"]
@@ -97,6 +102,7 @@ def publish(case, work, target, *, limit=DEFAULT_REVISIONS, backend=None, feedba
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         root = Path(tmp)
         (root / file).write_text(html, encoding="utf-8")
+        save(root / "profile.json", profile.model_dump())
         save(root / "report.json", report.model_dump())
         save(root / "receipt.json", receipt)
         save(root / "reviews.json", history)

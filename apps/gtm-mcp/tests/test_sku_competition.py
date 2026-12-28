@@ -96,3 +96,32 @@ def test_offline_recount_including_missing_history(bound):
     assert results["A"]["own_weeks"] == 0
     assert results["A"]["missing"]
     assert results["A"]["claims"] > 0
+
+
+def test_http_scoped_profile_and_business_reuse(bound, tmp_path, monkeypatch):
+    from catforge_gtm.public_legacy import SINGLE
+    from test_competition_graph import pin, release_fixture
+
+    pin(release_fixture(tmp_path, monkeypatch, bound), tmp_path, monkeypatch)
+
+    async def run():
+        app = public_application({CODE: bound}, "fixture")
+        async with app.router.lifespan_context(app):
+            async with session(app, "1.3") as (client, _, _):
+                args = dict(own="A", channel="电商", category_code=CODE)
+                params = dict(**args, view="competition_profile")
+                brief = await ask(client, IMPACT, **params)
+                assert brief["status"] == "ok" and "competition_profile" not in brief["data"]
+                lock = dict(analysis_id=brief["analysis_id"], version=brief["version"])
+                full = await ask(client, IMPACT, **params, **lock, detail="full")
+                assert len(full["report"]["sections"]) == 6
+                assert full["data"]["competition_profile"]["context"]["primary"] == "X"
+                stale = await ask(client, IMPACT, **params, **lock, question_id="CS-01")
+                assert stale["status"] == "stale_analysis"
+                single = await ask(client, SINGLE, **args, view="overview", detail="full")
+                assert single["data"]["competition_profile"]["question"] == "PR-05"
+                monkeypatch.delenv("CATFORGE_COMPETITION_INDEX")
+                monkeypatch.delenv("CATFORGE_COMPETITION_INDEX_SHA256")
+                assert (await ask(client, IMPACT, **params, **lock))["status"] == "stale_analysis"
+                assert (await ask(client, IMPACT, **params))["status"] == "unavailable"
+    asyncio.run(run())

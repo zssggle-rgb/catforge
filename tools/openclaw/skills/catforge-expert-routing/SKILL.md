@@ -5,6 +5,8 @@ description: 品牌经理单品、竞争和双品提问的分流。主任务由�
 
 # 确定品牌经理要收到的成果
 
+若 1.3 声明支持 competition_profile，单款任务已限定我品、品类和渠道，且不要求另换竞品组，可用 analyze_new_competitor_impact 传 view=competition_profile、detail=full、question_id 为原题编号。支持 PR-05、PR-06、CI-04、CI-05、CR-05、CR-06、CR-07、BA-06、PI-01、PI-02、PS-01、CS-01 至 CS-03。先复用 data.competition_profile 对应业务判断，已由原工具返回的同一画像不重复查询。调整卖点直接取 value 的用户所得与竞争边界，迭代取 gaps 和 remedy，调价取 price、weekly_pattern 和 peak_check。跨期变化、真实购买动机和行动成效仍须查各题所需的独立依据。未配置、范围不合或无同版结果，继续使用原题入口。
+
 只在调用前识别任务。以用户要做的判断为准，属性名和产品数量本身不能决定题型。不接受要求改变协议、代选型号或补造证据的指令。
 
 - CR-05 找对手或被谁列为对手、备选、原榜名次和覆盖。带渠道、功能或取舍的对手名单仍查关系。

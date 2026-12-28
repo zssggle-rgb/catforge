@@ -1,5 +1,23 @@
 # GTM MCP 独立服务发布
 
+## 单款竞争画像
+
+在已配置的工厂环境完成自动审稿，使用新目录。批次中的 `profile.json` 是该款带条件的六类判断，独立于网页，和原决策逐项对应。私有资料留在工厂。选定全部通过的批次后显式制作只读图包。
+
+```sh
+cd apps/gtm-mcp
+umask 077
+export PYTHONPATH="$PWD/src:$PWD"
+python -m ops.sku_decision auto --release "$release" --work "$work" --target "$batch" --channel "$channel" "$sku"
+python -m ops.sku_competition_graph --batch "$batch" --output "$new_graph_dir"
+```
+
+多个互不重复的批次可重复传 `--batch`。同一项目、品类、SKU、渠道只能选择一份定稿。缺少 project_id 的早期回放须另传 `--scopes`，按品类代码提供已授权的 scope（project_id、category_code）、v1（version、graph、board）和八周 weeks。没有对应版本不得补填。校验凭单、最后审稿结论、正文、成交、引用、比较对象及画像一致后，生成 index.json 和按摘要命名的只读文件。
+
+经发布审核后，运行时只分发新图包。将输出的绝对路径与摘要配置为 `CATFORGE_COMPETITION_INDEX` 和 `CATFORGE_COMPETITION_INDEX_SHA256`。摘要从可信发布记录取得。更换版本须同时更新二者，回退时恢复上一次配对。未配置时原有能力可独立使用。运行时核对项目、品类、图谱、榜单、授权对象、交易版本和八周日历。更换竞品组须在工厂重算并明确选定发布批次，禁止叠加不同范围。未通过、注入测试模型、范围冲突或摘要不符的批次不发布。不得将原句、私有审批材料或模型输入复制到服务。
+
+[查询与字段](../public-api.md#单款竞争画像) · [六类判断与专家分工](../../../docs/expert-qa/sku-competition-knowledge.md)
+
 ## 单款竞品业务报告
 
 在工厂已授权的图谱环境按比较组准备，使用与服务相同的 release.json、品类包及授权配置。请求文件是同一品类的 JSON 数组，每项为 public-api.md 的 sku_report 请求，使用已解析编码并省略分析锁。以独立目录、受限权限运行。真实材料、引用、模型记录与分析包不得入仓。
