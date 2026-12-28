@@ -36,6 +36,27 @@ python -m ops.sku_bind_desk "$bundle" "$responses" "$tasks" "$reports" "$inputs"
 
 仅在独立回放进程指定新包路径和命令返回的 SHA-256，沿用下文 replay 流程。核对 `business.desk` 与送审的原始依据、正文和渠道。不得覆盖历史包。结构回放不能替代业务评分。要从完整 MCP 回执导出独立网页，执行 `python -m ops.export_sku_html "$full_json" "$html"`。目标为已有目录时，使用 `python -m ops.export_sku_html "$full_json" "$output_dir" --category-label "$category_label"`，文件名包含主品品牌、品类和完整型号。文件名里的型号斜杠改用全角斜杠，正文保留原型号。仍支持指定 HTML 文件路径。导出端只给原句分段，不改写结论。
 
+### 单款竞品自动生成与审稿
+
+`sku-manager-v2` 在工厂私有目录运行。使用已获准处理这些资料的 Codex CLI 会话，需事先装好并完成登录。每次推理都使用独立临时目录、只读沙箱、禁用网页搜索和子代理，不读用户配置和历史记忆。命令行在本机运行，推理由已授权账户的模型服务执行。未获准将产品和成交资料用于该服务的环境不得运行此入口。客户运行时继续使用原 MCP，不携带这些脚本、审稿意见和缓存。
+
+单款使用时，运营人员可为每个授权范围配置一个独立私有目录，通过 `CATFORGE_SKU_REPORT_HOME` 指定。在该目录的 `manager.json` 写入例如 `{"release":"inputs/release.json","labels":"labels.json"}` 或 `{"source":"inputs/full","specs":"inputs/specs","claims":"inputs/claims","labels":"labels.json"}`，也可限定 `category` 和 `channel`。路径相对该目录解析。设置好 Python 运行目录后只需运行 `python -m ops.sku_manager "$sku"`。私有缓存保存在 `work`，每批输出到 `reports` 下的新目录。显式指定数据入口时不读取这个配置。
+
+批量作业配置好品类资产、渠道和权限后，在 `apps/gtm-mcp` 运行下列任一入口。参数可传一个或多个已授权的本款 SKU 编码或完整型号。目录可由工厂作业统一配置，产品经理只需给出本款。
+
+```sh
+umask 077
+export PYTHONPATH="$PWD/src:$PWD"
+python -m ops.sku_manager --release "$release" --work "$private_cache" --target "$new_folder" "$sku"
+# 已有同版 MCP 完整回执时，按目录中的本款直接重放
+python -m ops.sku_manager --source "$full_reports" --work "$private_cache" --target "$new_folder" "$sku"
+```
+
+- `--release` 使用现有品类包和授权跟踪榜取竞品，沿用单品专家分析。未指定渠道时取最近八周本款有量额记录周数最多的渠道。缺少唯一匹配时用 `--category`、`--channel` 限定。`--source` 仅接受 `view=sku_report`、`detail=full` 的同版完整回放，沿用该组已确定的对手与周次。两个入口均不要求预先撰写报告正文。
+- `--labels` 可提供品类编码到中文名的 JSON 字典。直接读取品类包时同步读取厂家原句。回放时可通过 `--claims` 指定同名的原句档案，内容为 `identity`、`category_code`、`claims` 和可选 `context`，使用 `sku_brief.materials` 和 `inputs` 的同组输出，禁止混用资料期或比较组。`--specs` 可提供已经过复核的同版图片观察记录，仅含 `binding` 和 `images`，回放时按原回执同名读取，直接取数时按分析编号命名。校验业务身份、比较组、机型及绑定后使用。不得混入标准答案、历史正文和业务验收材料。
+- 程序按用户问题和实际成交选主对手、核心卖点与反例，独立生成六章，逐行核对依据、适用范围、成对引用与卖点分类。业务审稿检查结论，终审检查家庭选择、对手优先级、投入顺序及反向成交事实。退回时仅修改受影响的判断和明细，再复审整稿。连续退回时同时复核前次意见和排版时补入的量价表。交付前回看未被引用的原句和规格，按实际使用过程修订，独立复审。检查组合少一个条件时的独立价值、反向限制、基本效果与改款优先级。发生实质变化后必须再次签审。事实不充分时仅写有依据的产品比较，不造交易数据。
+- `--jobs` 默认 1，每份默认最多退回 12 次，可用 `--max-revisions` 设置上限。达到上限、调用失败或模型输出无效的机型不出正式报告，批次返回非零。逐款状态见新目录的 `batch.json`。每份通过后原子写出独立 HTML、结构化报告、决策明细、依据、审稿记录和凭单。仅 HTML 面向产品经理。保留私有工作目录，失败时更换输出目录并复用同一工作目录。只有请求和结构完全一致、回答摘要校验通过的步骤才可复用。新一轮独立模型验证使用新工作目录。
+
 ### 单款竞品六章决策报告
 
 `sku-decision-v1` 复用完整 MCP 回放中的已审业务明细。前提是同一版专家成果内已有 desk、独立小结、来源映射和主品成交。以下输入均在授权的工厂私有目录内。禁止把认可稿、验收规则、样例结论放进任务目录。

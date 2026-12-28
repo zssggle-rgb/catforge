@@ -123,7 +123,7 @@ def shares(t):
     return result
 
 
-def price_tests(t, scenarios, focus):
+def price_tests(t, scenarios, focus, *, alternatives=()):
     sales = t["成交"]
     own = sales["P0"]
     rows = []
@@ -152,6 +152,8 @@ def price_tests(t, scenarios, focus):
         v, other = _weekly(sales[k], -1)
         if _present(u, v) and D(v) > 0 and (k == focus or not cheaper or D(v) >= D(u)):
             add("末周 · " + t["型号"][k], price, u, other)
+    for key in alternatives:
+        add("外围对照 · " + t["型号"][key], own["price"], own["current"], sales[key]["price"])
     # Only use a supplemental offer when it was selected for like-for-like pricing.
     for line in t["依据"].values():
         if not re.search(r"跟价|保住.*销|试价", line[0]):
