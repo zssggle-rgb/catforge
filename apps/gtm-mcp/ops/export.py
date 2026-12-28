@@ -28,6 +28,7 @@ class Plan(TypedDict):
     monitor_only: NotRequired[bool]
     supplemental_own: NotRequired[list[str]]
     supplemental_pool_own: NotRequired[list[str]]
+    promoted_candidates: NotRequired[list[str]]
     supplemental_competitors: NotRequired[list[str]]
     expert_members: NotRequired[dict[str, list[str]]]
     own_choices: NotRequired[str]
@@ -41,6 +42,18 @@ def read(path):
 def require(ok):
     if not ok:
         raise ValueError("图入口、回执、实例或授权范围已变化，停止发布")
+
+
+def initial_grant(plan: Plan, access: dict) -> dict:
+    """Replay approved role changes without expanding the sealed original universe."""
+    changes = plan.get("promoted_candidates", [])
+    own, peers = set(access["anchors"]), set(access["candidates"])
+    require(isinstance(changes, list) and all(isinstance(k, str) and k for k in changes)
+            and sorted(set(changes)) == changes and set(changes) <= peers and not own & peers)
+    if changes:
+        require(plan.get("metric_release") and plan.get("own_choices") and not plan.get("monitor_only"))
+    return dict(own=sorted(own | set(changes)), competitors=sorted(peers - set(changes)),
+                evidence=plan["evidence"])
 
 
 def write(path, value):
@@ -198,7 +211,9 @@ def export_weekly(plan, destination, grant, purchase_manifest, release):
         # The graph is an additional restriction, never an access grant.
         require(manifest["purchase_manifest"] == purchase_manifest)
         allowed = {r["model_code"] for r in roster}
-        require(len(roster) == len(allowed) and (selected | competitors | moved | members) <= allowed)
+        original = set(plan.get("promoted_candidates", []))
+        require(len(roster) == len(allowed) and (selected | competitors | moved | members | original) <= allowed)
+        require(all(r["in_pool"] and r["own"] for r in roster if r["model_code"] in original))
         for key in ("own", "competitors"):
             grant[key] = sorted(allowed.intersection(grant[key]))
         if plan.get("monitor_only") is True:
@@ -286,7 +301,7 @@ def export(plan: Plan, destination: Path, current):
     facts = read(work / "facts-verify.json")
     scope = dict(item["scope"], instance=plan["instance"], source_id=plan["source"],
                  fact_manifest_hash=facts["manifest_sha256"])
-    grant = dict(own=access["anchors"], competitors=access["candidates"], evidence=plan["evidence"])
+    grant = initial_grant(plan, access)
     copy_files(work / "facts", destination / "facts", ["manifest.json", "nodes.jsonl", "edges.jsonl"])
     write(destination / "facts-verify.json", facts)
     release = dict(scope=scope, mode="choices", facts="facts", facts_verify="facts-verify.json",
