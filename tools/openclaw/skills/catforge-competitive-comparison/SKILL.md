@@ -5,6 +5,10 @@ description: 指定我品和竞品怎么选、谁卖得好、柜位能否装下�
 
 # 我品与竞品比较
 
+若全文包含 data.sku_report.business，直接使用 report 的八章业务判断。回答主推、守住、门槛、激活、补强或组合时，按 decisions 的 kind 取判断与建议，并将对应机型带入回答。试验建议不能写成已实测，补强不能写成确认缺失。量价观察按 market 的机型和渠道使用。仅在追问时展开 evidence_index 和原始成交明细。缺周只限制涉及该周的判断，不抹掉有依据的产品差异。
+
+需要一款我品与多款竞品的完整报告时，先确认调用端的 1.3 工具声明含 `sku_report`。若有，用 `analyze_new_competitor_impact` 传 `{"category_code":"RANGE_HOOD","own":"我品编码","view":"sku_report","channel":"专业电商","peer_skus":["竞品编码一","竞品编码二"],"detail":"full"}`。按问题指定渠道和机型。用户未指定竞品时省略 peer_skus，保留榜单方向。只读取 data.sku_report、report、gaps 与 provenance。仅维度可比或仅有理由时不得声称有同等效果。原内部接口和旧服务仍按下述双品流程。
+
 如果只问哪些渠道更便宜或价差，改读 catforge-business-performance 并使用 prices 与 reference_model。如果问抢量、竞争压力或跟价，改读 catforge-competitor-dynamics。
 
 ## 双品取舍和经营表现

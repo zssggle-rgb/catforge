@@ -51,13 +51,19 @@ class Monitor(MonitorRequest, Detail):
 
 
 class Competition(Analysis, ImpactQuery):
-    view: Literal["auto", "choices", "rankings", "both", "dynamics"] = "auto"
+    view: Literal["auto", "choices", "rankings", "both", "dynamics", "sku_report"] = "auto"
+    peer_skus: tuple[Text, ...] | None = Field(None, min_length=1, max_length=10,
+                                              description="单款竞品报告的指定竞品编码。省略则取授权跟踪榜。")
     channel: Text | None = Field(None, max_length=128)
 
     @model_validator(mode="after")
     def directions(self):
         require(self.competitor or self.view != "dynamics", "动态分析需要竞品")
-        require(not self.channel or self.view == "dynamics", "渠道仅适用于动态分析")
+        require(not self.channel or self.view in ("dynamics", "sku_report"), "渠道仅适用于动态和单款竞品报告")
+        require(self.view != "sku_report" or (self.own and self.channel), "单款竞品报告需要我品与单一渠道")
+        require(self.peer_skus is None or (self.view == "sku_report" and
+                len(set(self.peer_skus)) == len(self.peer_skus) and all(len(s) <= 256 for s in self.peer_skus)),
+                "请仅在单款竞品报告中指定不重复的竞品编码")
         return self
 
 
@@ -125,8 +131,14 @@ class Table(Record):
 
 class Section(Grounded):
     title: Text
-    body: Text
+    body: Text | Literal[""]
     table: Table | None = None
+
+    @model_validator(mode="after")
+    def require_content(self):
+        require(self.body or (self.table and any(cell.strip() for r in self.table.rows for cell in r)),
+                "章节须有正文或表格内容")
+        return self
 
 
 class Question(Grounded):
@@ -196,7 +208,9 @@ class Result(Record, Generic[Payload]):
                 lines.append("成交对比　" + "–".join(self.scope.previous) + " → " + "–".join(self.scope.current))
             lines.extend(f"**{f.title}**　{f.text}" for f in self.report.findings if f.text not in self.summary)
             for s in self.report.sections or ():
-                lines.extend(("### " + s.title, s.body))
+                lines.append("### " + s.title)
+                if s.body:
+                    lines.append(s.body)
                 if s.table:
                     def row(values):
                         return "| " + " | ".join(x.replace("|", r"\|").replace("\n", " ") for x in values) + " |"
