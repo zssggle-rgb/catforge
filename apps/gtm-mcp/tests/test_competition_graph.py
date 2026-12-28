@@ -24,6 +24,8 @@ def release_fixture(tmp_path, monkeypatch, snap=None, legacy=False):
         case.graph_version, case.board_version = snap.category_pack.edition, snap.category_pack.board_digest
         case.ledger.update(channel="电商", weeks=list(snap.weekly_edition.weeks[-8:]))
         case.product_ids["P1"] = "X"
+        case.ledger["trades"][1]["sku"] = "X"
+        case.sales["P1"]["sku"] = "X"
         del case.names["X1"], case.product_ids["X1"]
     elif not legacy:
         case.scope["project_id"] = "demo"
