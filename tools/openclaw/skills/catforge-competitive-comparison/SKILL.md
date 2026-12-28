@@ -5,6 +5,8 @@ description: 指定我品和竞品怎么选、谁卖得好、柜位能否装下�
 
 # 我品与竞品比较
 
+用户问当前我品竞争判断，原问已限定单一渠道且不要求另选竞品时，先查看 1.3 工具是否支持 competition_profile。支持则用 analyze_new_competitor_impact 按我品、品类、渠道、view=competition_profile、detail=full 读取。完整对比直接用六章。单独问竞争态势、选购风险、用户价值、卖点称重、量价变化、预警行动，按顺序用 profile_dimension 的 landscape、tradeoffs、value、strength、market、watch。读取 data.competition_profile.answers 的判断和反例，再按 elements 中的 kind、fields 和 target_sku 取具体依据。保留对手范围、渠道和周期。不得将建议写成已执行或把销量差解释成已确认的转单。无发布结果时继续按原有入口核对资料，不能声称已取得签审判断。
+
 若全文包含 data.sku_report.business，直接使用 report 的八章业务判断。回答主推、守住、门槛、激活、补强或组合时，按 decisions 的 kind 取判断与建议，并将对应机型带入回答。试验建议不能写成已实测，补强不能写成确认缺失。量价观察按 market 的机型和渠道使用。仅在追问时展开 evidence_index 和原始成交明细。缺周只限制涉及该周的判断，不抹掉有依据的产品差异。
 
 需要一款我品与多款竞品的完整报告时，先确认调用端的 1.3 工具声明含 `sku_report`。若有，用 `analyze_new_competitor_impact` 传 `{"category_code":"RANGE_HOOD","own":"我品编码","view":"sku_report","channel":"专业电商","peer_skus":["竞品编码一","竞品编码二"],"detail":"full"}`。按问题指定渠道和机型。用户未指定竞品时省略 peer_skus，保留榜单方向。只读取 data.sku_report、report、gaps 与 provenance。仅维度可比或仅有理由时不得声称有同等效果。原内部接口和旧服务仍按下述双品流程。

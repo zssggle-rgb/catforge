@@ -25,7 +25,7 @@ METHOD = "gtm-public-1.3.0"
 DATA = {IMPACT: CompetitionData, SINGLE: SingleData, PAIR: PairData, MONITOR: MonitorData}
 VIEWS = {"business_performance", "diagnosis", "competitive_comparison", "dynamics"}
 REGISTRY = {
-    IMPACT: (Competition, "按我品正查、按竞品反查。sku_report 按我品和单一渠道出竞品报告，可给 peer_skus。dynamics 核对连续压力。"),
+    IMPACT: (Competition, "按我品正查、按竞品反查。competition_profile 按我品和渠道读竞争画像，可按 question_id 取结论。sku_report 可给 peer_skus。dynamics 核对连续压力。"),
     SINGLE: (Single, "查看我品总览、分渠道量价 business_performance 或经营诊断 diagnosis。"),
     PAIR: (Pair, "双品总览或 competitive_comparison 比较共同关注点、成交价差和份额。"),
     MONITOR: (Monitor, "空参列品类。指定品类后可查机型和分渠道周成交，weeks 取 1 至 52。"),
@@ -112,6 +112,11 @@ def _analysis(snap, q):
     args = q.model_dump(exclude={"category_code", "detail", "analysis_id", "ai", "follow_up"})
     if isinstance(q, Competition):
         args.pop("peer_skus")
+        args.pop("question_id")
+        args.pop("profile_dimension")
+        if q.view == "competition_profile":
+            from .public_profile import document
+            return document(snap, q) or _notice(q, "unavailable", "该型号和渠道暂无同版竞争画像。")
         if q.view == "sku_report":
             from .sku_competition import select
             from .sku_report import document
@@ -150,12 +155,15 @@ def _analysis(snap, q):
         doc = pair(snap, raw) if q.view == "competitive_comparison" else _standard(raw, q)
     if snap.category_pack:
         from .category_reports import enrich
-        return enrich(snap, q, doc)
+        doc = enrich(snap, q, doc)
+        if isinstance(q, Single):
+            from .public_profile import enrich_single
+            return enrich_single(snap, q, doc)
     return doc
 
 
 def _prepare(snapshots, tool, query, token):
-    if tool == MONITOR or (tool == IMPACT and query.view not in ("dynamics", "sku_report")):
+    if tool == MONITOR or (tool == IMPACT and query.view not in ("dynamics", "sku_report", "competition_profile")):
         snapshots = query_access(snapshots)
     follow = getattr(query, "follow_up", None)
     original = query.analysis_id or (follow.analysis_id if follow else None)
@@ -182,6 +190,10 @@ def _prepare(snapshots, tool, query, token):
     payload = doc.payload(weekly, getattr(q, "displayed_summary", None), monitor=tool == MONITOR)
     payload.update(version=version, subjects=subjects, view=getattr(q, "view", "monitor"))
     args = q.model_dump(mode="json", exclude={"version", "detail", "analysis_id", "follow_up", "ai"})
+    if getattr(q, "profile_dimension", None) is None:
+        args.pop("profile_dimension", None)
+    if getattr(q, "question_id", None) is None:
+        args.pop("question_id", None)
     if getattr(q, "peer_skus", None) is None:
         args.pop("peer_skus", None)
     # Bind the full evidence and the ordered questions, before projecting either detail level.

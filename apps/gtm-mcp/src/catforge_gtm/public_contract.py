@@ -6,6 +6,7 @@ from pydantic import Field, model_validator
 from .brief import Options
 from .catalog import Record, Text, require
 from .categories import CategoryInput, MonitorRequest
+from .competition_graph import Dimension, QuestionId
 from .impact import ImpactQuery
 from .products import PairInput, ProductRequest
 
@@ -51,7 +52,9 @@ class Monitor(MonitorRequest, Detail):
 
 
 class Competition(Analysis, ImpactQuery):
-    view: Literal["auto", "choices", "rankings", "both", "dynamics", "sku_report"] = "auto"
+    view: Literal["auto", "choices", "rankings", "both", "dynamics", "sku_report", "competition_profile"] = "auto"
+    profile_dimension: Dimension | None = Field(None, description="仅取一个竞争业务问题，不与 question_id 同用")
+    question_id: QuestionId | None = Field(None, description="仅限 competition_profile，默认 CR-06 完整竞争判断")
     peer_skus: tuple[Text, ...] | None = Field(None, min_length=1, max_length=10,
                                               description="单款竞品报告的指定竞品编码。省略则取授权跟踪榜。")
     channel: Text | None = Field(None, max_length=128)
@@ -59,8 +62,11 @@ class Competition(Analysis, ImpactQuery):
     @model_validator(mode="after")
     def directions(self):
         require(self.competitor or self.view != "dynamics", "动态分析需要竞品")
-        require(not self.channel or self.view in ("dynamics", "sku_report"), "渠道仅适用于动态和单款竞品报告")
-        require(self.view != "sku_report" or (self.own and self.channel), "单款竞品报告需要我品与单一渠道")
+        require(not self.channel or self.view in ("dynamics", "sku_report", "competition_profile"), "渠道仅适用于动态和单款竞品报告")
+        require(not self.profile_dimension or (self.view == "competition_profile" and not self.question_id),
+                "请在竞争画像中选择专家问题或业务维度之一")
+        require(self.question_id is None or self.view == "competition_profile", "请在竞争画像中指定专家问题")
+        require(self.view not in ("sku_report", "competition_profile") or (self.own and self.channel), "单款竞品报告需要我品与单一渠道")
         require(self.peer_skus is None or (self.view == "sku_report" and
                 len(set(self.peer_skus)) == len(self.peer_skus) and all(len(s) <= 256 for s in self.peer_skus)),
                 "请仅在单款竞品报告中指定不重复的竞品编码")

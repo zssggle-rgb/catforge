@@ -4,6 +4,7 @@ from typing import Literal
 
 from .catalog import Record, Text
 from .categories import CategoryInfo, ChannelWeek
+from .competition_graph import Projection
 from .public_contract import Subject
 from .public_monitor import Cell
 from .sku_competition import Study as SkuStudy
@@ -88,6 +89,7 @@ class Signal(Record):
 
 
 class CompetitionData(Record):
+    competition_profile: Projection | None = None
     sku_report: SkuStudy | None = None
     related_own: tuple[Subject, ...] | None = None
     related_own_count: int | None = None
@@ -136,6 +138,7 @@ class BusinessChannel(Movement):
 
 
 class SingleData(Record):
+    competition_profile: Projection | None = None
     products: tuple[Overview, ...] | None = None
     priority_channel: Text | None = None
     basis: Literal["fixed_8w"] | None = None

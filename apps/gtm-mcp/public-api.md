@@ -17,6 +17,21 @@
 | analyze_key_product_performance | own、可选 channel，view 取 overview、business_performance 或 diagnosis。总览与诊断允许 sibling | BA-05 分渠道多周期量价，BA-06 优先核查渠道、份额与变化拆解。 |
 | compare_products | own 和 competitor、可选 channel，view 取 overview 或 competitive_comparison | CR-06 同题产品回应与同周期成交，区分当期观察和八周固定样本。 |
 
+## 单款竞争画像
+
+1.3 的 `analyze_new_competitor_impact` 增加 `competition_profile`。传我品、品类和单渠道，默认取当前授权比较组的核心判断和六章。仅查询已发布的结果，指定其他竞品请用下节的 `sku_report`。不支持替换画像中的对手。
+
+```json
+{"category_code":"DEMO","own":"A","channel":"电商","view":"competition_profile","question_id":"CS-01","detail":"full"}
+```
+
+- 按专家问题传 `question_id`。可选 PR-05、PR-06、CI-04、CI-05、CR-05、CR-06、CR-07、BA-06、PI-01、PI-02、PS-01、CS-01 至 CS-03。默认 CR-06。其他题只取所需判断，完整回答仍需核对该题的其他依据。
+- 仅取一个业务问题时，将示例中的 `question_id` 换成 `profile_dimension`。可选 landscape 竞争态势、tradeoffs 选购风险、value 用户价值、strength 卖点称重、market 量价变化、watch 预警与行动。两种筛选互斥。
+- 完整结果取 `data.competition_profile`。先读 `answers[]` 的 purpose、conclusion、explanation，再按 `elements[].kind` 定位细项。例如 value 的 fields 含“高价值卖点”“用户所得”“竞争边界”。roles 为每个对手的角色，switch 为逐对手改选条件。两者用 target_sku 关联。gaps 与 remedy、watch 与 response、latent 与 demonstration 在同一 decision 内按 source_row 关联。
+- `context` 内 primary、challenge、weekly 分别是首要对手、最强反例和逐周参照，weekly 为空时不取整期周对照。peers 与 alternatives 区分入选和外围型号。只在 context 定义的品类、型号、比较组、渠道、周次、版本下解释。layer 区分需求适配、竞争比较、当期表现、行动建议。supported_by 给出对应型号和可回查摘要。
+- 传单一渠道查 `analyze_key_product_performance` 的 overview 或 diagnosis 时，在本款未指定同门、存在同版授权画像的情况下分别补 PR-05、BA-06 判断。未发布时维持原查询。没有可用画像时单独查询返回 unavailable，原有分析锁失效时为 stale_analysis。
+- 简报不下发画像明细。全文沿用相同条件和分析锁。读取示例中的编码、品类和渠道需换为实际授权值。见[问题与依赖](../../docs/expert-qa/sku-competition-knowledge.md)和[发布流程](ops/README.md#单款竞争画像)。
+
 ## 单款竞品报告
 
 可选的 `data.sku_report.business.desk` 为渠道业务综合结果。其 `chapters` 从核心判断（0）到八章（1 至 8），每行依次为标题、判断、决定和依据代号。`business.desk_references` 将产品代号映射至主品、竞品或补充观察的编码，将原句代号映射至 `evidence_index`。榜外观察的 `context.alternatives` 按原选样方向提供本期 `weekly_prices` 及带来源的 `passages`，不会扩大原榜份额分母。可选 `business.desk.images` 仅列经复审的参数图摘要、完整机型、来源、资料期、判断和限制。图片代号通过 `desk_references` 对应原图摘要，不返回图片地址。补充规格用于产品选型，不能据此认定历史成交配置。工作台正文直接使用 `summary`、`report.findings` 和 `report.sections`，技术依据留在详情。审阅与当前成交或产品证据不符时不采用，仍可按当前有效数据提供基础分析。缺周、配置冲突等限制见 `gaps`，`ok` 只表示接口数据完整性。
