@@ -19,6 +19,8 @@
 
 ## 单款竞品报告
 
+可选的 `data.sku_report.business.desk` 为渠道业务综合结果。其 `chapters` 从核心判断（0）到八章（1 至 8），每行依次为标题、判断、决定和依据代号。`business.desk_references` 将产品代号映射至主品、竞品或补充观察的编码，将原句代号映射至 `evidence_index`。榜外观察的 `context.alternatives` 按原选样方向提供本期 `weekly_prices` 及带来源的 `passages`，不会扩大原榜份额分母。可选 `business.desk.images` 仅列经复审的参数图摘要、完整机型、来源、资料期、判断和限制。图片代号通过 `desk_references` 对应原图摘要，不返回图片地址。补充规格用于产品选型，不能据此认定历史成交配置。工作台正文直接使用 `summary`、`report.findings` 和 `report.sections`，技术依据留在详情。审阅与当前成交或产品证据不符时不采用，仍可按当前有效数据提供基础分析。缺周、配置冲突等限制见 `gaps`，`ok` 只表示接口数据完整性。
+
 在工具声明包含 `sku_report` 的 1.3 环境使用 `analyze_new_competitor_impact`。示例编码需换成当前授权编码。
 
 ```json
