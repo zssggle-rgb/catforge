@@ -16,7 +16,13 @@ def _materials(b, parameter_source):
                        label=row.get("title"), value=row.get("description"))
     for item in b["parameters"].values():
         require(parameter_source, "参数字典未绑定来源")
-        yield Material(kind="parameter", evidence_id=item["evidence_id"], source=parameter_source,
+        evidence = item["evidence_id"]
+        source, row = parameter_source, None
+        if evidence.startswith("model_point_comparison_image:"):
+            source, row, field = evidence.split(":")
+            require(row.isascii() and row.isdigit() and int(row) > 0 and field == item["field"],
+                    "商详图片与配置字段不符")
+        yield Material(kind="parameter", evidence_id=evidence, source=source, raw_row_id=row,
                        label=item["field"], value=item["raw"])
 
 
@@ -186,6 +192,25 @@ def card_reasons(b, meta):
     return result
 
 
+def _card_claims(category, b, meta):
+    """Apply the registered capability to the card included with the profile as well."""
+    from .definition import HEATING_COPY
+
+    reasons, position = card_reasons(b, meta), b.get("position")
+    if category != "AC" or b.get("parameters", {}).get("P.temperature", {}).get("raw") != "单冷":
+        return reasons, position
+    kept = {}
+    for h, item in reasons.items():
+        if HEATING_COPY.search(item["text"]):
+            continue
+        quotes = [q for q in item["quotes"] if not HEATING_COPY.search(q["text"])]
+        if quotes:
+            kept[h] = dict(item, quotes=quotes, refs=[q["ref"] for q in quotes])
+    if position and HEATING_COPY.search(position["text"]):
+        position = None
+    return kept, position
+
+
 def build_projection(snapshot, root, markets, drivers, roles, basis, digest):
     edition = Edition(graph="category-expert-v1", version=root["edition"], entry="category-expert-v1",
                       manifest_sha256=digest, review_status=root["review_status"])
@@ -228,9 +253,9 @@ def build_projection(snapshot, root, markets, drivers, roles, basis, digest):
         catalog.materials[sku] = tuple(_materials(b, index.parameter_source))
         blocked = restricted(meta)
         _profile(profile, product, b, r["fields"], name, drivers, catalog.materials[sku], blocked=blocked)
-        reasons = card_reasons(b, meta)
+        reasons, position = _card_claims(root["scope"]["category_code"], b, meta)
         cards[sku] = dict(state=meta["profile_state"], limits=meta["limits"], market=name, segment=segment,
-                          fields=r["fields"], reasons=reasons, position=b.get("position"),
+                          fields=r["fields"], reasons=reasons, position=position,
                           outgoing=meta["outgoing"], source=meta["source"])
         if "evidence_scope" in meta:
             cards[sku]["evidence_scope"] = meta["evidence_scope"]
@@ -330,9 +355,9 @@ def read_peers(catalog, cards, topics, graph, edition, market_tracking=None):
                 continue
             tracking = {key: row[key] for key in (
                 "rank", "same", "joint", "covered", "other", "backup", "close", "current", "persistent", "unknown")}
-            tracking["same_segment"] = bool(card and peer in cards and card["segment"]
-                                             and card["segment"] == cards[peer]["segment"])
-            for field in ("selection", "limits", "use", "review_status", "evidence", "adjacent"):
+            classified = card and peer in cards and card["segment"] and cards[peer]["segment"]
+            tracking["same_segment"] = card["segment"] == cards[peer]["segment"] if classified else None
+            for field in ("selection", "limits", "use", "review_status", "evidence", "adjacent", "comparison_note"):
                 if field in row:
                     tracking[field] = row[field]
             selected[peer] = tracking
@@ -343,6 +368,8 @@ def read_peers(catalog, cards, topics, graph, edition, market_tracking=None):
                 ref += "/" + graph["board_digest"]
             if row.get("limits"):
                 explanation += "、".join(row["limits"]) + "。"
+            if row.get("comparison_note"):
+                explanation += row["comparison_note"] + "。"
             rankings.pairs[sku, peer] = Pair(outcome="认定", rank=row["rank"],
                                              evidence=Evidence(evidence_id=ref, explanation=explanation))
             edges[sku, peer] = Alternative(anchor=sku, peer=peer, types=("主要跟踪",),

@@ -44,8 +44,24 @@ def pool_result(result):
     return result
 
 
+def board_module():
+    import sys
+    root = Path(__file__).resolve().parents[2]
+    for folder in (root, root / "tools/sku_profiles", root / "tools/category_research"):
+        if str(folder) not in sys.path:
+            sys.path.append(str(folder))
+    import peer_bootstrap
+    return peer_bootstrap
+
+
 def start(deployment, until=None, request=None, resume_review=None):
     settings = read(deployment)
+    if settings.get("action") == "build_product_board":
+        if until or resume_review:
+            raise ValueError("品类竞品须使用独立任务单")
+        receipt = board_module().start(deployment, request, settings)
+        print(json.dumps(receipt, ensure_ascii=False))
+        return receipt
     if settings.get("action") in ("publish_purchase_graph", "build_sku_profiles", "intake_sku_profiles",
                                    "induce_common_claims"):
         raise ValueError("发布须使用已登记摘要和 OpenClaw 任务单")
@@ -106,7 +122,10 @@ def start(deployment, until=None, request=None, resume_review=None):
     os.environ[facts["publish"]["target_config_env"]] = str(pinned)
     if until or resume_review:
         pipeline = Pipeline(prepare(deployment, pinned_target=pinned))
-        return pipeline.run(until, resume_review) if resume_review else pipeline.run(until)
+        result = pipeline.run(until, resume_review) if resume_review else pipeline.run(until)
+        if until not in (None, "competitors", "claims-evidence", "acceptance"):
+            return result
+        return board_module().finish_category(deployment, settings, work, result)
     from quality_recovery import prepare_quality
     previous_attempt = None
     while True:
@@ -114,13 +133,15 @@ def start(deployment, until=None, request=None, resume_review=None):
         marker = work / "quality-input.json"
         attempt = digest(marker) if correction else None
         try:
-            return Pipeline(prepare(correction or deployment, pinned_target=pinned)).run()
+            result = Pipeline(prepare(correction or deployment, pinned_target=pinned)).run()
         except RuntimeError:
             next_correction = prepare_quality(deployment, work, pinned)
             next_attempt = digest(marker) if next_correction else None
             if next_attempt in (None, attempt, previous_attempt):
                 raise
             previous_attempt = attempt
+            continue
+        return board_module().finish_category(deployment, settings, work, result)
 
 
 if __name__ == "__main__":

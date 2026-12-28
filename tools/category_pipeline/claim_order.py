@@ -83,7 +83,7 @@ def arrange_with(model_dir, folder):
     return arrange
 
 
-def requester(model, folder, prior=None):
+def requester(model, folder, prior=None, approved=None):
     from model_api import deepseek
     folder.mkdir(exist_ok=True)
 
@@ -99,6 +99,13 @@ def requester(model, folder, prior=None):
             previous = read(prior[0] / path.name, prior[1][key])
             require(previous["prompt"] == key and previous["stage"] == stage
                     and previous["sha256"] == fingerprint(previous["answer"]), "旧请求摘要不符")
+            write_state(path, dict(previous, usage={}, reused=True))
+            return previous["answer"]
+        if approved and key in approved:
+            pin = approved[key]
+            previous = read(Path(pin["path"]), pin["sha256"])
+            require(previous["prompt"] == key and previous["stage"] == stage
+                    and previous["sha256"] == fingerprint(previous["answer"]), "历史品类请求已变化")
             write_state(path, dict(previous, usage={}, reused=True))
             return previous["answer"]
         for attempt in range(2):
@@ -153,7 +160,7 @@ def worker(path, checksum, request):
         require(meta["manifest_sha256"] == cfg["manifest_sha256"] and meta["skus"] == sorted(skus),
                 "缓存范围不符")
         prior = index.parent / "calls", meta["requests"]
-    ask = requester(cfg["model"], out / "calls", prior)
+    ask = requester(cfg["model"], out / "calls", prior, cfg.get("approved_calls"))
     decisions, aliases, audit = induce(sources, arrange_with(Path(cfg["model_dir"]), out), ask,
                                        cfg["workers"], cfg["size"])
     topics = screen(aliases, ask, cfg["workers"])

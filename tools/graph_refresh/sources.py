@@ -8,11 +8,11 @@ from collections import defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 
-from tools.fact_graph.review import canonical, hash_of, ident
+from tools.fact_graph.review import canonical, hash_of, ident, literal
 from tools.metric_graph.availability import inventory_sql
 from tools.metric_graph.daily import FEEDS, daily_sql
 from tools.metric_graph.pool import material_sql
-from tools.metric_graph.sources import export_sql, parse_week, require, roster_filter, week, year_to_date
+from tools.metric_graph.sources import calendar_weeks, export_sql, parse_week, require, roster_filter, week, year_to_date
 
 
 def read(path):
@@ -27,6 +27,20 @@ def pg(site, sql):
     command = ["runuser", "-u", site["reader"], "--", "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
                "-d", site["database"]]
     return subprocess.check_output(command, input=sql.encode(), cwd="/", timeout=240)
+
+
+def price_scope(site, cfg):
+    """Guard identity and own/pool flags without reading retail or product material."""
+    table = ident(cfg.tables["scope"])
+    sql = f"""BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout='30s';
+SELECT row_to_json(s) FROM (
+    SELECT model_code, model_name, brand_name, own, in_pool
+    FROM {table} WHERE {roster_filter(cfg)}) s;
+ROLLBACK;"""
+    roster = [json.loads(line) for line in pg(site, sql).splitlines()]
+    require(roster and len(roster) == len({r["model_code"] for r in roster}), "Missing or duplicate price scope")
+    return {sku: dict(scope=v["scope"]) for sku, v in fingerprints(roster, []).items()}
 
 
 def coverage(site, cfg, year):
@@ -52,9 +66,10 @@ def common(counts, channels, previous, today, floor):
     require(counts and counts.keys() == channels.keys() and 0 < floor <= 1, "Invalid coverage policy")
     for code, rows in counts.items():
         last = None
-        for label in year_to_date(max(rows)):
+        require(rows, "No weekly coverage: " + code)
+        for label in calendar_weeks(week(year, 1), max(rows)):
             y, n = parse_week(label)
-            if date.fromisocalendar(y, n, 7) >= today or y != year:
+            if date.fromisocalendar(y, n, 7) >= today:
                 break
             if set(rows.get(label, {})) != set(channels[code]):
                 break
@@ -79,7 +94,7 @@ def hold_weeks(site, cfg, common_label, ready):
     if ready == common_label:
         target.unlink(missing_ok=True)
         return None
-    labels = [label for label in year_to_date(ready) if label > common_label]
+    labels = calendar_weeks(common_label, ready)[1:]
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         file = Path(tmp) / "ahead"
         file.write_bytes(pg(site, export_sql(cfg, labels)))
@@ -103,10 +118,24 @@ def profile_sql(cfg, *, include_dates=False):
     return material.replace('"slot4_tag"', fields + ',"slot4_tag"')
 
 
-def snapshot(site, cfg, through, folder):
+def snapshot(site, cfg, through, folder, *, first=None, additions=(), reassigned=()):
     material = profile_sql(cfg)
-    sql = [export_sql(cfg, year_to_date(through)), material, inventory_sql(cfg, through)]
+    labels = calendar_weeks(first, through) if first else year_to_date(through)
+    sql = [export_sql(cfg, labels), material, inventory_sql(cfg, through)]
     query = "\n".join(stmt.split("ROLLBACK;")[0].split("READ ONLY;", 1)[1] for stmt in sql)
+    if additions:
+        table = ident(cfg.tables["scope"])
+        require(all(r["category_code"] == cfg.category and r["project_id"] == cfg.project
+                    and r["in_pool"] is True and type(r["own"]) is bool for r in additions), "Invalid pool overlay")
+        require(set(reassigned) <= {r["model_code"] for r in additions if r["own"]}, "Unknown promotion")
+        omit = ""
+        if reassigned:
+            codes = ",".join(literal(k) for k in sorted(reassigned))
+            omit = (f" WHERE NOT (project_id={literal(cfg.project)} AND category_code={literal(cfg.category)} "
+                    f"AND model_code IN ({codes}))")
+        virtual = (f"(SELECT * FROM {table}{omit} UNION ALL SELECT * FROM json_populate_recordset("
+                   f"NULL::{table},{literal(canonical(additions))}::json)) AS candidate_scope")
+        query = query.replace("FROM " + table, "FROM " + virtual)
     data = pg(site, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n" + query + "\nROLLBACK;")
     files = dict(raw=bytearray(), material=bytearray(), inventory=bytearray())
     for line in data.splitlines(keepends=True):
@@ -124,7 +153,7 @@ def price_days(today, span, since):
     return [(start + timedelta(days=i)).isoformat() for i in range((yesterday - start).days + 1)]
 
 
-def prices(profile, env, cfg, days):
+def prices(profile, env, cfg, days, *, titles=False):
     """Executed as the price reader. The password never enters argv or the release."""
     import pymysql
 
@@ -136,7 +165,11 @@ def prices(profile, env, cfg, days):
         with db.cursor() as cursor:
             cursor.execute("SHOW SESSION STATUS LIKE 'Ssl_cipher'")
             require(cursor.fetchall()[0][1], "TLS required")
-            for statement in daily_sql(cfg, days).split(";"):
+            query = daily_sql(cfg, days)
+            if titles:
+                query = query.replace("'source','checker',", "'source','checker','title',goods_name,")
+                require(query.count("'title',goods_name") == 1, "Missing listing title")
+            for statement in query.split(";"):
                 if statement.strip():
                     cursor.execute(statement)
                     if cursor.description:

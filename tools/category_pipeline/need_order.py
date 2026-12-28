@@ -137,7 +137,7 @@ def worker(path, checksum, request):
         require(not (out / "manifest.json").exists(), "已封存")
         require(not (out / "calls").is_symlink(), "缓存目录不可重定向")
         docs, cc = materials(cfg, scope)
-        ask = claim_order.requester(cfg["model"], out / "calls", prior_calls(cfg))
+        ask = claim_order.requester(cfg["model"], out / "calls", prior_calls(cfg), cfg.get("approved_calls"))
         options = {}
         if order["stage"] == "full":
             approval = read(Path(cfg["pilot"]["path"]), cfg["pilot"]["sha256"])

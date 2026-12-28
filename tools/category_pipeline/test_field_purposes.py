@@ -87,6 +87,28 @@ class PurposeTests(TestCase):
     def check(self):
         return field_verify.verify(self.graph, self.data)
 
+    def test_cooling_only_keeps_other_links_and_requires_registration_trace(self):
+        d = self.data
+        d["scope"]["category_code"] = "AC"
+        params = d["comparison"]["products"]["a"]["parameters"]
+        params["P.temperature"] = dict(raw="单冷", evidence_id="registration")
+        topics = d["audit"]["topics"]
+        topics[self.k]["name"] = "四季冷暖两用"
+        import field_config
+        self.assertIn(self.k, field_markets.project(d, topics, d["audit"]["votes"])["products"]["a"]["links"])
+        field_config.enable(d)
+        d["values"]["sources"]["market-only"] = "not-profiled"
+        graph = field_markets.project(d, topics, d["audit"]["votes"])
+        a, b = (graph["products"][k] for k in "ab")
+        self.assertNotIn(self.k, a["links"])
+        self.assertTrue(a["links"])
+        self.assertIn(self.k, b["links"])
+        self.assertEqual(a["incompatible"][self.k]["evidence_id"], "registration")
+        field_audit.verify(graph, d)
+        a["links"][self.k] = b["links"][self.k]
+        with self.assertRaisesRegex(ValueError, "登记功能冲突"):
+            field_audit.verify(graph, d)
+
     def test_subject_is_local_and_a_second_use_of_the_same_source_survives(self):
         import purpose_use
         data = self.data

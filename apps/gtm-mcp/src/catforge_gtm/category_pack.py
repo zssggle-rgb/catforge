@@ -94,11 +94,19 @@ class QueryMember(Record):
 
 def _query_catalog(catalog, update, weeks):
     """Extend only monitoring and product relations from the pinned, reviewed board."""
-    members = update.get("query_members", {})
+    monitored = update.get("query_members", {})
+    comparison = update.get("comparison_members", {})
+    if comparison:
+        authorization = update.get("comparison_approval")
+        proof = update.get("comparison_evidence")
+        require(authorization and proof and not monitored.keys() & comparison.keys()
+                and update.get("comparison_digest") == canonical_hash(
+                    [update["scope"], authorization, proof, comparison]), "市场竞品核准或证据不符")
+    members = {**monitored, **comparison}
     if not members:
         return catalog
     grant = catalog.grant
-    require(grant.evidence and update.get("approval") and
+    require(grant.evidence and (not monitored or update.get("approval")) and
             not members.keys() & (grant.own | grant.competitors | catalog.products.keys()),
             "补充查询授权缺失或身份重叠")
     extended = copy(catalog)
@@ -108,13 +116,14 @@ def _query_catalog(catalog, update, weeks):
     own, others = set(grant.own), set(grant.competitors)
     for sku, raw in members.items():
         row = QueryMember.model_validate(raw)
-        require((row.own or row.in_pool) and sku in update["tracking"]["main"]
+        require((not row.in_pool if sku in comparison else row.own or row.in_pool)
+                and sku in update["tracking"]["main"]
                 and all(w.sku == sku and w.week in weeks for w in row.weekly)
                 and len({(w.week, w.channel) for w in row.weekly}) == len(row.weekly),
                 "补充查询名单、周次或记录不符")
         (own if row.own else others).add(sku)
         extended.products[sku] = Product(sku=sku, model=row.model, brand=row.brand, node=row.evidence,
-                                         source="sku_pool")
+                                         source="market_comparison" if sku in comparison else "sku_pool")
         extended.in_pool[sku] = row.in_pool
         extended.retail[sku] = row.weekly
     extended.grant = grant.model_copy(update=dict(own=frozenset(own), competitors=frozenset(others)))

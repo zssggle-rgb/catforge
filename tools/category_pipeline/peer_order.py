@@ -20,9 +20,12 @@ CHECKS = ("identity", "recurrence", "substitution", "price", "negative", "replay
 
 
 def program_hash():
-    modules = ("peer_order", "peer_purposes", "peer_audit", "peer_tracking", "peer_tracking_check")
+    modules = ("peer_order", "peer_purposes", "peer_audit", "peer_tracking", "peer_tracking_check",
+               "peer_program", "peer_bootstrap", "peer_board", "peer_rules", "peer_configuration",
+               "peer_market", "peer_budget", "peer_use", "peer_substitutes", "peer_countercheck")
     return fingerprint([field_order.program_hash(), {
-        k: digest(Path(__file__).with_name(k + ".py")) for k in modules}])
+        k: digest(Path(__file__).with_name(k + ".py")) for k in modules},
+        digest(Path(__file__).with_name("peer_rules.json"))])
 
 
 def inputs(cfg, workspace):
@@ -56,7 +59,7 @@ def inputs(cfg, workspace):
             "规格维度须为参数标识")
     result = dict(skus=keys, scope=data["scope"], markets=data["markets"], purposes=graph,
                 comparison=data["comparison"], registered=data["registered"], docs=data["docs"],
-                config=baseline["config"], pin=pin,
+                config=baseline["config"], pin=pin, fact_plan=baseline,
                 weekly=weekly, roster=roster, facets=facets)
     if "tracking" in cfg:
         from peer_tracking import validate
@@ -97,7 +100,8 @@ def execute(plan, checksum, agent, workspace):
     data = inputs(cfg, workspace)
     stage = "full" if set(data["skus"]) == data["docs"].keys() else "pilot"
     pipeline = fingerprint([cfg[k] for k in ("program_sha256", "field_plan_sha256",
-                                             "field_manifest_sha256", "facets")] + [cfg.get("tracking")])
+                                             "field_manifest_sha256", "facets")] + [cfg.get("tracking"),
+                                             cfg.get("comparison_rules"), cfg.get("board_in_refresh")])
     order = dict(action=ACTION, run_id=run, pipeline=pipeline, plan_sha256=checksum,
                  stage=stage, count=len(data["skus"]))
     pilot = approved(cfg, order, workspace, data)
@@ -114,6 +118,11 @@ def execute(plan, checksum, agent, workspace):
         require(read(target) == graph and program_hash() == cfg["program_sha256"], "竞品结果或程序变化")
         report = dict(order=order, scope=data["scope"], status="candidate", skus=data["skus"],
                       pilot=pilot, source=data["pin"], graph_sha256=digest(target), counts=counts, model_calls=0)
+        if stage == "full" and "tracking" in data and not cfg.get("board_in_refresh"):
+            from peer_bootstrap import from_order, initial, save
+            source = from_order(data, graph, cfg.get("comparison_rules"))
+            report["product_inputs"] = save(out / "product-inputs.json", source)
+            report["product_board"] = save(out / "product-board.json", initial(source, data["scope"]))
         path = out / "manifest.json"
         if not path.exists():
             write_state(path, report)

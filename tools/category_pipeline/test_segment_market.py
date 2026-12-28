@@ -16,6 +16,19 @@ def trade(sku, week, q, amount, channel="web"):
 
 
 class SegmentTests(TestCase):
+    def test_yearly_and_recent_are_independent(self):
+        cfg = self.data["config"]["market"]
+        cfg.update(periods=["26W51", "26W52", "26W53", "27W01"], recent_weeks=4)
+        self.data["weekly"] = [trade("A", "26W53", 10, 900), trade("A", "27W01", 2, 160)]
+        result = generate(self.data, None, 1)
+        verify(result, self.data)
+        self.assertEqual(result["totals"]["recent"]["reported"]["units"], 12)
+        self.assertEqual(result["members"]["A"]["ytd"]["units"], 2)
+        self.assertEqual(result["totals"]["ytd"]["reported"]["price"], "80")
+        result["totals"]["ytd"]["reported"]["units"] = 12
+        with self.assertRaises(ValueError):
+            verify(result, self.data)
+
     def test_base_scales_actual_price_and_unknown(self):
         rules = dict(spec_fields=["form"], capacity_field="size", capacity_unit="cm", base_markets=[
             dict(name="light", specs=[["台式"]]), dict(name="heavy", specs=[["落地"]]),

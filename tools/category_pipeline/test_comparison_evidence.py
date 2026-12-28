@@ -1,5 +1,6 @@
 """No-network comparison controls. The fixture category is unrelated to the acceptance sample."""
 from copy import deepcopy
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -9,6 +10,26 @@ import comparison_evidence as ev
 import comparison_order as job
 from comparison_verify import readback, verify
 from run import digest, write_state
+
+
+class PageRetryTest(TestCase):
+    def test_split_preserves_original_ids_and_does_not_fill_gaps(self):
+        fail = json.JSONDecodeError("broken", "", 0)
+        ask = Mock(side_effect=[fail, {"rules": {"1": ["first"]}}, {"rules": {"2": ["third"]}}])
+        rows = {"1": "a", "2": "b", "3": "c"}
+        reply = ev._page(ask, "compare_purposes", "task", dict(values=rows, uses=["t"]))
+        self.assertEqual(reply["rules"], {"1": ["first"], "3": ["third"]})
+        self.assertEqual(ask.call_args.args[2], dict(values={"1": "b", "2": "c"}, uses=["t"]))
+        ask = Mock(side_effect=[ValueError("did not finish"), {"review": {"1": []}}, {"review": {}}])
+        self.assertEqual(ev._page(ask, "compare_counterexample", "task", dict(rows=rows)), {"review": {"1": []}})
+
+    def test_propagate_business_errors_and_incomplete_singletons(self):
+        for error, rows in [(ValueError("budget"), {"1": "a", "2": "b"}),
+                            (json.JSONDecodeError("broken", "", 0), {"1": "a"})]:
+            ask = Mock(side_effect=error)
+            with self.assertRaises(ValueError):
+                ev._page(ask, "compare_purposes", "task", dict(values=rows))
+            self.assertEqual(ask.call_count, 1)
 
 
 class EvidenceTest(TestCase):

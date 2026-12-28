@@ -54,6 +54,10 @@ def verify(result, data):
     require(members.keys() == roster.keys() and len(semantic) == len(data["skus"]) and semantic <= roster.keys(),
             "市场名单不符")
     recent = set(result["periods"]["recent"])
+    windows = {k: set(v) for k, v in result["periods"].items() if k in ("history", "recent", "ytd")}
+    if "ytd" in windows:
+        require(windows["ytd"] == {w for w in windows["history"] if w[:2] == max(windows["history"])[:2]},
+                "年度窗口越界")
     cuts = cfg["price_cuts"]
     scales = cuts if isinstance(cuts, dict) else {None: cuts}
     if isinstance(cuts, dict):
@@ -99,6 +103,8 @@ def verify(result, data):
         adjustments = [key for key in by_sku[sku] if _status(*raw[key]) == "adjustment"]
         _check(item["adjustments"], [raw[k] for k in adjustments])
         normal = set(by_sku[sku]) - set(adjustments)
+        if "ytd" in windows:
+            _check(item["ytd"], [raw[k] for k in normal if k[1] in windows["ytd"]])
         for window, prefix in (("recent", ""), ("history", "history_")):
             price = _check(item[window], [raw[k] for k in normal if prefix or k[1] in recent])
             code, band = locate(sku, price)
@@ -130,7 +136,9 @@ def verify(result, data):
             rows.append(raw[key])
             bucket = "adjustments" if reason == "adjustment" else "unallocated" if reason else "allocated"
             counts[bucket] += 1
-            for window in ("history", "recent") if key[1] in recent else ("history",):
+            for window in windows:
+                if key[1] not in windows[window]:
+                    continue
                 buckets[window, bucket].append(raw[key])
                 if expected:
                     trades[window, expected].append(raw[key])
@@ -140,11 +148,11 @@ def verify(result, data):
         segment = segments[code]
         require(all(segment[k] == v for k, v in expected.items())
                 and all(segment[k] == cohorts[code, k] for k in ("skus", "history_skus")), "市场定义或反向名单不符")
-        for window in ("recent", "history"):
+        for window in windows:
             _check(segment[window], trades[window, code])
-    for window in ("recent", "history"):
+    for window in windows:
         totals = result["totals"][window]
-        _check(totals["reported"], [v for k, v in raw.items() if window == "history" or k[1] in recent])
+        _check(totals["reported"], [v for k, v in raw.items() if k[1] in windows[window]])
         for bucket in ("allocated", "unallocated", "adjustments"):
             _check(totals[bucket], buckets[window, bucket])
     return dict(counts)
