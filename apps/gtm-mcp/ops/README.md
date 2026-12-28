@@ -34,7 +34,7 @@ python -m ops.sku_bind_desk "$bundle" "$responses" "$tasks" "$reports" "$inputs"
 
 两条命令均可附加同一个 `--images "$approved"`。已复核目录按请求文件名提供清单，键为产品代号加 `.I` 和原图编号。值含 `sku/name/mpc_id/image_id/period/sha256/observation/limit`。图片原件按 `<image_id>.jpg` 存放。取得清单前须从厂家原表和附件表按型号、资料行、资料期及图片归属核对，逐张目视复核，保留版本说明和适用限制。OCR 用于定位。不能用其他资料期的规格回填历史成交。原图必须在授权环境中留存。程序复算文件摘要、同款归属和任务内容，图片不能替代组合所需的购买理由原句。未提供补充资料时沿用原流程。
 
-仅在独立回放进程指定新包路径和命令返回的 SHA-256，沿用下文 replay 流程。核对 `business.desk` 与送审的原始依据、正文和渠道。不得覆盖历史包。结构回放不能替代业务评分。要从完整 MCP 回执导出独立网页，执行 `python -m ops.export_sku_html "$full_json" "$html"`。导出端不改写结论。
+仅在独立回放进程指定新包路径和命令返回的 SHA-256，沿用下文 replay 流程。核对 `business.desk` 与送审的原始依据、正文和渠道。不得覆盖历史包。结构回放不能替代业务评分。要从完整 MCP 回执导出独立网页，执行 `python -m ops.export_sku_html "$full_json" "$html"`。目标为已有目录时，使用 `python -m ops.export_sku_html "$full_json" "$output_dir" --category-label "$category_label"`，文件名包含主品品牌、品类和完整型号。文件名里的型号斜杠改用全角斜杠，正文保留原型号。仍支持指定 HTML 文件路径。导出端只给原句分段，不改写结论。
 
 中断时可复用已完成的 prepare 输出和模型缓存。分步运行允许逐阶段验收。
 

@@ -153,6 +153,24 @@ def test_export_retains_findings_and_escapes_html():
         render(raw)
 
 
+def test_export_keeps_named_products_and_formats_business_statements():
+    from ops.export_sku_html import paragraphs, report_filename, table
+    raw = {"subjects": [{"brand": "甲", "model": "ZZ", "role": "peer"},
+                        {"brand": "乙", "model": "AB/CD+1", "role": "own"}]}
+    assert report_filename(raw, "设备") == "乙设备-AB／CD+1-竞品分析报告.html"
+    assert report_filename(raw) == "乙-AB／CD+1-竞品分析报告.html"
+    with pytest.raises(ValueError):
+        report_filename({"subjects": raw["subjects"][:1]})
+    text = "价格更低。甲便宜9.5元。乙支持“自动模式”。先查A&B。"
+    block = paragraphs(text, headline=True)
+    assert block.startswith("<p><strong>价格更低。</strong></p>")
+    assert block.count("<p>") == 4 and block.endswith("<p>先查A&amp;B。</p>")
+    assert "<p>甲便宜9.5元。</p>" in block
+    html = table({"columns": ["问题", "差别"], "rows": [["一次能用多久？", text]]})
+    assert html.count("<p>") == 4 and "一次能用多久？</td>" in html
+    assert "<strong>" not in html
+
+
 def test_configuration_conflict_disables_only_dependent_arguments():
     from ops.sku_plan import quarantine
     from catforge_gtm.sku_scope_guard import conflict_scope

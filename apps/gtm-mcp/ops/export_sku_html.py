@@ -15,19 +15,22 @@ small{font-size:14px;color:#b8e8e3}nav{display:flex;flex-wrap:wrap;gap:6px 24px;
 nav a{color:#126c69;text-decoration:none;border-bottom:1px solid #a6cfca;font-size:14px}
 section{background:white;padding:28px 34px;border:1px solid #dee8e8;margin-bottom:24px;border-radius:8px}
 h2{line-height:1.45;font-size:24px;color:#0c4c52;margin:0 0 20px}p{margin:0 0 14px;overflow-wrap:anywhere}
-.lead{font-weight:520;color:#183938;padding:14px 20px;border-left:4px solid #118681;background:#edf7f5;margin:0 0 24px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px 32px}
-.grid strong{color:#116f6a;display:block;margin-bottom:4px}table{width:100%;border-collapse:collapse;table-layout:fixed}
+.lead{color:#183938;padding:15px 20px;border-left:4px solid #118681;background:#edf7f5;margin:0 0 24px}
+.finding{display:grid;grid-template-columns:8em minmax(0,1fr);gap:4px 16px;padding:19px 0;border-top:1px solid #dbe6e5}
+.finding:last-child{padding-bottom:0}.finding h3{margin:0;color:#116f6a;font-size:16px}
+.finding p,.lead p,td p{margin:0}.finding p+p,.lead p+p,td p+p{margin-top:7px}
+.finding strong,.lead strong{font-size:17px;color:#133d42}.finding p:not(:first-child){color:#344d55}
+table{width:100%;border-collapse:collapse;table-layout:fixed}
 th,td{text-align:left;padding:15px 14px;vertical-align:top;overflow-wrap:anywhere;line-height:1.8}
 th{color:#43666d;background:#ebf0f1;font-size:14px}td{border-bottom:1px solid #dde6e6}
 th:first-child,td:first-child{width:19%;color:#144e51;font-weight:600}tr:nth-child(even){background:#fafcfc}
 footer{font-size:14px;color:#557477;margin-top:18px}footer a{color:#126c69}
-@media(max-width:760px){header div,main{padding:22px 14px}.grid{display:block}section{padding:20px 16px}
+@media(max-width:760px){header div,main{padding:22px 14px}.finding{grid-template-columns:1fr}section{padding:20px 16px}
 h2{font-size:21px}table,tbody,tr,td{display:block;width:100%}th{display:none}td,td:first-child{width:auto;padding:4px 0;border:0}
 tr{padding:14px 0;border-top:1px solid #cbdede}td:before{content:attr(data-label);display:block;font-size:13px;color:#5b7b7a}}
 @media print{header,body,section{background:white;color:black}header div,main,section{padding:6px}small{color:#315354}
 header,section{border:0}nav,footer a{display:none}section{break-before:page}section:first-of-type{break-before:auto}
-tr,.lead{break-inside:avoid}h2{break-after:avoid}body{font-size:11pt}td,th{padding:8px}}
+tr,.lead,.finding{break-inside:avoid}h2{break-after:avoid}body{font-size:11pt}td,th{padding:8px}}
 """
 
 
@@ -37,13 +40,36 @@ def period(bounds):
     return " 至 ".join(map(label, bounds))
 
 
+def report_filename(raw, category=""):
+    """Name a standalone report after the subject, with a filesystem-safe model."""
+    subject = next((s for s in raw["subjects"] if s.get("role") == "own"), None)
+    if not subject or not subject.get("model"):
+        raise ValueError("缺少主品型号")
+    brand = subject.get("brand") or ""
+    parts = (brand + category, subject["model"], "竞品分析报告")
+    name = "-".join(p.strip() for p in parts if p.strip())
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]', lambda m: "／" if m[0] == "/" else "-", name) + ".html"
+
+
+def paragraphs(text, *, headline=False):
+    """Preserve each sentence, including decimal points, quotes and model numbers."""
+    sentences = re.split(r'(?<=[。！？])(?=[^”’」』）\s])', text)
+    result = []
+    for i, sentence in enumerate(sentences):
+        content = escape(sentence)
+        if headline and i == 0:
+            content = f"<strong>{content}</strong>"
+        result.append(f"<p>{content}</p>")
+    return "".join(result)
+
+
 def table(data):
     columns = data["columns"]
     head = "".join(f"<th scope=col>{escape(k)}</th>" for k in columns)
     body = ""
     for row in data["rows"]:
-        cells = "".join(f'<td data-label="{escape(k)}">{escape(v)}</td>'
-                        for k, v in zip(columns, row, strict=True))
+        cells = "".join(f'<td data-label="{escape(k)}">{paragraphs(v) if i else escape(v)}</td>'
+                        for i, (k, v) in enumerate(zip(columns, row, strict=True)))
         body += "<tr>" + cells + "</tr>"
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
@@ -62,7 +88,7 @@ def section_content(section, chapter, number):
             elif grid and rest and grid["rows"][:len(rest)] == rest:
                 # Additional comparisons may have been appended after review.
                 body, grid = "", dict(grid, rows=[first, *grid["rows"]])
-    intro = f'<p class="lead">{escape(body)}</p>' if body else ""
+    intro = f'<div class="lead">{paragraphs(body, headline=True)}</div>' if body else ""
     return intro + (table(grid) if grid else "")
 
 
@@ -71,7 +97,8 @@ def render(raw):
     if raw["view"] != "sku_report" or len(report["sections"]) != 8:
         raise ValueError("需要完整的单款竞品报告")
     title = escape(report["title"])
-    intro = "".join(f"<p><strong>{escape(f['title'])}</strong>{escape(f['text'])}</p>"
+    intro = "".join(f'<div class="finding"><h3>{escape(f["title"])}</h3>'
+                    f'<div>{paragraphs(f["text"], headline=True)}</div></div>'
                     for f in report["findings"])
     contents = ""
     nav = ""
@@ -87,14 +114,18 @@ def render(raw):
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{STYLE}</style></head>
 <body id="top"><header><div><small>产品管理　 /　 竞品洞察</small><h1>{title}</h1>
 <small>本期　{escape(period(scope["current"]))}　　上期　{escape(period(scope["previous"]))}</small></div></header>
-<main><nav>{nav}</nav><section><h2>核心竞争判断</h2><p class="lead">{escape(raw["summary"])}</p>
-<div class="grid">{intro}</div></section>{contents}<footer>{notes}<a href="#top">返回目录 ↑</a></footer></main></body></html>"""
+<main><nav>{nav}</nav><section><h2>核心竞争判断</h2><div class="lead">{paragraphs(raw["summary"], headline=True)}</div>
+{intro}</section>{contents}<footer>{notes}<a href="#top">返回目录 ↑</a></footer></main></body></html>"""
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
     parser.add_argument("target", type=Path)
+    parser.add_argument("--category-label", default="")
     args = parser.parse_args()
-    with args.target.open("x", encoding="utf-8") as output:
-        output.write(render(json.loads(args.source.read_bytes())))
+    raw = json.loads(args.source.read_bytes())
+    target = args.target / report_filename(raw, args.category_label) if args.target.is_dir() else args.target
+    html = render(raw)
+    with target.open("x", encoding="utf-8") as output:
+        output.write(html)
