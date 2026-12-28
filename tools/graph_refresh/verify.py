@@ -37,6 +37,16 @@ def expected(raw):
     return cells, totals
 
 
+def has_direction(match, key):
+    """MCP omits null fields on a one-way relation. Verify every declared edge."""
+    present = bool(match.get(key))
+    if "direction" in match:
+        direction = match["direction"]
+        require(direction in ("mutual", "own_to_competitor", "competitor_to_own")
+                and present == (direction in (key, "mutual")), "Inconsistent declared direction")
+    return present
+
+
 async def check(info, root, query):
     raw = read(root / "metric-weekly.json")
     require(info["weekly_version"] == raw["edition"]["version"] and info["weeks"] == raw["edition"]["weeks"]
@@ -92,7 +102,7 @@ async def check(info, root, query):
             report = await query(IMPACT, **base, competitor=anchor, view="choices")
             require(report["competitor"]["sku"] == anchor and
                     [e["peer"] for e in report["alternatives"] if e["anchor"] == anchor] == peers
-                    and {m["own"]["sku"] for m in report["matches"] if m["competitor_to_own"]}
+                    and {m["own"]["sku"] for m in report["matches"] if has_direction(m, "competitor_to_own")}
                     == {p for p in peers if members[p]["own"]}, "Incomplete peer projection")
     by = defaultdict(set)
     for s, channel, w in seen:
@@ -104,7 +114,7 @@ async def check(info, root, query):
     require(one["own"]["identity"]["sku"] == a and two["other"]["identity"]["sku"] == b and
             one["own"]["retail"]["channels"] == two["own"]["retail"]["channels"] and
             len(two["differences"]) == len(by[a] & by[b]) > 0 and
-            any(i["own"]["sku"] == a and i["own_to_competitor"] for i in reverse["matches"]),
+            any(i["own"]["sku"] == a and has_direction(i, "own_to_competitor") for i in reverse["matches"]),
             "Consumer report mismatch")
     return dict(skus=len(skus), cells=len(seen), totals=len(totals), edges=len(edges),
                 weekly=info["weekly_version"], through=info["weeks"][-1])

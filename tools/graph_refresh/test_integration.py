@@ -196,6 +196,13 @@ class Integration(unittest.TestCase):
                 self.assertFalse(check["update"])
                 self.assertEqual(check["pending_profiles"], report["pending_profiles"])
 
+    def test_reverse_optional_direction(self):
+        one = dict(direction="own_to_competitor", own_to_competitor={"peer":"B"})
+        self.assertFalse(verify.has_direction(one, "competitor_to_own"))
+        self.assertTrue(verify.has_direction(one, "own_to_competitor"))
+        with self.assertRaises(ValueError):
+            verify.has_direction(dict(one, direction="mutual"), "competitor_to_own")
+
     def test_live_roundtrip(self):
         root = self.root
         nodes = [dict(id=s, data=dict(channel="C", period_label="W", model_code=s,
