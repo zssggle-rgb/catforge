@@ -203,3 +203,28 @@ def test_image_review_requires_same_file_product_and_binding(tmp_path):
     chapters["6"] = [("容量", "同规格", "检查", ["P0.H1", "P1.I23"])]
     with pytest.raises(ValueError, match="组合缺少"):
         check(create({"P1.I23": item}))
+
+
+def test_review_can_only_link_external_images_to_selected_outside_offers():
+    from catforge_gtm.sku_desk import ImageEvidence
+    from catforge_gtm.sku_evidence import Context, Alternative
+    claims, _ = setup()
+    offer = Alternative(sku="F", name="F", previous=9, current=10, price=100, weekly=(2, 2, 3, 3),
+                        shared_topics=(), reasons=("相近预算",), evidence="receipt")
+    group = Obj(graph_version="g", board_version="b", context=Context(specifications={}, contrasts=(),
+                alternatives=(offer,)), products=[Obj(sku=c, name=c) for c in "ABC"],
+                price_volume_analysis={"trades": [{"sku": c} for c in "ABC"]})
+    photo = ImageEvidence(sku="F", name="F", mpc_id=3, image_id=54, period="2026-11", sha256="d"*64,
+                          observation="外形高度", limit="不含开门距离")
+    def line(title):
+        return (title, "交付尺寸", "核对货号", ("P0.H1", "P1.H1", "P2.H1", "X1.I54"))
+    chapters = {str(i): [line("安装")] for i in range(1, 9)}
+    chapters["0"] = [line(t) for t in OPENING]
+    key = "a"*64
+    def verify(images):
+        item = Desk(binding=binding(group, key, images), instructions="c"*64, model="unit-test",
+                    claims=canonical_hash(claims), images=images, chapters=chapters)
+        return validate_desk(item, group, key, claims, UNSAFE_DEMO, prepared=True)
+    assert verify({"X1.I54": photo})["X1.I54"] == photo.sha256
+    with pytest.raises(ValueError, match="补充图片"):
+        verify({"X2.I54": photo})

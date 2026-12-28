@@ -174,8 +174,9 @@ def _selected_passages(pack, sku):
                 or len(item.value) > 120 or re.search(r"[<>|\r\n]|绝对|保证安全", item.value)):
             continue
         pair = (item.evidence_id, item.value)
-        if item.label not in leading:
-            leading[item.label] = pair
+        label = getattr(item, "label", None) or item.evidence_id
+        if label not in leading:
+            leading[label] = pair
         else:
             other.setdefault(item.value, pair)
     return tuple(dict.fromkeys([*leading.values(), *other.values()]))[:24]

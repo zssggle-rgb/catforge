@@ -72,10 +72,12 @@ def validate_desk(desk, study, identity, facts, unsafe, *, prepared=False):
     keys = references(study, facts, prepared)
     peers = {k for k in keys if k.startswith("P") and k != "P0" and "." not in k}
     products = {p.sku: p.name for p in study.products}
+    if study.context:
+        products.update({t.sku: t.name for t in study.context.alternatives})
     seen = set()
     for ref, item in desk.images.items():
         owner = ref.partition(".")[0]
-        require(ref == f"{owner}.I{item.image_id}" and owner.startswith("P")
+        require(ref == f"{owner}.I{item.image_id}" and owner.startswith(("P", "X"))
                 and keys.get(owner) == item.sku and products.get(item.sku) == item.name
                 and item.image_id not in seen, "补充图片不属于本款或对手")
         seen.add(item.image_id)
