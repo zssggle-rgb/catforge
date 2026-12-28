@@ -1,6 +1,7 @@
 """Private factory model protocol. Independent, ephemeral Codex sessions, no MCPs or tools."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -133,6 +134,12 @@ class Session:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     def ask(self, step, schema, instructions, payload):
+        # Avoid concurrent writers returning two different drafts for the same request.
+        with (self.folder / ".request.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            return self._request(step, schema, instructions, payload)
+
+    def _request(self, step, schema, instructions, payload):
         prompt = RULES + "\n" + instructions + "\n材料\n" + encode(payload)
         fmt = schema.model_json_schema()
         lock = digest([step, prompt, fmt])

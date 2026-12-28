@@ -20,6 +20,8 @@ from ops.sku_manager_model import Session, save
 from ops.sku_manager_finish import finish, report_for
 from ops.sku_manager_review import assess
 
+DEFAULT_REVISIONS = 16
+
 
 def current_study(snapshots, value, category, channel):
     """Resolve exactly one authorised own product. Keep the factory's normal competitor selection."""
@@ -66,7 +68,7 @@ def checked_key(case):
     return key
 
 
-def publish(case, work, target, *, limit=12, backend=None):
+def publish(case, work, target, *, limit=DEFAULT_REVISIONS, backend=None):
     """Only a reviewed report is exposed. Source data and revision drafts stay in work."""
     key = checked_key(case)
     check(not target.exists(), "请使用新目录，避免覆盖既有成品")
@@ -133,7 +135,7 @@ def main(argv=None):
     parser.add_argument("--category")
     parser.add_argument("--channel")
     parser.add_argument("--jobs", type=int, default=1)
-    parser.add_argument("--max-revisions", type=int, default=12)
+    parser.add_argument("--max-revisions", type=int, default=DEFAULT_REVISIONS)
     parser.add_argument("sku", nargs="+", help="授权本款 SKU 编码或型号")
     args = configure(parser.parse_args(argv))
     check(args.jobs > 0 and args.max_revisions >= 0, "并发或复审次数不合法")
@@ -175,7 +177,7 @@ def main(argv=None):
                 results[key] = {"status": "withheld", "type": type(exc).__name__}
                 folder = args.work / key
                 folder.mkdir(mode=0o700, exist_ok=True)
-                save(folder / "problem.json", {"reason": str(exc)[:500]})
+                save(folder / f"problem-{digest(str(args.target.resolve()))}.json", {"reason": str(exc)[:500]})
             print(key, results[key]["status"], results[key].get("revisions", ""), flush=True)
             save(args.target / "batch.json", results)
     print("报告目录", args.target, flush=True)

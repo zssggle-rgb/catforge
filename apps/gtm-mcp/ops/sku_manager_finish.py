@@ -64,44 +64,104 @@ BOUNDARY = """你是负责产品规划的品类经理。审查一份事实已核
 保留已有正确判断，特别是强反例和具体型号条件。修订以增加高价值信息为准，不改风格偏好。只返回必要修改，优先单行改写。需增加新行才返回整个列表，不得丢掉原来有用的行。表格用简短业务语言。不要出现本指令中的检查过程。没有实质盲区可返回空 changes。"""
 
 
-def improve_boundaries(case, candidate, session):
-    instructions = POLICY.read_text(encoding="utf-8") + "\n" + REPAIR + "\n" + BOUNDARY
-    payload = {"事实": case.materials(), "提案": candidate.model_dump(),
-               "同版补充规格": {k: v for k, v in case.facts.items() if ".I" in k}}
+def _refine(session, candidate, step, rule, payload, *, retry_key="需要修正的路径", append=False):
+    instructions = POLICY.read_text(encoding="utf-8") + "\n" + REPAIR + "\n" + rule
     for attempt in range(2):
-        changes = session.ask(f"boundaries-{attempt}", Revision, instructions, payload)
-        if not changes.changes:
+        patch = session.ask(f"{step}-{attempt}", Revision, instructions, payload)
+        if not patch.changes:
             return candidate
         try:
-            return apply_revision(candidate, changes)
+            return apply_revision(candidate, patch, append=append or bool(attempt))
         except ValueError as exc:
-            payload["上次修改未成功"] = str(exc)[:120]
-    raise ValueError("使用条件修订未完成，未发布")
+            if attempt:
+                raise ValueError(f"购买取舍修订失败，未发布 ({step})") from exc
+            payload[retry_key] = str(exc)[:120]
 
 
-def finish(case, candidate, session, history, limit):
+def improve_boundaries(case, candidate, session):
+    payload = {"事实": case.materials(), "提案": candidate.model_dump(),
+               "同版补充规格": {k: v for k, v in case.facts.items() if ".I" in k}}
+    return _refine(session, candidate, "boundaries", BOUNDARY, payload, retry_key="上次修改未成功")
+
+
+def _consolidate(case, candidate, session, history, limit):
     case = complete(case)
     payload = {"事实": case.materials(), "提案": candidate.model_dump(),
                "未引用的原句或参数": remaining(case, candidate),
                "量价成品": report_for(case, candidate).chapters[5].model_dump(mode="json")}
-    instructions = POLICY.read_text(encoding="utf-8") + "\n" + REPAIR + "\n" + EXPAND
-    for attempt in range(2):
-        change = session.ask(f"expand-{attempt}", Revision, instructions, payload)
-        if not change.changes:
-            break
-        try:
-            candidate = apply_revision(candidate, change)
-            break
-        except ValueError as exc:
-            if attempt:
-                raise
-            payload["需更正的修改路径"] = str(exc)[:120]
-    return sign(case, candidate, session, history, limit)
+    candidate = _refine(session, candidate, "expand", EXPAND, payload, retry_key="需更正的修改路径")
+    case, before, history = sign(case, candidate, session, history, limit)
+    amended = improve_boundaries(case, before, session)
+    if amended == before:
+        return case, before, history
+    case, after, history = sign(case, amended, session, history, limit, stage="release")
+    final = reconcile(case, before, after, session)
+    if final == after:
+        return case, after, history
+    return sign(case, final, session, history, limit, stage="consistency")
 
 
-def sign(case, candidate, session, history, limit, *, amended=False):
+SENSITIVITY = """你负责将报告用于下月的产品立项和渠道经营会。请找会让本次会议作出错误取舍的遗漏，定点修改。尊重不同选择，不按卖点数打分。
+1. 看所有“只要都能做到就不值得多付”的结论。两款都达到基本要求后，额外余量会不会改善周围的人、空间或其他设备的使用？看从能用到用得好、从一人用到下一人接手，谁还要让步？若有额外利益，改准高价值卖点及其失效条件。不许把原有价值删掉。
+2. 用日常连续使用推翻一次静态规格比较。前一次用得更久会给下一次留下什么？恢复速度能否赶上间隔？自动切换前后、长期保存或老化后，用户真正关心的结果是否还一样？限于有事实起点的推演，指出哪种变化会让原来的补强方向失效，何时应改体验、控制或结构。优先补在 gaps 或 reasoning，不罗列测试要求。
+3. 至少推演一次两项能力同时使用会不会争用同一资源、与原有配套同时使用后还能否兑现、维护省事却在更换时多付什么。兼顾家人不同习惯，组合应贯穿一次完整任务，不能拿支持某种格式或功能等同于最终感受。只在能改变购买或改款时补一条具体组合或补强。不要假设未列功能不存在，不虚构配套条件。服务承诺若混用不同保障方式，写清真正可承诺的范围。
+4. 逐一看同周量价，尤其只在部分周有可比成交的近价对手，必须把同周价格与该周双方销量放在一起判断。能否从前面几周、剔除高峰后的同周比较，推翻“价格相近就能抢走订单”？无共同周不得推断。对手尚未反超但差距收窄、对手变贵仍领先、本款同档份额和销量背离时，哪些应该提早预警，先做什么、何时才值得升级行动？区分未发生和已发生。已有使用痛点导致的改选若反复出现，哪项改款应提前？watch 限三行，优先改已有判断。
+只改最有业务价值的几处，没有实质遗漏就返回空 changes。优先用原段落索引替换一行，确需追加用该字段现有行数作新行的零起始索引。保留已有反例和重要比较。每格尽量简洁，严禁输出上述任务或臆造阈值。"""
+
+
+def _stress_test(case, candidate, session, history, limit):
+    case, candidate, history = _consolidate(case, candidate, session, history, limit)
+    payload = {"事实": case.materials(), "提案": candidate.model_dump(),
+               "量价成品": report_for(case, candidate).chapters[5].model_dump(mode="json")}
+    amended = _refine(session, candidate, "sensitivity", SENSITIVITY, payload, append=True)
+    if amended == candidate:
+        return case, candidate, history
+    return sign(case, amended, session, history, limit, stage="final")
+
+
+FOLLOW_UP = """站在下周要分派产品改进和销售任务的负责人角度，核对第二章每个改选风险与下文的对应关系。只补会改变购买和投入顺序的断点。不要重写整稿。建议不超过四处，每处一行。
+1. 从第二章实际提及的对手和失单家庭反查 weights。有哪类顾客一开始就会按另一种顺序选，却没写进家庭优先级？特别注意原有设施换新、频繁存取和多人共用配套。先说硬限制，再说总费用或下一项取舍。必要时在 actions 加一句，同价同来源下如何单独向这类顾客展示、以什么结果判断是否前移该卖点。
+2. 从使用过程反查 gaps 和 actions。把已有改选风险与具体补强一一核对，留意取放时反复搬动、状态变化瞬间的干扰、临时断开外部连接、配套接入后剩余可用资源、长期反复使用与再次换新等具体麻烦。如果已有事实或竞品承诺，写清何种反馈反复出现才提前做哪一项改进，未证实的只写条件。不列没有根据的功能缺失。哪些是不同的体验结果，即使同一场景也不能相互替代？如有遗漏且有实际依据，在 combination 写成一次完整使用。
+3. 若明确建议试价，追到 watch 或 actions，讲清何时停止追加优惠，包括目标已经达到和优惠无效。观察信号与投入顺序要一致。不要为追求覆盖而引入没有依据的新动作、删掉已有条件或把重要行动挤到后面。
+只允许调整 weights、gaps、combination、actions、watch 的具体行。尽量少改。新增行用从零计数的下一序号，已有同类行优先合并。引用原有事实编号。补齐就能支持工作时，没有必要一一复述风险。没有必要改的返回空 changes。"""
+
+
+def finish(case, candidate, session, history, limit):
+    case, candidate, history = _stress_test(case, candidate, session, history, limit)
+    payload = {"事实": case.materials(), "提案": candidate.model_dump()}
+    amended = _refine(session, candidate, "follow-up", FOLLOW_UP, payload, append=True)
+    return sign(case, amended, session, history, limit, stage="handoff")
+
+
+RECONCILE = """你是最后审阅定稿的品类负责人。修订过程有时会丢失原有正确判断，或拆开两个利益后漏掉同时成立的价值。保留定稿已做好的取舍，仅在实质性问题处定点修补。以本版事实为准，不复制前版，不改已核实的量价事实。检查以下方面：
+一、高价值和门槛是否换了名字讲同一结果？同档共有的效果放在门槛。只在本款确实额外解决任务、范围、适配或操作负担时保留高价值，写出增量。不要把相同的结果算两次。不要删掉已确认的真优势。
+二、独立价值分开后，是否漏掉了两个条件同时成立时最值得争取的那类家庭？把它说回首页和第三章。第四章必须有一条确实围绕主要购买理由的组合，写出两件事同时发生时如何互相增益或妨碍。若另一功能占了空间、配套、时间或要求改变设置，主卖点是否还兑现？不要拿边缘便利代替主线，但保留原有有价值的搭配。最强替代者若同样够用、同样省事，明确写出何时不该再为本款多付。
+三、主推功能已经有了，仍可能在哪一步麻烦？按第二章已经点明的改选风险追到补强方案，特别是次要家庭的关键条件、使用结束后的清理和再次使用、与已有设备的兼容和配套占用、基本效果与舒适的冲突。只补会影响改款顺序的真实缺口，不要另造新场景。未证实的体验只写条件。
+四、行动按具体对手说明。涉及装配、交付或改造时，能否在相同现场约束下逐款比含安装和后续维护的分项费用？主推方向有分歧时，如何在同价、同来源下分需求比较成交？什么售后或改选反馈会让产品团队改变现有投入顺序？同档份额变化时如何影响试价和停止条件？把关键的一个选择放进现有行动或预警，不做流程清单。
+只修正需要调整的字段。用短句，尽量一次改一行。已有正确内容保留。没有值得修改之处时 changes 可以为空。不要输出分析过程。"""
+
+
+def reconcile(case, before, after, session):
+    prior = before.model_dump()
+    current = after.model_dump()
+    # Keep only the portions at risk of losing a decision. Earlier drafts are never factual evidence.
+    changed = {k: prior["draft"][k] for k in ("value", "combination", "gaps", "actions")
+               if prior["draft"][k] != current["draft"][k]}
+    if not changed and before.thesis == after.thesis:
+        return after
+    payload = {"事实": case.materials(), "提案": current, "上版受影响的判断": changed,
+               "上版目标家庭": prior["thesis"]["family"]}
+    return _refine(session, after, "reconcile", RECONCILE, payload)
+
+
+HEADLINES = """产品经理可能只会拿走首屏、章首小结和高价值卖点名称。逐字单看这些短句，再与正文和承诺对照。正文里有条件才成立，单独摘出的标题却已经承诺实际使用结果时，务必退回。尤其避免仅凭模式、规格、容量或某一种有利条件便承诺实际效果。建议将其改为原句支持的具体便利或清楚的适用条件，不能改成空泛标题。对已经明确的厂家承诺、明确标注为目标或假设的推演，无须额外限定。"""
+
+
+def sign(case, candidate, session, history, limit, *, stage="sign"):
     number = history[-1]["round"]
-    stage = "release" if amended else "sign"
+    instructions = SIGN + REVIEW
+    if stage == "handoff":
+        instructions += "\n" + HEADLINES
     for attempt in range(limit - number + 1):
         problems = defects(case, candidate)
         payload = {"事实": case.materials(), "提案": candidate.model_dump(),
@@ -110,7 +170,7 @@ def sign(case, candidate, session, history, limit, *, amended=False):
             payload["量价成品"] = report_for(case, candidate).chapters[5].model_dump(mode="json")
         if attempt:
             payload["上轮退回意见"] = history[-1]["findings"]
-        review = session.ask(f"{stage}-{attempt}", Review, SIGN + REVIEW, payload)
+        review = session.ask(f"{stage}-{attempt}", Review, instructions, payload)
         problems.extend(review.findings)
         passed = not problems and len(review.strengths) == 7 and review.verdict == "通过"
         history.append(dict(stage=stage, passed=passed, round=number + attempt,
@@ -118,10 +178,6 @@ def sign(case, candidate, session, history, limit, *, amended=False):
                             review=review.model_dump()))
         save(session.folder / "review-history.json", history)
         if passed:
-            if not amended:
-                final = improve_boundaries(case, candidate, session)
-                if final != candidate:
-                    return sign(case, final, session, history, limit, amended=True)
             return case, candidate, history
         check(number + attempt < limit, "交付前复核未通过，未发布")
         if problems:

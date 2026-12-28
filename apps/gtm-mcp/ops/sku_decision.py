@@ -7,6 +7,7 @@ import json
 from decimal import Decimal
 from pathlib import Path
 import re
+import sys
 from typing import Annotated, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -230,18 +231,27 @@ def generate(source: Path, target: Path, responses: Path, labels: dict[str, str]
         root.rename(target)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "auto":
+        from ops.sku_manager import main as automatic_report
+        return automatic_report(argv[1:])
+    parser = argparse.ArgumentParser(epilog="单款自动生成、审稿与修改请运行 python -m ops.sku_decision auto --help")
     parser.add_argument("command", choices=["prepare", "generate"])
     parser.add_argument("source", type=Path)
     parser.add_argument("target", type=Path)
     parser.add_argument("--responses", type=Path)
     parser.add_argument("--labels", type=Path)
     parser.add_argument("--model")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.command == "prepare":
         prepare(args.source, args.target)
     else:
         if not args.responses or not args.model:
             parser.error("generate requires --responses and --model")
         generate(args.source, args.target, args.responses, read(args.labels) if args.labels else {}, args.model)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

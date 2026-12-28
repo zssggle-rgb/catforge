@@ -113,7 +113,7 @@ area 为正文列表字段名时，rows 必须是修改后该字段的全部行�
 """
 
 
-def apply_revision(before, revision):
+def apply_revision(before, revision, *, append=False):
     data = before.model_dump()
     edits = set()
     for change in revision.changes:
@@ -131,8 +131,14 @@ def apply_revision(before, revision):
             check(field in WIDTHS, "未知段落")
             rows = [r.model_dump() for r in change.rows]
             if part:
-                check(part.isdigit() and len(rows) == 1 and int(part) < len(data["draft"][field]), "未命中明细")
-                data["draft"][field][int(part)] = rows[0]
+                target = data["draft"][field]
+                check(part.isascii() and part.isdigit() and len(rows) == 1, "未命中明细")
+                index = int(part)
+                if append and index == len(target):
+                    target.append(rows[0])
+                else:
+                    check(index < len(target), "未命中明细")
+                    target[index] = rows[0]
             else:
                 data["draft"][field] = rows
     after = Candidate.model_validate(data)
@@ -146,7 +152,7 @@ def revise(session, payload, candidate, problems, number):
         resp = session.ask(f"revise-{number}-{attempt}", Revision,
                            POLICY.read_text(encoding="utf-8") + "\n" + REPAIR, payload)
         try:
-            return apply_revision(candidate, resp)
+            return apply_revision(candidate, resp, append=bool(attempt))
         except ValueError as exc:
             payload["上次修改未成功"] = str(exc)[:120]
     raise ValueError("未能应用修改，保留待复审")

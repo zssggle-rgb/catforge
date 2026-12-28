@@ -1,4 +1,5 @@
 """Business review tests use fictional products, without a case-specific answer key."""
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace as Box
 import subprocess
 
@@ -72,15 +73,15 @@ def test_end_to_end_cached_and_withheld(monkeypatch, tmp_path):
     sample_copy.thesis.conflict.cells = ["选购要点。差异。"]
     assert compose(case, sample_copy).chapters[0].lead == ("选购要点。", "差异。\nfamily")
     output = tmp_path / "published"
-    run = iter([*workflow(case), dict(changes=[]), approved(), dict(changes=[])])
+    run = iter([*workflow(case), dict(changes=[]), approved(), dict(changes=[]), dict(changes=[]), dict(changes=[]), approved()])
     backend = lambda *_: next(run)
     with pytest.raises(ValueError, match="复审"):
         cli.publish(case, tmp_path, output, limit=0, backend=backend)
     assert not output.exists()
     receipt = cli.publish(case, tmp_path, output, backend=backend)
     assert receipt["revisions"] == 1 and "常搬动" in (output / receipt["file"]).read_text()
-    assert [v["passed"] for v in read(output / "reviews.json")] == [False, True, True, True]
-    assert read(output / "reviews.json")[-1]["stage"] == "sign"
+    assert [v["passed"] for v in read(output / "reviews.json")] == [False, True, True, True, True]
+    assert read(output / "reviews.json")[-1]["stage"] == "handoff"
     assert cli.publish(case, tmp_path, tmp_path / "again", backend=backend) == receipt
     path = next((tmp_path / "A").glob("draft-*.json"))
     save(path, dict(read(path), request="wrong"))
@@ -141,6 +142,12 @@ def test_revision_is_scoped(monkeypatch):
     for areas in (("roles.9",), ("value", "value.0"), ("misc",), ("thesis.weekly",), ()):
         with pytest.raises(ValueError):
             change(*areas)
+    addition = Revision(changes=[dict(area="reasoning.2", **edit), dict(area="reasoning.3", **edit)])
+    with pytest.raises(ValueError):
+        apply_revision(c, addition)
+    assert len(apply_revision(c, addition, append=True).draft.reasoning) == 4
+    with pytest.raises(ValueError):
+        apply_revision(c, Revision(changes=[dict(area="reasoning.4", **edit)]), append=True)
     after = change("draft.topic", "reasoning.0")
     assert after.draft.topic == [after.draft.reasoning[0]] and c.draft.topic != after.draft.topic
 
@@ -176,11 +183,12 @@ def test_sku_only_entry(monkeypatch, tmp_path):
     publish = cli.publish
 
     def automatic(case, *args, **kwargs):
-        steps = iter([*workflow(case), dict(changes=[]), approved(), dict(changes=[])])
+        steps = iter([*workflow(case), dict(changes=[]), approved(), dict(changes=[]), dict(changes=[]), dict(changes=[]), approved()])
         return publish(case, *args, **kwargs, backend=lambda *_: next(steps))
 
     monkeypatch.setattr(cli, "publish", automatic)
-    assert cli.main(["AX"]) == cli.main(["A"]) == 0
+    from ops import sku_decision
+    assert cli.main(["AX"]) == sku_decision.main(["auto", "A"]) == 0
     files = list((tmp_path / "reports").glob("*/A/*.html"))
     assert len(files) == 2 and files[0].read_bytes() == files[1].read_bytes()
     assert read(files[0].with_name("evidence.json"))["facts"]["P0.H"] == "折叠"
@@ -221,14 +229,53 @@ def test_extra_passages_and_final_return(monkeypatch, tmp_path):
     seq = iter([dict(changes=[dict(area="roles.85", rows=[])]), fix, failure,
                 dict(changes=[dict(area="thesis.family", rows=[dict(cells=["靠墙使用"], refs=["P0.H9-full"])])]),
                 approved(), dict(changes=[dict(area="thesis.priority", rows=[dict(cells=["收纳风险"], refs=["P1.H"])])]),
-                approved()])
+                approved(), dict(changes=[dict(area="thesis.family", rows=[dict(cells=["靠墙使用且经常移动"], refs=["P0.H9-full"])])]),
+                approved(), dict(changes=[]), dict(changes=[]), approved()])
     history = [{"round": 0}]
     _, result, history = finish(case, c, Session(tmp_path, lambda *_: next(seq)), history, 2)
-    assert result.thesis.family.cells == ["靠墙使用"] and history[-1]["passed"]
-    assert history[-1]["stage"] == "release" and result.thesis.priority.cells == ["收纳风险"]
+    assert result.thesis.family.cells == ["靠墙使用且经常移动"] and history[-1]["passed"]
+    assert history[-2]["stage"] == "consistency" and result.thesis.priority.cells == ["收纳风险"]
+    noop = dict(changes=[])
+    seq = iter([noop, approved(), noop, dict(changes=[dict(area="risks.49", rows=[])]),
+                fix, approved(), noop, approved()])
+    _, result, h = finish(case, c, Session(tmp_path/"amend", lambda *_: next(seq)), [{"round": 0}], 1)
+    assert h[-2]["stage"] == "final" and h[-1]["passed"]
+    assert result.thesis.family.cells == ["常搬动的家庭"]
+    follow = dict(changes=[dict(area="actions.2", rows=[dict(cells=["售后", "检查原地取用", "移位后改善"], refs=["P0.H"])])])
+    seq = iter([noop, approved(), noop, noop, follow, approved()])
+    _, amended, h = finish(case, c, Session(tmp_path/"follow", lambda *_: next(seq)), [{"round": 0}], 1)
+    assert h[-1]["stage"] == "handoff" and amended.draft.actions[2].cells[0] == "售后"
+    bad = dict(changes=[dict(area="risks.49", rows=[])])
+    seq = iter([noop, approved(), noop, bad, bad])
+    with pytest.raises(ValueError, match="购买取舍"):
+        finish(case, c, Session(tmp_path/"invalid", lambda *_: next(seq)), [{"round": 0}], 1)
     seq = iter([dict(changes=[]), failure])
     with pytest.raises(ValueError, match="复核未通过"):
         finish(case, c, Session(tmp_path/"halt", lambda *_: next(seq)), [{"round": 0}], 0)
+
+
+def test_standalone_claim_reopens_unchanged_signed_draft(monkeypatch, tmp_path):
+    case = source.build(sample(monkeypatch))
+    first = proposal(case)
+    first.draft.value[0].cells = ["任何角落都能收纳", "折起后便于收纳", "仍要看空位大小"]
+    noop = dict(changes=[])
+    rejection = dict(approved(), verdict="退回", findings=[
+        dict(area="value.0", defect="折叠不保证适合所有空位", requirement="只承诺折叠收纳")])
+    corrected = dict(cells=["不用时可折叠", "方便收纳", "移动时还可看乙款脚轮"], refs=["P0.H", "P1.H"])
+    answers = iter([first.thesis, first.draft, approved(), approved(), noop, approved(), noop, noop,
+                    noop, rejection, dict(changes=[dict(area="value.0", rows=[corrected])]), approved()])
+    seen = []
+
+    def review(prompt, _):
+        seen.append(prompt)
+        return next(answers)
+
+    product = tmp_path / "signed"
+    receipt = cli.publish(case, tmp_path / "queue", product, backend=review)
+    html = (product / receipt["file"]).read_text()
+    assert "任何角落都能收纳" not in html and "不用时可折叠" in html
+    assert "逐字单看" in seen[-3] and "折叠不保证" in seen[-2] and "不用时可折叠" in seen[-1]
+    assert [r["passed"] for r in read(product / "reviews.json") if r["stage"] == "handoff"] == [False, True]
 
 
 def test_repeated_objection_includes_trade_tables(monkeypatch, tmp_path):
@@ -247,6 +294,22 @@ def test_repeated_objection_includes_trade_tables(monkeypatch, tmp_path):
     item, history = assess(case, Session(tmp_path, model))
     assert item.thesis.choice.cells == ["收纳"] and history[-1]["stage"] == "confirm"
     assert "以往退回要点" in seen[-1] and "量价成品" in seen[-1]
+
+
+def test_same_sku_concurrency_shares_only_identical_requests(tmp_path):
+    from ops.sku_manager_model import Review
+    requests = []
+
+    def backend(text, _):
+        requests.append(text)
+        return approved()
+
+    def run(key):
+        return Session(tmp_path, backend).ask("review", Review, "test", {"case": key})
+
+    with ThreadPoolExecutor(3) as pool:
+        results = list(pool.map(run, ["a", "a", "b"]))
+    assert len(requests) == 2 and all(r.verdict == "通过" for r in results)
 
 
 def test_isolated_inference(monkeypatch, tmp_path):
