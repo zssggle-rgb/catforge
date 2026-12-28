@@ -68,6 +68,9 @@ def expand(spec, previous, report):
         spec["supplemental_pool_own"] = sorted(set(spec.get("supplemental_pool_own", [])) | (extra & moved))
     expert = spec.get("expert_members", {})
     promoted = set(expert.get("competitors", [])) & moved
+    original = moved - extra - promoted
+    if original:
+        spec["promoted_candidates"] = sorted(set(spec.get("promoted_candidates", [])) | original)
     members = {}
     for k in ("own", "competitors"):
         new = set(report["grant"][k])
@@ -117,6 +120,8 @@ def prepare(site, policy, work, run, codes):
             data["expert_members"] = sorted(sum(spec["expert_members"].values(), []))
         data.update(metric_weekly_sha256=q["metric_sha256"], own_choices_sha256=digest(dest / "own-choices.json"))
         manifest["categories"][code] = data["own_choices_sha256"]
+        if "peer_increment" in q:
+            refresh_peer_digest(manifest, code, q["peer_increment"])
         write(dest / "release.json", data)
         spec["metric_release"] = str(root / code / Path(spec["metric_release"]).name)
         print("Staged", code, event, flush=True)
@@ -133,6 +138,17 @@ def prepare(site, policy, work, run, codes):
     for spec in jobs.values():
         spec.update(own_choices=str(root / "own-choices/current.json"), own_choices_sha256=digest(choices / "manifest.json"))
     write(run / "layout.json", dict(before=before, after=after, codes=sorted(codes)))
+
+
+def refresh_peer_digest(manifest, code, peer):
+    from tools.fact_graph.review import hash_of
+    previous = manifest["peer_hashes"][code]
+    checksum = hash_of(peer)
+    if checksum != previous:
+        change = peer["role_filter"]
+        require(change["source_sha256"] == previous and change["reason"] == "both_own"
+                and change["excluded"] and change["promoted"], "Unbound role projection")
+        manifest["peer_hashes"][code] = checksum
 
 
 def refs(site, run, plan, tx):

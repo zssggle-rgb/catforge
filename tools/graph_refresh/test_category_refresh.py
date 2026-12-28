@@ -17,10 +17,24 @@ class CategoryTests(unittest.TestCase):
         self.assertEqual(cfg["expert_members"], dict(own=["D", "N"], competitors=["E"]))
         self.assertEqual(cfg["supplemental_competitors"], [])
         self.assertEqual(cfg["supplemental_pool_own"], ["C"])
+        self.assertEqual(cfg["promoted_candidates"], ["B"])
+        category_stage.expand(cfg, report["grant"], dict(report, added=[], reassigned=[]))
+        self.assertEqual(cfg["promoted_candidates"], ["B"])
         with self.assertRaises(ValueError):
             category_stage.expand({}, prior, dict(report, reassigned=["A", "B", "C", "D"]))
         with self.assertRaises(ValueError):
             category_stage.expand({}, prior, dict(report, reassigned=["C", "D"]))
+
+    def test_role_projection_rebinds_only_checked_increment(self):
+        from tools.fact_graph.review import hash_of
+        manifest = dict(peer_hashes={"X": "old"})
+        peer = dict(role_filter=dict(reason="both_own", excluded=[["x","y"]],
+                                     promoted=["x"], source_sha256="wrong"))
+        with self.assertRaises(ValueError):
+            category_stage.refresh_peer_digest(manifest, "X", peer)
+        peer["role_filter"]["source_sha256"] = "old"
+        category_stage.refresh_peer_digest(manifest, "X", peer)
+        self.assertEqual(manifest["peer_hashes"]["X"], hash_of(peer))
 
     def test_reclassification_preserves_models_and_reverse_evidence(self):
         from types import SimpleNamespace
