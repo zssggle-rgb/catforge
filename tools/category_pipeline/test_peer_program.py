@@ -25,6 +25,43 @@ def dishwasher():
 
 
 class UnifiedTests(unittest.TestCase):
+    def test_legacy_graph_waits_for_matching_category_and_scope(self):
+        from peer_bootstrap import finish_category
+        data = dishwasher()
+        scope = data["purposes"]["scope"] = data["graph"]["scope"]
+        scope["fact_snapshot"] = data["markets"]["scope"]["fact_snapshot"] = "checked"
+        for k, a in data["attributes"].items():
+            a.update(data["scope"][k])
+        data["weekly"] = []
+        data.pop("prices")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            cfg = dict(research_scope=scope)
+            deployment = work / "deployment.json"
+            done = dict(stages=dict(competitors=dict(status="verified")))
+            self.assertEqual(finish_category(deployment, cfg, work, {}), {})
+            self.assertEqual(finish_category(deployment, cfg, work, done)["product_board"]["status"],
+                             "awaiting_purpose_graph")
+            (work / "facts").mkdir()
+            write_state(work / "facts/manifest.json", dict(batch_key="checked", category="DISHWASHER"))
+            write_state(work / "excel-scope.json", dict(anchors=["a"], candidates=list("bcdef")))
+            src = work / "inputs.json"
+            write_state(src, data)
+            cfg["product_inputs"] = dict(path=src.name, sha256=digest(src))
+            self.assertEqual(finish_category(deployment, cfg, work, done)["product_board"]["status"], "candidate")
+            write_state(work / "excel-scope.json", dict(anchors=["b"], candidates=list("acdef")))
+            with self.assertRaises(ValueError):
+                finish_category(deployment, cfg, work, done)
+
+    def test_initial_uses_registered_attributes_outside_purchase_projection(self):
+        from peer_bootstrap import from_order
+        src = dict(skus=["a"], docs={"a":dict(passages={})}, roster={"a": dict(own=True)},
+                   config=dict(market=dict(capacity_field="size")), scope={}, fact_plan={},
+                   markets=dict(members={"a":dict(capacity=11)}), purposes={}, weekly=[])
+        with patch("chain_inputs.parameters", return_value={"a": dict(prod_class="卧式")}):
+            output = from_order(src, dict(nodes={"a": {}}))
+        self.assertEqual(output["attributes"]["a"]["prod_class"], "卧式")
+
     def test_first_category_order_requires_bound_input(self):
         data = dishwasher()
         scope = data["purposes"]["scope"] = data["graph"]["scope"]
