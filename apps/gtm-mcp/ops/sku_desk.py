@@ -38,9 +38,11 @@ def task(report, source, images=None):
                          成交={k: v for k, v in trades[p["sku"]].items() if k != "sku"})
     others = {f"X{i+1}": {k: v for k, v in a.items() if k not in {"sku", "evidence"}}
               for i, a in enumerate(x["context"]["alternatives"])}
+    for rival in others.values():
+        rival["passages"] = [text for _, text in rival.get("passages", ())]
     extra = {"补充规格": images} if images else {}
     return dict(**extra, 品类=source["category_code"], 渠道=ledger["channel"], 周期=ledger["weeks"],
-                产品=rows, 补充观察=others, 成交复算=report["report"]["sections"][6],
+                产品=rows, 补充观察=others, 固定样本=ledger.get("samples", []), 成交复算=report["report"]["sections"][6],
                 缺报=[t for t in report.get("gaps", ()) if "成交" in t])
 
 

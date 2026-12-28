@@ -259,3 +259,16 @@ def test_style_cohort_does_not_depend_on_order_of_conflicting_registrations():
     assert segment.count == 3 and styles.count == 2 and styles.own_share_pct == (50, 50, 50)
     snap.category_pack.decision_sources["B"].reverse()
     assert ledger(snap, "AX", CHANNEL).samples == (segment, styles)
+
+
+def test_adjacent_evidence_includes_only_the_named_rivals_linked_claims_and_reported_prices():
+    snap = snapshot(A=weekly("A", 10, 12), X=weekly("X", 10, 13), B=weekly("B", 7, [7, 0, 9, 21], [84, 83, 82, 81]),
+                    U=weekly("U", 7, 200))
+    accepted = Obj(kind="claim", value="冷暖分开调节", label="调节", evidence_id="B:1", links=[1])
+    snap.category_pack.decision_sources = {
+        "B": [accepted, Obj(kind="claim", links=[], value="无关联"), Obj(kind="parameter")],
+        "U": [Obj(kind="claim", value="无权访问", label="设置", evidence_id="U:1", links=[1])]}
+    book = ledger(snap, "AX", CHANNEL)
+    offer, = adjacent(snap, [Obj(sku="A", lead=["防护"]), Obj(sku="X")], book)
+    assert offer.sku == "B" and offer.passages == (("B:1", "冷暖分开调节"),)
+    assert offer.weekly_prices == (D("84.00"), None, D("82.00"), D("81.00"))

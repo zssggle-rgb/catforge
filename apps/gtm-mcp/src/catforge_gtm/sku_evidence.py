@@ -35,6 +35,8 @@ class Alternative(Record):
     current: Decimal
     price: Decimal
     weekly: tuple[Decimal, ...]
+    weekly_prices: tuple[Decimal | None, ...] = ()
+    passages: tuple[tuple[Text, Text], ...] = ()
     shared_topics: tuple[Text, ...]
     reasons: tuple[Text, ...]
     evidence: Text
@@ -162,6 +164,23 @@ def _range(snap, offers):
     return tuple(rows)
 
 
+def _selected_passages(pack, sku):
+    """For selected outside offers only, show at most one example per purchasing argument first."""
+    rule = scope_for(pack.cards[sku])
+    held = set(rule["disputed"]) if rule else set()
+    leading, other = {}, {}
+    for item in pack.decision_sources.get(sku, ()):
+        if (item.kind != "claim" or not item.links or item.evidence_id in held
+                or len(item.value) > 120 or re.search(r"[<>|\r\n]|绝对|保证安全", item.value)):
+            continue
+        pair = (item.evidence_id, item.value)
+        if item.label not in leading:
+            leading[item.label] = pair
+        else:
+            other.setdefault(item.value, pair)
+    return tuple(dict.fromkeys([*leading.values(), *other.values()]))[:24]
+
+
 def adjacent(snap, products, book, *, growing=None):
     """Observe offers outside the selection without redefining the comparison group."""
     pack = snap.category_pack
@@ -210,6 +229,7 @@ def adjacent(snap, products, book, *, growing=None):
         p = snap.catalog.products[sku]
         picks[sku] = Alternative(sku=sku, name=f"{p.brand or ''} {p.model}".strip(),
             previous=previous, current=recent, price=price, weekly=units[4:], shared_topics=common,
+            weekly_prices=tuple(mean(row.quantity, row.amount) for row in rows[4:]),
             reasons=tuple(reasons), evidence=canonical_hash([pack.edition, sku, common, book.channel,
                 [(v.week, str(v.quantity), str(v.amount)) for v in rows]]))
         for direction, score in reasons.items():
@@ -220,7 +240,8 @@ def adjacent(snap, products, book, *, growing=None):
     selected = defaultdict(list)
     for direction in sorted(ranking):
         selected[ranking[direction][1]].append(direction)
-    return tuple(picks[s].model_copy(update={"reasons": tuple(reasons)}) for s, reasons in selected.items())
+    return tuple(picks[s].model_copy(update={"reasons": tuple(reasons), "passages": _selected_passages(pack, s)})
+                 for s, reasons in selected.items())
 
 
 def context(snap, products, book):
