@@ -17,7 +17,7 @@ from ops.sku_decision import check, digest, read
 from ops.sku_decision_report import to_html
 from ops.sku_manager_input import build, catalogue, commercial, resolve
 from ops.sku_manager_model import Session, save
-from ops.sku_manager_finish import finish, report_for
+from ops.sku_manager_finish import finish, reconsider, report_for
 from ops.sku_manager_review import assess
 
 DEFAULT_REVISIONS = 16
@@ -68,7 +68,7 @@ def checked_key(case):
     return key
 
 
-def publish(case, work, target, *, limit=DEFAULT_REVISIONS, backend=None):
+def publish(case, work, target, *, limit=DEFAULT_REVISIONS, backend=None, feedback=None):
     """Only a reviewed report is exposed. Source data and revision drafts stay in work."""
     key = checked_key(case)
     check(not target.exists(), "请使用新目录，避免覆盖既有成品")
@@ -76,6 +76,8 @@ def publish(case, work, target, *, limit=DEFAULT_REVISIONS, backend=None):
     session = Session(folder, **({"backend": backend} if backend else {}))
     candidate, history = assess(case, session, limit)
     case, candidate, history = finish(case, candidate, session, history, limit)
+    if feedback is not None:
+        case, candidate, history = reconsider(case, candidate, session, history, limit, feedback)
     check(history[-1]["passed"], "审稿未完成")
     report = report_for(case, candidate)
     html = to_html(report, case.scope, STYLE, period)
@@ -87,6 +89,9 @@ def publish(case, work, target, *, limit=DEFAULT_REVISIONS, backend=None):
                    revisions=sum(x["digest"] != y["digest"] for x, y in zip(history, history[1:])),
                    model="codex-local-session" if backend is None else "injected",
                    status="reviewed", sha256=hashlib.sha256(html.encode()).hexdigest())
+    if feedback is not None:
+        receipt["feedback"] = digest(feedback)
+        receipt["original_decision"] = feedback["decision"]
     target.parent.mkdir(parents=True, exist_ok=True)
     check(not target.exists(), "请使用新目录，避免覆盖既有成品")
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
@@ -132,6 +137,7 @@ def main(argv=None):
     parser.add_argument("--specs", type=Path)
     parser.add_argument("--labels", type=Path)
     parser.add_argument("--claims", type=Path, help="同版厂家原句目录，按回执文件名匹配")
+    parser.add_argument("--feedback", type=Path, help="可选，针对已签审版本的独立业务意见")
     parser.add_argument("--category")
     parser.add_argument("--channel")
     parser.add_argument("--jobs", type=int, default=1)
@@ -163,11 +169,16 @@ def main(argv=None):
         key = checked_key(case)
         check(key not in cases, "输入中重复指定同一机型")
         cases[key] = case
+    feedback = read(args.feedback) if args.feedback else {}
+    if args.feedback:
+        check(isinstance(feedback, dict) and set(feedback) == set(cases)
+              and all(isinstance(x, dict) for x in feedback.values()), "复审机型范围不一致")
     args.target.mkdir(mode=0o700, parents=True, exist_ok=False)
     args.work.mkdir(mode=0o700, parents=True, exist_ok=True)
     results = {}
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        pending = {pool.submit(publish, c, args.work, args.target / k, limit=args.max_revisions): k
+        pending = {pool.submit(publish, c, args.work, args.target / k, limit=args.max_revisions,
+                               feedback=feedback.get(k)): k
                    for k, c in cases.items()}
         for future in as_completed(pending):
             key = pending[future]

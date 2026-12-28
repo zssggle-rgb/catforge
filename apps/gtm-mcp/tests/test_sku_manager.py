@@ -278,6 +278,56 @@ def test_standalone_claim_reopens_unchanged_signed_draft(monkeypatch, tmp_path):
     assert [r["passed"] for r in read(product / "reviews.json") if r["stage"] == "handoff"] == [False, True]
 
 
+def test_trading_assumptions_require_new_signoff(monkeypatch, tmp_path):
+    from ops.sku_manager_finish import ambiguous_premium, finish, trading_assumptions
+    case = source.build(sample(monkeypatch))
+    original = proposal(case)
+    topic = original.draft.topic[0]
+    topic.refs = ["P0.H", "P1.H"]
+    topic.cells[0] = "值得为收纳多付钱吗？"
+    case.sales["P1"]["price"] = "20"
+    assert not ambiguous_premium(case, topic)
+    case.sales["P1"]["price"] = "40"
+    assert ambiguous_premium(case, topic)
+    assert ambiguous_premium(source.build(sample(monkeypatch, False)), topic)
+    original.draft.actions[0].cells[1] = "优先解决已确认的缺货问题"
+    assert set(trading_assumptions(case, original)) == {"actions.0", "topic.0"}
+    corrected = dict(changes=[
+        dict(area="topic.0", rows=[dict(cells=["折叠与移动哪项更省力？", "看是否常搬动"], refs=topic.refs)]),
+        dict(area="actions.0", rows=[dict(cells=["渠道", "先查库存", "有缺口才补货"], refs=["P0.T"])])])
+    noop = dict(changes=[])
+    prefix = [noop, approved(), noop, noop, noop, approved()]
+    steps = iter(prefix + [corrected, approved()])
+    _, result, history = finish(case, original, Session(tmp_path, lambda *_: next(steps)), [{"round": 0}], 1)
+    assert not trading_assumptions(case, result) and history[-1]["stage"] == "scope"
+    steps = iter(prefix + [noop, noop])
+    with pytest.raises(ValueError, match="适用前提"):
+        finish(case, original, Session(tmp_path/"unresolved", lambda *_: next(steps)), [{"round": 0}], 1)
+
+
+def test_optional_business_objection_is_bound_to_original(monkeypatch, tmp_path):
+    case = source.build(sample(monkeypatch))
+    noop = dict(changes=[])
+    edit = dict(changes=[dict(area="thesis.priority", rows=[dict(cells=["先说明折叠尺寸"], refs=["P0.H"])])])
+    seq = iter([*workflow(case), noop, approved(), noop, noop, noop, approved(), edit, approved()])
+    folder = tmp_path / "requests"
+    backend = lambda *_: next(seq)
+    draft = tmp_path / "direct"
+    receipt = cli.publish(case, folder, draft, backend=backend)
+    assert "feedback" not in receipt
+    feedback = dict(source=receipt["source"], decision=read(draft / "report.json")["measures"]["response"],
+                    issues=["收纳后需要多大地方？"])
+    for bad in (dict(source="other"), dict(decision="other"), dict(issues=[])):
+        with pytest.raises(ValueError):
+            cli.publish(case, folder, tmp_path / "wrong", backend=backend, feedback={**feedback, **bad})
+    amended = tmp_path / "amended"
+    result = cli.publish(case, folder, amended, backend=backend, feedback=feedback)
+    assert result["original_decision"] == feedback["decision"] and result["sha256"] != receipt["sha256"]
+    assert read(amended / "reviews.json")[-1]["reader_issues"] == feedback["issues"]
+    assert "先说明折叠尺寸" in (amended / result["file"]).read_text()
+    assert "先说明折叠尺寸" not in (draft / receipt["file"]).read_text()
+
+
 def test_repeated_objection_includes_trade_tables(monkeypatch, tmp_path):
     case = source.build(sample(monkeypatch))
     thesis, draft, failure, edit, *_ = workflow(case)
