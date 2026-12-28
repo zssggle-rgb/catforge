@@ -108,7 +108,8 @@ def collect(cfg, order, seed, out):
         path = out / (name + ".json")
         if not path.exists():
             require(previous is None, "封存产物缺失")
-            ask = claim_order.requester(cfg["model"], out / "calls", prior_calls(cfg)) if name == "values" else no_model
+            ask = claim_order.requester(cfg["model"], out / "calls", prior_calls(cfg),
+                                        cfg.get("approved_calls")) if name == "values" else no_model
             result = generate(data, ask, cfg["workers"])
             write_state(path, result)
         files[name] = digest(path)

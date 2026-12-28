@@ -110,9 +110,9 @@ def inputs(site, plan, entry, anchor, *, reassigned=()):
 def prepare(site, plan, entry, anchor, run, *, reassigned=()):
     """Publish a restricted projection and retain the full product graph inside the factory."""
     from peer_board import Review, verify
-    from peer_budget import apply_budget
+    from peer_program import calculate
     from weekly_inputs import pinned
-    from .board_decisions import apply_selections, query_members
+    from .board_decisions import query_members
     from run import fingerprint
 
     data, allowed = inputs(site, plan, entry, anchor, reassigned=reassigned)
@@ -131,24 +131,24 @@ def prepare(site, plan, entry, anchor, run, *, reassigned=()):
         # Signed market-only members can be both subjects and candidates.
         # Do not extend the grant to unapproved factory-only products.
         allowed = allowed.union(members)
-    reviewer = Review(data)
-    board, first = reviewer.publish(allowed)
-    reviewed = apply_selections(reviewer, board, decisions.get("selections", {}), allowed)
-    budget = apply_budget(reviewer, board, allowed, decisions.get("selections", {}))
+    if anchor.get("comparison_rules"):
+        data["comparison_rules"] = pinned(anchor["comparison_rules"])
+        require(data["comparison_rules"]["project_id"] == source["scope"]["project_id"],
+                "竞品配置项目不符")
     comparison = anchor.get("comparison_review")
+    supply = None
     if comparison:
-        from peer_market import review_market
         from .comparison_source import market
 
         rule = pinned(comparison)
         require(rule.get("schema") == "comparison-v1" and rule.get("review_status") == "approved"
                 and rule["reference"] and all(rule[key] == source["scope"][key]
                 for key in ("category_code", "project_id")), "市场竞品审核依据或范围不符")
-        reviewer, evidence, audit = review_market(data, board, allowed, decisions.get("selections", {}),
-                                                 market(site, data), rule["facts"])
-        allowed = allowed.union(evidence)
-    verify(board, source, allowed)
-    after = reviewer.audit(board["main"])
+        def supply():
+            return market(site, data), rule["facts"]
+    result = calculate(data, allowed, decisions.get("selections"), supply, reviewer=Review(data))
+    board, evidence, audit = result.board, result.evidence, result.review
+    allowed = allowed.union(evidence)
     directory = run / "product-boards" / code
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     record = dict(schema="product-board-v1", scope=source["scope"], edition=entry["edition"],
@@ -165,8 +165,7 @@ def prepare(site, plan, entry, anchor, run, *, reassigned=()):
         record["comparison_digest"] = fingerprint([record["scope"], record["comparison_approval"],
                                                    record["comparison_evidence"], record["comparison_members"]])
     release.atomic(directory / "board.json", record)
-    release.atomic(directory / "verification.json",
-                   dict(before=first, after=after, reviewed=reviewed, budget=budget))
+    release.atomic(directory / "verification.json", result.verification)
     keys = sorted(allowed)
     scoped = dict(weeks=board["weeks"], main={k: board["main"][k] for k in keys},
                   tracked_by={k: [j for j in board["tracked_by"][k] if j in allowed] for k in keys})

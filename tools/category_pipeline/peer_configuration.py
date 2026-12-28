@@ -6,13 +6,17 @@ import re
 from peer_board import Review, ratio
 
 
-FIELDS = {
-    "AC": ("temperature",), "TV": ("oled", "miniled"),
-    "ELECTRIC_WATER_HEATER": ("heating_method",), "RANGE_HOOD": ("product_style",),
-    "WASHER": ("drying", "drying_type"), "REFRIGERATOR": ("refrigerator_type", "refrigeration"),
-    "FREEZER": (),
-}
-SCALE = {"TV": 1, "ELECTRIC_WATER_HEATER": 1, "AC": 1.05}
+from peer_rules import RULES
+
+
+def rule(rv):
+    return getattr(rv, "rule", None) or RULES[rv.code]
+
+
+def field_label(rv, name):
+    return rule(rv).get("labels", {}).get(name, LABELS.get(name, name))
+
+
 LABELS = dict(temperature="冷暖能力", oled="OLED", miniled="Mini LED", heating_method="加热方式",
               product_style="烟机形态", drying="洗烘功能", drying_type="烘干方式",
               refrigerator_type="嵌入方式", refrigeration="制冷方式", form="产品形态")
@@ -27,7 +31,7 @@ def value(rv, k, field):
 
 
 def difference(rv, k, j):
-    for field in FIELDS[rv.code]:
+    for field in rule(rv)["checks"].split():
         x, y = value(rv, k, field), value(rv, j, field)
         if not x or not y or x == y:
             continue
@@ -64,7 +68,7 @@ def comparable(rv, k, j, field):
     a, b = rv.products[k], rv.products[j]
     if rv.excluded(k, j) or a.use != b.use or a.form != b.form or difference(rv, k, j):
         return False
-    if (ratio(a.scale, b.scale) or 2) > SCALE.get(rv.code, 1.1):
+    if (ratio(a.scale, b.scale) or 2) > rule(rv)["scale"]:
         return False
     required = {"REFRIGERATOR": ("door_class", "refrigerator_type"),
                 "AC": ("temperature", "energy_level", "if_sus")}.get(rv.code, (field,))
@@ -189,14 +193,14 @@ def explain(rv, k, j, change, outside):
     notes = []
     if change and change["selected"] != change["previous"]:
         f = change["field"]
-        title = LABELS[f]
+        title = field_label(rv, f)
         notes.append(f"两款登记{title}均为{value(rv, k, f)}，近四周有{change['near_weeks']}周同渠道价格接近")
     else:
         f = difference(rv, k, j)
         if f == "temperature" and "单冷" in (value(rv, k, f), value(rv, j, f)):
             notes.append("仅比较夏季制冷，单冷款不支持制热")
         elif f:
-            notes.append(f"登记{LABELS[f]}有别，{value(rv, k, f)}与{value(rv, j, f)}")
+            notes.append(f"登记{field_label(rv, f)}有别，{value(rv, k, f)}与{value(rv, j, f)}")
     for sku, label in ((k, "本款"), (j, "对方")):
         passages = rv.data["passages"].get(sku, {})
         if sku in outside:

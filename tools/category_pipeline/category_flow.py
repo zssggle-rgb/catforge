@@ -37,6 +37,28 @@ def store(path, value):
     require(read(path) == value, "Stage input changed. Start a new candidate.")
 
 
+def prior_responses(head):
+    """Pin only intact replies from the preceding signed run of this stage."""
+    from claim_order import usage
+    manifest = read(head)
+    folder = head.parent / "calls"
+    if not folder.exists():
+        return {}
+    require(not folder.is_symlink() and usage(folder) == manifest["usage"],
+            "Prior request accounting changed")
+    pins = {}
+    from run import fingerprint
+    for file in sorted(folder.glob("*.json")):
+        require(not file.is_symlink(), "Unbound model response")
+        pin = ref(file)
+        entry = read(file, pin["sha256"])
+        if "answer" in entry and "error" not in entry:
+            require(file.stem == entry["prompt"] and fingerprint(entry["answer"]) == entry["sha256"],
+                    "Prior response changed")
+            pins[file.stem] = pin
+    return pins
+
+
 @dataclass
 class Job:
     root: Path
@@ -95,7 +117,7 @@ class Job:
             scope["fact_snapshot"] = read(self.root / "input/facts/manifest.json")["batch_key"]
             return dict(cfg, source=str(self.root), source_run=self.name, report_sha256=digest(report),
                         scope=scope, excluded={})
-        old, _ = self.prior(stage)
+        old, head = self.prior(stage)
         cfg["skus"] = old["skus"] if prefix == "p" else keys
         if prefix == "f":
             cfg["pilot"] = ref(self.folder("p" + number) / "independent.json")
@@ -186,6 +208,12 @@ class Job:
             cfg.update(basis=ref(self.folder("f12") / "independent.json"), policy=old["policy"])
         else:
             cfg.update(accepted=ref(self.folder("f13") / "independent.json"))
+        if i in (1, 2, 3, 4, 5, 7, 8, 11):
+            saved = prior_responses(head)
+            if i < 4:
+                cfg["approved_calls"] = saved
+            else:
+                cfg["prior"] = {**saved, **cfg.get("prior", {})}
         return cfg
 
     def run(self, stage, workspace, agent):

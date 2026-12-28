@@ -200,9 +200,7 @@ def _replacement(review, k, choice, outside):
     j = choice.sku
     row = review.extra(k, j, None)
     a, b = review.products[k], review.products[j]
-    units = dict(WASHER="kg", FREEZER="L", REFRIGERATOR="L", TV="英寸",
-                 RANGE_HOOD="m³/min", AC="W", ELECTRIC_WATER_HEATER="L")
-    unit = units[a.category]
+    unit = peer_configuration.rule(review)["unit"]
     basis = f"{a.use}，{a.form} {a.scale:g}{unit} 与 {b.form} {b.scale:g}{unit}"
     if a.price and b.price:
         basis += f"，近四周成交均价 {a.price:,.0f} 元与 {b.price:,.0f} 元"

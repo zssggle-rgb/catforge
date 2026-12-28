@@ -1,6 +1,6 @@
 """Published product board. Keep commercial ballots and candidate evidence immutable."""
 import re
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from intake import require
 from peer_countercheck import countercheck
@@ -10,31 +10,13 @@ from peer_use import buying_use
 from run import fingerprint
 
 
-FOCUS = {
-    "TV": "miniled oled",
-    "WASHER": "drying drying_type",
-    "REFRIGERATOR": "ice_maker door_diverse",
-    "RANGE_HOOD": "product_style wind_section",
-    "FREEZER": "refrigeration_method",
-    "ELECTRIC_WATER_HEATER": "heating_method control_mode",
-    "AC": "temperature fresh_ac",
-}
-COMMON = {
-    "AC": "is_frequency energy_level_merge self_cleaning fresh_ac ai_wifi",
-    "FREEZER": "refrigeration_method energy_level temperature_control compressor if_glass",
-    "TV": "wlnew miniled oled screen_refresh_rate back_light_type smart_system",
-    "WASHER": "is_frequency drying_type energy_level motortype smart",
-    "REFRIGERATOR": "refrigeration is_frequency energy_level tem_control door_diverse",
-    "RANGE_HOOD": "panel_material max_pressure noise wifi",
-    "ELECTRIC_WATER_HEATER": "energy_level heating_method",
-}
-ADJACENT = {
-    "FREEZER": {"酒饮分储": "储酒|红酒|酒品|酒架|酒饮|酒水|茶酒|酒类|窖藏", "商用冻储": "商用|门店|商超|店铺|经营|便利店"},
-    "TV": {"小屏投屏": "投屏|同屏|镜像", "小屏护眼": "护眼|低蓝光|无频闪|不闪屏"},
-}
+from peer_rules import RULES, resolve
+
+ADJACENT = {k: r["adjacent"] for k, r in RULES.items() if "adjacent" in r}
 
 
 class Inputs(TypedDict):
+    comparison_rules: NotRequired[dict]
     graph: dict
     purposes: dict
     markets: dict
@@ -66,8 +48,9 @@ def product(data, sku):
     price = float(node.get("price") or 0) or None
     text = data["passages"].get(sku, {})
     intro = " ".join(t for k, t in text.items() if k.split(".")[0] in ("E1", "E2"))
-    fit = buying_use(code, attrs, scale, intro, model)
-    features = frozenset(k + "=" + str(attrs[k]) for k in COMMON[code].split() if valid(attrs.get(k)))
+    rule = resolve(code, data.get("comparison_rules"))
+    fit = buying_use(code, attrs, scale, intro, model, rule=rule)
+    features = frozenset(k + "=" + str(attrs[k]) for k in rule["common"].split() if valid(attrs.get(k)))
     if not node:
         price = data["prices"].get(sku, {}).get("mean")
     return Product(sku, code, brands, _key(model), data["scope"][sku]["own"], fit.use, fit.form,
@@ -83,7 +66,8 @@ class Review:
         self.nodes = self.graph["nodes"]
         self.policy = self.graph["tracking"]["policy"]
         self.products = {k: product(data, k) for k in sorted(data["scope"])}
-        self.focus = {"P." + key for key in FOCUS[self.code].split()}
+        self.rule = resolve(self.code, data.get("comparison_rules"))
+        self.focus = {"P." + key for key in self.rule["focus"].split()}
         self.proof, self.lead, self.facets, self.fields = {}, {}, {}, {}
         for k in self.products:
             node = self.nodes.get(k, {})

@@ -65,8 +65,7 @@ def install_candidate(site, original, packages, run, *, boards=None):
         from .product_board import validate
         rows[code]["board"] = ref
         validate(rows[code])
-    require(all(not row.get("board") or code not in packages or code in (boards or {})
-                for code, row in rows.items()), "重建品类必须同时重建竞品榜")
+    require(packages.keys() <= (boards or {}).keys(), "重建品类必须同时重建竞品榜")
     destination = app / "acceptance" / ("weekly-" + run.name + ".json")
     require(not destination.exists() and not destination.is_symlink(), "Registry name collision")
     atomic(destination, result, gid)

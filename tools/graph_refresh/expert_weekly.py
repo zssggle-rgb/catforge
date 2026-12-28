@@ -146,16 +146,20 @@ def execute(site, policy, batch, mode):
             changed[code] = compute(plan, run / code, commit)
         gc.collect()
     ref = old
-    if changed:
+    entries = {r["category_code"]: r for r in read(old["path"])["entries"]}
+    missing = {k for k in selected if not entries[k].get("board")}
+    require(not missing or mode == "update", "品类缺少初始竞品榜")
+    if changed or missing:
         from .product_board import prepare
-        entries = {r["category_code"]: r for r in read(old["path"])["entries"]}
         boards = {}
-        for code, (folder, checksum) in changed.items():
-            if entries[code].get("board"):
+        for code in sorted(changed.keys() | missing):
+            entry = entries[code]
+            if code in changed:
+                folder, checksum = changed[code]
                 path = folder / "pack/manifest.json"
                 require(digest(path) == checksum, "周更竞品包版本不一致")
                 entry = dict(entries[code], pack=pin(path), edition=read(path)["edition"])
-                boards[code] = prepare(site, base, entry, selected[code], run)
+            boards[code] = prepare(site, base, entry, selected[code], run)
         ref = install_candidate(site, old, changed, run, boards=boards)
     expected = preflight(base, ref, selected)
     write(run / "verification.json", dict(before=old, registry=ref, expected=expected,
@@ -163,7 +167,7 @@ def execute(site, policy, batch, mode):
     current, latest = plan_for(site, batch, old)
     require(registry() == old and guard == latest and base == dict(current, category_code=base["category_code"]),
             "Live source changed")
-    if changed:
+    if changed or missing:
         activate(site, policy, old, ref, expected, run, guard)
     else:
         readers = asyncio.run(both(policy["endpoints"], expected))
