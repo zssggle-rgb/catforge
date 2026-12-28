@@ -92,7 +92,10 @@ def section_content(section, chapter, number):
     return intro + (table(grid) if grid else "")
 
 
-def render(raw):
+def render(raw, *, decision=None, category=""):
+    if decision is not None:
+        from ops.sku_decision_report import compose, to_html
+        return to_html(compose(raw, decision, category), raw["scope"], STYLE, period)
     report, scope = raw["report"], raw["scope"]
     if raw["view"] != "sku_report" or len(report["sections"]) != 8:
         raise ValueError("需要完整的单款竞品报告")
@@ -123,9 +126,11 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path)
     parser.add_argument("target", type=Path)
     parser.add_argument("--category-label", default="")
+    parser.add_argument("--decision", type=Path, help="同版六章业务分析结果")
     args = parser.parse_args()
     raw = json.loads(args.source.read_bytes())
     target = args.target / report_filename(raw, args.category_label) if args.target.is_dir() else args.target
-    html = render(raw)
+    html = render(raw, decision=json.loads(args.decision.read_bytes()) if args.decision else None,
+                  category=args.category_label)
     with target.open("x", encoding="utf-8") as output:
         output.write(html)

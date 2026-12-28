@@ -36,6 +36,22 @@ python -m ops.sku_bind_desk "$bundle" "$responses" "$tasks" "$reports" "$inputs"
 
 仅在独立回放进程指定新包路径和命令返回的 SHA-256，沿用下文 replay 流程。核对 `business.desk` 与送审的原始依据、正文和渠道。不得覆盖历史包。结构回放不能替代业务评分。要从完整 MCP 回执导出独立网页，执行 `python -m ops.export_sku_html "$full_json" "$html"`。目标为已有目录时，使用 `python -m ops.export_sku_html "$full_json" "$output_dir" --category-label "$category_label"`，文件名包含主品品牌、品类和完整型号。文件名里的型号斜杠改用全角斜杠，正文保留原型号。仍支持指定 HTML 文件路径。导出端只给原句分段，不改写结论。
 
+### 单款竞品六章决策报告
+
+`sku-decision-v1` 复用完整 MCP 回放中的已审业务明细。前提是同一版专家成果内已有 desk、独立小结、来源映射和主品成交。以下输入均在授权的工厂私有目录内。禁止把认可稿、验收规则、样例结论放进任务目录。
+
+```sh
+umask 077
+export PYTHONPATH="$PWD/src:$PWD"
+python -m ops.sku_decision prepare "$full_reports" "$tasks"
+# 已授权的独立本地模型会话按 sku_decision.md 逐份生成同名 JSON，放入 responses。
+python -m ops.sku_decision generate "$full_reports" "$target" --responses "$responses" --model "$reviewer" --labels "$labels"
+```
+
+`--labels` 可选，内容为品类编码到展示名称的 JSON 对象。生成器不调用外部服务，不会把历史样例移作新款答复。新的比较组或证据变化需要重做对应业务分析。已有同版模型结果时可直接运行 generate。每批使用空的新路径。输出包含独立网页 html、结构化六章 analysis、版本及摘要 receipt.json。单份导出可使用 `python -m ops.export_sku_html "$full_json" "$output_dir" --decision "$response" --category-label "$category_label"`。不传决策结果时仍能导出原有八章。
+
+核对每项依据时，按同名响应及 evidence 找到任务行号，再由 sources 和完整回放查询原有引文、规格及成交。版本或引用不符须退回纠正。检查未被宣传的能力、互斥方案和体验差异时，仍须审查句意和适用条件。数字出现在资料中不等于与该型号有关。未获准的材料不得出域，模型回答、验收对照、原图和真实报告不得入仓。
+
 中断时可复用已完成的 prepare 输出和模型缓存。分步运行允许逐阶段验收。
 
 ```sh
