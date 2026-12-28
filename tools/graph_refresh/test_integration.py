@@ -99,7 +99,12 @@ class Integration(unittest.TestCase):
         site = dict(app="/apps", state="/state", plan="/plans/current")
         files = units.render(site, self.root, self.root / "site")
         timers = [v for k, v in files.items() if k.endswith("timer")]
-        self.assertEqual(len(timers), 4)
+        self.assertEqual(len(timers), 1)
+        self.assertIn("Unit=catforge-refresh@routine.service", timers[0])
+        self.assertIn("OnCalendar=*-*-* 01:00:00 Asia/Shanghai", timers[0])
+        post = files["catforge-spec-review.service.d/90-base-review.conf"]
+        self.assertIn("ExecStartPost=", post)
+        self.assertIn(" -m tools.graph_refresh.base_review ", post)
         self.assertTrue(all("Asia/Shanghai" in t and "Persistent=yes" in t for t in timers))
         self.assertRaises(ValueError, units.render, site, Path("../tmp"), self.root)
 
@@ -125,7 +130,7 @@ class Integration(unittest.TestCase):
         folder = self.root / code / "objects" / stamp
         folder.mkdir(parents=True)
         engine.write(folder / "manifest.json", manifest)
-        record = dict(summary=dict(roster=ev.pool["profiles"], manifest_digest=stamp))
+        record = dict(summary=dict(roster=ev.pool["profiles"], manifest_digest=stamp, weeks=fixture.base.weeks))
         event = hash_of(record)
         history = self.root / code / "history" / event
         history.mkdir(parents=True)
@@ -133,7 +138,30 @@ class Integration(unittest.TestCase):
         engine.write(self.root / code / "current.json", dict(event=event))
         site = dict(graph=str(self.root), floor=.7)
         prior = dict(event=event, input=str(src), semantic=engine.digest(src / "semantic.json"))
-        def snapshot(site, cfg, through, folder):
+        guard = {k: dict(scope=v["scope"]) for k, v in sources.read(src / "semantic.json").items()}
+        incoming = [listing(id=99, day="2026-01-13"), competitor(4, "例店", day="2026-01-13")]
+        with patch.object(engine, "snapshot", side_effect=AssertionError("unexpected scan")), \
+                patch.object(engine, "price_scope", return_value=guard):
+            quotes = self.root / "quotes"
+            result = engine.prepare_quotes(site, quotes, prior, code, fixture.base.weeks[-1],
+                                           incoming, ["2026-01-13"])
+            self.assertTrue(result["update"])
+            self.assertFalse(result["profiles_checked"])
+            self.assertEqual(engine.digest(quotes / "input.jsonl"), fixture.base.digest)
+            self.assertEqual(engine.digest(quotes / "semantic.json"), prior["semantic"])
+            self.assertEqual(sources.read(quotes / "pool.ev")["pool"], ev.pool)
+            self.assertEqual(result["rows"], len(ev.daily) + 2)
+            guard.pop(next(iter(guard)))
+            blocked = engine.prepare_quotes(site, self.root / "changed", prior, code,
+                                            fixture.base.weeks[-1], incoming, ["2026-01-13"])
+            self.assertFalse(blocked["update"])
+            self.assertIn(["exited"], blocked["semantic"].values())
+            self.assertFalse((self.root / "changed" / "pool.ev").exists())
+            with self.assertRaises(ValueError):
+                engine.prepare_quotes(site, self.root / "unknown", None, code, "26W02", incoming, [])
+
+        def snapshot(site, cfg, through, folder, *, first):
+            self.assertEqual(first, "26W01")
             (folder / "raw").write_bytes((src / "input.jsonl").read_bytes())
             for name, rows in (("material", fixture.materials), ("inventory", ev.inventory)):
                 (folder / name).write_text("".join(json.dumps(r) + "\n" for r in rows))
@@ -167,6 +195,13 @@ class Integration(unittest.TestCase):
                 check = engine.prepare(site, "profiles", self.root / "check", prior, code, "26W02", [], [])
                 self.assertFalse(check["update"])
                 self.assertEqual(check["pending_profiles"], report["pending_profiles"])
+
+    def test_reverse_optional_direction(self):
+        one = dict(direction="own_to_competitor", own_to_competitor={"peer":"B"})
+        self.assertFalse(verify.has_direction(one, "competitor_to_own"))
+        self.assertTrue(verify.has_direction(one, "own_to_competitor"))
+        with self.assertRaises(ValueError):
+            verify.has_direction(dict(one, direction="mutual"), "competitor_to_own")
 
     def test_live_roundtrip(self):
         root = self.root

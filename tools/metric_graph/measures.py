@@ -7,7 +7,7 @@ from tools.fact_graph.review import hash_of
 from .bands import band_label, market_index
 from .bindings import _previous
 from .indicators import SPECS
-from .sources import _key, require, year_to_date
+from .sources import _key, calendar_weeks, require, year_to_date
 
 
 def number(x):
@@ -42,9 +42,9 @@ class Measure:
 
 def windows(weeks):
     """Use whole, adjacent windows against the same cutoff. Never slide over missing weeks."""
-    if weeks != year_to_date(weeks[-1]):
+    if not weeks or weeks[0][3:] != "01" or weeks != calendar_weeks(weeks[0], weeks[-1]):
         return {"requested": weeks}
-    result = {"ytd": weeks}
+    result = {"ytd": year_to_date(weeks[-1])}
     for count in (4, 13):
         if len(weeks) >= 2 * count:
             result[f"recent_{count}"] = weeks[-count:]

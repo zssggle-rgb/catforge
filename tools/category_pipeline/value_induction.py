@@ -25,7 +25,8 @@ ALIGN = ROLE + SCOPE + """
 proposals 是互相独立的初稿，常把细节捆在一起。请重新归纳，不能继承这种写法。
 accepted 是已确认目录，原词可用时原样复用。rows 每行是[共同标准,本款比较目标示例]。
 提取购买这些产品最值得比较的共同结果，保留真实独特结果。只返回 JSON {"groups":{"消费者目标":[行号]}}。
-列出支撑每个结果的行号。该分组仅供初步比较，不代表每行所涉全部产品都具备这些价值。"""
+列出支撑每个结果的行号。每组只列输入中存在的行号，每个行号在组内仅写一次，不复述行内原文。
+该分组仅供初步比较，不代表每行所涉全部产品都具备这些价值。"""
 CHECK = ROLE + SCOPE + """
 独立归类。values 是共同结果编号表，rows 每行是[本款比较目标,本款直接利益]。
 逐行只根据这两个信息给出最合适的价值编号。先看比较目标，再核直接利益。若目录中没有这个目的，
@@ -39,12 +40,34 @@ def _name(text):
             and text.strip() not in ("其他", "待核", "未知", "不确定", "无归属", "null"))
 
 
-def _read(job, ask):
+def _read(job, ask, depth=0):
     try:
         result = ask(*job)
         return result if isinstance(result, dict) else {}
-    except JSONDecodeError:
-        return {}
+    except ValueError as exc:
+        if not isinstance(exc, JSONDecodeError) and "did not finish" not in str(exc):
+            raise
+        stage, instruction, data = job
+        rows = list(data["rows"].items())
+        if len(rows) < 2 or depth >= 3:
+            if isinstance(exc, JSONDecodeError) and stage == "value_check":
+                # No valid verdict: keep the original question explicitly unchecked.
+                return {"choices": {}}
+            raise
+        # A split must retain the outer IDs, including distinct rows with identical text.
+        key = {"value_draft": "values", "value_outcomes": "goals", "value_check": "choices"}[stage]
+        result = [] if key == "values" else {}
+        for part in (rows[:len(rows) // 2], rows[len(rows) // 2:]):
+            body = dict(data, rows=indexed([value for _, value in part]))
+            prompt = instruction + "\n只返回本次输入的结果。各项只列一次，不复述原文，不补充其他示例。"
+            response = _read((stage, prompt, body), ask, depth + 1).get(key)
+            require(isinstance(response, type(result)), "拆批回复结构不符")
+            if key == "values":
+                result.extend(response)
+            else:
+                result.update({orig: response[str(i)] for i, (orig, _) in enumerate(part, 1)
+                               if str(i) in response})
+        return {key: result}
 
 
 def _evidence(data):
@@ -79,6 +102,41 @@ def _evidence(data):
     return questions, contexts
 
 
+def _examples(page, proposals, seed):
+    """Keep all approved labels and all rows. Shortlist only unapproved examples."""
+    approved = set(seed)
+    draft = [text for text in proposals if text not in approved]
+    if sum(map(len, proposals)) <= 5000:
+        return proposals
+
+    def grams(text):
+        return set(zip(text, text[1:]))
+
+    terms = {text: grams(text) for text in draft}
+    chosen = set()
+    for _, row in page:
+        words = grams(str(row))
+        scored = [(len(words & tokens), text) for text, tokens in terms.items()]
+        chosen.update(text for score, text in sorted(scored, reverse=True)[:4] if score)
+    return sorted(chosen)
+
+
+def _align(job, ask):
+    page, proposals, seed = job
+    instruction = ALIGN
+    if len(page) == 1:
+        instruction += "\n只有第1行。仅输出该行的目标，编号数组只能为[1]，不得重复编号或生成其他行。"
+    try:
+        result = ask("value_align", instruction, dict(proposals=_examples(page, proposals, seed), accepted=seed,
+                                                       rows=indexed([x[1] for x in page])))
+    except ValueError as exc:
+        if len(page) < 2 or not (isinstance(exc, JSONDecodeError) or "did not finish" in str(exc)):
+            raise
+        mid = len(page) // 2
+        return [entry for part in (page[:mid], page[mid:]) for entry in _align((part, proposals, seed), ask)]
+    return [(page, result)]
+
+
 def _defaults(groups, seed, ask, workers):
     # Alternate independent cross-brand examples within each standard. No first-brand seed.
     draft = []
@@ -91,12 +149,12 @@ def _defaults(groups, seed, ask, workers):
         if isinstance(values, list):
             proposals.update(v.strip() for v in values if _name(v))
     rows = [(axis, [items[0][0], [r[3] for r in items[:3]]]) for axis, items in groups.items()]
-    pages = list(pack(rows, 210, 45000))
-    jobs = [("value_align", ALIGN, dict(proposals=sorted(proposals), accepted=seed,
-                                        rows=indexed([x[1] for x in page])))
-            for page in pages]
+    # Bound the alignment response as well as the prompt for large cross-brand catalogues.
+    pages = list(pack(rows, 45, 12000))
+    jobs = [(page, sorted(proposals), seed) for page in pages]
     mapping = {axis: set() for axis in groups}
-    for page, answer in zip(pages, parallel(_read, jobs, ask, workers)):
+    results = parallel(_align, jobs, ask, workers)
+    for page, answer in (item for batch in results for item in batch):
         bins = answer.get("groups")
         if not isinstance(bins, dict):
             continue

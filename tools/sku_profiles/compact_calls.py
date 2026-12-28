@@ -87,10 +87,19 @@ class Ledger:
         self.used = len(list(self.records.glob("*.json")))
         require(self.used <= self.limit, "调用次数超过预算")
         self.previous = {}
+        self.prior_identity = None
         if reuse and (reuse / "receipt.json").is_file():
             receipt = read(reuse / "receipt.json")
             if receipt.get("pipeline") == VERSION:
                 self.previous = receipt["steps"]
+                origin = reuse / "origin.json"
+                if origin.exists():
+                    ref = read(origin)
+                    fixed = ("sku", "model", "brand", "project_id", "category_code", "version", "dictionary_sha256")
+                    require(ref["receipt"] == fingerprint(receipt) and receipt["sku"] == identity["sku"]
+                            and all(ref["identity"][k] == identity[k] for k in fixed),
+                            "复用单款回执或身份不符")
+                    self.prior_identity = ref["identity"]
 
     def _ceiling(self, stage):
         # Leave one mandatory independent check. Optional fixes may use the fifth slot.
@@ -133,6 +142,9 @@ class Ledger:
 
     def _reply(self, stage, prompt):
         key = fingerprint([VERSION, self.model, self.identity, self.view, stage, prompt])
+        # A new category batch has a new manifest even for unchanged SKUs.
+        # Match the exact request, including model, task and all supplied evidence.
+        old = fingerprint([VERSION, self.model, self.prior_identity, self.view, stage, prompt])
         path = self.folder / "calls" / (key + ".json")
         if path.exists():
             item = read(path)
@@ -145,6 +157,12 @@ class Ledger:
             item = read(self.reuse / "calls" / path.name)
             if fingerprint(item) != self.previous[key]:
                 raise CheckpointError("旧回执已改变")
+            atomic(path, item)
+        elif self.prior_identity and old in self.previous:
+            prior = read(self.reuse / "calls" / (old + ".json"))
+            if prior["key"] != old or fingerprint(prior) != self.previous[old]:
+                raise CheckpointError("旧批次请求已变化")
+            item = dict(prior, key=key, prior_key=old, prior_sha256=self.previous[old])
             atomic(path, item)
         else:
             item = self._request(stage, key, prompt)

@@ -47,7 +47,10 @@ def calendar(cfg, rows):
     recent = cfg.get("recent_weeks", 4)
     require(type(recent) is int and recent > 0, "近期窗口无效")
     start = _week(history[-1]) - timedelta(weeks=recent - 1) if history else None
-    return dict(history=history, recent=[w for w in history if _week(w) >= start], channels=allowed)
+    periods = dict(history=history, recent=[w for w in history if _week(w) >= start], channels=allowed)
+    if history and history[0][:2] != history[-1][:2]:
+        periods["ytd"] = [w for w in history if w[:2] == history[-1][:2]]
+    return periods
 
 
 def _cuts(raw):
@@ -138,6 +141,7 @@ def generate(data, ask, workers):
     cfg, roster, scope = data["config"]["market"], data["roster"], data["scope"]
     periods = calendar(cfg, data["weekly"])
     recent = set(periods["recent"])
+    annual = set(periods.get("ytd", []))
     cuts = cfg["price_cuts"]
     if isinstance(cuts, dict):
         require(set(cuts) == {row["name"] for row in cfg["base_markets"]}, "基础市场与价带不符")
@@ -194,6 +198,8 @@ def generate(data, ask, workers):
                             history_segment=past, history_price_band=past_band, history=history,
                             reason=gap or ("no_recent_price" if not segment else None),
                             adjustments=_summary([r for r in rows if _adjustment(r)]))
+        if annual:
+            members[sku]["ytd"] = _summary([r for r in available if r.week in annual])
         for r in rows:
             reason = _reason(r) or gap
             code = None if reason else place(r.amount / r.units)[0]
@@ -201,7 +207,9 @@ def generate(data, ask, workers):
             if code:
                 transactions[code].append(r)
             bucket = "allocated" if code else "adjustments" if _adjustment(r) else "unallocated"
-            for window in ("history", "recent") if r.week in recent else ("history",):
+            for window in ("history", "recent", "ytd"):
+                if window != "history" and r.week not in (recent if window == "recent" else annual):
+                    continue
                 ledger[window, "reported"].append(r)
                 ledger[window, bucket].append(r)
 
@@ -211,8 +219,10 @@ def generate(data, ask, workers):
     for code, node in segments.items():
         rows = transactions[code]
         node.update(recent=_summary([r for r in rows if r.week in recent]), history=_summary(rows))
+        if annual:
+            node["ytd"] = _summary([r for r in rows if r.week in annual])
     totals = {w: {b: _summary(ledger[w, b]) for b in ("reported", "allocated", "unallocated", "adjustments")}
-              for w in ("recent", "history")}
+              for w in ("recent", "history", "ytd") if w in periods}
     return dict(schema="category-segments-v1", scope=scope, rules_sha256=fingerprint(cfg), periods=periods,
                 full_market=False, review_status="candidate", confidence="仅统计名单中已上报的机型、周和渠道。",
                 members=members, segments=segments, weekly=details, totals=totals)

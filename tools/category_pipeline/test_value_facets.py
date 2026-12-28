@@ -9,6 +9,13 @@ import value_facets as facets
 
 
 class Comparison(TestCase):
+    def test_scope_notes_prefer_the_longer_supported_phrase_at_any_position(self):
+        item = dict(reasons={"h": dict(text="抑制二次污染及残留", refs=["r"], standards=[])},
+                    passages={"r": dict(text="避免二次污染和残留")})
+        for name in ("减少桶内污染与二次污染及残留", "二次污染及桶内污染和残留"):
+            self.assertEqual(facets.scope_notes(item, {"active": ["h"]}, {"name": name}, {}),
+                             {"二次污染": ["r"], "残留": ["r"]})
+
     def setUp(self):
         self.data = fixture()
         self.data.update(local={s: {} for s in self.data["skus"]})

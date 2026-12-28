@@ -64,9 +64,31 @@ def _list(value):
     return value
 
 
+def _page(caller, stage, prompt, data, depth=0):
+    """Only split malformed replies. The caller still accounts for every attempt."""
+    try:
+        return caller(stage, prompt, data)
+    except ValueError as exc:
+        if not isinstance(exc, json.JSONDecodeError) and "did not finish" not in str(exc):
+            raise
+        field, key = ("values", "rules") if stage == "compare_purposes" else ("rows", "review")
+        rows = list(data[field].items())
+        if len(rows) < 2 or depth >= 3:
+            raise
+        merged = {}
+        for part in (rows[:len(rows) // 2], rows[len(rows) // 2:]):
+            subset = {**data, field: indexed([value for _, value in part])}
+            reply = _page(caller, stage, prompt, subset, depth + 1).get(key)
+            require(isinstance(reply, dict), "拆批比较结果结构错误")
+            for i, (original, _) in indexed(part).items():
+                if i in reply:
+                    merged[original] = reply[i]
+        return {key: merged}
+
+
 def dictionary(values, uses, ask, workers):
     def propose(page, caller):
-        raw = caller("compare_purposes", SPLIT, dict(
+        raw = _page(caller, "compare_purposes", SPLIT, dict(
             values=indexed([values[c]["name"] for c in page]), uses=sorted(uses)))
         rules = raw.get("rules", {})
         require(isinstance(rules, dict), "比较目录格式错误")
@@ -175,7 +197,7 @@ def challenge(docs, claims, old, draft, ask, workers):
         rows.append((code, [node["name"], candidates, sample]))
 
     def judge(page, caller):
-        reply = caller("compare_counterexample", CHALLENGE, dict(rows=indexed([v for _, v in page])))
+        reply = _page(caller, "compare_counterexample", CHALLENGE, dict(rows=indexed([v for _, v in page])))
         checked = reply.get("review")
         require(isinstance(checked, dict), "业务复验缺少返回值")
         return [(code, _list(checked.get(i, []))) for i, (code, _) in indexed(page).items()]

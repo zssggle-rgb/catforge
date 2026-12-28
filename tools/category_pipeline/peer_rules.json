@@ -1,0 +1,9 @@
+{
+  "AC": {"adapter":"ac","use":"空气调节","form":"temperature","focus":"temperature fresh_ac","common":"is_frequency energy_level_merge self_cleaning fresh_ac ai_wifi","checks":"temperature","unit":"W","scale":1.05},
+  "TV": {"adapter":"tv","use":"电视显示","form":"oled","focus":"miniled oled","common":"wlnew miniled oled screen_refresh_rate back_light_type smart_system","checks":"oled miniled","unit":"英寸","scale":1,"adjacent":{"小屏投屏":"投屏|同屏|镜像","小屏护眼":"护眼|低蓝光|无频闪|不闪屏"}},
+  "WASHER": {"adapter":"washer","use":"家庭洗衣","form":"washing_type","focus":"drying drying_type","common":"is_frequency drying_type energy_level motortype smart","checks":"drying drying_type","unit":"kg","scale":1.1},
+  "REFRIGERATOR": {"adapter":"fixed","use":"家用冰箱","form":"prod_class","focus":"ice_maker door_diverse","common":"refrigeration is_frequency energy_level tem_control door_diverse","checks":"refrigerator_type refrigeration","unit":"L","scale":1.1},
+  "FREEZER": {"adapter":"freezer","use":"冷冻储藏","form":"prod_class","focus":"refrigeration_method","common":"refrigeration_method energy_level temperature_control compressor if_glass","checks":"","unit":"L","scale":1.1,"adjacent":{"酒饮分储":"储酒|红酒|酒品|酒架|酒饮|酒水|茶酒|酒类|窖藏","商用冻储":"商用|门店|店铺|商超|经营|便利店"}},
+  "RANGE_HOOD": {"adapter":"hood","use":"吸油烟","form":"product_style","focus":"product_style wind_section","common":"panel_material max_pressure noise wifi","checks":"product_style","unit":"m³/min","scale":1.1},
+  "ELECTRIC_WATER_HEATER": {"adapter":"fixed","use":"储水加热","form":"heating_method","focus":"heating_method control_mode","common":"energy_level heating_method","checks":"heating_method","unit":"L","scale":1}
+}
